@@ -409,7 +409,7 @@ Under **Settings > Preview photo**, **Pose** sets how you stand: **Casual**, **H
 
 You can also type a pose under **What should change?**, such as “put me in a superhero pose” or “arms crossed, looking away.” It wins over the **Pose** choice, for that picture only. Your clothes, face and build stay the same. A prop or costume appears only if you ask for it.
 
-If the AI will not draw what your note asks, the dialog stays open with your note and says **The AI won't draw that. Try other words.** No new picture is saved, and the one you had stays. Change the words and select **Redraw** again. The refused attempt can still cost an AI call.
+If the AI will not draw what your note asks, the dialog opens again with your note and says **The AI won't draw that. Try other words.** No new picture is saved, and the one you had stays. Change the words and send them again. The refused attempt can still cost an AI call.
 
 With an **In clothes** photo, every drawing takes two image-generation calls: the clothes, then the stance. Without one, layered outfits are drawn in stages: the base outfit first, then up to two outer layers from the inside out. Each layer edit requires another image-generation call. A drawing takes about a minute, and **Drawing your picture** shows in the picture's place meanwhile. You can leave the page: the drawing goes on, and it shows again when you come back. If the connection times out, the preview keeps checking for the finished image.
 

@@ -22,7 +22,7 @@ interface Asked {
 const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 /** The one box that asks for a note and a pose before a picture is drawn. */
-export function useDrawBox({ draw, pending, error, conflict, missingPhoto }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto'>) {
+export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refused }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto' | 'refused'>) {
   const t = useTranslations('outfits.preview');
   const tc = useTranslations('common');
   const [shown, setShown] = useState(false);
@@ -33,6 +33,10 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto }: Pic
   const [comparisonCallId, setComparisonCallId] = useState<string>();
   const [comparisonNotice, setComparisonNotice] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A refusal is about the words last sent, so changing them or closing the box ends it.
+  const [answered, setAnswered] = useState(false);
+  const saysRefused = refused && answered;
+  const show = (next: boolean) => { setShown(next); if (!next) setAnswered(false); };
 
   const open = (asked: Asked = {}) => {
     setRedraw(!!asked.redraw);
@@ -40,12 +44,14 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto }: Pic
     setPose(undefined);
     setComparisonCallId(asked.comparisonCallId);
     setComparisonNotice(false);
+    setAnswered(false);
     setShown(true);
   };
   const send = async () => {
     const chosen = (poseSelect.current?.value || undefined) as PreviewPose | undefined;
     setShown(false);
     setFailed(false);
+    setAnswered(true);
     const success = await draw(redraw, note, note.trim() ? comparisonCallId : undefined, chosen);
     if (!success && comparisonCallId) { setComparisonCallId(undefined); setComparisonNotice(true); }
     if (!success && note.trim()) setShown(true);
@@ -55,20 +61,21 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto }: Pic
   const field = t(redraw ? 'changeNote' : 'note');
 
   const box = <div className="contents" onKeyDown={keep} onPointerDown={keep} onPointerMove={keep} onPointerUp={keep} onDragStart={keep}>
-    <Dialog open={shown} onOpenChange={setShown}>
+    <Dialog open={shown} onOpenChange={show}>
       <DialogContent aria-describedby={undefined} className="max-w-sm">
         <DialogTitle>{label}</DialogTitle>
         <label className="space-y-2">
           <span>{field}</span>
-          <Textarea aria-label={field} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+          <Textarea aria-label={field} maxLength={500} value={note} onChange={(event) => { setNote(event.target.value); setAnswered(false); }} />
         </label>
         <RedrawPose chosen={pose} onChange={setPose} selectRef={poseSelect} />
-        {comparisonNotice && <p role="alert" className="text-sm text-destructive">{t('comparisonChanged')}</p>}
+        {saysRefused && <p role="alert" className="text-sm text-destructive">{t('refused')}</p>}
+        {comparisonNotice && !refused && <p role="alert" className="text-sm text-destructive">{t('comparisonChanged')}</p>}
         {conflict && <p role="alert" className="text-sm text-destructive">{t('redrawConflict')}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
         {missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
         <div className="flex justify-end gap-2">
-          <Button variant="outline" className="min-h-11" onClick={() => setShown(false)}>{tc('cancel')}</Button>
+          <Button variant="outline" className="min-h-11" onClick={() => show(false)}>{tc('cancel')}</Button>
           <Button className="min-h-11" disabled={pending} onClick={() => void send()}>{label}</Button>
         </div>
       </DialogContent>

@@ -1,12 +1,14 @@
 import base64
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from sqlalchemy import select
 
 from app.models.preview import OutfitPreview, PreviewFeedback
+from app.services import preview_service
 from app.utils.prompts import load_prompt
 from tests.test_image_undo_replace import _jpeg_bytes
 from tests.test_outfit_preview import configure_layers, request_prompt, upload, upload_angle
@@ -231,3 +233,25 @@ async def test_token_counts_stay_under_image(studio, gemini):
     saved = await studio.row()
     assert saved.usage["IMAGE"]["totalTokenCount"] == 14
     assert "TEXT" not in saved.usage
+
+
+async def test_a_refused_note_on_a_first_drawing_is_not_kept_or_learned_from(
+    studio, gemini, client, auth_headers, preview_setup, db_session, monkeypatch
+):
+    learned = AsyncMock()
+    monkeypatch.setattr(preview_service, "queue_note", learned)
+    await studio.prepare()
+    gemini.answers[:] = [REFUSAL]
+
+    assert_refused(
+        await client.post(preview_setup["url"], headers=auth_headers, json={"note": NOTE})
+    )
+
+    kept = select(PreviewFeedback).where(PreviewFeedback.user_id == preview_setup["user"])
+    assert (await db_session.scalars(kept)).all() == []
+    learned.assert_not_awaited()
+    # Other words are kept and learned from.
+    other = await client.post(preview_setup["url"], headers=auth_headers, json={"note": "smiling"})
+    assert other.status_code == 200, other.text
+    assert [entry.note for entry in (await db_session.scalars(kept)).all()] == ["smiling"]
+    learned.assert_awaited_once()

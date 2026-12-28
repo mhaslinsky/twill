@@ -19,7 +19,7 @@ export function OutfitPreview(props: { outfitId: string; children?: ReactNode; d
 
 function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, cardImageIsPreview, hasRealPhoto }: { outfitId: string; children?: ReactNode; detail?: boolean; autoDraw?: boolean; cardImageUrl?: string | null; cardImageIsPreview: boolean; hasRealPhoto?: boolean }) {
   const t = useTranslations('outfits.preview');
-  const { preview, drawing, pending, error, comparisonPending, comparisonError, conflict, missingPhoto, draw, remove, compare } = useOutfitPreview(outfitId);
+  const { preview, drawing, pending, error, comparisonPending, comparisonError, conflict, missingPhoto, refused, draw, remove, compare } = useOutfitPreview(outfitId);
   const started = useRef(false);
   useEffect(() => {
     let disposed = false;
@@ -27,7 +27,7 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
     return () => { disposed = true; };
   }, [autoDraw, draw]);
   const [deleting, setDeleting] = useState(false);
-  const { open: openBox, box } = useDrawBox({ draw, pending, error, conflict, missingPhoto });
+  const { open: openBox, box } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
   const [compareConfirm, setCompareConfirm] = useState(false);
   const [expanded, setExpanded] = useState(false);
   // The outfit page shows its controls and the other picture without a tap.

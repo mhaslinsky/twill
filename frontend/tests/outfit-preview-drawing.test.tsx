@@ -205,3 +205,17 @@ it('says the drawing was refused, and not that it failed', async () => {
   await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
   expect(result.current).toMatchObject({ refused: true, error: false, drawing: false });
 });
+
+it('keeps a refusal from also reading as a failed drawing that was followed', async () => {
+  answer = () => response({ ...saved, drawing: false });
+  const { result } = screenOf();
+  await wait();
+  await act(async () => { void result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  // A read during the drawing sees it, and the next one sees that it ended without a picture.
+  answer = () => response({ ...saved, drawing: true });
+  await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
+  answer = () => response(saved);
+  await wait(2001);
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ refused: true, error: false, drawingFailed: false });
+});
