@@ -19,22 +19,22 @@ from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
 logger = logging.getLogger(__name__)
 
 
+def shows_preview(choice, photo_paths):
+    """Whether the AI picture can be the one shown, so that it is worth loading."""
+    return choice == "preview" or (choice != "photo" and not photo_paths)
+
+
 def photo_fields(outfit, preview_paths=None):
     photo = urls(outfit.selfie_paths) if outfit.selfie_paths else None
     choice = outfit.card_image_choice or "automatic"
-    selected = (
-        urls(preview_paths)
-        if choice == "preview" and preview_paths
-        else photo
-        if choice != "preview"
-        else None
-    )
+    drawn = bool(preview_paths) and shows_preview(choice, outfit.selfie_paths)
+    selected = urls(preview_paths) if drawn else photo if choice != "preview" else None
+    url = (selected.get("medium_url") or selected.get("image_url")) if selected else None
     return {
         "selfie_photo": photo,
         "card_image_choice": choice,
-        "card_image_url": (selected.get("medium_url") or selected.get("image_url"))
-        if selected
-        else None,
+        "card_image_url": url,
+        "card_image_drawn": drawn and url is not None,
     }
 
 
@@ -75,7 +75,7 @@ class OutfitPhotoService:
 
         preview = (
             await self.db.get(OutfitPreview, outfit.id)
-            if outfit.card_image_choice == "preview"
+            if shows_preview(outfit.card_image_choice, outfit.selfie_paths)
             else None
         )
         return photo_fields(outfit, preview.paths if preview else None)

@@ -17,7 +17,7 @@ Sources: [sign-in page](../frontend/app/login/page.tsx), [onboarding page](../fr
 
 ## Find your way around
 
-On a phone, the bar at the bottom has **Today**, **Closet**, **Build**, **History** and **More**. On a computer, the bar at the top has **Today**, **Closet**, **Wishlist**, **Build**, **History**, **Inspiration**, **More** and **Search**. The current place is marked; the page of one outfit marks **History**. **Search** opens **Closet** with the cursor in the search box.
+On a phone, the bar at the bottom has **Today**, **Closet**, **Build**, **History** and **More**. On a computer, the bar at the top has **Today**, **Closet**, **Wishlist**, **Build**, **History**, **Inspiration**, **More** and **Search**. The current place is marked; the page of one outfit marks the place you opened it from, else **History**. **Search** opens **Closet** with the cursor in the search box.
 
 **More** has two parts. **Places** lists every other page: **Suggest Outfit**, **Outfits**, **Trips**, **AI Learning**, **Analytics**, **Clear out** and **Outfit selfie**. It also lists **Wishlist** and **Inspiration**, on a computer too. **Settings** has a page each for **Look**, **Colors**, **Fit**, **Washing**, **Suggestions**, **Preview photo**, **Account** and **Notifications**. This guide writes them as **Settings > Colors** and so on. The arrow beside the title of a settings page, **Trips**, **AI Learning**, **Analytics**, **Clear out** or **Outfit selfie** goes back to **More**; on a phone, **Inspiration** has it too. At the bottom, use **Language** to change the language and **Sign out** to leave.
 
@@ -28,7 +28,7 @@ Open **Settings > Look**.
 1. Under **Mode**, choose **Light**, **Dark** or **System**. **System** follows your device.
 2. Under **Accent color**, choose **Orange**, **Gold**, **Green**, **Teal**, **Blue**, **Violet**, **Pink** or **Mono**.
 
-The change applies at once and is saved on this device only.
+The accent color also fills the main button at the bottom of a screen, such as **Wear this**. The change applies at once and is saved on this device only.
 
 Clothes stand on a light gray in **Light** mode and on navy in **Dark** mode.
 
@@ -157,7 +157,7 @@ For the skill and JSON formats, clear **Include my style preferences and sizes**
 - **Undo** appears after either answer and steps back one answer at a time, for as long as the page stays open. Undo of **Not today** works on the same day only. While another outfit is logged as worn, it comes back once you undo that one. If the page cannot be refreshed after an answer, choose **Try again**.
 - **Swap one** or **Swap a piece** replaces a garment and logs the outfit with it. **Rate** rates the outfit.
 - **Never**, at the bottom on a phone and beside **Swap a piece** and **Rate** on a computer, asks once and cannot be undone. See what it does under **Suggest an outfit**.
-- The large picture is your own photo of the outfit where there is one, even a photo from another day, unless you chose the AI picture under **Picture to show** on the outfit page. Over an AI picture, **Redraw** stands under **Swap one**. The strip on top never shows a photo from another day.
+- The large picture is your own photo of the outfit where there is one, even a photo from another day, unless you chose the AI picture under **Picture to show** on the outfit page; without a photo of yours it is the AI picture. Over an AI picture, **Redraw** stands under **Swap one**. The strip on top shows a day you planned ahead with the outfit's card photo, from whatever day it was taken. A past day or today never shows a photo from another day; it shows the AI picture instead if one is saved and **My photo** is not chosen, else the pieces.
 - An outfit without a picture shows its pieces and **See it on me**. **See it on me** and **Redraw** first open a box with a note and a **Pose**. Both are optional: tap the button in the box to draw. A picture is drawn only when you choose it, because each drawing uses your AI service. **Drawing your picture** stands over the outfit until it is ready. If a drawing fails, **Preview failed** stands there instead; over a drawn picture, select it to open the outfit and redraw. **See clothes on yourself** explains the reference photos it needs.
 - With no open suggestion, choose **Get options**.
 - Once you have logged an outfit, **Today** shows what you are wearing, with **Undo** on the picture. Right after **Wear this**, **Undo** is with the answer buttons instead. Any other outfit logged that day is named above the picture with its own **Undo**.
@@ -236,7 +236,7 @@ An outfit you have not saved is kept in this browser for a day, so you can leave
 
 If the counting pieces match an outfit you already have, saving reuses that outfit instead of adding another. A name you type replaces the old one; a name that filled in by itself is used only if the outfit had none. New notes are added below the existing notes.
 
-**Outfits**, on the title line of **Build** and under **More**, shows your outfits as a grid. Each one has its picture (your own photo, else the AI picture if you chose it for the card, else its pieces), its name, how often you wore it, and its stars. A line says when pieces are in the wash. Tap an outfit to open its page. **View 3** and **View 2** switch between three and two across on a phone.
+**Outfits**, on the title line of **Build** and under **More**, shows your outfits as a grid. Each one has its picture (your own photo, else the AI picture, else its pieces; **Picture to show** on its page can choose one), its name, how often you wore it, and its stars. A line says when pieces are in the wash. Tap an outfit to open its page. **View 3** and **View 2** switch between three and two across on a phone.
 
 The words above the grid choose what it shows:
 
@@ -277,7 +277,7 @@ An outfit has one rating, shared by all its wears.
 
 The outfit page starts with your photo of the outfit, or the AI preview when there is no photo, with the pieces beside it. With both, **Picture to show** says which one is large, and the other one is further down the page. Small pieces such as belts and socks share the last row, and a long list scrolls. With neither picture, the page shows the pieces alone. Select a piece to open it. An AI preview is shown in a tall frame, which can hide part of its sides; your own photos are always shown whole. Select the picture, or a photo of the outfit, to see all of it. Close it with **X**, a tap beside it or your phone's back gesture. Below are the name, the day you last wore it, up to three other days, five stars, the notes and the occasion. Tap a star to save the rating. To remove it, choose **Clear rating** under **More actions**, and to write a comment, choose **Add note**.
 
-At the bottom on a phone, or above the name on a computer, **Wear today** is shown on saved outfits. Next to it is **Edit** when there is a picture, or **See it on me** when there is none. **More actions** (**⋯**) holds the rest, such as **Add note**, **Back to Outfits** and **Delete**. With a photo but no AI preview, **See it on me** is on the page itself. With an AI preview, **Redraw** and **Delete preview** are on the page. **Delete** asks first. If you wore the outfit, **Yes, delete** also undoes its wears, and laundry you logged since is kept. **History** at the top opens your history.
+At the bottom on a phone, or above the name on a computer, **Wear today** is shown on saved outfits. Next to it is **Edit** when there is a picture, or **See it on me** when there is none. **More actions** (**⋯**) holds the rest, such as **Add note**, **Back to Outfits** and **Delete**. With a photo but no AI preview, **See it on me** is on the page itself. With an AI preview, **Redraw** and **Delete preview** are on the page. **Delete** asks first. If you wore the outfit, **Yes, delete** also undoes its wears, and laundry you logged since is kept. The link at the top names the place you opened the outfit from, such as **Today**, **Closet**, **Build** (also for **Outfits**) or **History**, and takes you back to it as you left it. It still names that place after you open another outfit from this one, after **Edit** and after a reload. If you opened the outfit from a direct link or in a new tab, it says **History** and opens your history.
 
 The outfit page also shows:
 
@@ -289,7 +289,7 @@ The outfit page also shows:
 
 A link or bookmark to an outfit that was merged into another opens the remaining outfit.
 
-**History** opens on the month. A day you wore something shows its picture: your own photo, else the outfit's AI picture if you chose it for the card, else its main pieces, without small ones such as socks and accessories (an outfit of only small pieces shows those). A day with several outfits shows the first picture and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
+**History** opens on the month. A day you wore something shows its picture: your own photo, else the outfit's AI picture, else its main pieces, without small ones such as socks and accessories (an outfit of only small pieces shows those). A day with several outfits shows the first picture and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
 
 Tap a day to see its outfits (below the calendar on a phone, beside it on a computer), both worn and suggested, with their stars; tap an outfit to open it, and tap the day again to close it. A planned outfit is shown as its pieces. With no day chosen, the space shows the clothes and shoes you wore twice or more that month (swipe the row if there are more than four); socks, underwear and accessories are not counted. Change months with the buttons at the bottom of a phone screen, or the arrows at the top on a computer.
 
@@ -313,7 +313,7 @@ Open a saved outfit from **Outfits**. Under **Photo of me wearing it**, use **Ad
 
 When an outfit has both a photo and an AI preview, use **Picture to show** on its page to choose the large picture there, in **Outfits** and on outfit cards:
 
-- **Automatic** uses your photo when one exists; otherwise cards keep the garment thumbnails and the outfit page shows the AI preview.
+- **Automatic** uses your photo when one exists, else the AI preview when one is saved, else the garment thumbnails.
 - **My photo** uses the attached outfit photo.
 - **AI preview** uses the saved generated preview.
 

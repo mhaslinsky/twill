@@ -712,6 +712,7 @@ describe('flick', () => {
     })
     drag(150)
     const bar = (await screen.findByRole('button', { name: 'wearing' })).closest('[data-action-bar]') as HTMLElement
+    expect(bar).toHaveClass('lg:border-x', 'lg:border-b')
     await waitFor(() => expect(within(bar).getByRole('button', { name: 'undo' })).toBeEnabled())
     fireEvent.click(within(bar).getByRole('button', { name: 'undo' }))
     await waitFor(() => expect(posted()).toContain('/wears/wear-2026-12-22/undo'))

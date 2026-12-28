@@ -14,6 +14,7 @@ from app.models.item import ClothingItem, ItemHistory
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem
 from app.models.outfit_record import OutfitPhoto, OutfitWear
 from app.models.preview import OutfitPreview
+from app.services.outfit_photo_service import shows_preview
 from app.utils.timezone import resolve_timezone
 
 
@@ -148,11 +149,21 @@ class WearListService:
                 dayless_photos.setdefault((outfit_id, created_at.astimezone(zone).date()), paths)
             else:
                 wear_photos.setdefault(wear_id, paths)
+        day_photos = {
+            wear.id: wear_photos.get(wear.id)
+            or dayless_photos.get((wear.outfit_id, wear.local_date))
+            for wear in wears
+        }
+        preview_ids = {
+            wear.outfit_id
+            for wear in wears
+            if shows_preview(outfits[wear.outfit_id].card_image_choice, day_photos[wear.id])
+        }
         previews = dict(
             (
                 await self.db.execute(
                     select(OutfitPreview.outfit_id, OutfitPreview.paths).where(
-                        OutfitPreview.outfit_id.in_(outfit_ids)
+                        OutfitPreview.outfit_id.in_(preview_ids)
                     )
                 )
             )
@@ -182,8 +193,7 @@ class WearListService:
                         for item in ordered
                     ],
                     occasion=occasions.get(wear.id) or outfit.occasion,
-                    photo_paths=wear_photos.get(wear.id)
-                    or dayless_photos.get((outfit.id, wear.local_date)),
+                    photo_paths=day_photos[wear.id],
                     other_day_paths=(outfit.selfie_paths if outfit.user_id == user_id else None)
                     or newest_photos.get(outfit.id),
                     preview_paths=previews.get(outfit.id),

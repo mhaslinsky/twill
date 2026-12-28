@@ -1643,7 +1643,9 @@ async def test_the_outfit_list_says_which_card_picture_is_drawn(
         [record] = records.json()["outfits"]
         return record["card_image_choice"], record["card_image_url"]
 
-    assert await listed() == ("automatic", None)
+    assert await listed() == ("automatic", drawn["medium_url"])
+    records = await client.get("/api/v1/outfit-records", headers=auth_headers)
+    assert records.json()["outfits"][0]["card_image_drawn"] is True
     chosen = await client.patch(
         url.removesuffix("preview") + "photo-choice",
         headers=auth_headers,

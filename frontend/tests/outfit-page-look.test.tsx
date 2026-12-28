@@ -54,7 +54,7 @@ function choose(name: string) {
 
 function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const messages = Object.fromEntries(
-    ['outfits', 'common', 'history', 'constants', 'suggest'].map((namespace) => [
+    ['outfits', 'common', 'history', 'constants', 'suggest', 'nav'].map((namespace) => [
       namespace,
       JSON.parse(readFileSync(resolve(__dirname, '..', 'messages', 'en', `${namespace}.json`), 'utf8')),
     ]),

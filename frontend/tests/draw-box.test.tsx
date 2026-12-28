@@ -134,7 +134,7 @@ it('opens the box from See it on me on Today, and nothing done in it answers the
 })
 
 it('puts Redraw under Swap one only over an AI picture', () => {
-  const view = show(stage({ card_image_url: '/ai.webp', card_image_choice: 'preview' }))
+  const view = show(stage({ card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }))
   const redraw = screen.getByRole('button', { name: 'Redraw' })
   expect(screen.getByRole('button', { name: 'Swap one' }).compareDocumentPosition(redraw)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   expect(redraw.closest('[data-words="br"]')).not.toBeNull()
@@ -157,7 +157,7 @@ it.each([
 })
 
 it('does not list the own photo again under its wear when the AI picture is large', () => {
-  page.outfit = { ...base, selfie_photo: own, card_image_url: drawn.medium_url, card_image_choice: 'preview' }
+  page.outfit = { ...base, selfie_photo: own, card_image_url: drawn.medium_url, card_image_choice: 'preview', card_image_drawn: true }
   ai.preview = drawn
   const photos = [{ id: 'p1', urls: own }]
   recorded.data = { id: 'o1', notes: null, rating: null, pieces: [], ride_along_item_ids: [], suggested_dates: [], similar: [], photos,
@@ -184,6 +184,16 @@ it('still opens the box with a comparison when the choice changed while it ran',
 })
 
 it('does not offer Redraw while Today is answering', () => {
-  show(<OutfitStage disabled onSwap={vi.fn()} current={{ label: 'label', outfit: { ...base, card_image_url: '/ai.webp', card_image_choice: 'preview' } as unknown as Outfit }} />)
+  show(<OutfitStage disabled onSwap={vi.fn()} current={{ label: 'label', outfit: { ...base, card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true } as unknown as Outfit }} />)
   expect(screen.getByRole('button', { name: 'Redraw' })).toBeDisabled()
+})
+
+it('offers Redraw on Today over a drawn picture on Automatic, not over a photo from another day', () => {
+  const drawnCard = { card_image_url: '/ai.webp', card_image_choice: 'automatic' as const, card_image_drawn: true }
+  const view = show(stage(drawnCard))
+  expect(screen.getByRole('button', { name: 'Redraw' })).toBeVisible()
+  view.unmount()
+  show(stage({ ...drawnCard, other_day_photo_url: '/other-day.webp' }))
+  expect(document.querySelector('[data-stage="current"] img')).toHaveAttribute('src', '/other-day.webp')
+  expect(screen.queryByRole('button', { name: 'Redraw' })).not.toBeInTheDocument()
 })

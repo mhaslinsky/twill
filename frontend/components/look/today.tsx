@@ -357,7 +357,7 @@ export function Today() {
   const bar = (current || step) && (
     <ActionBar
       flicked
-      className="col-span-2 lg:static lg:border-b"
+      className="col-span-2 lg:static lg:border-x lg:border-b"
       first={{ label: day('notToday'), of: current?.suggestionId, onClick: () => current && flick('no', current.suggestionId), disabled: busy || !current, main: lean === 'no' }}
       middle={step && {
         label: <><Undo2 aria-hidden="true" className="h-4 w-4" />{day('undo')}</>,

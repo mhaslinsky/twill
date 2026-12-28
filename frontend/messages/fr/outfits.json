@@ -77,7 +77,6 @@
     "wearTodayError": "Échec du marquage comme portée aujourd’hui",
     "wornCount": "Portée {count, plural, one {# fois} other {# fois}}",
     "addNote": "Ajouter une note",
-    "history": "Historique",
     "more": "Autres actions",
     "newFromThis": "Nouvelle tenue à partir de celle-ci",
     "alsoWorn": "Aussi porté : {dates}",

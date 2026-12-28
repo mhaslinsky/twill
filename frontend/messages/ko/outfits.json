@@ -77,7 +77,6 @@
     "wearTodayError": "오늘 입기 기록 실패",
     "wornCount": "{count, plural, other {#회 착용}}",
     "addNote": "메모 추가",
-    "history": "기록",
     "more": "추가 작업",
     "newFromThis": "이 코디로 새 코디 만들기",
     "alsoWorn": "다른 착용일: {dates}",

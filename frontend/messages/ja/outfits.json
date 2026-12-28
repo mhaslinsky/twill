@@ -77,7 +77,6 @@
     "wearTodayError": "着用の記録に失敗しました",
     "wornCount": "{count, plural, one {# 回着用} other {# 回着用}}",
     "addNote": "メモを追加",
-    "history": "履歴",
     "more": "その他の操作",
     "newFromThis": "これをもとに新しいコーデ",
     "alsoWorn": "ほかの着用日: {dates}",

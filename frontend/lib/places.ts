@@ -63,10 +63,10 @@ export function oldSettingsAddress(hash: string): string {
 }
 
 /** The id of the place a bar marks for an address. What no place claims belongs to More. */
-export function currentPlace(pathname: string, bar: 'phone' | 'top'): string {
+export function currentPlace(pathname: string, bar: 'phone' | 'top', cameFrom: string | null = null): string {
   if (pathname === '/dashboard') return 'today';
-  // One outfit's page is reached from History and leads back there; the list and the builder stay with Build.
-  if (/^\/dashboard\/outfits\/(?!new$)[^/]+$/.test(pathname)) return 'history';
+  // One outfit's page marks where it was reached from, else History; the list and the builder stay with Build.
+  if (/^\/dashboard\/outfits\/(?!new$)[^/]+$/.test(pathname)) return cameFrom ? currentPlace(cameFrom.split('?')[0], bar) : 'history';
   const shown = bar === 'phone' ? phonePlaces() : topPlaces();
   // Wishlist has its own place on top; on the phone its address belongs to Closet.
   const narrowFirst = [...shown].sort((first, second) => Number(second.group === 'top') - Number(first.group === 'top'));
@@ -74,4 +74,12 @@ export function currentPlace(pathname: string, bar: 'phone' | 'top'): string {
     place.claims?.some((claim) => pathname === claim || pathname.startsWith(`${claim}/`)),
   );
   return found?.id ?? 'more';
+}
+
+/** The place to name for an address: what a bar marks, or the page More leads to. */
+export function placeAt(address: string): Place {
+  const path = address.split('?')[0];
+  const id = currentPlace(path, 'top');
+  const own = id === 'more' ? places().find((place) => place.href === path) : undefined;
+  return own ?? places().find((place) => place.id === id)!;
 }

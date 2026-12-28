@@ -28,7 +28,7 @@ interface Guard {
 function Action({ label, href, onClick, disabled, main, accent, of, guard }: BarAction & { guard?: React.MutableRefObject<Guard> }) {
   const style = cn(
     'flex min-w-0 flex-1 items-center justify-center gap-2 border-t px-2 font-title text-action uppercase disabled:text-muted-foreground',
-    main && 'border-primary bg-primary text-primary-foreground disabled:opacity-50 disabled:text-primary-foreground',
+    main && 'border-highlight bg-highlight text-highlight-foreground disabled:opacity-50 disabled:text-highlight-foreground',
     accent && 'text-highlight disabled:text-muted-foreground',
   );
   if (href && !disabled) {

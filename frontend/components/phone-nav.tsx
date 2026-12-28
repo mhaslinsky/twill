@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useCameFrom } from '@/lib/came-from';
 import { currentPlace, phonePlaces } from '@/lib/places';
 import { cn } from '@/lib/utils';
 
 export function PhoneNav() {
-  const current = currentPlace(usePathname(), 'phone');
+  const current = currentPlace(usePathname(), 'phone', useCameFrom());
   const t = useTranslations('nav');
 
   return (
