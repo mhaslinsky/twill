@@ -394,6 +394,8 @@ export interface OutfitPhotoFields {
   selfie_photo?: { image_url: string; medium_url?: string } | null;
   card_image_choice?: 'automatic' | 'photo' | 'preview';
   card_image_url?: string | null;
+  /** The shown picture is the AI one. */
+  card_image_drawn?: boolean;
   other_day_photo_url?: string | null;
 }
 

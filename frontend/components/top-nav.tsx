@@ -3,12 +3,13 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useCameFrom } from '@/lib/came-from';
 import { currentPlace, topPlaces } from '@/lib/places';
 import { cn } from '@/lib/utils';
 
 export function TopNav() {
   const pathname = usePathname();
-  const current = currentPlace(pathname, 'top');
+  const current = currentPlace(pathname, 'top', useCameFrom());
   const t = useTranslations('nav');
   const common = useTranslations('common');
 

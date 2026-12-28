@@ -197,6 +197,8 @@ describe('day states', () => {
     expect(state.post).not.toHaveBeenCalled()
     state.post.mockReturnValue(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'see' }))
+    expect(state.post).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'see' }))
     expect(await screen.findByRole('status')).toHaveTextContent('drawing')
     expect(posted()).toEqual(['/outfits/a/preview'])
   })

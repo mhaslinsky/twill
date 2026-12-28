@@ -45,6 +45,7 @@ from app.services.outfit_regroup_plan import (
 )
 from app.services.outfit_try_service import delete_try
 from app.services.preference_service import PreferenceService
+from app.services.preview_choice import leave_preview_choice
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
 from app.utils.clothing import canonical_item_order
@@ -313,6 +314,12 @@ async def _drop_drawings_without(
         removed = [preview.outfit_id for preview in dropped]
         logger.info("A purchase of user %s removed the drawings of outfits: %s", user_id, removed)
     await db.flush()
+    # The merge writes "automatic" for these, so a stored photo comes back first.
+    for result in plan.results:
+        if lacking.intersection(result.made_of):
+            kept = select(OutfitPreview.paths).where(OutfitPreview.outfit_id.in_(result.made_of))
+            if not any(any(preview_file_paths(paths)) for paths in await db.scalars(kept)):
+                await leave_preview_choice(db, result.made_of)
     await SuggestionService(db).keep_referenced_files(user_id)
 
 
@@ -362,9 +369,8 @@ async def _add_piece(
     )
     await db.flush()
     drawn = await db.scalar(select(OutfitPreview.paths).where(OutfitPreview.outfit_id == outfit_id))
-    choice = await db.scalar(select(Outfit.card_image_choice).where(Outfit.id == outfit_id))
-    if choice == "preview" and not any(preview_file_paths(drawn or {})):
-        await update_outfits(db, "card_image_choice", {outfit_id: "automatic"})
+    if not any(preview_file_paths(drawn or {})):
+        await leave_preview_choice(db, [outfit_id])
 
 
 async def _withdraw_never(db: AsyncSession, user_id: UUID, outfit_ids: set[UUID]) -> None:

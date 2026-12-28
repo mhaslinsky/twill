@@ -11,6 +11,7 @@ from app.models.outfit_record import OutfitPhoto
 from app.models.preview import preview_file_paths
 from app.services.image_service import ALLOWED_EXTENSIONS
 from app.services.outfit_tries import clear_try_mark
+from app.services.preview_choice import newest_photo_paths
 from app.services.preview_service import PreviewService, delete_preview_files, store_photo, urls
 from app.services.suggestion_service import SuggestionService
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
@@ -18,22 +19,22 @@ from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
 logger = logging.getLogger(__name__)
 
 
+def shows_preview(choice, photo_paths):
+    """Whether the AI picture can be the one shown, so that it is worth loading."""
+    return choice == "preview" or (choice != "photo" and not photo_paths)
+
+
 def photo_fields(outfit, preview_paths=None):
     photo = urls(outfit.selfie_paths) if outfit.selfie_paths else None
     choice = outfit.card_image_choice or "automatic"
-    selected = (
-        urls(preview_paths)
-        if choice == "preview" and preview_paths
-        else photo
-        if choice != "preview"
-        else None
-    )
+    drawn = bool(preview_paths) and shows_preview(choice, outfit.selfie_paths)
+    selected = urls(preview_paths) if drawn else photo if choice != "preview" else None
+    url = (selected.get("medium_url") or selected.get("image_url")) if selected else None
     return {
         "selfie_photo": photo,
         "card_image_choice": choice,
-        "card_image_url": (selected.get("medium_url") or selected.get("image_url"))
-        if selected
-        else None,
+        "card_image_url": url,
+        "card_image_drawn": drawn and url is not None,
     }
 
 
@@ -74,7 +75,7 @@ class OutfitPhotoService:
 
         preview = (
             await self.db.get(OutfitPreview, outfit.id)
-            if outfit.card_image_choice == "preview"
+            if shows_preview(outfit.card_image_choice, outfit.selfie_paths)
             else None
         )
         return photo_fields(outfit, preview.paths if preview else None)
@@ -173,12 +174,7 @@ class OutfitPhotoService:
         """Put the outfit's newest remaining photo on its card, unless the preview is chosen."""
         if outfit.card_image_choice == "preview":
             return
-        outfit.selfie_paths = await self.db.scalar(
-            select(OutfitPhoto.paths)
-            .where(OutfitPhoto.outfit_id == outfit.id)
-            .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
-            .limit(1)
-        )
+        outfit.selfie_paths = await newest_photo_paths(self.db, outfit.id)
 
     async def delete_for_outfit(self, outfit):
         """Delete the photo rows of an outfit being deleted; files go after commit."""

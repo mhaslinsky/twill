@@ -19,7 +19,7 @@ from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.models import ClothingItem, Outfit, OutfitItem, Trip, User
-from app.models.outfit_record import OutfitSuggestion
+from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview, PreviewPhoto
 from app.services.image_service import ImageService, ImageVariant
 from app.services.photo_redraw_service import PhotoRedrawService
@@ -1643,7 +1643,9 @@ async def test_the_outfit_list_says_which_card_picture_is_drawn(
         [record] = records.json()["outfits"]
         return record["card_image_choice"], record["card_image_url"]
 
-    assert await listed() == ("automatic", None)
+    assert await listed() == ("automatic", drawn["medium_url"])
+    records = await client.get("/api/v1/outfit-records", headers=auth_headers)
+    assert records.json()["outfits"][0]["card_image_drawn"] is True
     chosen = await client.patch(
         url.removesuffix("preview") + "photo-choice",
         headers=auth_headers,
@@ -2289,3 +2291,50 @@ async def test_a_new_tip_leaves_a_saved_preview_current_and_starts_no_image(
     assert (seen["stale"], seen["stale_reasons"]) == (False, [])
     assert again.status_code == 200, again.text
     assert provider.call_count == images
+
+
+@pytest.mark.parametrize(
+    "removed,chosen,after",
+    [("preview", "preview", "automatic"), ("reference", "preview", "preview")],
+)
+async def test_only_deleting_the_preview_drops_it_as_the_chosen_picture(
+    removed, chosen, after, client, auth_headers, preview_setup, provider, db_session
+):
+    await upload(client, auth_headers)
+    url = preview_setup["url"]
+    assert (await client.post(url, headers=auth_headers)).status_code == 200
+    choice = url.removesuffix("/preview") + "/photo-choice"
+    response = await client.patch(choice, headers=auth_headers, json={"choice": chosen})
+    assert response.status_code == 200, response.text
+    target = url if removed == "preview" else PHOTO
+    assert (await client.delete(target, headers=auth_headers)).status_code == 204
+    outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
+    assert outfit.card_image_choice == after
+
+
+async def test_deleting_the_chosen_photo_drops_it_as_the_chosen_picture(
+    client, auth_headers, preview_setup, db_session
+):
+    base = preview_setup["url"].removesuffix("/preview")
+    files = {"image": ("me.jpg", _jpeg_bytes(), "image/jpeg")}
+    assert (await client.put(base + "/photo", headers=auth_headers, files=files)).is_success
+    await client.patch(base + "/photo-choice", headers=auth_headers, json={"choice": "photo"})
+    assert (await client.delete(base + "/photo", headers=auth_headers)).status_code == 204
+    outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
+    assert outfit.card_image_choice == "automatic"
+
+
+async def test_deleting_the_chosen_preview_brings_back_a_stored_photo(
+    client, auth_headers, preview_setup, provider, db_session
+):
+    await upload(client, auth_headers)
+    url = preview_setup["url"]
+    assert (await client.post(url, headers=auth_headers)).status_code == 200
+    outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
+    paths = {"image_path": f"{preview_setup['user']}/outfits/kept.jpg"}
+    outfit.card_image_choice = "preview"
+    db_session.add(OutfitPhoto(outfit_id=outfit.id, user_id=outfit.user_id, paths=paths))
+    await db_session.commit()
+    assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
+    assert outfit.selfie_paths == paths

@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 
 it.each([
-  ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview' }, true],
+  ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }, true],
   ['the pieces', {}, true],
   ['the own photo', { card_image_url: '/own.webp', card_image_choice: 'automatic' }, false],
   ['the own photo of another day', { other_day_photo_url: '/own.webp' }, false],
@@ -109,7 +109,7 @@ it('shows a photo from another day before an AI picture, and the day’s picture
 })
 
 it.each([
-  ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview' }, true],
+  ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }, true],
   ['the own photo', { card_image_url: '/own.webp', card_image_choice: 'automatic' }, false],
 ] as const)('says over %s that a drawing failed, with a way to its page: %s', (_name, picture, said) => {
   drawn.failed = true
