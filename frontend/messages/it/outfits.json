@@ -77,7 +77,6 @@
     "wearTodayError": "Impossibile segnare come indossato oggi",
     "wornCount": "Indossato {count, plural, one {# volta} other {# volte}}",
     "addNote": "Aggiungi nota",
-    "history": "Cronologia",
     "more": "Altre azioni",
     "newFromThis": "Nuovo outfit da questo",
     "alsoWorn": "Indossato anche: {dates}",

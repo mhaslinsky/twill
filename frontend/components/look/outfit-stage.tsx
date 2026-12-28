@@ -100,6 +100,16 @@ function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; o
   );
 }
 
+// Followed, the link would add a history entry the router cannot go back to.
+function showPieces(event: React.MouseEvent) {
+  const pieces = document.getElementById('pieces');
+  if (!pieces || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  pieces.scrollIntoView();
+  pieces.tabIndex = -1;
+  pieces.focus({ preventScroll: true });
+}
+
 // Only a picture that was let go moves by itself, and not for those who asked for less motion.
 const SETTLES = 'motion-safe:transition-[transform,opacity] motion-safe:duration-200 motion-safe:ease-out';
 const AWAY: Record<Side, string> = { no: 'translateX(-140%) rotate(-16deg)', yes: 'translateY(-40%) scale(0.1)' };
@@ -234,7 +244,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
           </div>
           <div data-words="br" className={`pointer-events-auto flex shrink-0 flex-col items-end text-label uppercase ${PHOTO_TEXT.br}`}>
             {undo}
-            <a href="#pieces" className="flex min-h-11 min-w-11 items-end justify-end">{t('pieceCount', { count: outfit.items.length })}</a>
+            <a href="#pieces" onClick={showPieces} className="flex min-h-11 min-w-11 items-end justify-end">{t('pieceCount', { count: outfit.items.length })}</a>
             {onSwap && (
               <button type="button" className="flex min-h-11 items-start text-label uppercase underline underline-offset-4" disabled={disabled} onClick={onSwap}>
                 {t('swapOne')}
