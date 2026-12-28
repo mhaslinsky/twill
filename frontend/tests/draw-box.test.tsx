@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
 import { OutfitStage } from '@/components/look/outfit-stage'
+import { OutfitPreview } from '@/components/outfit-preview'
 import { LightboxProvider } from '@/lib/lightbox-context'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 
@@ -68,9 +69,10 @@ it.each(['automatic', 'preview'])('shows Redraw and Delete preview directly unde
   expect(screen.queryByRole('button', { name: /AI preview/ })).not.toBeInTheDocument()
 })
 
-it('has no Comment on the page', () => {
+it('has no Comment among the controls of an AI picture', () => {
   ai.preview = drawn
-  show(<OutfitDetailPage />)
+  show(<OutfitPreview outfitId="o1" cardImageIsPreview={false} />)
+  expect(screen.getByRole('button', { name: 'Redraw' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
 })
 
