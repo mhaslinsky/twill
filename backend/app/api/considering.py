@@ -7,7 +7,12 @@ from pydantic import Field, ValidationError
 from sqlalchemy import select
 
 from app.api.items import create_uploaded_item
-from app.api.outfits import OutfitResponse, _check_studio_kill_switch, outfit_response
+from app.api.outfits import (
+    OutfitResponse,
+    _check_studio_kill_switch,
+    outfit_previews,
+    outfit_response,
+)
 from app.api.product_import import router as product_import_router
 from app.database import DbSession
 from app.models.considering import ItemPurchase
@@ -224,7 +229,8 @@ async def suggest_considering_outfits(
     except AIRecommendationError as error:
         raise HTTPException(503, str(error)) from None
     texts = await outfit_texts(db, outfits)
+    previews = await outfit_previews(db, outfits)
     return [
-        await outfit_response(db, outfit, viewer_id=current_user.id, texts=texts)
+        await outfit_response(db, outfit, viewer_id=current_user.id, texts=texts, previews=previews)
         for outfit in outfits
     ]

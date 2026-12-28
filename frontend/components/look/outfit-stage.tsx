@@ -46,10 +46,12 @@ function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; o
   const title = useOutfitTitle()(outfit);
   const typeLabel = useTypeLabel();
   const { preview: saved, drawing, drawingFailed, pending, error, missingPhoto, draw } = useOutfitPreview(outfit.id);
-  // The card's chosen picture, then the person's photo from another day, before a drawn one.
-  const source = outfit.card_image_url || outfit.other_day_photo_url || (saved ? saved.medium_url || saved.image_url : null);
+  // The person's photo from another day comes before a drawn picture they did not choose.
+  const passedOver = !!(outfit.card_image_drawn && outfit.card_image_choice !== 'preview' && outfit.other_day_photo_url);
+  const card = passedOver ? null : outfit.card_image_url;
+  const source = card || outfit.other_day_photo_url || (saved ? saved.medium_url || saved.image_url : null);
   // A drawing never replaces the person's own photo.
-  const own = outfit.card_image_url ? outfit.card_image_choice !== 'preview' : !!outfit.other_day_photo_url;
+  const own = card ? !outfit.card_image_drawn : !!outfit.other_day_photo_url;
   const [loaded, setLoaded] = useState<HTMLImageElement | null>(null);
   useEffect(() => { onImage?.(loaded && loaded.getAttribute('src') === source ? loaded : null); }, [source, loaded, onImage]);
 

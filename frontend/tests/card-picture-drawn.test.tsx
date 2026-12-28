@@ -1,0 +1,58 @@
+import { render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { isDrawnPicture, outfitPhoto } from '@/components/look/month/month-data';
+import { OutfitCard } from '@/components/outfits/outfit-card';
+import { OutfitStage } from '@/components/look/outfit-stage';
+import { WeekStrip } from '@/components/look/week-strip';
+import type { Outfit } from '@/lib/hooks/use-outfits';
+import type { WearEntry } from '@/lib/hooks/use-wears';
+import { LightboxProvider } from '@/lib/lightbox-context';
+
+vi.mock('next-intl', () => ({ useLocale: () => 'en', useTranslations: () => (key: string) => key }));
+vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-12-28' }));
+vi.mock('@/lib/hooks/use-outfit-preview', () => ({
+  useOutfitPreview: () => ({ preview: null, drawing: true, drawingFailed: false, pending: false, draw: vi.fn() }),
+}));
+
+// What the API sends on automatic for an outfit with only an AI picture.
+const drawn = {
+  id: 'look', name: 'Look', occasion: 'casual', source: 'manual', items: [],
+  card_image_choice: 'automatic', card_image_url: '/ai.webp', card_image_drawn: true,
+} as unknown as Outfit;
+const withOtherDay = { ...drawn, other_day_photo_url: '/other-day.webp' };
+const stage = (outfit: Outfit) => <OutfitStage current={{ label: 'label', outfit }} />;
+
+it('frames and labels an AI picture that automatic shows', () => {
+  render(<OutfitCard outfit={drawn} />, { wrapper: LightboxProvider });
+
+  expect(screen.getByAltText('Look')).toHaveAttribute('src', '/ai.webp');
+  expect(screen.getByText('ai')).toBeInTheDocument();
+  expect(isDrawnPicture(drawn)).toBe(true);
+  expect(outfitPhoto(drawn)).toBe('/ai.webp');
+});
+
+it('treats an AI picture on automatic as drawn on the large picture', () => {
+  render(stage(drawn));
+
+  expect(screen.getByRole('img')).toHaveAttribute('src', '/ai.webp');
+  expect(screen.getByRole('status')).toBeInTheDocument();
+});
+
+it('puts a photo from another day before the AI picture on the large picture, unless it was chosen', () => {
+  const { rerender } = render(stage(withOtherDay));
+  expect(screen.getByRole('img')).toHaveAttribute('src', '/other-day.webp');
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+  rerender(stage({ ...withOtherDay, card_image_choice: 'preview', other_day_photo_url: null }));
+  expect(screen.getByRole('img')).toHaveAttribute('src', '/ai.webp');
+  rerender(stage({ ...withOtherDay, card_image_choice: 'preview' }));
+  expect(screen.getByRole('img')).toHaveAttribute('src', '/ai.webp');
+});
+
+it('shows the AI picture, not another day’s photo, in the week strip and calendar', () => {
+  const wear = { wear_id: 'wear', local_date: '2026-12-28', outfit: withOtherDay } as unknown as WearEntry;
+  const { container } = render(<WeekStrip today="2026-12-28" wears={[wear]} ahead={[]} />);
+
+  expect(container.querySelector('img')).toHaveAttribute('src', '/ai.webp');
+  expect(outfitPhoto(withOtherDay)).toBe('/ai.webp');
+});

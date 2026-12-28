@@ -28,7 +28,7 @@ from app.services.outfit_identity import (
     default_ride_along_types,
     minimum_counting_types,
 )
-from app.services.outfit_photo_service import photo_fields
+from app.services.outfit_photo_service import photo_fields, shows_preview
 from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_text import outfit_text
 from app.services.outfit_tries import is_only_try
@@ -261,7 +261,17 @@ class OutfitReadService:
         suggestions = await self._suggestions(outfit_ids)
         timezone = await self.db.scalar(select(User.timezone).where(User.id == user_id))
         local_today = datetime.now(UTC).astimezone(resolve_timezone(timezone)).date()
-        preview_ids = [outfit.id for outfit in outfits if outfit.card_image_choice == "preview"]
+        # On automatic any stored photo beats the AI picture.
+        preview_ids = [
+            outfit.id
+            for outfit in outfits
+            if shows_preview(
+                outfit.card_image_choice,
+                outfit.selfie_paths
+                or outfit_photos[outfit.id]
+                or any(wear_photos[wear.id] for wear in wears_by_outfit[outfit.id]),
+            )
+        ]
         previews = (
             dict(
                 (
@@ -292,7 +302,7 @@ class OutfitReadService:
                 suggestions[outfit.id],
                 candidates,
                 added_items,
-                photo_fields(outfit, previews.get(outfit.id))["card_image_url"],
+                photo_fields(outfit, previews.get(outfit.id)),
                 unowned_ids,
                 outfit.id in replacement_ids,
                 local_today,
@@ -419,7 +429,7 @@ class OutfitReadService:
         suggestions: list[OutfitSuggestion],
         candidates: list[tuple[UUID, frozenset[str], str | None, int | None]],
         added_items: dict[str, WornItemResponse],
-        card_image_url: str | None,
+        picture: dict,
         unowned_ids: set[UUID],
         is_replacement: bool,
         local_today: date,
@@ -427,7 +437,8 @@ class OutfitReadService:
         pieces = identity_pieces(outfit.id, outfit.identity_key)
         latest_suggestion = suggestions[0] if suggestions else None
         text = outfit_text(outfit, suggestions)
-        if not card_image_url and outfit.card_image_choice != "preview":
+        card_image_url, drawn = picture["card_image_url"], picture["card_image_drawn"]
+        if (not card_image_url or drawn) and outfit.card_image_choice != "preview":
             latest_photo = max(
                 [
                     *outfit_photos[outfit.id],
@@ -440,6 +451,7 @@ class OutfitReadService:
                 card_image_url = latest_photo.urls.get("medium_url") or latest_photo.urls.get(
                     "image_url"
                 )
+                drawn = False
         return OutfitRecordResponse(
             id=outfit.id,
             name=outfit.name,
@@ -458,6 +470,7 @@ class OutfitReadService:
             is_replacement=is_replacement,
             card_image_choice=outfit.card_image_choice,
             card_image_url=card_image_url,
+            card_image_drawn=drawn,
             unowned_item_ids=[link.item_id for link in outfit.items if link.item_id in unowned_ids],
             feedback=OutfitCardFeedback(
                 rating=outfit.rating, comment=wears[0].note, worn_at=wears[0].local_date
