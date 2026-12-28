@@ -216,7 +216,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
           {onCard || step !== 'card' || last ? (
             <ActionBar
               flicked
-              className="lg:static lg:border-b"
+              className="lg:static lg:border-x lg:border-b"
               first={step !== 'card'
                 ? { label: common('back'), of: `${current?.item.id}:${step}`, onClick: () => go(step === 'why' ? 'card' : 'why'), disabled: busy }
                 : current && { label: t('no'), of: current.item.id, onClick: () => flick('no', current.item.id), disabled: busy, main: lean === 'no' }}
