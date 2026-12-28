@@ -108,7 +108,12 @@ def clothes_prompt(outfit: DressedOutfit) -> str:
         else "Tops stay untucked, with the hem outside the pants.",
         accessories="\n".join(filter(None, accessories)),
         wishes=load_prompt("outfit_preview_dressed_wishes") if outfit.wishes else "",
-        note=load_prompt("outfit_preview_dressed_note") if outfit.note else "",
+        note="\n".join(
+            load_prompt(name)
+            for name in ("outfit_preview_dressed_note", "outfit_preview_refusal_first")
+        )
+        if outfit.note
+        else "",
     )
     records = [garment_record(garment, outfit.items) for garment in outfit.garments]
     blocks = {
@@ -123,7 +128,11 @@ def clothes_prompt(outfit: DressedOutfit) -> str:
 
 
 def stance_prompt(outfit: DressedOutfit) -> str:
-    typed = ("outfit_preview_stance_note", "outfit_preview_typed_pose")
+    typed = (
+        "outfit_preview_stance_note",
+        "outfit_preview_typed_pose",
+        "outfit_preview_refusal",
+    )
     prompt = fill(
         "outfit_preview_stance",
         pose=outfit.pose,

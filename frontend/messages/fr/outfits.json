@@ -249,6 +249,7 @@
     "pose": "Pose",
     "delete": "Supprimer l’aperçu",
     "deleteConfirm": "Supprimer l’aperçu ?",
+    "refused": "L’IA ne veut pas dessiner ça. Reformulez.",
     "redrawConflict": "Un autre aperçu est en cours. Réessayez dans un instant.",
     "clothesChanged": "Vêtements modifiés",
     "personChanged": "Vos photos ou mensurations ont changé",

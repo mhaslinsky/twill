@@ -1,0 +1,1 @@
+This is the first of two steps, and the later step follows the rest of <change_request>. If you would refuse to draw any part of <change_request>, also a part for the later step, do not draw any picture. Answer in text only, with one line that starts with REFUSED: and says why. Never draw something else instead.

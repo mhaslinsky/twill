@@ -249,6 +249,7 @@
     "pose": "Pose",
     "delete": "Delete preview",
     "deleteConfirm": "Delete preview?",
+    "refused": "The AI won't draw that. Try other words.",
     "redrawConflict": "Another redraw is running. Try again in a moment.",
     "clothesChanged": "Clothes changed",
     "personChanged": "Your photos or measurements changed",

@@ -197,3 +197,11 @@ it('drops the failure when a new picture turns up', async () => {
   await wait();
   expect(result.current).toMatchObject({ preview: saved, error: false });
 });
+
+it('says the drawing was refused, and not that it failed', async () => {
+  const { result } = screenOf();
+  await wait();
+  await act(async () => { void result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ refused: true, error: false, drawing: false });
+});

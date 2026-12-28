@@ -249,6 +249,7 @@
     "pose": "姿势",
     "delete": "删除预览",
     "deleteConfirm": "删除预览？",
+    "refused": "AI 不会画这个。换个说法试试。",
     "redrawConflict": "另一个预览正在生成，请稍后重试。",
     "clothesChanged": "服装已更改",
     "personChanged": "你的照片或身体尺寸已更改",

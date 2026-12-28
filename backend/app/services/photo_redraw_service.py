@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import shutil
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -359,6 +360,8 @@ class PhotoRedrawService:
         *,
         model: str | None = None,
         image_config: dict[str, str] | None = None,
+        also_text: bool = False,
+        refusal: Callable[[object], str | None] | None = None,
     ) -> dict:
         """Make one Gemini call without automatically retrying a possible charge."""
         settings = get_settings()
@@ -370,7 +373,9 @@ class PhotoRedrawService:
         ]
         body = {
             "contents": [{"parts": [{"text": prompt}, *parts]}],
-            "generationConfig": {"responseModalities": [modality]},
+            "generationConfig": {
+                "responseModalities": ["TEXT", modality] if also_text else [modality]
+            },
         }
         if image_config:
             body["generationConfig"]["imageConfig"] = image_config
@@ -389,6 +394,7 @@ class PhotoRedrawService:
                 and self.telemetry
                 and self.telemetry.feature == "photo_redraw"
                 else None,
+                refusal=refusal,
             )
             response.raise_for_status()
             payload = response.json()
