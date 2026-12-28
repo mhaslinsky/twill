@@ -42,12 +42,13 @@ function Shade({ edge, strength, height }: { edge: Edge; strength: number; heigh
 }
 
 // Only a tap draws: each drawing costs money.
-function Picture({ outfit, front, onImage, redrawSlot }: {
+function Picture({ outfit, front, onImage, redrawSlot, disabled }: {
   outfit: Outfit;
   front: boolean;
   onImage?: (image: HTMLImageElement | null) => void;
   /** Where "Redraw" stands among the words on the picture. */
   redrawSlot?: HTMLElement | null;
+  disabled?: boolean;
 }) {
   const t = useTranslations('dashboard.today');
   const preview = useTranslations('outfits.preview');
@@ -75,7 +76,7 @@ function Picture({ outfit, front, onImage, redrawSlot }: {
       )}
       {front && redrawSlot && !own && createPortal(
         <>
-          <button type="button" className="flex min-h-11 items-start text-label uppercase underline underline-offset-4" disabled={pending} onClick={() => openBox({ redraw: true })}>
+          <button type="button" className="flex min-h-11 items-start text-label uppercase underline underline-offset-4" disabled={pending || disabled} onClick={() => openBox({ redraw: true })}>
             {preview('redraw')}
           </button>
           {missingPhoto && <Link className={TEXT_BUTTON} href={PREVIEW_PHOTO_ADDRESS}>{preview('addPhoto')}</Link>}
@@ -240,7 +241,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
         </div>
       )}
       <div key={`current:${outfit.id}`} data-stage="current" {...cardProps(away, away ? null : moved)}>
-        <Picture outfit={outfit} front onImage={setImage} redrawSlot={redrawSlot} />
+        <Picture outfit={outfit} front onImage={setImage} redrawSlot={redrawSlot} disabled={disabled} />
         <span ref={ink} className="hidden text-photo-ink" />
         {tone && tone.top > 0 && <Shade edge="top" strength={tone.top} height={tone.topHeight} />}
         {tone && tone.bottom > 0 && <Shade edge="bottom" strength={tone.bottom} height={tone.bottomHeight} />}

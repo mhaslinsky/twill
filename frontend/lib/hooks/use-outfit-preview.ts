@@ -77,6 +77,8 @@ export function usePreviewPhoto() {
   const refresh = async () => {
     await client.cancelQueries({ queryKey: queryKeys.outfitPreviews });
     await client.resetQueries({ queryKey: queryKeys.outfitPreviews });
+    // Lists hold the address of a preview that may be deleted now.
+    invalidateOutfitCaches(client);
     await Promise.all([
       client.invalidateQueries({ queryKey: queryKeys.previewPhoto }),
       client.invalidateQueries({ queryKey: queryKeys.outfitPreviews }),

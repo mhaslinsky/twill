@@ -45,6 +45,7 @@ from app.services.outfit_regroup_plan import (
 )
 from app.services.outfit_try_service import delete_try
 from app.services.preference_service import PreferenceService
+from app.services.preview_choice import leave_preview_choice
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
 from app.utils.clothing import canonical_item_order
@@ -362,9 +363,8 @@ async def _add_piece(
     )
     await db.flush()
     drawn = await db.scalar(select(OutfitPreview.paths).where(OutfitPreview.outfit_id == outfit_id))
-    choice = await db.scalar(select(Outfit.card_image_choice).where(Outfit.id == outfit_id))
-    if choice == "preview" and not any(preview_file_paths(drawn or {})):
-        await update_outfits(db, "card_image_choice", {outfit_id: "automatic"})
+    if not any(preview_file_paths(drawn or {})):
+        await leave_preview_choice(db, [outfit_id])
 
 
 async def _withdraw_never(db: AsyncSession, user_id: UUID, outfit_ids: set[UUID]) -> None:

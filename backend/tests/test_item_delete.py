@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.models.item import ClothingItem, ItemHistory
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem, UserFeedback
-from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitSuggestion
+from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview
 from app.services.item_service import ItemService
 from tests.outfit_migration_helpers import write_file
@@ -698,3 +698,19 @@ async def test_a_marked_survivor_of_two_shrunk_outfits_keeps_its_mark(
 
     row = await db_session.get(Outfit, older, populate_existing=True)
     assert row.never_at == mark
+
+
+async def test_deleting_a_piece_brings_back_a_stored_photo_with_the_chosen_preview(
+    client, auth_headers, db_session, test_user
+):
+    shirt, pants = await closet(db_session, test_user)
+    outfit_id = await keyed(db_session, test_user, [shirt, pants], card_image_choice="preview")
+    paths = {"image_path": f"{test_user.id}/outfits/kept.jpg"}
+    db_session.add(OutfitPhoto(outfit_id=outfit_id, user_id=test_user.id, paths=paths))
+    shirt_id = shirt.id
+    await db_session.commit()
+
+    await delete(client, auth_headers, shirt_id)
+
+    row = await db_session.get(Outfit, outfit_id, populate_existing=True)
+    assert (row.card_image_choice, row.selfie_paths) == ("automatic", paths)

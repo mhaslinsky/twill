@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
@@ -10,19 +10,20 @@ import { LightboxProvider } from '@/lib/lightbox-context'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 
 vi.unmock('next-intl')
-const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, draw: vi.fn() }))
+const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, draw: vi.fn(), compare: vi.fn() }))
 const page = vi.hoisted(() => ({ outfit: {} as Record<string, unknown> }))
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ai }))
 vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: { preview_preferences: { pose: 'casual' } } }) }))
 vi.mock('@/lib/hooks/use-outfits', () => ({ useOutfit: () => ({ data: page.outfit }) }))
-vi.mock('@/lib/hooks/use-outfit-record', () => ({ useOutfitRecord: () => ({ data: null }) }))
+const recorded = vi.hoisted(() => ({ data: null as unknown }))
+vi.mock('@/lib/hooks/use-outfit-record', () => ({ useOutfitRecord: () => recorded }))
 vi.mock('@/lib/hooks/use-latest-rating', () => ({ useLatestRating: () => ({ rating: null, save: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({}) }))
 vi.mock('@/lib/hooks/use-logged-wear', () => ({ useLoggedWear: () => ({ logged: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useParams: () => ({ id: 'o1' }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null, status: 'authenticated' }) }))
-vi.mock('@tanstack/react-query', async (original) => ({ ...(await original<typeof import('@tanstack/react-query')>()), useQueryClient: () => ({}) }))
+vi.mock('@tanstack/react-query', async (original) => ({ ...(await original<typeof import('@tanstack/react-query')>()), useQueryClient: () => ({}), useMutation: () => ({ mutate: vi.fn(), isPending: false }) }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
 vi.mock('@/components/look/fresh-or-wash', () => ({ FreshOrWash: () => null }))
 vi.mock('@/components/look/outfit/delete-dialog', () => ({ DeleteOutfitDialog: () => null }))
@@ -44,6 +45,7 @@ const large = () => document.querySelector('[data-layout="picture-beside"] butto
 beforeEach(() => {
   page.outfit = { ...base }
   ai.preview = null
+  recorded.data = null
   ai.draw.mockReset().mockResolvedValue(true)
 })
 
@@ -142,4 +144,46 @@ it('puts Redraw under Swap one only over an AI picture', () => {
   view.unmount()
   show(stage({ card_image_url: '/own.webp', card_image_choice: 'automatic' }))
   expect(screen.queryByRole('button', { name: 'Redraw' })).not.toBeInTheDocument()
+})
+
+it.each([
+  ['preview', own, null],
+  ['photo', null, drawn],
+])('keeps the choice "%s" reachable when its picture is gone', (choice, photo, preview) => {
+  page.outfit = { ...base, selfie_photo: photo, card_image_choice: choice }
+  ai.preview = preview
+  show(<OutfitDetailPage />)
+  expect(screen.getByRole('combobox', { name: 'Picture to show' })).toHaveValue(choice)
+})
+
+it('does not list the own photo again under its wear when the AI picture is large', () => {
+  page.outfit = { ...base, selfie_photo: own, card_image_url: drawn.medium_url, card_image_choice: 'preview' }
+  ai.preview = drawn
+  const photos = [{ id: 'p1', urls: own }]
+  recorded.data = { id: 'o1', notes: null, rating: null, pieces: [], ride_along_item_ids: [], suggested_dates: [], similar: [], photos,
+    wears: [{ id: 'w1', local_date: '2026-10-01', note: null, modification_notes: null, items: [], photos }] }
+  show(<OutfitDetailPage />)
+  expect(document.querySelectorAll('img[src^="/own"]')).toHaveLength(1)
+})
+
+it('still opens the box with a comparison when the choice changed while it ran', async () => {
+  ai.preview = drawn
+  let answer = (_result: { note: string; call_id: string }) => {}
+  ai.compare.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  const section = (isPreview: boolean) => (
+    <NextIntlClientProvider locale="en" messages={messages}><LightboxProvider>
+      <OutfitPreview outfitId="o1" detail hasRealPhoto cardImageUrl={isPreview ? '/ai.jpg' : '/own.jpg'} cardImageIsPreview={isPreview} />
+    </LightboxProvider></NextIntlClientProvider>
+  )
+  const view = render(section(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with my photo' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+  view.rerender(section(true))
+  await act(async () => { answer({ note: 'Longer hem', call_id: 'c1' }) })
+  expect(box().getByRole('textbox')).toHaveValue('Longer hem')
+})
+
+it('does not offer Redraw while Today is answering', () => {
+  show(<OutfitStage disabled onSwap={vi.fn()} current={{ label: 'label', outfit: { ...base, card_image_url: '/ai.webp', card_image_choice: 'preview' } as unknown as Outfit }} />)
+  expect(screen.getByRole('button', { name: 'Redraw' })).toBeDisabled()
 })

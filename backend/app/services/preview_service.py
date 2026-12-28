@@ -31,6 +31,7 @@ from app.services.photo_redraw_service import (
     response_parts,
 )
 from app.services.preference_service import with_preview_defaults
+from app.services.preview_choice import leave_preview_choice
 from app.services.preview_dressed import (
     DRESSED,
     GLASSES_ON_FACE,
@@ -734,6 +735,8 @@ class PreviewService:
         if record is None or not record.paths:
             raise HTTPException(404, "NO_PREVIEW")
         await self.db.delete(record)
+        await self.db.flush()
+        await leave_preview_choice(self.db, [outfit_id])
         await self.db.commit()
 
     async def generate(

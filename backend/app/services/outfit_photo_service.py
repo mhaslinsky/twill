@@ -11,6 +11,7 @@ from app.models.outfit_record import OutfitPhoto
 from app.models.preview import preview_file_paths
 from app.services.image_service import ALLOWED_EXTENSIONS
 from app.services.outfit_tries import clear_try_mark
+from app.services.preview_choice import newest_photo_paths
 from app.services.preview_service import PreviewService, delete_preview_files, store_photo, urls
 from app.services.suggestion_service import SuggestionService
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
@@ -173,12 +174,7 @@ class OutfitPhotoService:
         """Put the outfit's newest remaining photo on its card, unless the preview is chosen."""
         if outfit.card_image_choice == "preview":
             return
-        outfit.selfie_paths = await self.db.scalar(
-            select(OutfitPhoto.paths)
-            .where(OutfitPhoto.outfit_id == outfit.id)
-            .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
-            .limit(1)
-        )
+        outfit.selfie_paths = await newest_photo_paths(self.db, outfit.id)
 
     async def delete_for_outfit(self, outfit):
         """Delete the photo rows of an outfit being deleted; files go after commit."""

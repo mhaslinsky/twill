@@ -232,7 +232,7 @@ export default function OutfitDetailPage() {
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
 
-          {own && preview && <PictureChoice outfit={outfit} />}
+          {((own && preview) || (picture && (outfit.card_image_choice ?? 'automatic') !== 'automatic')) && <PictureChoice outfit={outfit} />}
           {unbought && <p role="status" className="rounded-lg border p-3">{t('cards.unbought')}</p>}
           {!preview && missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{tp('addPhoto')}</Link>}
           {!preview && drawFailed && <p role="alert" className="text-sm text-destructive">{tp('failed')}</p>}
@@ -273,7 +273,7 @@ export default function OutfitDetailPage() {
           <OutfitPhoto outfit={outfit} large={!!own && !drawn} />
 
           {recordFailed && <p role="alert" className="text-sm text-destructive">{t('record.loadError')}</p>}
-          {record && <OutfitRecordSections record={record} outfitId={outfit.id} shownPhotoUrl={outfit.card_image_choice === 'preview' && outfit.card_image_url ? undefined : own?.image_url} />}
+          {record && <OutfitRecordSections record={record} outfitId={outfit.id} shownPhotoUrl={own?.image_url} />}
         </div>
       </div>
 
