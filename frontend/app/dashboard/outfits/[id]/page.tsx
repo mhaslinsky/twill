@@ -229,7 +229,7 @@ export default function OutfitDetailPage() {
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
 
-          {((own && preview) || (picture && (outfit.card_image_choice ?? 'automatic') !== 'automatic')) && <PictureChoice outfit={outfit} />}
+          {((own && preview) || (outfit.card_image_choice ?? 'automatic') !== 'automatic') && <PictureChoice outfit={outfit} />}
           {unbought && <p role="status" className="rounded-lg border p-3">{t('cards.unbought')}</p>}
           {!preview && missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{tp('addPhoto')}</Link>}
           {!preview && drawFailed && <p role="alert" className="text-sm text-destructive">{tp('failed')}</p>}

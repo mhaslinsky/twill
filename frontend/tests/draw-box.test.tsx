@@ -149,6 +149,8 @@ it('puts Redraw under Swap one only over an AI picture', () => {
 it.each([
   ['preview', own, null],
   ['photo', null, drawn],
+  ['preview', null, null],
+  ['photo', null, null],
 ])('keeps the choice "%s" reachable when its picture is gone', (choice, photo, preview) => {
   page.outfit = { ...base, selfie_photo: photo, card_image_choice: choice }
   ai.preview = preview
