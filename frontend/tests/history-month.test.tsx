@@ -235,7 +235,7 @@ it.each(['automatic', 'preview'])('shows a planned day as its pieces, not the ou
 });
 
 it('keeps head and feet of a drawn picture in the small tiles', async () => {
-  wears = [worn('one', '2026-10-15', outfit('a', 'Drawn look', [], { card_image_choice: 'preview', card_image_url: '/ai.jpg' }))];
+  wears = [worn('one', '2026-10-15', outfit('a', 'Drawn look', [], { card_image_choice: 'preview', card_image_url: '/ai.jpg', card_image_drawn: true }))];
   mount();
   await waitFor(() => expect(dayButton(15).querySelector('img')).toHaveAttribute('src', '/ai.jpg'));
   const picture = dayButton(15).querySelector('img')!;
