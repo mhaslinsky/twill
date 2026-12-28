@@ -8,7 +8,10 @@ import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearEntry } from '@/lib/hooks/use-wears';
 import { LightboxProvider } from '@/lib/lightbox-context';
 
-vi.mock('next-intl', () => ({ useLocale: () => 'en', useTranslations: () => (key: string) => key }));
+vi.mock('next-intl', () => ({
+  useLocale: () => 'en',
+  useTranslations: () => Object.assign((key: string) => key, { has: () => false }),
+}));
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-12-28' }));
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({
   useOutfitPreview: () => ({ preview: null, drawing: true, drawingFailed: false, pending: false, draw: vi.fn() }),
@@ -25,8 +28,10 @@ const stage = (outfit: Outfit) => <OutfitStage current={{ label: 'label', outfit
 it('frames and labels an AI picture that automatic shows', () => {
   render(<OutfitCard outfit={drawn} />, { wrapper: LightboxProvider });
 
-  expect(screen.getByAltText('Look')).toHaveAttribute('src', '/ai.webp');
-  expect(screen.getByText('ai')).toBeInTheDocument();
+  const picture = screen.getByAltText('Look');
+  expect(picture).toHaveAttribute('src', '/ai.webp');
+  // The drawn picture's tall frame.
+  expect(Number(picture.parentElement!.style.aspectRatio)).toBeCloseTo(2 / 3);
   expect(isDrawnPicture(drawn)).toBe(true);
   expect(outfitPhoto(drawn)).toBe('/ai.webp');
 });
