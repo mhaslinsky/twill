@@ -77,7 +77,6 @@
     "wearTodayError": "Konnte nicht als heute getragen markiert werden",
     "wornCount": "{count, plural, one {# Mal getragen} other {# Mal getragen}}",
     "addNote": "Notiz hinzufügen",
-    "history": "Verlauf",
     "more": "Weitere Aktionen",
     "newFromThis": "Neues Outfit daraus",
     "alsoWorn": "Auch getragen: {dates}",

@@ -77,7 +77,6 @@
     "wearTodayError": "記錄今天穿著失敗",
     "wornCount": "已穿過 {count, plural, one {# 次} other {# 次}}",
     "addNote": "新增備註",
-    "history": "歷史",
     "more": "更多操作",
     "newFromThis": "以此新建穿搭",
     "alsoWorn": "也穿過：{dates}",

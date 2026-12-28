@@ -2,6 +2,7 @@
 
 import { OutfitPhoto } from '@/components/outfit-photo';
 import { OutfitPreview } from '@/components/outfit-preview';
+import { BackLink } from '@/components/look/outfit/back-link';
 import { ActionBar, type BarAction } from '@/components/look/action-bar';
 import { FreshOrWash } from '@/components/look/fresh-or-wash';
 import { OutfitPicture } from '@/components/look/outfit/picture';
@@ -16,7 +17,6 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import {
-  ArrowLeft,
   MoreHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -140,10 +140,7 @@ export default function OutfitDetailPage() {
   return (
     <div className="mx-auto -mt-3 max-w-6xl space-y-2 lg:mt-0 lg:space-y-4">
       <div className="flex items-center justify-between gap-4">
-        <Link href="/dashboard/history" className="flex min-h-11 items-center gap-2 font-title text-action uppercase">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          {t('detail.history')}
-        </Link>
+        <BackLink />
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={t('detail.more')}>

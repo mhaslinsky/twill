@@ -77,7 +77,6 @@
     "wearTodayError": "Failed to wear today",
     "wornCount": "Worn {count, plural, one {# time} other {# times}}",
     "addNote": "Add note",
-    "history": "History",
     "more": "More actions",
     "newFromThis": "New outfit from this",
     "alsoWorn": "Also worn {dates}",
