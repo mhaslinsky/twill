@@ -168,3 +168,33 @@ it('works with storage blocked', async () => {
   await open()
   await expectBackTo('today', '/dashboard')
 })
+
+it('scrolls to the pieces on Today without adding a history entry', async () => {
+  const { OutfitStage } = await import('@/components/look/outfit-stage')
+  go('/dashboard')
+  const scrolled = vi.fn()
+  const today = render(
+    <>
+      <OutfitStage current={{ label: 'label', outfit: { id: 'a', name: 'Look', occasion: 'casual', items: [] } as never }} />
+      <section id="pieces" />
+    </>,
+  )
+  const pieces = document.getElementById('pieces')!
+  pieces.scrollIntoView = scrolled
+  const link = today.getByRole('link', { name: 'pieceCount' })
+  const entries = window.history.length
+  fireEvent.click(link)
+  // jsdom follows a fragment link in a queued task; this runs behind it.
+  await new Promise((queued) => setTimeout(queued))
+  expect(window.history.length).toBe(entries)
+  expect(scrolled).toHaveBeenCalled()
+  expect(pieces).toHaveFocus()
+  // A modified click stays the browser's to follow.
+  expect(fireEvent.click(link, { ctrlKey: true })).toBe(true)
+  await new Promise((queued) => setTimeout(queued))
+  go('/dashboard')
+  today.unmount()
+  go('/dashboard/outfits/a')
+  await open()
+  await expectBackTo('today', '/dashboard')
+})
