@@ -2,7 +2,7 @@ import { LightboxProvider } from '@/lib/lightbox-context';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
@@ -24,7 +24,8 @@ vi.mock('next/navigation', () => ({
 }))
 const ai = vi.hoisted(() => ({ preview: null as null | { image_url: string; medium_url: string }, drawing: false, draw: vi.fn() }))
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ai }))
-vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => null }))
+vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: undefined }) }))
+vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => null, PictureChoice: () => null }))
 vi.mock('@/components/outfit-preview', () => ({ OutfitPreview: () => null }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
 vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }))
@@ -112,6 +113,8 @@ it('shows only the pieces with neither picture, and draws when asked', async () 
   expect(piece().closest('[data-layout="grid"]')).not.toBeNull()
   expect(ai.draw).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  expect(ai.draw).not.toHaveBeenCalled()
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'See it on me' }))
   expect(ai.draw).toHaveBeenCalledTimes(1)
 })
 
@@ -143,12 +146,15 @@ it('leaves the own photo clear and gives the drawing a place of its own', async 
   expect(document.querySelector('[data-layout="picture-beside"]')).not.toContainElement(screen.getByRole('status'))
 })
 
-it('still offers to draw from the menu when only the own photo exists', async () => {
+it('offers to draw on the page, not in the menu, when only the own photo exists', async () => {
   outfit = { ...base, selfie_photo: photo }
   renderPage()
   await screen.findByText('Not worn yet')
-  choose('See it on me')
-  expect(ai.draw).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'See it on me' }))
+  expect(ai.draw).toHaveBeenCalledWith(false, '', undefined, undefined)
+  fireEvent.keyDown(screen.getByRole('button', { name: 'More actions' }), { key: 'Enter' })
+  expect(screen.queryByRole('menuitem', { name: 'See it on me' })).not.toBeInTheDocument()
 })
 
 it('dates an outfit worn several times by its last wear and names the others once', async () => {

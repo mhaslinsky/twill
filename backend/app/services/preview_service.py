@@ -31,6 +31,7 @@ from app.services.photo_redraw_service import (
     response_parts,
 )
 from app.services.preference_service import with_preview_defaults
+from app.services.preview_choice import leave_preview_choice
 from app.services.preview_dressed import (
     DRESSED,
     GLASSES_ON_FACE,
@@ -734,6 +735,8 @@ class PreviewService:
         if record is None or not record.paths:
             raise HTTPException(404, "NO_PREVIEW")
         await self.db.delete(record)
+        await self.db.flush()
+        await leave_preview_choice(self.db, [outfit_id])
         await self.db.commit()
 
     async def generate(
@@ -997,7 +1000,8 @@ class PreviewService:
             retained = {path for saved_paths in retained_paths for path in saved_paths.values()}
             old_paths = {name: path for name, path in record.paths.items() if path not in retained}
             previous_call_id = linked_call_id(record.usage)
-            previous_created_at = record.created_at
+            first_picture = not record.paths
+            previous_created_at = None if first_picture else record.created_at
             record.paths, record.cache_key = paths, key
             record.clothes_key, record.person_key = clothes_key, person_key
             record.preferences_key = preferences_key
@@ -1017,7 +1021,7 @@ class PreviewService:
                 },
             )
             record.claim_id, record.started_at = None, None
-            if regenerate and note:
+            if note and (regenerate or first_picture):
                 last_note = await self.db.scalar(
                     select(PreviewFeedback.note)
                     .where(

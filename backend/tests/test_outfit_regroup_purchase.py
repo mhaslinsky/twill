@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.config import get_settings
 from app.models.considering import ItemPurchase
 from app.models.outfit import Outfit, OutfitItem
-from app.models.outfit_record import OutfitIdMap, OutfitSuggestion
+from app.models.outfit_record import OutfitIdMap, OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview, preview_file_paths
 from app.services.considering_service import ConsideringService
 from app.utils.timezone import get_user_today
@@ -235,6 +235,22 @@ async def test_only_a_drawing_that_shows_the_bought_piece_is_kept(
     else:
         assert not (drawn or {}).get("front")
         assert choice == "automatic"
+
+
+async def test_a_purchase_that_drops_the_chosen_drawing_brings_back_a_stored_photo(
+    client, auth_headers, db_session, test_user
+):
+    real, _preview, _worn, belt = await belt_pair(db_session, test_user)
+    await draw(db_session, test_user, real, 1)
+    paths = {"image_path": f"{test_user.id}/outfits/kept.jpg"}
+    db_session.add(OutfitPhoto(outfit_id=real, user_id=test_user.id, paths=paths))
+    belt_id = belt.id
+    await db_session.commit()
+
+    assert (await buy(client, auth_headers, belt_id)).status_code == 200
+
+    row = await db_session.get(Outfit, real, populate_existing=True)
+    assert (row.card_image_choice, row.selfie_paths) == ("automatic", paths)
 
 
 async def test_a_second_belt_still_on_the_shelf_is_not_replaced(

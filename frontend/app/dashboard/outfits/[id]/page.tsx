@@ -1,6 +1,7 @@
 'use client';
 
-import { OutfitPhoto } from '@/components/outfit-photo';
+import { OutfitPhoto, PictureChoice } from '@/components/outfit-photo';
+import { useDrawBox } from '@/components/draw-box';
 import { OutfitPreview } from '@/components/outfit-preview';
 import { BackLink } from '@/components/look/outfit/back-link';
 import { ActionBar, type BarAction } from '@/components/look/action-bar';
@@ -67,7 +68,8 @@ export default function OutfitDetailPage() {
   const getUserToday = useUserToday();
   const { wear, logged } = useLoggedWear(`/dashboard/outfits/${addressId}`);
   // Reading only: a picture is drawn when the person asks for one.
-  const { preview, drawing, pending, error: drawFailed, missingPhoto, draw } = useOutfitPreview(outfitId ?? '');
+  const { preview, drawing, pending, error: drawFailed, conflict, missingPhoto, draw } = useOutfitPreview(outfitId ?? '');
+  const { open: openBox, box } = useDrawBox({ draw, pending, error: drawFailed, conflict, missingPhoto });
 
   const saved = record ? record.rating : outfit?.feedback?.rating ?? null;
   const { rating, save: saveRating } = useLatestRating(outfitId ?? '', saved, () => toast.error(t('cards.ratingError')));
@@ -115,8 +117,8 @@ export default function OutfitDetailPage() {
   const ends = /^[\s"'`“”„‘’‚«»‹›「」『』]+|[\s"'`“”„‘’‚«»‹›「」『』.!。]+$/g;
   const words = (line: string) => line.replace(ends, '').toLowerCase();
   const own = outfit.selfie_photo;
-  // The person's own photo, then the AI picture, then the pieces alone.
-  const picture = own ?? preview ?? null;
+  const picture = (outfit.card_image_choice === 'preview' ? preview ?? own : own ?? preview) ?? null;
+  const drawn = !!preview && picture === preview;
   // The empty frame stands beside the pieces while the first picture is drawn.
   const beside = !!picture || drawing;
   const unbought = !!outfit.unowned_item_ids?.length;
@@ -133,7 +135,7 @@ export default function OutfitDetailPage() {
     });
   const [lastWorn, ...earlier] = Array.from(new Set((record?.wears ?? []).map((wear) => wear.local_date)));
 
-  const seeItOnMe: BarAction = { label: tp(drawing ? 'drawing' : 'see'), onClick: () => void draw(), disabled: pending };
+  const seeItOnMe: BarAction = { label: tp(drawing ? 'drawing' : 'see'), onClick: () => openBox(), disabled: pending };
   const edit = `/dashboard/outfits/new?edit=${outfit.id}`;
   const openWearOn = () => { setWearDate(getUserToday()); setWearOpen(true); };
 
@@ -161,9 +163,6 @@ export default function OutfitDetailPage() {
             className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto [&>*]:min-h-11">
             {canWear && (
               <DropdownMenuItem disabled={unbought || wearTodayMutation.isPending} onSelect={openWearOn}>{t('detail.wearOn')}</DropdownMenuItem>
-            )}
-            {picture && !preview && (
-              <DropdownMenuItem disabled={pending} onSelect={() => void draw()}>{tp('see')}</DropdownMenuItem>
             )}
             {!picture && <DropdownMenuItem asChild><Link href={edit}>{tc('edit')}</Link></DropdownMenuItem>}
             <DropdownMenuItem asChild={!unbought} disabled={unbought}>
@@ -193,9 +192,9 @@ export default function OutfitDetailPage() {
             <OutfitPicture
               src={picture?.medium_url || picture?.image_url}
               full={picture?.image_url}
-              alt={own ? t('photo.title') : t('photo.preview')}
-              drawn={!own}
-              drawing={drawing && !own}
+              alt={drawn ? t('photo.preview') : t('photo.title')}
+              drawn={drawn || !own}
+              drawing={drawing && (drawn || !own)}
             >
               <OutfitPieces items={outfit.items} rideAlongIds={rideAlongIds} layout="column" />
             </OutfitPicture>
@@ -211,7 +210,8 @@ export default function OutfitDetailPage() {
             first={canWear ? { label: t('detail.wearToday'), onClick: () => void logWear(getUserToday()), disabled: unbought || wearTodayMutation.isPending, main: true } : undefined}
             second={picture ? { label: tc('edit'), href: edit } : seeItOnMe}
           />
-          {own && drawing && <FramedPicture src={preview?.medium_url || preview?.image_url} alt={t('photo.preview')} drawn drawing className="[--tall:18rem]" />}
+          {own && !preview && drawing && <FramedPicture alt={t('photo.preview')} drawn drawing className="[--tall:18rem]" />}
+          {picture && !preview && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => openBox()}>{tp(drawing ? 'drawing' : 'see')}</Button>}
           <div className="space-y-2">
             <h1 className="break-words text-title uppercase">{title}</h1>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,6 +229,7 @@ export default function OutfitDetailPage() {
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
 
+          {((own && preview) || (outfit.card_image_choice ?? 'automatic') !== 'automatic') && <PictureChoice outfit={outfit} />}
           {unbought && <p role="status" className="rounded-lg border p-3">{t('cards.unbought')}</p>}
           {!preview && missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{tp('addPhoto')}</Link>}
           {!preview && drawFailed && <p role="alert" className="text-sm text-destructive">{tp('failed')}</p>}
@@ -261,24 +262,19 @@ export default function OutfitDetailPage() {
                 detail
                 hasRealPhoto={Boolean(own)}
                 cardImageUrl={picture ? picture.medium_url || picture.image_url : null}
-                cardImageIsPreview={!own}
+                cardImageIsPreview={drawn}
               />
             </div>
           )}
 
-          {picture ? (
-            <details>
-              <summary className="flex min-h-11 cursor-pointer items-center text-sm">{t('photo.title')}</summary>
-              <OutfitPhoto outfit={outfit} />
-            </details>
-          ) : (
-            <OutfitPhoto outfit={outfit} />
-          )}
+          <OutfitPhoto outfit={outfit} large={!!own && !drawn} />
 
           {recordFailed && <p role="alert" className="text-sm text-destructive">{t('record.loadError')}</p>}
-          {record && <OutfitRecordSections record={record} outfitId={outfit.id} shownPhotoUrl={outfit.card_image_choice === 'preview' && outfit.card_image_url ? undefined : own?.image_url} />}
+          {record && <OutfitRecordSections record={record} outfitId={outfit.id} shownPhotoUrl={own?.image_url} />}
         </div>
       </div>
+
+      {box}
 
       <Dialog open={wearOpen} onOpenChange={setWearOpen}>
         <DialogContent>

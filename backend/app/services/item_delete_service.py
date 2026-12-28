@@ -23,6 +23,7 @@ from app.services.outfit_migration.rows import update_outfits
 from app.services.outfit_regroup_service import _lock_rows, busy_if_locked
 from app.services.outfit_tries import tries_among
 from app.services.outfit_try_service import delete_try
+from app.services.preview_choice import leave_preview_choice
 from app.services.suggestion_service import OPEN_STATUSES, SuggestionService
 from app.services.wear_service import WearService
 
@@ -134,11 +135,9 @@ async def _settle_outfits(db: AsyncSession, user: User, item_id: UUID) -> ItemDe
 
     # What the delete makes untrue leaves before the merge can copy it, so nothing is put back.
     # The merge picks the newest outfit by updated_at, which these writes must not move.
-    for column, value, stale in (
-        ("card_image_choice", "automatic", lambda row: row.card_image_choice == "preview"),
-        ("source_item_id", None, lambda row: row.source_item_id == item_id),
-    ):
-        await update_outfits(db, column, {one: value for one, row in holders.items() if stale(row)})
+    await leave_preview_choice(db, list(holders))
+    stale = [one for one, row in holders.items() if row.source_item_id == item_id]
+    await update_outfits(db, "source_item_id", dict.fromkeys(stale))
 
     # Emptied outfits go first: an old key of theirs can be another's new one.
     await _delete_emptied(db, user.id, [one for one in holders if one not in pieces])

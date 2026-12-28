@@ -24,7 +24,7 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: route.id }),
 }))
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ({ preview: null, draw: vi.fn() }) }))
-vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => null }))
+vi.mock('@/components/outfit-photo', () => ({ PictureChoice: () => null, OutfitPhoto: () => null }))
 vi.mock('@/components/outfit-preview', () => ({ OutfitPreview: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
 vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }))
@@ -224,7 +224,7 @@ it('shows a selfie look photo once', async () => {
   expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
 })
 
-it('keeps the photo under its day when the list card uses the drawn picture', async () => {
+it('shows the own photo once when the list card uses the drawn picture', async () => {
   const url = '/photos/selfie.jpg'
   get.mockImplementation(async (path: string) => {
     if (path === '/outfits/o1') {
@@ -236,7 +236,7 @@ it('keeps the photo under its day when the list card uses the drawn picture', as
   renderPage()
   await screen.findByText('Shirt w1')
   expect(screen.getByRole('img', { name: 'Photo of me wearing it' })).toHaveAttribute('src', url)
-  expect(screen.getByRole('img', { name: 'Photo from Oct 1, 2026' })).toHaveAttribute('src', url)
+  expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
 })
 
 it('removes a photo listed under a wear', async () => {

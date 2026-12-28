@@ -2258,6 +2258,8 @@ async def delete_outfit_photo(
     if had_card and outfit.selfie_paths is None:
         await db.flush()
         await service.show_newest(outfit)
+        if outfit.selfie_paths is None and outfit.card_image_choice == "photo":
+            outfit.card_image_choice = "automatic"
     await db.commit()
 
 

@@ -11,13 +11,11 @@ import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import type { Outfit } from '@/lib/types';
 
-export function OutfitPhoto({ outfit }: { outfit: Outfit }) {
-  const translate = useTranslations('outfits.photo');
+function usePhotoUpdate(outfit: Outfit) {
   const client = useQueryClient();
   const { data: session } = useSession();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const photo = outfit.selfie_photo;
   const update = async (action: 'upload' | 'remove' | 'choice', value?: File | string) => {
     if (pending) return;
     setPending(true); setFailed(false);
@@ -37,9 +35,37 @@ export function OutfitPhoto({ outfit }: { outfit: Outfit }) {
     } catch { setFailed(true); }
     finally { setPending(false); }
   };
+  return { update, pending, failed };
+}
+
+/** Which of the two pictures stands large, on the outfit page and on its card. */
+export function PictureChoice({ outfit }: { outfit: Outfit }) {
+  const translate = useTranslations('outfits.photo');
+  const { update, pending, failed } = usePhotoUpdate(outfit);
+  return <div className="space-y-1">
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      {translate('choice')}
+      <select className="min-h-11 rounded border bg-background px-2" aria-label={translate('choice')} value={outfit.card_image_choice ?? 'automatic'} disabled={pending} onChange={(event) => void update('choice', event.target.value)}>
+        <option value="automatic">{translate('automatic')}</option>
+        <option value="photo">{translate('photo')}</option>
+        <option value="preview">{translate('preview')}</option>
+      </select>
+    </label>
+    {failed && <p role="alert" className="text-sm text-destructive">{translate('failed')}</p>}
+  </div>;
+}
+
+export function OutfitPhoto({ outfit, large }: {
+  outfit: Outfit;
+  /** The photo already stands large above, so it is not repeated. */
+  large?: boolean;
+}) {
+  const translate = useTranslations('outfits.photo');
+  const { update, pending, failed } = usePhotoUpdate(outfit);
+  const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
     <h2 className="font-medium">{translate('title')}</h2>
-    {photo && <PhotoButton src={photo.image_url} alt={translate('title')} className="!mt-0 block max-w-full">
+    {photo && !large && <PhotoButton src={photo.image_url} alt={translate('title')} className="!mt-0 block max-w-full">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={photo.medium_url || photo.image_url} alt={translate('title')} className="max-h-96 max-w-full rounded-lg" />
     </PhotoButton>}
@@ -51,14 +77,6 @@ export function OutfitPhoto({ outfit }: { outfit: Outfit }) {
       }} />
     </label>
     {photo && <Button variant="outline" disabled={pending} onClick={() => void update('remove')}>{translate('remove')}</Button>}
-    <label className="flex items-center gap-2 text-sm">
-      {translate('choice')}
-      <select aria-label={translate('choice')} value={outfit.card_image_choice ?? 'automatic'} disabled={pending} onChange={(event) => void update('choice', event.target.value)}>
-        <option value="automatic">{translate('automatic')}</option>
-        <option value="photo">{translate('photo')}</option>
-        <option value="preview">{translate('preview')}</option>
-      </select>
-    </label>
     {failed && <p role="alert" className="text-sm text-destructive">{translate('failed')}</p>}
   </section>;
 }
