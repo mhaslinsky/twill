@@ -8,6 +8,7 @@ function previewNetworkState(): ReturnType<typeof useOutfitPreview> {
     pending: false,
     error: false, drawingFailed: false,
     conflict: false,
+    refused: false,
     comparisonPending: false,
     comparisonError: false,
     missingPhoto: false,
