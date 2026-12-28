@@ -15,7 +15,7 @@ export const previewAngles: PreviewAngle[] = ['front', 'quarter', 'side'];
 export type PreviewPhotoKind = PreviewAngle | 'dressed';
 type PreviewPhotos = Partial<Record<PreviewPhotoKind, PreviewPhoto>>;
 export interface PreviewPhoto { image_url: string; medium_url: string }
-export interface OutfitPreview extends PreviewPhoto { created_at: string; stale: boolean; stale_reasons?: ('clothes' | 'person' | 'preferences' | 'unknown')[]; comment: string }
+export interface OutfitPreview extends PreviewPhoto { created_at: string; stale: boolean; stale_reasons?: ('clothes' | 'person' | 'preferences' | 'unknown')[] }
 /** The server's answer: the saved picture, and whether it is drawing one now. */
 interface PreviewState { preview: OutfitPreview | null; drawing: boolean; failed?: boolean; /** Reads in a row that failed during the drawing. */ missed?: number }
 
@@ -195,19 +195,19 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
       let drawing = false;
       if (!regenerate) {
         const saved = await client.fetchQuery({ queryKey: key, queryFn: ({ signal: querySignal }) => load(querySignal), staleTime: 0, retry: false, meta: { toastsOwnErrors: true } });
-        // The query follows a drawing that already runs, so none is asked for again.
-        if (saved.drawing) return saved;
+        // The query follows a drawing that already runs; a note cannot join it, so the server refuses that.
+        if (saved.drawing && !note?.trim()) return saved;
         if (saved.preview) return landed(saved.preview);
       }
       if (signal.aborted) throw new Error('Preview cancelled');
       const request = previewDeadline(signal);
-      try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, regenerate ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent, { signal: request.signal })); }
+      try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, regenerate || note?.trim() || pose ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent, { signal: request.signal })); }
       catch (error) {
         if (signal.aborted) throw error;
         const inProgress = error instanceof ApiError && error.status === 409 && previewErrorCode(error) === 'PREVIEW_IN_PROGRESS';
         const interrupted = (error instanceof ApiError && [504, 524].includes(error.status)) || error instanceof NetworkError || request.signal.aborted;
         if (!inProgress && !interrupted) throw error;
-        if (inProgress && regenerate && note?.trim()) throw error;
+        if (inProgress && note?.trim()) throw error;
       }
       finally { request.clear(); }
       const polling = previewDeadline(signal);
@@ -232,17 +232,6 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
       if (!signal.aborted) { client.setQueryData<PreviewState>(key, state); invalidateOutfitCaches(client, outfitId); }
     },
   });
-  const feedback = useMutation({
-    meta: { toastsOwnErrors: true },
-    mutationFn: ({ note, previewCreatedAt }: { note: string; previewCreatedAt: string }) => api.post<OutfitPreview>(`/outfits/${outfitId}/preview/feedback`, { kind: 'comment', note, preview_created_at: previewCreatedAt }),
-    onSuccess: async () => { refreshPreferences(); await client.invalidateQueries({ queryKey: key }); },
-  });
-  const saveComment = async (note: string, previewCreatedAt: string) => {
-    if (active.current || removal.isPending || feedback.isPending) return false;
-    feedback.reset();
-    try { await feedback.mutateAsync({ note, previewCreatedAt }); return true; }
-    catch { return false; }
-  };
   const removal = useMutation({
     meta: { toastsOwnErrors: true },
     mutationFn: async () => { await api.delete(`/outfits/${outfitId}/preview`); },
@@ -263,7 +252,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
     mutationFn: () => api.post<{ note: string; call_id: string }>(`/outfits/${outfitId}/preview/compare`),
   });
   const compare = async () => {
-    if (active.current || comparison.isPending || removal.isPending || feedback.isPending) return null;
+    if (active.current || comparison.isPending || removal.isPending) return null;
     comparison.reset();
     try { return await comparison.mutateAsync(); }
     catch { return null; }
@@ -282,11 +271,10 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
   };
   const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || (!!query.data?.drawing && !isFinal(query.error));
-  return { preview: query.data?.preview, drawing, pending: drawing || mutation.isPending || removal.isPending || feedback.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError || (feedback.isError && !(feedback.error instanceof ApiError && feedback.error.status === 409))) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS'].includes(previewErrorCode(mutation.error) ?? ''),
+  return { preview: query.data?.preview, drawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !!query.data?.failed && !query.data.missed,
     conflict: mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
-    commentConflict: feedback.isError && previewErrorCode(feedback.error) === 'PREVIEW_CHANGED',
     missingPhoto: previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
-    piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, saveComment, compare };
+    piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, compare };
 }

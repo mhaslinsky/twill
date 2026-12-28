@@ -569,60 +569,6 @@ it('restores the note dialog after a conflict and retries the same note', async 
   expect(screen.getByRole('img')).toHaveAttribute('src', '/another.jpg');
 });
 
-it.each(['', 'Great fit'])('saves or clears a preview comment %s', async (note) => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'comment' }));
-  const dialog = screen.getByRole('dialog');
-  const input = within(dialog).getByRole('textbox', { name: 'commentNote' });
-  expect(input).toHaveAttribute('maxlength', '500');
-  fireEvent.change(input, { target: { value: note } });
-  vi.mocked(fetch).mockResolvedValue(response({ ...saved, comment: note }) as Response);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'save' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: 'comment' })).not.toHaveAttribute('aria-pressed');
-  if (note) expect(screen.getByText(note)).toBeVisible();
-  expect(fetch).toHaveBeenCalledWith('/api/v1/outfits/one/preview/feedback', expect.objectContaining({ method: 'POST', body: JSON.stringify({ kind: 'comment', note, preview_created_at: saved.created_at }) }));
-  fireEvent.click(screen.getByRole('button', { name: 'comment' }));
-  expect(screen.getByRole('textbox', { name: 'commentNote' })).toHaveValue(note);
-});
-
-it('keeps the comment after a failed save', async () => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'comment' }));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Good fit' } });
-  vi.mocked(fetch).mockResolvedValue(response({ detail: 'Failed' }, 500) as Response);
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'save' }));
-  expect(await screen.findByRole('textbox', { name: 'commentNote' })).toHaveValue('Good fit');
-  expect(await screen.findByText('failed')).toBeVisible();
-});
-
-
-it('retains the note and reports a stale preview when commenting from an older tab', async () => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'comment' }));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Good fit' } });
-  vi.mocked(fetch).mockResolvedValue(response({ detail: 'PREVIEW_CHANGED' }, 409) as Response);
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'save' }));
-  expect(await screen.findByText('commentChanged')).toBeVisible();
-  expect(screen.queryByText('failed')).not.toBeInTheDocument();
-  expect(screen.getByRole('textbox')).toHaveValue('Good fit');
-  expect(fetch).toHaveBeenCalledWith('/api/v1/outfits/one/preview/feedback', expect.objectContaining({ body: JSON.stringify({ kind: 'comment', note: 'Good fit', preview_created_at: saved.created_at }) }));
-});
-
-
-it.each(['PREVIEW_CHANGED', 'PREVIEW_IN_PROGRESS', undefined])('keeps comment 409 outside the generic preview error: %s', async (detail) => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'comment' }));
-  vi.mocked(fetch).mockResolvedValue(response({ detail }, 409) as Response);
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'save' }));
-  expect(await screen.findByRole('textbox', { name: 'commentNote' })).toBeVisible();
-  expect(screen.queryByText('failed')).not.toBeInTheDocument();
-});
-
 it.each([
   [['clothes'], ['clothesChanged']],
   [['person'], ['personChanged']],
@@ -669,7 +615,7 @@ it.each([
     expect(element.tagName).toBe('P');
   }
   expect(reasonContainer.nextElementSibling).toBe(actions);
-  expect(within(actions).getAllByRole('button')).toHaveLength(3);
+  expect(within(actions).getAllByRole('button')).toHaveLength(2);
   expect(actions).toHaveClass('flex-wrap');
 });
 
@@ -937,7 +883,7 @@ it('says that a redraw failed while the AI preview section is closed', async () 
     const old = { image_url: '/full.jpg', medium_url: '/medium.jpg', stale: false, created_at: 'first', comment: '' };
     const answers = (drawing: boolean) => vi.mocked(fetch).mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ ...old, drawing }) }) as Response);
     answers(true);
-    render(<OutfitPreview outfitId="one" detail cardImageUrl="/medium.jpg" cardImageIsPreview />);
+    render(<OutfitPreview outfitId="one" cardImageUrl="/medium.jpg" cardImageIsPreview />);
     await screen.findByRole('button', { name: 'show' });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     answers(false);

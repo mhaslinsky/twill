@@ -94,13 +94,12 @@ it('joins a change from a note to an open edit, then saves both', async () => {
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
 });
 
-it.each(['comment', 'redraw'] as const)('reads the preferences again after a %s note', async (kind) => {
+it('reads the preferences again after a redraw note', async () => {
   client.setQueryData(['preferences'], { preview_preferences: stored });
   const { result } = renderHook(() => useOutfitPreview('one'), { wrapper });
   await waitFor(() => expect(result.current.preview).toBeTruthy());
   await act(async () => {
-    if (kind === 'comment') await result.current.saveComment('Great light', 'now');
-    else await result.current.draw(true, 'Arms relaxed');
+    await result.current.draw(true, 'Arms relaxed');
   });
   expect(client.getQueryState(['preferences'])?.isInvalidated).toBe(true);
 });

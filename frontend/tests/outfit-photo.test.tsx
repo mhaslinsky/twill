@@ -21,7 +21,7 @@ it('shows the selected outfit photo on the card', () => {
 import { fireEvent, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '@/lib/query-client';
-import { OutfitPhoto } from '@/components/outfit-photo';
+import { OutfitPhoto, PictureChoice } from '@/components/outfit-photo';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -29,7 +29,7 @@ it('attaches, chooses, deletes and reports failures', async () => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: async () => ({}) } as Response);
   const client = createQueryClient();
   client.setQueryData(queryKeys.outfit('look'), { before: true });
-  render(<QueryClientProvider client={client}><LightboxProvider><OutfitPhoto outfit={{ ...outfit(1), selfie_photo: { image_url: '/me.jpg', medium_url: '/small.jpg' }, card_image_choice: 'automatic' }} /></LightboxProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><LightboxProvider><OutfitPhoto outfit={{ ...outfit(1), selfie_photo: { image_url: '/me.jpg', medium_url: '/small.jpg' }, card_image_choice: 'automatic' }} /><PictureChoice outfit={{ ...outfit(1), card_image_choice: 'automatic' }} /></LightboxProvider></QueryClientProvider>);
   expect(screen.getByAltText('title')).toHaveAttribute('src', '/small.jpg');
   fireEvent.change(screen.getByLabelText('add'), { target: { files: [new File(['photo'], 'me.jpg', { type: 'image/jpeg' })] } });
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo'), expect.objectContaining({ method: 'PUT', body: expect.any(FormData) })));

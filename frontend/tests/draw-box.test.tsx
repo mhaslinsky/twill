@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import { beforeEach, expect, it, vi } from 'vitest'
+import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
+import { OutfitStage } from '@/components/look/outfit-stage'
+import { LightboxProvider } from '@/lib/lightbox-context'
+import type { Outfit } from '@/lib/hooks/use-outfits'
+
+vi.unmock('next-intl')
+const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, draw: vi.fn() }))
+const page = vi.hoisted(() => ({ outfit: {} as Record<string, unknown> }))
+vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ai }))
+vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: { preview_preferences: { pose: 'casual' } } }) }))
+vi.mock('@/lib/hooks/use-outfits', () => ({ useOutfit: () => ({ data: page.outfit }) }))
+vi.mock('@/lib/hooks/use-outfit-record', () => ({ useOutfitRecord: () => ({ data: null }) }))
+vi.mock('@/lib/hooks/use-latest-rating', () => ({ useLatestRating: () => ({ rating: null, save: vi.fn() }) }))
+vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({}) }))
+vi.mock('@/lib/hooks/use-logged-wear', () => ({ useLoggedWear: () => ({ logged: vi.fn() }) }))
+vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useParams: () => ({ id: 'o1' }) }))
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null, status: 'authenticated' }) }))
+vi.mock('@tanstack/react-query', async (original) => ({ ...(await original<typeof import('@tanstack/react-query')>()), useQueryClient: () => ({}) }))
+vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
+vi.mock('@/components/look/fresh-or-wash', () => ({ FreshOrWash: () => null }))
+vi.mock('@/components/look/outfit/delete-dialog', () => ({ DeleteOutfitDialog: () => null }))
+vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }))
+
+const messages = Object.fromEntries(['outfits', 'common', 'history', 'constants', 'suggest', 'dashboard', 'wardrobe', 'settings'].map((namespace) => [
+  namespace, JSON.parse(readFileSync(resolve(__dirname, '..', 'messages', 'en', `${namespace}.json`), 'utf8')),
+]))
+const show = (ui: React.ReactElement) => render(
+  <NextIntlClientProvider locale="en" messages={messages}><LightboxProvider>{ui}</LightboxProvider></NextIntlClientProvider>,
+)
+
+const own = { image_url: '/own.jpg', medium_url: '/own_medium.jpg' }
+const drawn = { image_url: '/ai.jpg', medium_url: '/ai_medium.jpg', stale: false, created_at: 'now' }
+const base = { id: 'o1', name: 'Look', occasion: 'casual', source: 'on_demand', scheduled_for: null, items: [], feedback: null }
+const box = () => within(screen.getByRole('dialog'))
+const large = () => document.querySelector('[data-layout="picture-beside"] button img')!.getAttribute('src')
+
+beforeEach(() => {
+  page.outfit = { ...base }
+  ai.preview = null
+  ai.draw.mockReset().mockResolvedValue(true)
+})
+
+it.each([
+  ['automatic', '/own_medium.jpg', '/ai_medium.jpg'],
+  ['photo', '/own_medium.jpg', '/ai_medium.jpg'],
+  ['preview', '/ai_medium.jpg', '/own_medium.jpg'],
+])('shows the large picture the choice "%s" names, and the other one once', (choice, src, other) => {
+  page.outfit = { ...base, selfie_photo: own, card_image_choice: choice }
+  ai.preview = drawn
+  show(<OutfitDetailPage />)
+  expect(large()).toBe(src)
+  expect(document.querySelectorAll(`img[src="${other}"]`)).toHaveLength(1)
+  expect(document.querySelectorAll(`img[src="${src}"]`)).toHaveLength(1)
+})
+
+it.each(['automatic', 'preview'])('shows Redraw and Delete preview directly under "%s", with no button that opens them', (choice) => {
+  page.outfit = { ...base, selfie_photo: own, card_image_choice: choice }
+  ai.preview = drawn
+  show(<OutfitDetailPage />)
+  expect(screen.getByRole('button', { name: 'Redraw' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Delete preview' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /AI preview/ })).not.toBeInTheDocument()
+})
+
+it('has no Comment on the page', () => {
+  ai.preview = drawn
+  show(<OutfitDetailPage />)
+  expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
+})
+
+it('offers the picture to show only with both pictures', () => {
+  page.outfit = { ...base, selfie_photo: own }
+  ai.preview = drawn
+  const view = show(<OutfitDetailPage />)
+  expect(screen.getByRole('combobox', { name: 'Picture to show' }).closest('details')).toBeNull()
+  view.unmount()
+  ai.preview = null
+  show(<OutfitDetailPage />)
+  expect(screen.queryByRole('combobox', { name: 'Picture to show' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Add photo')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Delete photo' })).toBeVisible()
+})
+
+it('puts See it on me on the page of an outfit with only a photo, and draws from the box with an empty note', () => {
+  page.outfit = { ...base, selfie_photo: own }
+  show(<OutfitDetailPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  expect(ai.draw).not.toHaveBeenCalled()
+  expect(box().getByRole('textbox', { name: 'Note' })).toHaveValue('')
+  expect(box().getByRole('combobox', { name: 'Pose' })).toHaveValue('casual')
+  fireEvent.click(box().getByRole('button', { name: 'See it on me' }))
+  expect(ai.draw).toHaveBeenCalledWith(false, '', undefined, 'casual')
+})
+
+it('opens the box again with the note after a failed drawing', async () => {
+  ai.draw.mockResolvedValue(false)
+  show(<OutfitDetailPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'Longer hem' } })
+  fireEvent.click(box().getByRole('button', { name: 'See it on me' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(box().getByRole('textbox')).toHaveValue('Longer hem')
+})
+
+const stage = (fields: Partial<Outfit>, onFlick = vi.fn()) => (
+  <OutfitStage onFlick={onFlick} onSwap={vi.fn()} current={{ id: 's1', label: 'label', outfit: { ...base, ...fields } as unknown as Outfit }} />
+)
+
+it('opens the box from See it on me on Today, and nothing done in it answers the outfit', async () => {
+  const onFlick = vi.fn()
+  show(stage({}, onFlick))
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  expect(ai.draw).not.toHaveBeenCalled()
+  const field = box().getByRole('textbox')
+  fireEvent.keyDown(field, { key: 'ArrowRight' })
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowRight' })
+  fireEvent.pointerDown(field, { isPrimary: true, button: 0, pointerId: 1, clientX: 0 })
+  fireEvent.pointerMove(field, { pointerId: 1, clientX: 300 })
+  fireEvent.pointerUp(field, { pointerId: 1, clientX: 300 })
+  expect(onFlick).not.toHaveBeenCalled()
+  fireEvent.click(box().getByRole('button', { name: 'See it on me' }))
+  await waitFor(() => expect(ai.draw).toHaveBeenCalledWith(false, '', undefined, 'casual'))
+})
+
+it('puts Redraw under Swap one only over an AI picture', () => {
+  const view = show(stage({ card_image_url: '/ai.webp', card_image_choice: 'preview' }))
+  const redraw = screen.getByRole('button', { name: 'Redraw' })
+  expect(screen.getByRole('button', { name: 'Swap one' }).compareDocumentPosition(redraw)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(redraw.closest('[data-words="br"]')).not.toBeNull()
+  fireEvent.click(redraw)
+  expect(ai.draw).not.toHaveBeenCalled()
+  expect(box().getByRole('textbox', { name: 'What should change?' })).toBeInTheDocument()
+  view.unmount()
+  show(stage({ card_image_url: '/own.webp', card_image_choice: 'automatic' }))
+  expect(screen.queryByRole('button', { name: 'Redraw' })).not.toBeInTheDocument()
+})

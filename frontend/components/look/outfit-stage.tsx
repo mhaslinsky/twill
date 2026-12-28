@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { createPortal } from 'react-dom';
+import { useDrawBox } from '@/components/draw-box';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DrawingState, PICTURE_RATIO } from '@/components/look/outfit/picture-frame';
@@ -40,12 +42,19 @@ function Shade({ edge, strength, height }: { edge: Edge; strength: number; heigh
 }
 
 // Only a tap draws: each drawing costs money.
-function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; onImage?: (image: HTMLImageElement | null) => void }) {
+function Picture({ outfit, front, onImage, redrawSlot }: {
+  outfit: Outfit;
+  front: boolean;
+  onImage?: (image: HTMLImageElement | null) => void;
+  /** Where "Redraw" stands among the words on the picture. */
+  redrawSlot?: HTMLElement | null;
+}) {
   const t = useTranslations('dashboard.today');
   const preview = useTranslations('outfits.preview');
   const title = useOutfitTitle()(outfit);
   const typeLabel = useTypeLabel();
-  const { preview: saved, drawing, drawingFailed, pending, error, missingPhoto, draw } = useOutfitPreview(outfit.id);
+  const { preview: saved, drawing, drawingFailed, pending, error, conflict, missingPhoto, draw } = useOutfitPreview(outfit.id);
+  const { open: openBox, box, failed } = useDrawBox({ draw, pending, error, conflict, missingPhoto });
   // The card's chosen picture, then the person's photo from another day, before a drawn one.
   const source = outfit.card_image_url || outfit.other_day_photo_url || (saved ? saved.medium_url || saved.image_url : null);
   // A drawing never replaces the person's own photo.
@@ -64,6 +73,17 @@ function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; o
           <Link href={`/dashboard/outfits/${outfit.id}`} className="flex min-h-11 items-center bg-foreground px-4 text-text font-semibold text-background underline underline-offset-4 shadow-lg">{preview('failed')}</Link>
         </div>
       )}
+      {front && redrawSlot && !own && createPortal(
+        <>
+          <button type="button" className="flex min-h-11 items-start text-label uppercase underline underline-offset-4" disabled={pending} onClick={() => openBox({ redraw: true })}>
+            {preview('redraw')}
+          </button>
+          {missingPhoto && <Link className={TEXT_BUTTON} href={PREVIEW_PHOTO_ADDRESS}>{preview('addPhoto')}</Link>}
+          {failed && error && !drawingFailed && <p role="alert">{preview('failed')}</p>}
+        </>,
+        redrawSlot,
+      )}
+      {front && box}
       </>
     );
   }
@@ -86,7 +106,7 @@ function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; o
       </ul>
       {front && (
         <div className="flex flex-col items-center text-center">
-          <button type="button" className={cn(TEXT_BUTTON, drawing && 'invisible')} disabled={pending} onClick={() => draw()}>
+          <button type="button" className={cn(TEXT_BUTTON, drawing && 'invisible')} disabled={pending} onClick={() => openBox()}>
             {preview('see')}
           </button>
           {missingPhoto && <Link className={TEXT_BUTTON} href={PREVIEW_PHOTO_ADDRESS}>{preview('addPhoto')}</Link>}
@@ -94,6 +114,7 @@ function Picture({ outfit, front, onImage }: { outfit: Outfit; front: boolean; o
         </div>
       )}
       {drawing && <DrawingState />}
+      {front && box}
     </div>
   );
 }
@@ -153,6 +174,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
   const front = away ? next : current;
   const { moved, lean, handlers } = useFlick({ target: front?.id, enabled: !!onFlick && (away ? nextInFront : !disabled), onFlick, onLean });
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [redrawSlot, setRedrawSlot] = useState<HTMLDivElement | null>(null);
   const [tone, setTone] = useState<Measured | undefined>(PLATE);
   // The likely shape until the picture has loaded, so that the page moves little.
   const photo = !!(outfit.card_image_url || outfit.other_day_photo_url);
@@ -218,7 +240,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
         </div>
       )}
       <div key={`current:${outfit.id}`} data-stage="current" {...cardProps(away, away ? null : moved)}>
-        <Picture outfit={outfit} front onImage={setImage} />
+        <Picture outfit={outfit} front onImage={setImage} redrawSlot={redrawSlot} />
         <span ref={ink} className="hidden text-photo-ink" />
         {tone && tone.top > 0 && <Shade edge="top" strength={tone.top} height={tone.topHeight} />}
         {tone && tone.bottom > 0 && <Shade edge="bottom" strength={tone.bottom} height={tone.bottomHeight} />}
@@ -238,6 +260,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
                 {t('swapOne')}
               </button>
             )}
+            <div ref={setRedrawSlot} className="flex flex-col items-end" />
           </div>
         </div>
         <Heading lean={away ? null : lean} {...words} />

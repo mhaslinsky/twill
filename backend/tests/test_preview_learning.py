@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from app.config import get_settings
 from app.models.outfit import TimeOfDay
 from app.models.preference import UserPreference
+from app.models.preview import PreviewFeedback
 from app.models.user import User
 from app.services import preference_service, preview_learning_service
 from app.services.ai_service import AIService
@@ -672,3 +673,21 @@ async def test_one_person_has_one_merge_at_a_time(closet, model, monkeypatch, se
             queue, f"{queue}:health-check", f"arq:job:preview-notes:{closet.user_id}"
         )
         await redis.aclose()
+
+
+@pytest.mark.parametrize("query", ["", "?regenerate=true"])
+async def test_a_note_on_a_first_drawing_is_kept_like_a_redraw_note(
+    query, closet, client, auth_headers, preview_setup, provider, model, db_session
+):
+    await shared.upload(client, auth_headers)
+    model.replies.append(plan(add=["Stand tall"]))
+    response = await client.post(
+        preview_setup["url"] + query, headers=auth_headers, json={"note": "Stand tall"}
+    )
+    assert response.status_code == 200, response.text
+    fix = await db_session.scalar(
+        select(PreviewFeedback).where(PreviewFeedback.outfit_id == preview_setup["outfit"])
+    )
+    assert (fix.kind, fix.note) == ("fix", "Stand tall")
+    await closet.merge()
+    assert [call["note"] for call in model.calls] == ["Stand tall"]

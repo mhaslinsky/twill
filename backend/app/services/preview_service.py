@@ -997,7 +997,8 @@ class PreviewService:
             retained = {path for saved_paths in retained_paths for path in saved_paths.values()}
             old_paths = {name: path for name, path in record.paths.items() if path not in retained}
             previous_call_id = linked_call_id(record.usage)
-            previous_created_at = record.created_at
+            first_picture = not record.paths
+            previous_created_at = None if first_picture else record.created_at
             record.paths, record.cache_key = paths, key
             record.clothes_key, record.person_key = clothes_key, person_key
             record.preferences_key = preferences_key
@@ -1017,7 +1018,7 @@ class PreviewService:
                 },
             )
             record.claim_id, record.started_at = None, None
-            if regenerate and note:
+            if note and (regenerate or first_picture):
                 last_note = await self.db.scalar(
                     select(PreviewFeedback.note)
                     .where(

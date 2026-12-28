@@ -33,7 +33,8 @@ vi.mock('@/lib/hooks/use-outfit-preview', async () => {
 });
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }));
 vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }));
-vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => <p>Photo controls</p> }));
+vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => <p>Photo controls</p>, PictureChoice: () => null }));
+vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: undefined }) }));
 
 it('history keeps its selected picture and pieces with reachable preview controls', () => {
   render(<OutfitHistoryCard
@@ -50,15 +51,14 @@ it('history keeps its selected picture and pieces with reachable preview control
   expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
 });
 
-it('detail shows the own photo beside the pieces with a collapsed preview', () => {
+it('detail shows the own photo beside the pieces with the preview below', () => {
   const { container } = render(<OutfitDetailPage />);
   expect(screen.getByAltText('photo.title')).toHaveAttribute('src', fixture.selfie_photo.image_url);
   const layout = container.querySelector('[data-layout="picture-beside"]')!;
   expect(layout.children[0]).toContainElement(screen.getByAltText('photo.title'));
   expect(layout.children[1]).toContainElement(screen.getByAltText('Blue shirt'));
-  expect(layout).not.toContainElement(screen.getByRole('button', { name: 'show' }));
-  expect(screen.queryByRole('img', { name: 'see' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'show' }));
-  expect(screen.getByRole('button', { name: 'comment' })).toBeVisible();
-  expect(screen.getByText('Photo controls').closest('details')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'show' })).not.toBeInTheDocument();
+  expect(screen.getByRole('img', { name: 'see' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
+  expect(screen.getByText('Photo controls').closest('details')).toBeNull();
 });
