@@ -28,7 +28,7 @@ Open **Settings > Look**.
 1. Under **Mode**, choose **Light**, **Dark** or **System**. **System** follows your device.
 2. Under **Accent color**, choose **Orange**, **Gold**, **Green**, **Teal**, **Blue**, **Violet**, **Pink** or **Mono**.
 
-The change applies at once and is saved on this device only.
+The accent color also fills the main button at the bottom of a screen, such as **Wear this**. The change applies at once and is saved on this device only.
 
 Clothes stand on a light gray in **Light** mode and on navy in **Dark** mode.
 

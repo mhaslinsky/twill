@@ -15,8 +15,8 @@ it('shows two actions, the main one filled, and runs them', () => {
   render(<ActionBar first={{ label: 'Search', onClick: press }} second={{ label: 'Filter', href: '/x', main: true }} />);
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   expect(press).toHaveBeenCalledOnce();
-  expect(screen.getByRole('button', { name: 'Search' })).not.toHaveClass('bg-primary');
-  expect(screen.getByRole('link', { name: 'Filter' })).toHaveClass('bg-primary');
+  expect(screen.getByRole('button', { name: 'Search' })).not.toHaveClass('bg-highlight');
+  expect(screen.getByRole('link', { name: 'Filter' })).toHaveClass('bg-highlight', 'text-highlight-foreground');
 });
 
 it('allows either action to be missing, and draws nothing with neither', () => {
