@@ -2279,8 +2279,12 @@ async def choose_outfit_photo(
         shows_preview,
     )
 
-    outfit = await OutfitPhotoService(db).owned(outfit_id, current_user.id)
+    service = OutfitPhotoService(db)
+    outfit = await service.owned(outfit_id, current_user.id)
     outfit.card_image_choice = request.choice
+    # A photo removed while the preview was chosen left the card without one.
+    if request.choice != "preview" and not outfit.selfie_paths:
+        await service.show_newest(outfit)
     preview = (
         await db.get(OutfitPreview, outfit.id)
         if shows_preview(request.choice, outfit.selfie_paths)

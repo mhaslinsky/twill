@@ -1,6 +1,6 @@
 """Which picture Automatic shows, and whether it was drawn (WAR-335)."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -162,3 +162,37 @@ async def test_the_daily_suggestions_show_the_drawn_picture(
 
     assert row["outfit"]["card_image_url"].endswith("ai_medium.jpg")
     assert row["outfit"]["card_image_drawn"] is True
+
+
+async def test_automatic_brings_back_a_photo_removed_while_the_preview_was_chosen(
+    client, db_session, test_user, auth_headers
+):
+    outfit = await outfit_with(db_session, test_user, drawing=paths("ai"))
+    for offset, name in ((2, "older"), (1, "shown")):
+        db_session.add(
+            OutfitPhoto(
+                outfit_id=outfit.id,
+                user_id=test_user.id,
+                paths=paths(name),
+                created_at=datetime.now(UTC) - timedelta(days=offset),
+            )
+        )
+    outfit.selfie_paths = paths("shown")
+    await db_session.commit()
+    url = f"/api/v1/outfits/{outfit.id}/photo"
+
+    async def choose(choice):
+        reply = await client.patch(url + "-choice", headers=auth_headers, json={"choice": choice})
+        assert reply.status_code == 200, reply.text
+        return reply.json()
+
+    await choose("preview")
+    assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    chosen = await choose("automatic")
+
+    assert chosen["card_image_url"].endswith("older_medium.jpg")
+    assert chosen["card_image_drawn"] is False
+    single = await get(client, auth_headers, f"/outfits/{outfit.id}")
+    records = await get(client, auth_headers, "/outfit-records", view="all")
+    assert single["card_image_url"] == chosen["card_image_url"]
+    assert records["outfits"][0]["card_image_url"] == chosen["card_image_url"]

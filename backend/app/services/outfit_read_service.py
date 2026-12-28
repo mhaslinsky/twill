@@ -437,8 +437,8 @@ class OutfitReadService:
         pieces = identity_pieces(outfit.id, outfit.identity_key)
         latest_suggestion = suggestions[0] if suggestions else None
         text = outfit_text(outfit, suggestions)
-        card_image_url, drawn = picture["card_image_url"], picture["card_image_drawn"]
-        if (not card_image_url or drawn) and outfit.card_image_choice != "preview":
+        card_image_url = picture["card_image_url"]
+        if not card_image_url and outfit.card_image_choice != "preview":
             latest_photo = max(
                 [
                     *outfit_photos[outfit.id],
@@ -451,7 +451,6 @@ class OutfitReadService:
                 card_image_url = latest_photo.urls.get("medium_url") or latest_photo.urls.get(
                     "image_url"
                 )
-                drawn = False
         return OutfitRecordResponse(
             id=outfit.id,
             name=outfit.name,
@@ -470,7 +469,7 @@ class OutfitReadService:
             is_replacement=is_replacement,
             card_image_choice=outfit.card_image_choice,
             card_image_url=card_image_url,
-            card_image_drawn=drawn,
+            card_image_drawn=picture["card_image_drawn"],
             unowned_item_ids=[link.item_id for link in outfit.items if link.item_id in unowned_ids],
             feedback=OutfitCardFeedback(
                 rating=outfit.rating, comment=wears[0].note, worn_at=wears[0].local_date
