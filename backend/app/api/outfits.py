@@ -190,6 +190,8 @@ class OutfitResponse(BaseModel):
     selfie_photo: dict[str, str] | None = None
     card_image_choice: str = "automatic"
     card_image_url: str | None = None
+    # The shown picture is the AI one.
+    card_image_drawn: bool = False
     # Set on a wear only: a large picture may use it, a dated one may not.
     other_day_photo_url: str | None = None
     unowned_item_ids: list[UUID] = Field(default_factory=list)
@@ -558,8 +560,13 @@ async def _unowned_ids(db: AsyncSession, outfits: list[Outfit]) -> set[UUID]:
 async def outfit_previews(db: AsyncSession, outfits: list[Outfit]) -> dict:
     """The stored previews of the outfits that show one, with one query for all of them."""
     from app.models.preview import OutfitPreview
+    from app.services.outfit_photo_service import shows_preview
 
-    wanted = [outfit.id for outfit in outfits if outfit.card_image_choice == "preview"]
+    wanted = [
+        outfit.id
+        for outfit in outfits
+        if shows_preview(outfit.card_image_choice, outfit.selfie_paths)
+    ]
     if not wanted:
         return {}
     rows = await db.scalars(select(OutfitPreview).where(OutfitPreview.outfit_id.in_(wanted)))
@@ -595,16 +602,17 @@ async def outfit_response(
     )
     response.feedback = worn.get(outfit.id, response.feedback)
     response.is_replacement = outfit.id in replacements
-    if outfit.user_id == viewer_id and outfit.card_image_choice == "preview":
+    from app.services.outfit_photo_service import photo_fields, shows_preview
+
+    if outfit.user_id == viewer_id and shows_preview(outfit.card_image_choice, outfit.selfie_paths):
         from app.models.preview import OutfitPreview
-        from app.services.outfit_photo_service import photo_fields
 
         preview = (
             await db.get(OutfitPreview, outfit.id) if previews is None else previews.get(outfit.id)
         )
-        response.card_image_url = photo_fields(outfit, preview.paths if preview else None)[
-            "card_image_url"
-        ]
+        fields = photo_fields(outfit, preview.paths if preview else None)
+        response.card_image_url = fields["card_image_url"]
+        response.card_image_drawn = fields["card_image_drawn"]
     response.unowned_item_ids = [item.id for item in response.items if item.id in unowned_ids]
     return response
 
@@ -779,11 +787,13 @@ async def suggest_outfit_options(
     unowned_ids = await _unowned_ids(db, outfits)
     worn = await worn_blocks(db, outfits, current_user.id)
     replacements = await replacement_ids(db, outfits, current_user.id)
+    previews = await outfit_previews(db, outfits)
     return [
         await outfit_response(
             db,
             outfit,
             wore_instead_map,
+            previews=previews,
             is_starter_suggestion=is_starter,
             unowned_ids=unowned_ids,
             viewer_id=current_user.id,
@@ -2263,10 +2273,22 @@ async def choose_outfit_photo(
     current_user: Annotated[User, Depends(get_current_user)],
 ):
     from app.models.preview import OutfitPreview
-    from app.services.outfit_photo_service import OutfitPhotoService, photo_fields
+    from app.services.outfit_photo_service import (
+        OutfitPhotoService,
+        photo_fields,
+        shows_preview,
+    )
 
-    outfit = await OutfitPhotoService(db).owned(outfit_id, current_user.id)
+    service = OutfitPhotoService(db)
+    outfit = await service.owned(outfit_id, current_user.id)
     outfit.card_image_choice = request.choice
-    preview = await db.get(OutfitPreview, outfit.id) if request.choice == "preview" else None
+    # A photo removed while the preview was chosen left the card without one.
+    if request.choice != "preview" and not outfit.selfie_paths:
+        await service.show_newest(outfit)
+    preview = (
+        await db.get(OutfitPreview, outfit.id)
+        if shows_preview(request.choice, outfit.selfie_paths)
+        else None
+    )
     await db.commit()
     return photo_fields(outfit, preview.paths if preview else None)

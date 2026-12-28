@@ -123,6 +123,7 @@ class OutfitRecordResponse(BaseModel):
     is_replacement: bool
     card_image_choice: str
     card_image_url: str | None = None
+    card_image_drawn: bool = False
     unowned_item_ids: list[UUID]
     feedback: OutfitCardFeedback | None = None
     ride_along_item_ids: list[UUID]

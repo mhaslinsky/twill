@@ -157,7 +157,7 @@ For the skill and JSON formats, clear **Include my style preferences and sizes**
 - **Undo** appears after either answer and steps back one answer at a time, for as long as the page stays open. Undo of **Not today** works on the same day only. While another outfit is logged as worn, it comes back once you undo that one. If the page cannot be refreshed after an answer, choose **Try again**.
 - **Swap one** or **Swap a piece** replaces a garment and logs the outfit with it. **Rate** rates the outfit.
 - **Never**, at the bottom on a phone and beside **Swap a piece** and **Rate** on a computer, asks once and cannot be undone. See what it does under **Suggest an outfit**.
-- The large picture is your own photo of the outfit where there is one, even a photo from another day, unless you chose the AI picture under **Show on card**. The strip on top never shows a photo from another day.
+- The large picture is your own photo of the outfit where there is one, even a photo from another day, unless you chose the AI picture under **Show on card**; without a photo of yours it is the AI picture. The strip on top never shows a photo from another day; it shows the AI picture instead if one is saved and **My photo** is not chosen, else the pieces.
 - An outfit without a picture shows its pieces and **See it on me**. A picture is drawn only when you choose it, because each drawing uses your AI service. **Drawing your picture** stands over the outfit until it is ready. If a drawing fails, **Preview failed** stands there instead; over a drawn picture, select it to open the outfit and redraw. **See clothes on yourself** explains the reference photos it needs.
 - With no open suggestion, choose **Get options**.
 - Once you have logged an outfit, **Today** shows what you are wearing, with **Undo** on the picture. Right after **Wear this**, **Undo** is with the answer buttons instead. Any other outfit logged that day is named above the picture with its own **Undo**.
@@ -236,7 +236,7 @@ An outfit you have not saved is kept in this browser for a day, so you can leave
 
 If the counting pieces match an outfit you already have, saving reuses that outfit instead of adding another. A name you type replaces the old one; a name that filled in by itself is used only if the outfit had none. New notes are added below the existing notes.
 
-**Outfits**, on the title line of **Build** and under **More**, shows your outfits as a grid. Each one has its picture (your own photo, else the AI picture if you chose it for the card, else its pieces), its name, how often you wore it, and its stars. A line says when pieces are in the wash. Tap an outfit to open its page. **View 3** and **View 2** switch between three and two across on a phone.
+**Outfits**, on the title line of **Build** and under **More**, shows your outfits as a grid. Each one has its picture (your own photo, else the AI picture, else its pieces; **Show on card** can choose one), its name, how often you wore it, and its stars. A line says when pieces are in the wash. Tap an outfit to open its page. **View 3** and **View 2** switch between three and two across on a phone.
 
 The words above the grid choose what it shows:
 
@@ -289,7 +289,7 @@ The outfit page also shows:
 
 A link or bookmark to an outfit that was merged into another opens the remaining outfit.
 
-**History** opens on the month. A day you wore something shows its picture: your own photo, else the outfit's AI picture if you chose it for the card, else its main pieces, without small ones such as socks and accessories (an outfit of only small pieces shows those). A day with several outfits shows the first picture and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
+**History** opens on the month. A day you wore something shows its picture: your own photo, else the outfit's AI picture, else its main pieces, without small ones such as socks and accessories (an outfit of only small pieces shows those). A day with several outfits shows the first picture and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
 
 Tap a day to see its outfits (below the calendar on a phone, beside it on a computer), both worn and suggested, with their stars; tap an outfit to open it, and tap the day again to close it. A planned outfit is shown as its pieces. With no day chosen, the space shows the clothes and shoes you wore twice or more that month (swipe the row if there are more than four); socks, underwear and accessories are not counted. Change months with the buttons at the bottom of a phone screen, or the arrows at the top on a computer.
 
@@ -313,7 +313,7 @@ Open a saved outfit from **Outfits**. Under **Photo of me wearing it**, use **Ad
 
 Use **Show on card** to choose the picture shown in **Outfits** and on outfit cards:
 
-- **Automatic** uses your photo when one exists; otherwise it keeps the garment thumbnails.
+- **Automatic** uses your photo when one exists, else the AI preview when one is saved, else the garment thumbnails.
 - **My photo** uses the attached outfit photo.
 - **AI preview** uses the saved generated preview.
 

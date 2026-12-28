@@ -29,7 +29,7 @@ type OutfitCardData = FeedbackTarget & Pick<
   Outfit,
   'name' | 'occasion' | 'scheduled_for' | 'reasoning' | 'highlights' | 'card_image_url' |
   'unowned_item_ids' | 'wear_count' | 'hidden_member_ids'
-> & Partial<Pick<Outfit, 'card_image_choice' | 'cloned_from_outfit_id' | 'replaces_outfit_id' | 'saved_at'>> & {
+> & Partial<Pick<Outfit, 'card_image_choice' | 'card_image_drawn' | 'cloned_from_outfit_id' | 'replaces_outfit_id' | 'saved_at'>> & {
   source: Outfit['source'] | 'inspiration';
   is_replacement?: boolean;
   // Outfit records carry the outfit's own rating; legacy outfit payloads only echo it on feedback.
@@ -203,7 +203,7 @@ export function OutfitCard({ outfit, onClick, selectMode, showRating, selected, 
             </div>
           </div>
           {outfit.card_image_url && <div className="w-1/2 shrink-0 py-2 pr-2">
-            <BoxedPicture src={outfit.card_image_url} alt={getTitle(outfit)} drawn={outfit.card_image_choice === 'preview'} className="h-full" />
+            <BoxedPicture src={outfit.card_image_url} alt={getTitle(outfit)} drawn={!!outfit.card_image_drawn} className="h-full" />
           </div>}
         </div>
         <div className="p-3 space-y-1">

@@ -11,7 +11,7 @@ import type { Outfit } from '@/lib/hooks/use-outfits';
 import { useOutfitTitle } from '@/lib/hooks/use-outfit-title';
 import { cn } from '@/lib/utils';
 
-export type ListedOutfit = Pick<Outfit, 'id' | 'name' | 'occasion' | 'card_image_choice' | 'card_image_url'> & {
+export type ListedOutfit = Pick<Outfit, 'id' | 'name' | 'occasion' | 'card_image_choice' | 'card_image_url' | 'card_image_drawn'> & {
   pieces: Outfit['items'];
   rating: number | null;
   /** Left out where the count is not known. */
