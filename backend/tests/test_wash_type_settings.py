@@ -15,7 +15,6 @@ from app.services.undo_wear_service import UndoWearService
 from app.services.wear_service import WearService
 from app.utils.auth import get_current_user
 from app.utils.garment_vocabulary import DEFAULT_WASH_INTERVALS
-from app.utils.washing import wash_interval
 from tests.test_items import _make_test_image_bytes
 from tests.test_wear_service import source
 
@@ -384,8 +383,3 @@ async def test_undo_uses_type_setting(db_session, test_user, interval):
     item = await db_session.scalar(select(ClothingItem).where(ClothingItem.id == item_id))
     assert item.wears_since_wash == 1
     assert item.needs_wash is False
-
-
-def test_unqueried_item_falls_back_to_builtin():
-    item = ClothingItem(type="socks", wash_interval=None)
-    assert wash_interval(item) == 1

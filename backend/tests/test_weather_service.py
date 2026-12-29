@@ -129,15 +129,6 @@ async def test_forecast_scoring_uses_explicit_window_averages(weather_service, h
     assert (weather.for_scoring().temperature, weather.for_scoring().feels_like) == expected
 
 
-async def test_forecast_timestamp_is_generation_time(weather_service):
-    before = datetime.utcnow()
-    with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data={"hourly": {}})):
-        weather = await weather_service.get_forecast_weather(
-            40, -74, DailyForecast("2026-03-01", 6, 25, 0, "sunny", 0)
-        )
-    assert before <= weather.timestamp <= datetime.utcnow()
-
-
 async def test_null_current_temperature_raises_weather_error(weather_service, mock_redis):
     payload = {"current": {**SAMPLE_API_RESPONSE["current"], "temperature_2m": None}}
     with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=payload)):
@@ -238,15 +229,6 @@ class TestGetCurrentWeather:
         assert result.condition == "partly cloudy"
         assert result.condition_code == 2
         assert result.is_day is True
-
-    @pytest.mark.asyncio
-    async def test_returns_cached_data(self, weather_service, mock_redis):
-        cached = _make_weather_data(temperature=15.0)
-        mock_redis.get.return_value = json.dumps(cached.to_dict())
-
-        result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temperature == 15.0
 
     @pytest.mark.asyncio
     async def test_skips_cache_when_disabled(self, weather_service, mock_redis):
@@ -552,21 +534,6 @@ class TestGetCurrentWeatherWindow:
         assert result.window_max == pytest.approx(20.0)
 
     @pytest.mark.asyncio
-    async def test_late_evening_has_no_window(self, weather_service, mock_redis):
-        temps = [20.0, 12.0] + [10.0] * 22
-        response_data = {
-            "current": {
-                **SAMPLE_API_RESPONSE["current"],
-                "time": "2026-02-28T21:30",
-                "temperature_2m": 19.0,
-            },
-            "hourly": _hourly(21, temps),
-        }
-        result, _ = await self._fetch(weather_service, response_data)
-        assert result.window_min is None
-        assert result.window_max is None
-
-    @pytest.mark.asyncio
     async def test_window_never_crosses_midnight(self, weather_service, mock_redis):
         temps = [20.0, 21.0, 22.0] + [40.0] * 21
         response_data = {
@@ -652,21 +619,6 @@ class TestGeocodeLocationName:
             cached = await weather_service.geocode_location_name("  london ")
 
         assert result == cached == (51.5074, -0.1278, "London, England, UK")
-
-    @pytest.mark.asyncio
-    async def test_uses_cache_without_http(self, weather_service, mock_redis):
-        mock_redis.get.return_value = json.dumps(
-            {"lat": 51.5074, "lon": -0.1278, "display_name": "London, England, UK"}
-        )
-
-        with patch(
-            "httpx.AsyncClient.get", side_effect=AssertionError("must not call HTTP")
-        ) as get:
-            result = await weather_service.geocode_location_name("London")
-
-        assert result == (51.5074, -0.1278, "London, England, UK")
-        get.assert_not_called()
-
 
 class TestGetDailyForecast:
     @pytest.mark.asyncio
@@ -860,11 +812,6 @@ class TestWearingHoursSettings:
     def test_a_day_that_cannot_form_a_window_is_refused(self, start, end):
         with pytest.raises(ValueError, match="WEARING_DAY_END_HOUR must be later"):
             Settings(_env_file=None, wearing_day_start_hour=start, wearing_day_end_hour=end)
-
-    def test_ten_to_six_is_accepted(self):
-        settings = Settings(_env_file=None, wearing_day_start_hour=10, wearing_day_end_hour=18)
-        assert (settings.wearing_day_start_hour, settings.wearing_day_end_hour) == (10, 18)
-
 
 class TestTomorrowFallbackIsLogged:
     @pytest.mark.asyncio

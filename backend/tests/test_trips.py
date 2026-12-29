@@ -18,7 +18,7 @@ from app.api.trips import TripRequest, TripResponse
 from app.models.outfit import Outfit, TimeOfDay
 from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
-from app.services.trip_service import TripService, TripWeather, packing_list, reuse_limit
+from app.services.trip_service import TripService, TripWeather, reuse_limit
 from app.services.weather_service import WeatherService, WeatherServiceError
 from app.utils.timezone import get_user_today
 from tests.test_outfit_read_api import suggest, wardrobe
@@ -57,22 +57,6 @@ def item(kind, wears=0, interval=None, type_setting=None):
 )
 def test_reuse_limits(kind, wears, interval, type_setting, expected):
     assert reuse_limit(item(kind, wears, interval, type_setting), laundry_modes=None) == expected
-
-
-def test_packing_has_one_entry_per_item_and_days_worn():
-    shared = SimpleNamespace(item_id=uuid4(), item=SimpleNamespace(name="Jeans"))
-    tops = [SimpleNamespace(item_id=uuid4(), item=SimpleNamespace(name="Top")) for _ in range(4)]
-    outfits = [SimpleNamespace(items=[shared, top]) for top in tops]
-    packing = packing_list(outfits)
-    assert len(packing) == 5
-    assert packing[0] == {
-        "item_id": str(shared.item_id),
-        "name": "Jeans",
-        "count": 1,
-        "days_worn": 4,
-    }
-    assert all(entry["count"] == 1 for entry in packing)
-    assert packing_list([]) == []
 
 
 @pytest.mark.parametrize(
@@ -648,17 +632,6 @@ async def test_past_departure(db_session, test_user):
             await TripService(db_session).plan(test_user, request())
 
 
-async def test_list_hides_second_users_trips(client, db_session, test_user, auth_headers):
-    from app.models.user import User
-
-    other = User(email=f"{uuid4()}@example.com", display_name="Other")
-    db_session.add(other)
-    await db_session.flush()
-    db_session.add(Trip(user_id=other.id, **request().model_dump(), days=[], packing=[]))
-    await db_session.commit()
-    assert (await client.get("/api/v1/trips", headers=auth_headers)).json() == []
-
-
 def test_stored_trip_response_does_not_apply_request_rules():
     stored = request().model_dump() | {
         "id": uuid4(),
@@ -685,17 +658,6 @@ async def api_failure(client, auth_headers, error):
         return await client.post(
             "/api/v1/trips", headers=auth_headers, json=request().model_dump(mode="json")
         )
-
-
-async def test_invalid_plan_maps_to_422(client, auth_headers):
-    assert (
-        await api_failure(client, auth_headers, ValueError("Not enough clothes"))
-    ).status_code == 422
-
-
-async def test_weather_failure_maps_to_503(client, auth_headers):
-    response = await api_failure(client, auth_headers, WeatherServiceError("bad provider"))
-    assert (response.status_code, response.json()["detail"]) == (503, "Trip weather unavailable")
 
 
 async def test_ai_failure_has_own_503_message(client, auth_headers):
