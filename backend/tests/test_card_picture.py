@@ -196,3 +196,52 @@ async def test_automatic_brings_back_a_photo_removed_while_the_preview_was_chose
     records = await get(client, auth_headers, "/outfit-records", view="all")
     assert single["card_image_url"] == chosen["card_image_url"]
     assert records["outfits"][0]["card_image_url"] == chosen["card_image_url"]
+
+
+async def test_record_wear_previews_are_batched_when_outfits_have_other_day_photos(
+    client, db_session, test_user, auth_headers
+):
+    from app.models.outfit import Outfit
+    from app.models.outfit_record import OutfitWear
+
+    today = get_user_today(test_user)
+    for offset in range(3):
+        outfit = Outfit(user_id=test_user.id, identity_key=str(uuid4()), occasion="casual")
+        db_session.add(outfit)
+        await db_session.flush()
+        earlier = OutfitWear(
+            user_id=test_user.id, outfit_id=outfit.id, local_date=today - timedelta(days=offset + 1)
+        )
+        db_session.add_all(
+            [
+                earlier,
+                OutfitWear(user_id=test_user.id, outfit_id=outfit.id, local_date=today),
+                OutfitPreview(outfit_id=outfit.id, user_id=test_user.id, paths=paths("ai")),
+            ]
+        )
+        await db_session.flush()
+        db_session.add(
+            OutfitPhoto(
+                user_id=test_user.id, outfit_id=outfit.id, wear_id=earlier.id, paths=paths("own")
+            )
+        )
+    await db_session.commit()
+
+    statements = []
+
+    def observe(_connection, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    engine = db_session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        await get(client, auth_headers, "/outfit-records", page_size=1)
+        single = len(statements)
+        statements.clear()
+        page = await get(client, auth_headers, "/outfit-records", page_size=3)
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+
+    assert len(page["outfits"]) == 3
+    assert sum("FROM outfit_previews" in statement for statement in statements) == 1
+    assert len(statements) == single

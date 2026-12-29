@@ -5,17 +5,17 @@ import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearEntry } from '@/lib/hooks/use-wears';
 import type { OutfitItem } from '@/lib/types';
+import { selectedOutfitPicture } from '@/lib/selected-outfit-picture';
 
 const roleOf = (item: OutfitItem) => ITEM_ROLE[item.type.trim().toLowerCase()] ?? '';
 
-/** The wear's own photo, else the picture the outfit shows. */
 export function outfitPhoto(outfit: Outfit) {
-  return outfit.selfie_photo?.medium_url || outfit.selfie_photo?.image_url || outfit.card_image_url || null;
+  return selectedOutfitPicture(outfit).url;
 }
 
 /** Whether that picture was drawn by the AI. */
 export function isDrawnPicture(outfit: Outfit) {
-  return !outfit.selfie_photo && !!outfit.card_image_drawn;
+  return selectedOutfitPicture(outfit).drawn;
 }
 
 const ROLE_ORDER = ['outer_layer', 'mid_layer', 'base_top', 'full_body', 'suit', 'bottom', 'footwear'];
