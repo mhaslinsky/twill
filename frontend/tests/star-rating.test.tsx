@@ -6,7 +6,6 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { StarRatingDisplay, StarRatingInput } from '@/components/shared/star-rating'
 import { RATING_MAX } from '@/lib/generated/scales'
-import { sourceFiles } from './source-files'
 
 vi.unmock('next-intl')
 

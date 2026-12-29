@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { canonicalItemOrder, ITEM_ROLE } from '@/lib/studio/canonical-order';
+import { canonicalItemOrder } from '@/lib/studio/canonical-order';
 import { mergeAiAssist } from '@/lib/studio/ai-assist-merge';
 import { computeWarnings } from '@/lib/studio/warnings';
 import type { StudioItem } from '@/lib/studio/editor-state';

@@ -4,7 +4,6 @@ import { type CatalogTranslator, catalogLabel } from '@/lib/hooks/use-translated
 import {
   type CatalogueLabels,
   type ExportedItem,
-  type ExportFileTranslator,
   renderCatalogue,
   type WardrobeExport,
 } from '@/lib/wardrobe-export'

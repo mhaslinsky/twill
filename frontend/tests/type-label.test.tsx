@@ -5,7 +5,6 @@ import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants'
-import { sourceFiles } from './source-files'
 
 vi.unmock('next-intl')
 
