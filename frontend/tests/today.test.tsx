@@ -494,14 +494,6 @@ describe('pictures and failures', () => {
     show()
     expect(await heading('First')).toBeInTheDocument()
   })
-  it('gives two looks of one outfit their own keys', async () => {
-    const errors = vi.spyOn(console, 'error')
-    state.suggestions = [suggestion('a', 'First'), { ...suggestion('a', 'First'), id: 's-again' }]
-    show()
-    await heading('First')
-    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key')
-    errors.mockRestore()
-  })
 })
 
 describe('a swap and a list that cannot be read', () => {

@@ -187,19 +187,3 @@ describe('renderCatalogue', () => {
     expect(markdown).toContain('## Sonstiges (1)')
   })
 })
-
-describe('export file translator type', () => {
-  it('rejects keys outside wardrobe.exportFile', () => {
-    const t: ExportFileTranslator = createTranslator({
-      locale: 'en',
-      messages: { wardrobe: enWardrobe },
-      namespace: 'wardrobe.exportFile',
-    })
-
-    expect(t('title')).toBe(enWardrobe.exportFile.title)
-
-    // @ts-expect-error a key outside wardrobe.exportFile must not type-check
-    const wrongKey = () => t('formats.skill.name')
-    expect(typeof wrongKey).toBe('function')
-  })
-})

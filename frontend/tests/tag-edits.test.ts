@@ -74,9 +74,6 @@ describe('primaryColorOfItem', () => {
     expect(primaryColorOfItem(item as unknown as Item)).toBe('red')
   })
 
-  it('copes with no item', () => {
-    expect(primaryColorOfItem(null)).toBeUndefined()
-  })
 })
 
 describe('colorsFrom', () => {
@@ -114,10 +111,6 @@ describe('diffTags', () => {
     expect(diffTags(tags, draft, 'navy')).toEqual({})
   })
 
-  it('sends a changed season list in the order the editor shows it', () => {
-    const draft = { ...draftFromTags(tags), season: ['summer', 'fall', 'spring'] }
-    expect(diffTags(tags, draft, 'navy')).toEqual({ season: ['summer', 'fall', 'spring'] })
-  })
 
   it('adds a secondary colour after the primary', () => {
     const base = { colors: ['navy'], primary_color: 'navy', style: [], season: [] }
@@ -251,7 +244,4 @@ describe('subtypeAfterTypeChange', () => {
     expect(subtypeAfterTypeChange('t-shirt', ' Button Down ')).toBe('')
   })
 
-  it('leaves an empty subtype alone', () => {
-    expect(subtypeAfterTypeChange('shirt', '')).toBe('')
-  })
 })

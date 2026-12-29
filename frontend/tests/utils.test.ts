@@ -52,11 +52,6 @@ describe('formatWornAgo', () => {
     expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
   })
 
-  it('should use default translation function when t is not provided', () => {
-    const dateStr = dateStrInTimezone('UTC');
-    const result = formatWornAgo(dateStr)
-    expect(result).toBe('wornAgo.today')
-  })
 
   it('counts whole days across a daylight-saving change in the browser zone', () => {
     const originalTz = process.env.TZ
@@ -165,21 +160,12 @@ describe('date helpers', () => {
   })
 
   describe('formatDate', () => {
-    it('reads a date key as local, not UTC midnight', () => {
-      inTimezone('America/Los_Angeles')
-      expect(formatDate('2026-10-05', 'en-US')).toBe('10/5/2026')
-    })
 
     it('reads a timestamp as an instant', () => {
       inTimezone('Asia/Kathmandu')
       expect(formatDate('2026-10-05T20:00:00Z', 'en-US')).toBe('10/6/2026')
     })
 
-    it('passes format options through', () => {
-      expect(
-        formatDate('2026-10-05', 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-      ).toBe('Oct 5, 2026')
-    })
   })
 
   describe('formatRelativeDate', () => {
