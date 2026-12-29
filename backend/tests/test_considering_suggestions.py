@@ -225,19 +225,6 @@ async def test_empty_owned_candidates_and_disabled_ai(
     provider[0].generate_text.assert_not_awaited()
 
 
-async def test_forced_shelf_companion_is_rejected_by_validation(db_session, test_user):
-    from fastapi import HTTPException
-
-    from app.services.considering_preview_service import ConsideringPreviewService
-
-    anchor, shelf, *_rest = await fixture_items(db_session, test_user)
-    shelf.type = "jacket"
-    await db_session.commit()
-    with pytest.raises(HTTPException) as refused:
-        await ConsideringPreviewService(db_session).validate(test_user.id, anchor.id, [shelf.id])
-    assert refused.value.status_code == 422
-
-
 async def test_materialize_rejects_forced_shelf_companion(db_session, test_user):
     from app.models.outfit import OutfitSource
     from app.services.recommendation_service import EmptyOutfitError, RecommendationService

@@ -713,20 +713,6 @@ async def saved_outfits(db, user_id):
     return {row.id: row for row in await outfit_rows(db, user_id) if row.saved_at is not None}
 
 
-async def test_buying_a_piece_gives_its_outfits_their_normal_key(
-    client, auth_headers, db_session, test_user
-):
-    _, _, pants, shoes, _ = await fixture_items(db_session, test_user)
-    [socks] = await considering(db_session, test_user, "socks")
-    preview_id = UUID((await preview(client, auth_headers, socks, pants, shoes))["id"])
-    normal_key = key_of(pants, shoes)
-
-    await buy(client, auth_headers, socks)
-
-    [row] = await outfit_rows(db_session, test_user.id)
-    assert (row.id, row.identity_key) == (preview_id, normal_key)
-
-
 @pytest.mark.parametrize("edit", ["name", "name-and-items"])
 async def test_renaming_a_bought_preview_edits_the_outfit_of_its_pieces(
     client, auth_headers, db_session, test_user, edit

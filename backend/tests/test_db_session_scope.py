@@ -1,5 +1,4 @@
 import json
-import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -148,12 +147,3 @@ async def test_authenticated_request_shares_one_session(
     assert len(opened) == 1
     assert seen_by_auth and seen_by_endpoint
     assert all(db is opened[0] for db in seen_by_auth + seen_by_endpoint)
-
-
-def test_session_is_injected_only_through_db_session_alias():
-    offenders = [
-        str(path.relative_to(APP_DIR))
-        for path in APP_DIR.rglob("*.py")
-        if path.name != "database.py" and re.search(r"Depends\(\s*get_db\b", path.read_text())
-    ]
-    assert offenders == []

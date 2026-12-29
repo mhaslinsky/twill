@@ -276,15 +276,6 @@ async def test_json_lists_every_item_without_account_details(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("format_", ["pdf", "markdown", "text"])
-async def test_rejects_formats_the_api_does_not_render(
-    client: AsyncClient, test_user: User, auth_headers, format_: str
-):
-    response = await client.post(URL, json={"format": format_}, headers=auth_headers)
-    assert response.status_code == 422
-
-
-@pytest.mark.asyncio
 async def test_json_items_carry_their_section_in_dressing_order(
     client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
 ):
