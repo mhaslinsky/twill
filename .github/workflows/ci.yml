@@ -226,7 +226,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -249,6 +249,7 @@ jobs:
         working-directory: frontend
         env:
           CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          VITEST_MAX_WORKERS: 2
         run: |
           if [[ "$CI_SHARD" == 1/* ]]; then
             npx vitest list --json="$RUNNER_TEMP/vitest-collection.json"
