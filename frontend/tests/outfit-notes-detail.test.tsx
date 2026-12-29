@@ -7,7 +7,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
-import { OutfitCard } from '@/components/outfits/outfit-card'
+import { OutfitCardRating } from '@/components/outfits/outfit-card-rating'
 import { OutfitHistoryCard } from '@/components/outfit-history-card'
 import { RatingProvider } from '@/components/outfits/rating-provider'
 import type { Outfit } from '@/lib/hooks/use-outfits'
@@ -138,7 +138,7 @@ it.each([[null, 0], [4, 1]] as const)('marks the saved stars on the page for rat
 })
 
 it.each([[null, 'Rate'], [4, 'Change rating']] as const)('opens stars from a worn outfit card with rating %s', (rating, label) => {
-  renderOutfit(<QueryClientProvider client={new QueryClient()}><OutfitCard outfit={wornOutfit('o1', '2026-10-05', rating)} showRating /></QueryClientProvider>)
+  renderOutfit(<QueryClientProvider client={new QueryClient()}><OutfitCardRating outfitId="o1" rating={rating} /></QueryClientProvider>)
   const action = screen.getByRole('button', { name: label })
   expect(action.closest('a')).toBeNull()
   fireEvent.click(action)
@@ -253,7 +253,7 @@ it('shows a rating failure and keeps the words through an outfit refresh', () =>
 it('keeps the card prompt open after its card is removed and focuses the page on close', async () => {
   const client = new QueryClient()
   const tree = (show: boolean) => outfitView(<QueryClientProvider client={client}>
-    <main><h1>Outfit list</h1>{show && <OutfitCard outfit={wornOutfit('o1', '2026-10-05', null)} showRating />}</main>
+    <main><h1>Outfit list</h1>{show && <OutfitCardRating outfitId="o1" rating={null} />}</main>
   </QueryClientProvider>)
   const view = render(tree(true))
   fireEvent.click(screen.getByRole('button', { name: 'Rate' }))
@@ -314,7 +314,7 @@ it('sends an empty comment to remove the saved History wear note', async () => {
 
 it('restores the last saved stars when a rating fails and keeps the draft', () => {
   renderOutfit(<QueryClientProvider client={new QueryClient()}>
-    <OutfitCard outfit={wornOutfit('o1', '2026-10-05', 2)} showRating />
+    <OutfitCardRating outfitId="o1" rating={2} />
   </QueryClientProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
   tapStar(3)

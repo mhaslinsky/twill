@@ -24,7 +24,7 @@ export function FeedbackDialog({ outfit, open, onClose, wearId }: FeedbackDialog
   const t = useTranslations('suggest.feedback');
   const tc = useTranslations('common');
   const [comment, setComment] = useState('');
-  const submitFeedback = useSubmitFeedback();
+  const submitFeedback = useSubmitFeedback({ outfitId: outfit.id, wearId });
 
   useEffect(() => {
     if (open) {

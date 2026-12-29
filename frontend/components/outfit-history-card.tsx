@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { OutfitPictureBeside } from '@/components/outfit-picture-beside';
 import { OutfitPreview } from '@/components/outfit-preview';
 import { useRateOutfit } from '@/components/outfits/rating-provider';
+import { useLatestRating } from '@/lib/hooks/use-latest-rating';
 import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -28,6 +29,7 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
   const locale = useLocale();
   const typeLabel = useTypeLabel();
   const openRating = useRateOutfit();
+  const { rating } = useLatestRating(outfit.id, outfit.rating, () => {});
   const undo = useUndoHistoryWear(wear.id, outfit.id);
   const [washItems, setWashItems] = useState<WashItem[]>([]);
   const [washedIds, setWashedIds] = useState<string[]>([]);
@@ -58,7 +60,7 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
           <h2 className="font-semibold">
             <Link href={`/dashboard/outfits/${outfit.id}`}>{outfit.name || t('outfitFallback')}</Link>
           </h2>
-          {outfit.rating !== null && <StarRatingDisplay value={outfit.rating} />}
+          {rating !== null && <StarRatingDisplay value={rating} />}
         </header>
         <OutfitPictureBeside
           src={picture}

@@ -5,10 +5,12 @@ import { Star } from 'lucide-react';
 import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { useRateOutfit } from '@/components/outfits/rating-provider';
+import { useLatestRating } from '@/lib/hooks/use-latest-rating';
 
-export function OutfitCardRating({ outfitId, rating }: { outfitId: string; rating: number | null }) {
+export function OutfitCardRating({ outfitId, rating: saved }: { outfitId: string; rating: number | null }) {
   const t = useTranslations('outfits.cards');
   const openRating = useRateOutfit();
+  const { rating } = useLatestRating(outfitId, saved, () => {});
   const label = t(rating === null ? 'rate' : 'changeRating');
 
   return <div className="flex items-center gap-2">

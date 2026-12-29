@@ -156,10 +156,9 @@ export function ratingSaves() {
 
 export function useRateHistoryOutfit(outfitId: string) {
   const client = useQueryClient();
-  const reread = () => Promise.all([
-    invalidateOutfitCaches(client),
-    client.invalidateQueries({ queryKey: queryKeys.everyOutfit }),
-  ]);
+  const ratingLists = [queryKeys.everyOutfit, queryKeys.outfits.all, queryKeys.outfitWearHistory,
+    queryKeys.daySuggestions.all, queryKeys.pendingOutfits.all];
+  const reread = () => Promise.all(ratingLists.map((queryKey) => client.invalidateQueries({ queryKey })));
 
   return useMutation({
     mutationKey: ratingKey(outfitId),
@@ -175,12 +174,21 @@ export function useRateHistoryOutfit(outfitId: string) {
       // A replaced choice settles at once, so that the stars never show it.
       if (!saved) return;
       const key = acceptedRatingKey(outfitId);
+      const cache = client.getQueryCache();
+      const waiting = new Set(ratingLists.flatMap((queryKey) => cache.findAll({ queryKey, type: 'active' }))
+        .filter((query) => !query.isDisabled()));
       const accepted = client.setQueryData(key, { rating, write: Symbol() });
-      try {
-        await reread();
-      } finally {
-        if (client.getQueryData(key) === accepted) client.setQueryData(key, null);
-      }
+      const clear = () => { if (client.getQueryData(key) === accepted) client.setQueryData(key, null); };
+      const unsubscribe = cache.subscribe((event) => {
+        if (client.getQueryData(key) !== accepted) { unsubscribe(); return; }
+        if (event.type === 'removed' || (event.type === 'updated' && event.action.type === 'success' && !event.action.manual)) {
+          waiting.delete(event.query);
+          if (!waiting.size) { unsubscribe(); clear(); }
+        }
+      });
+      if (!waiting.size) { unsubscribe(); clear(); }
+      void client.invalidateQueries({ queryKey: queryKeys.analytics.all });
+      await reread();
     },
     // The server holds one of the overlapping values. Not awaited, so the failure shows at once.
     onError: (error) => { if (error instanceof FailedAfterOverlap) void reread(); },
