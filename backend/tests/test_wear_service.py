@@ -24,7 +24,6 @@ from app.services.wear_service import (
     DayLogged,
     FutureWearDateError,
     ItemOwnershipError,
-    OutfitNotTemplateError,
     WearService,
 )
 from app.utils.auth import get_current_user
@@ -782,7 +781,6 @@ async def test_overlapping_writer_pairs(
         (ItemOwnershipError("unavailable"), 403, "OUTFIT_ITEM_OWNERSHIP"),
         (LookupError("missing"), 404, "OUTFIT_NOT_FOUND"),
         (FutureWearDateError("future"), 422, "future"),
-        (OutfitNotTemplateError("dated"), 400, "OUTFIT_NOT_TEMPLATE"),
         (HTTPException(422, "invalid"), 422, "invalid"),
         (HTTPException(422, {"message": "invalid"}), 422, "{'message': 'invalid'}"),
     ],

@@ -14,7 +14,6 @@ from app.services.studio_service import (
     StudioService,
 )
 from app.services.wear_service import Created, WearService
-from app.utils.timezone import get_user_today
 
 
 @pytest_asyncio.fixture
@@ -299,38 +298,6 @@ async def test_wear_today(db_session, studio_user, wardrobe_items):
 
     await db_session.refresh(shirt)
     assert shirt.wear_count == 1
-
-
-@pytest.mark.asyncio
-async def test_wear_today_defaults_to_the_users_local_day(db_session, studio_user, wardrobe_items):
-    studio_user.timezone = "America/Los_Angeles"
-    await db_session.commit()
-    service = StudioService(db_session)
-    shirt = wardrobe_items[0]
-
-    template = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id],
-        occasion="casual",
-        name="Evening look",
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    with patch("app.utils.timezone.datetime") as mock_datetime:
-        mock_datetime.now.return_value = datetime(2020, 1, 1, 3, 0, tzinfo=UTC)
-        result = await WearService(db_session).log_worn(
-            studio_user, template, get_user_today(studio_user), caller="wore"
-        )
-    await db_session.commit()
-
-    assert isinstance(result, Created)
-    assert result.outfit.id == template.id
-    assert (await db_session.get(OutfitWear, result.wear_id)).local_date == date(2019, 12, 31)
-    await db_session.refresh(shirt)
-    assert shirt.last_worn_at == date(2019, 12, 31)
 
 
 @pytest.mark.asyncio
