@@ -103,6 +103,14 @@ async def upload(client, headers):
     return response.json()
 
 
+async def remove_reference(client, headers, angle="front"):
+    """Delete the stored photo of one angle, by the name the person is shown."""
+    shown = (await client.get(PHOTO, headers=headers)).json()["photos"][angle]["image_url"]
+    return await client.delete(
+        PHOTO, headers=headers, params={"angle": angle, "shown": shown.rsplit("/", 1)[-1]}
+    )
+
+
 async def test_overshirt_preview_keeps_the_mid_layer_over_a_base_top(
     client, auth_headers, preview_setup, provider, db_session
 ):

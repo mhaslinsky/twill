@@ -19,6 +19,7 @@ no_live_person_mask = shared.no_live_person_mask
 preview_setup = shared.preview_setup
 provider = shared.provider
 provider_gate = shared.provider_gate
+remove_reference = shared.remove_reference
 upload = shared.upload
 upload_angle = shared.upload_angle
 
@@ -107,7 +108,7 @@ async def test_angles_optional_changes_stale_once(
     assert provider.await_count == 3
     saved = (await client.get(url, headers=auth_headers)).json()
     removed = (await client.get(PHOTO, headers=auth_headers)).json()["photos"][angle]
-    assert (await client.delete(PHOTO + "?angle=" + angle, headers=auth_headers)).status_code == 204
+    assert (await remove_reference(client, auth_headers, angle)).status_code == 204
     assert (
         await client.get(backend_url(removed["image_url"]), headers=auth_headers)
     ).status_code == 404
@@ -124,7 +125,7 @@ async def test_angles_front_delete_clears_previews(client, auth_headers, preview
     await upload(client, auth_headers)
     await upload_angle(client, auth_headers, "side", "blue")
     saved = (await client.post(preview_setup["url"], headers=auth_headers)).json()
-    assert (await client.delete(PHOTO, headers=auth_headers)).status_code == 204
+    assert (await remove_reference(client, auth_headers)).status_code == 204
     assert (
         await client.get(backend_url(saved["image_url"]), headers=auth_headers)
     ).status_code == 404
@@ -160,7 +161,10 @@ async def test_angles_invalid_rejected(angle, client, auth_headers):
         files={"image": ("ref.jpg", _jpeg_bytes(), "image/jpeg")},
     )
     assert response.status_code == 422
-    assert (await client.delete(PHOTO + "?angle=" + angle, headers=auth_headers)).status_code == 422
+    refused = await client.delete(
+        PHOTO, headers=auth_headers, params={"angle": angle, "shown": "ref.jpg"}
+    )
+    assert refused.status_code == 422
     assert (await client.get(PHOTO, headers=auth_headers)).status_code == 404
 
 
@@ -179,9 +183,7 @@ async def test_angles_changed_during_draw_saves_stale(
         try:
             await entered.wait()
             if action == "remove":
-                assert (
-                    await client.delete(PHOTO + "?angle=side", headers=auth_headers)
-                ).status_code == 204
+                assert (await remove_reference(client, auth_headers, "side")).status_code == 204
             else:
                 await upload_angle(client, auth_headers, "side", "green")
         finally:

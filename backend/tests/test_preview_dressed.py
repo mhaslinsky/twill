@@ -18,6 +18,7 @@ from tests.test_image_undo_replace import _jpeg_bytes
 from tests.test_outfit_preview import (
     PHOTO,
     configure_layers,
+    remove_reference,
     request_images,
     request_prompt,
     upload,
@@ -304,14 +305,14 @@ async def test_the_photo_is_no_angle_and_needs_the_front_photo(
     paths = (await service.reference(preview_setup["user"])).paths
     assert (await service.person_inputs(preview_setup["user"], paths))[2] == first_hash
 
-    assert (await client.delete(PHOTO, headers=auth_headers)).status_code == 204
+    assert (await remove_reference(client, auth_headers)).status_code == 204
     kept = (await client.get(PHOTO, headers=auth_headers)).json()["photos"]
     assert set(kept) == {"dressed"}
     with pytest.raises(preview_service.HTTPException) as refused:
         await service.generate(preview_setup["outfit"], preview_setup["user"], False)
     assert (refused.value.status_code, refused.value.detail) == (409, "NO_PREVIEW_PHOTO")
 
-    removed = await client.delete(PHOTO + "?angle=dressed", headers=auth_headers)
+    removed = await remove_reference(client, auth_headers, "dressed")
     assert removed.status_code == 204
     assert (await client.get(address, headers=auth_headers)).status_code == 404
     assert (await client.get(PHOTO, headers=auth_headers)).status_code == 404
