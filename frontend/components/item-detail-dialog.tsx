@@ -75,6 +75,7 @@ import { toast } from 'sonner';
 import { SplitPhotoDialog } from '@/components/split-photo-dialog';
 import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
 import { CLOTHING_SUBTYPES, Item } from '@/lib/types';
 import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
@@ -533,7 +534,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
         <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden [&>button]:hidden">
           {/* Header - sticky */}
           <DialogHeader className="flex flex-row items-center gap-2 space-y-0 p-4 border-b flex-shrink-0">
-            <DialogTitle className="min-w-0 flex-1 text-left text-xl leading-tight line-clamp-2 break-words">
+            <DialogTitle tabIndex={-1} data-photo-heading className="min-w-0 flex-1 text-left text-xl leading-tight line-clamp-2 break-words">
               {item.name || (typeInfo ? typeInfo.label : item.type)}
             </DialogTitle>
             <div className="-mr-2 flex shrink-0 items-center">
@@ -782,9 +783,9 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         <Image src={img.thumbnail_url || img.image_url} alt="" fill className="object-cover" sizes="48px" />
                       </button>
                       {isEditing && (
-                        <div className="absolute -top-1 -right-1 flex gap-0.5">
+                        <div className="flex gap-1">
                           <button
-                            className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
+                            className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
                             onClick={() => {
                               setPrimary.mutate({ itemId: item.id, imageId: img.id });
@@ -793,16 +794,16 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           >
                             <Star className="h-2.5 w-2.5" />
                           </button>
-                          <button
-                            className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
-                            title={t('titles.deleteImage')}
-                            onClick={() => {
-                              deleteImage.mutate({ itemId: item.id, imageId: img.id });
-                              if (activeImageIndex > idx + comparisonImages.length) setActiveImageIndex((currentIndex) => currentIndex - 1);
-                            }}
-                          >
-                            <X className="h-2.5 w-2.5" />
-                          </button>
+                          <PhotoRemovalDialog src={img.image_url}
+                            trigger={<button type="button"
+                              className="grid size-11 place-items-center rounded-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              title={t('titles.deleteImage')}>
+                              <X className="h-2.5 w-2.5" />
+                            </button>}
+                            onRemove={async () => {
+                              await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id });
+                              setActiveImageIndex((currentIndex) => currentIndex > idx + comparisonImages.length ? currentIndex - 1 : currentIndex);
+                            }} />
                         </div>
                       )}
                     </div>

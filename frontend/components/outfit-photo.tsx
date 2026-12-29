@@ -5,6 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
+import { deleteOutfitPhoto } from '@/lib/delete-outfit-photo';
 import { PhotoButton } from '@/components/photo-button';
 import { api, API_BASE_PATH, getAccessToken } from '@/lib/api';
 import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
@@ -16,7 +18,7 @@ function usePhotoUpdate(outfit: Outfit) {
   const { data: session } = useSession();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const update = async (action: 'upload' | 'remove' | 'choice', value?: File | string) => {
+  const update = async (action: 'upload' | 'choice', value?: File | string) => {
     if (pending) return;
     setPending(true); setFailed(false);
     try {
@@ -29,8 +31,7 @@ function usePhotoUpdate(outfit: Outfit) {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!response.ok) throw new Error('Photo upload failed');
-      } else if (action === 'remove') await api.delete(path);
-      else await api.patch(`${path}-choice`, { choice: value });
+      } else await api.patch(`${path}-choice`, { choice: value });
       invalidateOutfitCaches(client, outfit.id);
     } catch { setFailed(true); }
     finally { setPending(false); }
@@ -62,9 +63,10 @@ export function OutfitPhoto({ outfit, large }: {
 }) {
   const translate = useTranslations('outfits.photo');
   const { update, pending, failed } = usePhotoUpdate(outfit);
+  const client = useQueryClient();
   const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
-    <h2 className="font-medium">{translate('title')}</h2>
+    <h2 tabIndex={-1} className="font-medium">{translate('title')}</h2>
     {photo && !large && <PhotoButton src={photo.image_url} alt={translate('title')} className="!mt-0 block max-w-full">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={photo.medium_url || photo.image_url} alt={translate('title')} className="max-h-96 max-w-full rounded-lg" />
@@ -76,7 +78,12 @@ export function OutfitPhoto({ outfit, large }: {
         if (file) void update('upload', file);
       }} />
     </label>
-    {photo && <Button variant="outline" disabled={pending} onClick={() => void update('remove')}>{translate('remove')}</Button>}
+    {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url}
+      trigger={<Button className="min-h-11" variant="outline" disabled={pending}>{translate('remove')}</Button>}
+      onRemove={async () => {
+        await deleteOutfitPhoto(outfit.id);
+        invalidateOutfitCaches(client, outfit.id);
+      }} />}
     {failed && <p role="alert" className="text-sm text-destructive">{translate('failed')}</p>}
   </section>;
 }

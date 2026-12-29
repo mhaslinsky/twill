@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { checkPhotoDismissals } from './photo-dismissals';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { act, fireEvent, render as testingRender, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -137,13 +138,14 @@ it('uploads, replaces, confirms removal and resets the file input', async () => 
   fireEvent.change(frontInput('replaceAngle'), { target: { files: [file] } });
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(2));
   await waitFor(() => expect(screen.getByText('remove')).toBeEnabled());
-  fireEvent.click(screen.getByText('remove'));
-  expect(screen.getByText('confirm')).toBeVisible();
+  const open = () => fireEvent.click(screen.getByText('remove'));
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  await checkPhotoDismissals(open, question);
+  open();
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', saved.medium_url);
+  expect(within(question()).getByText('confirm')).toBeVisible();
   expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(0);
-  fireEvent.click(screen.getByText('cancel'));
-  expect(screen.queryByText('confirm')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('remove'));
-  fireEvent.click(screen.getByText('remove'));
+  fireEvent.click(within(question()).getByRole('button', { name: 'remove' }));
   await waitFor(() => expect(screen.queryByRole('img')).not.toBeInTheDocument());
   expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo', expect.objectContaining({ method: 'DELETE' }));
   expect(client.getQueryState(['preview-photo'])?.isInvalidated).toBe(false);
@@ -301,10 +303,11 @@ it('keeps failed removal open and clears its error after a successful upload', a
   fireEvent.click(screen.getByRole('button', { expanded: false }));
   await screen.findByRole('img');
   fireEvent.click(screen.getByText('remove'));
-  fireEvent.click(screen.getByText('remove'));
-  expect(await screen.findByRole('alert')).toBeVisible();
-  expect(screen.getByText('confirm')).toBeVisible();
-  expect(screen.getByText('cancel')).toBeEnabled();
+  const question = within(screen.getByRole('dialog'));
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
+  expect(await question.findByRole('alert')).toBeVisible();
+  expect(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('img')).toHaveAttribute('src', saved.medium_url);
+  fireEvent.click(question.getByRole('button', { name: 'cancel' }));
   fireEvent.change(frontInput('replaceAngle'), { target: { files: [new File(['photo'], 'photo.jpg')] } });
   await waitFor(() => expect(screen.getByText('remove')).toBeEnabled());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -434,8 +437,9 @@ it('shows three angles and the photo in clothes, each with its own upload and re
   }
   const side = within(screen.getByRole('group', { name: 'side' }));
   fireEvent.click(side.getByText('remove'));
-  expect(side.getByText('confirmAngle')).toBeVisible();
-  fireEvent.click(side.getByText('remove'));
+  const question = within(screen.getByRole('dialog', { name: 'confirmAngle' }));
+  expect(question.getByRole('img')).toHaveAttribute('src', '/side-medium');
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
   await waitFor(() => expect(screen.queryByRole('img', { name: 'side' })).not.toBeInTheDocument());
   expect(screen.getByRole('img', { name: 'quarter' })).toBeVisible();
   expect(screen.getByRole('img', { name: 'title' })).toBeVisible();
@@ -521,7 +525,8 @@ it('keeps the saved preview when deletion fails', async () => {
   render(<OutfitPreview outfitId="one" />);
   fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('failed');
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }));
   expect(screen.getByRole('img')).toBeVisible();
 });
 

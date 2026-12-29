@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ItemDetailDialog } from '@/components/item-detail-dialog';
@@ -18,7 +18,7 @@ vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: {} }) }
 vi.mock('@/lib/hooks/use-items', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/hooks/use-items')>();
   return Object.fromEntries(Object.keys(original).map((key) => [key,
-    () => ({ data: undefined, isPending: false, mutateAsync: vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
+    () => ({ data: undefined, isPending: false, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
   ]));
 });
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); preferenceState.data = undefined; });
@@ -153,6 +153,9 @@ it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo action
   const extra = document.querySelector('button img[src="/extra.webp"]')!;
   await interact(() => { fireEvent.click(extra.closest('button')!); });
   await interact(() => { fireEvent.click(screen.getByTitle(action)); });
+  if (action === 'titles.deleteImage') {
+    await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
+  }
   const mutation = action === 'titles.deleteImage' ? mutations.deleteImage : mutations.setPrimary;
   expect(mutation).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
@@ -186,15 +189,43 @@ it('resets an open viewer when stored comparison photos arrive', async () => {
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', item.image_url);
 });
 
-it('keeps the active comparison when an extra photo is deleted', async () => {
+it('asks before deleting an extra photo and keeps the active comparison', async () => {
+  const closeItem = vi.fn();
   render(<QueryClientProvider client={new QueryClient()}>
-    <ItemDetailDialog item={customItem} open onOpenChange={vi.fn()} />
+    <ItemDetailDialog item={customItem} open onOpenChange={closeItem} />
   </QueryClientProvider>);
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   await interact(() => { fireEvent.click(comparisonButton('photoViewer.redrawn')); });
   expect(screen.getByLabelText('open', { exact: true }).querySelector('img')).toHaveAttribute('src', '/redrawn.jpg');
-  await interact(() => { fireEvent.click(screen.getByTitle('titles.deleteImage')); });
-  expect(mutations.deleteImage).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
+  const trigger = screen.getByTitle('titles.deleteImage');
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  for (const dismiss of [
+    () => fireEvent.click(within(question()).getByRole('button', { name: 'cancel' })),
+    () => fireEvent.keyDown(question(), { key: 'Escape' }),
+    () => {
+      const overlay = question().previousElementSibling!;
+      fireEvent.pointerDown(overlay, { button: 0 });
+      fireEvent.click(overlay);
+    },
+  ]) {
+    await interact(() => { fireEvent.click(trigger); });
+    await interact(dismiss);
+    expect(question).toThrow();
+    expect(trigger).toHaveFocus();
+    expect(closeItem).not.toHaveBeenCalled();
+  }
+  await interact(() => { fireEvent.click(trigger); });
+  expect(mutations.deleteImage).not.toHaveBeenCalled();
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/extra.webp');
+  const confirm = () => interact(() => { fireEvent.click(within(question()).getByRole('button', { name: 'remove' })); });
+  mutations.deleteImage.mockRejectedValueOnce(new Error('Refused'));
+  await confirm();
+  expect(within(question()).getByRole('alert')).toHaveTextContent('failed');
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/extra.webp');
+  await confirm();
+  expect(mutations.deleteImage.mock.calls).toEqual([
+    [{ itemId: 'shirt', imageId: 'extra' }], [{ itemId: 'shirt', imageId: 'extra' }],
+  ]);
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', '/redrawn.jpg');
 });

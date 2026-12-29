@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
@@ -26,14 +26,12 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
     queueMicrotask(() => { if (!disposed && autoDraw && !started.current) { started.current = true; void draw(); } });
     return () => { disposed = true; };
   }, [autoDraw, draw]);
-  const [deleting, setDeleting] = useState(false);
   const { open: openBox, box } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
   const [compareConfirm, setCompareConfirm] = useState(false);
   const [expanded, setExpanded] = useState(false);
   // The outfit page shows its controls and the other picture without a tap.
   const collapsed = !detail && Boolean(cardImageUrl) && !expanded;
   const selectedPreview = Boolean(cardImageUrl && cardImageIsPreview);
-  const tc = useTranslations('common');
   return <div className={children && preview && detail && !cardImageUrl ? "grid min-w-0 items-start gap-4 sm:grid-cols-2" : "min-w-0 space-y-3"}>
     {children}
     {!detail && cardImageUrl && <Button variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{t(expanded ? 'hide' : preview ? 'show' : 'title')}</Button>}
@@ -52,7 +50,8 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
       <StaleLines preview={preview} />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Button size="sm" variant="outline" disabled={pending} onClick={() => openBox({ redraw: true })}>{t('redraw')}</Button>
-        <Button size="sm" variant="outline" disabled={pending} onClick={() => setDeleting(true)}>{t('delete')}</Button>
+        <PhotoRemovalDialog trigger={<Button size="sm" variant="outline" disabled={pending}>{t('delete')}</Button>}
+          words={{ title: t('deleteConfirm'), confirm: t('delete'), failed: t('failed') }} onRemove={remove} />
       </div>
     </>}
     </div>
@@ -63,14 +62,5 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
       });
     }} />
     {box}
-    <Dialog open={deleting} onOpenChange={setDeleting}>
-      <DialogContent aria-describedby={undefined} className="max-w-sm">
-        <DialogTitle>{t('deleteConfirm')}</DialogTitle>
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={() => setDeleting(false)}>{tc('cancel')}</Button>
-          <Button disabled={pending} onClick={() => { setDeleting(false); void remove(); }}>{t('delete')}</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
   </div>;
 }

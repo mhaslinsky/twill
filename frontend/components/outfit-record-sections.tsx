@@ -9,7 +9,8 @@ import { FeedbackDialog } from '@/components/feedback-dialog';
 import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { PhotoButton } from '@/components/photo-button';
-import { api } from '@/lib/api';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
+import { deleteOutfitPhoto } from '@/lib/delete-outfit-photo';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { OutfitRecordDetail, RecordPhoto } from '@/lib/hooks/use-outfit-record';
@@ -23,17 +24,16 @@ export const WEARS_ID = 'wears';
 function Section({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
   return (
     <section id={id} tabIndex={id ? -1 : undefined} className="scroll-mt-20 space-y-3 border-t pt-4 outline-none">
-      <h2 className="font-title text-action uppercase text-muted-foreground">{title}</h2>
+      <h2 tabIndex={-1} className="font-title text-action uppercase text-muted-foreground">{title}</h2>
       {children}
     </section>
   );
 }
 
-function Photos({ photos, alt, removing, onRemove }: {
+function Photos({ photos, alt, onRemove }: {
   photos: RecordPhoto[];
   alt: string;
-  removing: boolean;
-  onRemove: (id: string) => void;
+  onRemove: (id: string) => Promise<void>;
 }) {
   const t = useTranslations('outfits.photo');
   if (!photos.length) return null;
@@ -45,7 +45,9 @@ function Photos({ photos, alt, removing, onRemove }: {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={photo.urls.medium_url || photo.urls.image_url} alt={alt} className="max-h-48 rounded-lg bg-muted object-contain" />
           </PhotoButton>
-          <Button variant="ghost" size="sm" disabled={removing} onClick={() => onRemove(photo.id)}>{t('remove')}</Button>
+          <PhotoRemovalDialog src={photo.urls.medium_url || photo.urls.image_url}
+            trigger={<Button className="min-h-11" variant="ghost" size="sm">{t('remove')}</Button>}
+            onRemove={() => onRemove(photo.id)} />
         </div>
       ))}
     </div>
@@ -91,23 +93,14 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
   const detail = useTranslations('outfits.detail');
   const typeLabel = useTypeLabel();
   const locale = useLocale();
-  const photoText = useTranslations('outfits.photo');
   const client = useQueryClient();
-  const [removing, setRemoving] = useState(false);
   // The dialog resets its text when this object changes, so it is made once per opening.
   const [noted, setNoted] = useState<{ id: string; feedback: { rating: null; comment: string | null } }>();
   const removePhoto = async (photoId: string) => {
-    setRemoving(true);
-    try {
-      await api.delete(`/outfits/${record.id}/photo?photo_id=${photoId}`);
-      invalidateOutfitCaches(client, outfitId);
-      // The photo can also sit on a copy's page or its record's.
-      client.invalidateQueries({ queryKey: queryKeys.everyOutfit });
-    } catch {
-      toast.error(photoText('failed'));
-    } finally {
-      setRemoving(false);
-    }
+    await deleteOutfitPhoto(record.id, photoId);
+    invalidateOutfitCaches(client, outfitId);
+    // The photo can also sit on a copy's page or its record's.
+    client.invalidateQueries({ queryKey: queryKeys.everyOutfit });
   };
   const day = (value: string) =>
     formatDate(value, locale, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -119,7 +112,7 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
     <>
       {otherPhotos.length > 0 && (
         <Section title={t('photos')}>
-          <Photos photos={otherPhotos} alt={t('photos')} removing={removing} onRemove={removePhoto} />
+          <Photos photos={otherPhotos} alt={t('photos')} onRemove={removePhoto} />
         </Section>
       )}
 
@@ -146,7 +139,7 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
                 {wear.modification_notes && (
                   <p className="text-sm text-muted-foreground whitespace-pre-line">{wear.modification_notes}</p>
                 )}
-                <Photos photos={wear.photos.filter(notShownAbove)} alt={t('wearPhoto', { date: day(wear.local_date) })} removing={removing} onRemove={removePhoto} />
+                <Photos photos={wear.photos.filter(notShownAbove)} alt={t('wearPhoto', { date: day(wear.local_date) })} onRemove={removePhoto} />
               </li>
             ))}
           </ul>

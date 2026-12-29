@@ -18,7 +18,8 @@ it('shows the selected outfit photo on the card', () => {
   expect(container.querySelector('img')).toHaveAttribute('src', '/private-photo.jpg');
 });
 
-import { fireEvent, waitFor } from '@testing-library/react';
+import { checkPhotoDismissals } from './photo-dismissals';
+import { fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '@/lib/query-client';
 import { OutfitPhoto, PictureChoice } from '@/components/outfit-photo';
@@ -38,7 +39,21 @@ it('attaches, chooses, deletes and reports failures', async () => {
   fireEvent.change(screen.getByLabelText('choice'), { target: { value: 'preview' } });
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/photo-choice'), expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ choice: 'preview' }) })));
   await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  const deletes = () => vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'DELETE');
+  await checkPhotoDismissals(open, question);
+  open();
+  expect(deletes()).toHaveLength(0);
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/small.jpg');
+  const confirm = () => fireEvent.click(within(question()).getByRole('button', { name: 'remove' }));
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({}) } as Response);
+  confirm();
+  expect(await within(question()).findByRole('alert')).toHaveTextContent('failed');
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/small.jpg');
+  confirm();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(deletes()).toHaveLength(2);
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo'), expect.objectContaining({ method: 'DELETE' })));
   await waitFor(() => expect(screen.getByLabelText('choice')).toBeEnabled());
   vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, json: async () => ({}) } as Response);
