@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatique",
     "lengthGuess": "Automatique : {value}",
     "actions": {
+      "stillClean": "Encore propre",
+      "stillCleanSuccess": "Marqué comme propre",
+      "stillCleanError": "Impossible de marquer comme propre",
       "backgroundRemoveError": "Échec de la suppression de l'arrière-plan",
       "backgroundRemoved": "Arrière-plan supprimé",
       "cancelEditing": "Annuler la modification",

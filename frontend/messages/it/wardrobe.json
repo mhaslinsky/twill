@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatica",
     "lengthGuess": "Automatica: {value}",
     "actions": {
+      "stillClean": "Ancora pulito",
+      "stillCleanSuccess": "Segnato come pulito",
+      "stillCleanError": "Impossibile segnare come pulito",
       "backgroundRemoveError": "Rimozione sfondo fallita",
       "backgroundRemoved": "Sfondo rimosso",
       "cancelEditing": "Annulla modifica",

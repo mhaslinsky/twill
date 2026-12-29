@@ -77,7 +77,7 @@ import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
 import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
-import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
+import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useStillClean, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
 import { CLOTHING_SUBTYPES, Item } from '@/lib/types';
 import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
 import { usePreferences } from '@/lib/hooks/use-preferences';
@@ -246,6 +246,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const logWash = useLogWash();
   const hasDirtyCopies = Boolean(item && (item.needs_wash || item.clean_count < item.quantity));
   const putInWash = usePutInWash();
+  const stillClean = useStillClean();
   const { data: washHistory } = useWashHistory(item?.id || '');
   const { data: wearStats } = useItemWearStats(item?.id || '');
   const { data: wearHistory } = useItemWearHistory(item?.id || '', 20);
@@ -1117,7 +1118,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 text-xs"
+                          className="min-h-11 text-xs"
                           onClick={handleLogWear}
                           disabled={logWear.isPending}
                         >
@@ -1131,9 +1132,9 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 text-xs"
+                          className="min-h-11 text-xs"
                           onClick={hasDirtyCopies ? handleMarkWashed : handlePutInWash}
-                          disabled={logWash.isPending || putInWash.isPending}
+                          disabled={logWash.isPending || putInWash.isPending || stillClean.isPending}
                         >
                           {logWash.isPending || putInWash.isPending ? (
                             <Loader2 className="h-3 w-3 animate-spin mr-1" />
@@ -1142,6 +1143,17 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           )}
                           {t(hasDirtyCopies ? 'actions.markWashed' : 'actions.putInWash')}
                         </Button>
+                        {hasDirtyCopies && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="min-h-11 text-xs"
+                            disabled={logWash.isPending || putInWash.isPending || stillClean.isPending}
+                            onClick={() => stillClean.mutate(item.id)}
+                          >
+                            {t('actions.stillClean')}
+                          </Button>
+                        )}
                       </div>
                     </div>
                     <div className="space-y-1.5">

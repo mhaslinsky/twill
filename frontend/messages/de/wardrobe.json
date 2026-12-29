@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatisch",
     "lengthGuess": "Automatisch: {value}",
     "actions": {
+      "stillClean": "Noch sauber",
+      "stillCleanSuccess": "Als sauber markiert",
+      "stillCleanError": "Konnte nicht als sauber markiert werden",
       "backgroundRemoveError": "Hintergrund konnte nicht entfernt werden",
       "backgroundRemoved": "Hintergrund entfernt",
       "cancelEditing": "Bearbeitung abbrechen",

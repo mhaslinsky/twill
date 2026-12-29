@@ -277,6 +277,9 @@
     "lengthAutomatic": "自動",
     "lengthGuess": "自動：{value}",
     "actions": {
+      "stillClean": "まだきれい",
+      "stillCleanSuccess": "きれいに戻しました",
+      "stillCleanError": "きれいに戻せませんでした",
       "backgroundRemoveError": "背景の削除に失敗しました",
       "backgroundRemoved": "背景を削除しました",
       "cancelEditing": "編集をキャンセル",

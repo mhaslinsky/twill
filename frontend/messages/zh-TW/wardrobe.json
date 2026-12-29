@@ -277,6 +277,9 @@
     "lengthAutomatic": "自動",
     "lengthGuess": "自動：{value}",
     "actions": {
+      "stillClean": "還乾淨",
+      "stillCleanSuccess": "已標記為乾淨",
+      "stillCleanError": "無法標記為乾淨",
       "backgroundRemoveError": "移除背景失敗",
       "backgroundRemoved": "背景已移除",
       "cancelEditing": "取消編輯",
