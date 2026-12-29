@@ -256,3 +256,28 @@ it('leaves the pieces and See it on me on Today after a refused first drawing', 
   expect(screen.getByRole('button', { name: 'See it on me' })).toBeEnabled()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+it.each(places)('closes the box on %s at a press outside it', async (_place, label, ui) => {
+  if (label === 'Redraw') ai.preview = drawn
+  show(ui())
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  // The dialog starts to listen a task after it opens, so the press is repeated until it is heard.
+  await waitFor(() => {
+    const overlay = screen.getByRole('dialog').previousElementSibling!
+    fireEvent.pointerDown(overlay, { isPrimary: true, button: 0, pointerId: 1, pointerType: 'mouse' })
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+  expect(ai.draw).not.toHaveBeenCalled()
+})
+
+it('neither flicks nor answers Today with the press that closes the box', async () => {
+  const onFlick = vi.fn()
+  show(stage({}, onFlick))
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  const overlay = screen.getByRole('dialog').previousElementSibling!
+  fireEvent.pointerDown(overlay, { isPrimary: true, button: 0, pointerId: 1, clientX: 0 })
+  fireEvent.pointerMove(overlay, { pointerId: 1, clientX: 300 })
+  fireEvent.pointerUp(overlay, { pointerId: 1, clientX: 300 })
+  expect(onFlick).not.toHaveBeenCalled()
+})

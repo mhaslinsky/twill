@@ -18,7 +18,8 @@ interface Asked {
   comparisonCallId?: string;
 }
 
-// The box's events still reach its React parents, such as Today's flicked picture.
+// The box's keys and drags still reach its React parents, such as Today's flicked picture.
+// Pointer events are left alone: stopped here, the dialog never hears a press outside it.
 const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 /** The one box that asks for a note and a pose before a picture is drawn. */
@@ -60,7 +61,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
   const label = t(redraw ? 'redraw' : 'see');
   const field = t(redraw ? 'changeNote' : 'note');
 
-  const box = <div className="contents" onKeyDown={keep} onPointerDown={keep} onPointerMove={keep} onPointerUp={keep} onDragStart={keep}>
+  const box = <div className="contents" onKeyDown={keep} onDragStart={keep}>
     <Dialog open={shown} onOpenChange={show}>
       <DialogContent aria-describedby={undefined} className="max-w-sm">
         <DialogTitle>{label}</DialogTitle>
