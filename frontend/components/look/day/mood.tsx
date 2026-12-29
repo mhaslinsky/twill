@@ -19,14 +19,16 @@ export function moodRequest(value: string) {
 export function MoodField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = useTranslations('suggest');
   return (
-    <input
-      type="text"
-      aria-label={t('mood')}
-      placeholder={t('mood')}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      maxLength={200}
-      className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-[16px]"
-    />
+    <label className="block w-full text-left">
+      <span className="mb-1 block text-label text-muted-foreground">{t('mood')}</span>
+      <input
+        type="text"
+        placeholder={t('moodExample')}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        maxLength={200}
+        className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-[16px] text-foreground"
+      />
+    </label>
   );
 }

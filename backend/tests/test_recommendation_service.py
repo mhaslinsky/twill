@@ -6,11 +6,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event
 
+from app.api.outfits import SuggestRequest
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, TimeOfDay
 from app.models.preference import UserPreference
 from app.models.user import User
-from app.services.item_scorer import ScoredItem
+from app.services import recommendation_service
+from app.services.item_scorer import TOP_N, ScoredItem
 from app.services.recommendation_service import (
     RECOMMENDATION_PROMPT,
     AIRecommendationError,
@@ -22,7 +24,8 @@ from app.services.recommendation_service import (
     suggestion_context,
 )
 from app.services.weather_service import WeatherData
-from tests.recommendation_helpers import generation_fakes
+from app.utils.timezone import get_user_today
+from tests.recommendation_helpers import fake_ai, generation_fakes
 from tests.recommendation_helpers import weather as _weather
 
 
@@ -1648,8 +1651,6 @@ async def test_mood_rejects_overlong_text(client, auth_headers, monkeypatch, rou
 
 
 def test_blank_mood_equals_absent():
-    from app.api.outfits import SuggestRequest
-
     absent = SuggestRequest.model_validate({})
     blank = SuggestRequest.model_validate({"mood": " \t\n"})
     assert blank.mood is absent.mood is None
@@ -1657,10 +1658,6 @@ def test_blank_mood_equals_absent():
 
 @pytest.mark.asyncio
 async def test_mood_prompt_and_cache(db_session, test_user, monkeypatch):
-    from app.services.item_scorer import TOP_N
-    from app.utils.timezone import get_user_today
-    from tests.recommendation_helpers import fake_ai
-
     test_user.preferences = None
     names = ["plain shirt"] * TOP_N + [
         "low rank blue shirt",
@@ -1691,8 +1688,6 @@ async def test_mood_prompt_and_cache(db_session, test_user, monkeypatch):
     await db_session.commit()
 
     service = RecommendationService(db_session)
-    from app.services import recommendation_service
-
     score = recommendation_service.score_items
 
     def low_score_last(**kwargs):
@@ -1740,3 +1735,14 @@ async def test_mood_prompt_and_cache(db_session, test_user, monkeypatch):
     await service.generate_recommendations(test_user, "casual", mood=mood, **kwargs)
     pop.assert_not_awaited()
     push.assert_not_awaited()
+
+    chosen = items[TOP_N + 3]
+    await service.generate_recommendations(
+        test_user,
+        "casual",
+        mood=mood,
+        include_items=[chosen.id],
+        exclude_items=[chosen.id],
+        **kwargs,
+    )
+    assert '"excluded shirt" | shirt' in ai.generate_text.call_args.args[0]

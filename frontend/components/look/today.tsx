@@ -2,13 +2,13 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { MoodField, moodRequest, useDayMood } from '@/components/look/day/mood';
 import { useTranslations } from 'next-intl';
 import { Undo2 } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { clothesClass } from '@/components/look/tile';
 import { SwapPicker } from '@/components/swap-picker';
 import { ActionBar } from '@/components/look/action-bar';
+import { MoodField, moodRequest, useDayMood } from '@/components/look/day/mood';
 import { FreshOrWash } from '@/components/look/fresh-or-wash';
 import { TILE_GAP } from '@/components/look/list-grid';
 import { OutfitStage } from '@/components/look/outfit-stage';
@@ -422,19 +422,17 @@ export function Today() {
             <section className="relative flex min-h-[26rem] flex-col items-center justify-center gap-4 bg-plate px-4 text-center text-plate-foreground dark:[&_[data-words]]:text-plate-foreground dark:[&_[data-words]]:[text-shadow:none] lg:h-[calc(100dvh-14rem)] lg:w-[calc(max(26rem,100dvh-14rem)*var(--picture,0.667))] lg:max-w-[60%] lg:shrink-0">
               <Degrees />
               <h1 className="text-title uppercase">{t('nothing')}</h1>
-              <div className="flex w-full items-center gap-2">
-                <MoodField value={mood} onChange={setMood} />
-                <Button data-generate className="min-h-11" disabled={busy} onClick={() => {
-                  const date = getToday();
-                  generate.mutate({
-                    date,
-                    occasion: preferences?.default_occasion || 'casual',
-                    ...moodRequest(date === today ? mood : ''),
-                  });
-                }}>
-                  {day('generate')}
-                </Button>
-              </div>
+              <MoodField value={mood} onChange={setMood} />
+              <Button data-generate className="min-h-11" disabled={busy} onClick={() => {
+                const date = getToday();
+                generate.mutate({
+                  date,
+                  occasion: preferences?.default_occasion || 'casual',
+                  ...moodRequest(date === today ? mood : ''),
+                });
+              }}>
+                {day('generate')}
+              </Button>
               {generate.isPending && <p role="status">{common('loading')}</p>}
               {generate.isError && <p role="alert">{day('generateFailed')}</p>}
             </section>

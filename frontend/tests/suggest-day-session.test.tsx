@@ -645,6 +645,9 @@ it('keeps the mood after a failed request and starts the next day empty', async 
   show()
   const mood = await screen.findByRole('textbox', { name: 'mood' })
   fireEvent.change(mood, { target: { value: '  blue layers  ' } })
+  expect(screen.getByText('mood', { selector: 'label span' })).toBeVisible()
+  expect(mood).toHaveAttribute('placeholder', 'moodExample')
+  expect(mood.closest('label')).toHaveClass('w-full')
   await click('generate')
   expect(posts(/suggest-options/)).toEqual([['/outfits/suggest-options', {
     date: TODAY, occasion: 'casual', include_items: [], mood: 'blue layers',

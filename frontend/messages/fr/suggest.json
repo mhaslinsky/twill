@@ -1,5 +1,6 @@
 {
   "mood": "Envie de",
+  "moodExample": "ma veste en jean",
   "aiOff": "IA indisponible. Choisissez une de vos tenues.",
   "baseItem": {
     "all": "Tous",

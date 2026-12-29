@@ -1877,7 +1877,7 @@ class RecommendationService:
             existing_ids = {item.id for item in candidates}
             missing_ids = include_set - existing_ids
 
-            if missing_ids and not mood:
+            if missing_ids:
                 result = await self.db.execute(
                     select(ClothingItem).where(
                         and_(

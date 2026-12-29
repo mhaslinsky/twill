@@ -1,5 +1,6 @@
 {
   "mood": "In the mood for",
+  "moodExample": "my denim jacket",
   "aiOff": "AI is not available. Pick one of your outfits.",
   "baseItem": {
     "all": "All",

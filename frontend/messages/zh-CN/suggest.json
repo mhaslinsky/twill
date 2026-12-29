@@ -1,5 +1,6 @@
 {
   "mood": "想穿什么",
+  "moodExample": "我的牛仔夹克",
   "aiOff": "AI 不可用。请从你的穿搭中选择。",
   "baseItem": {
     "all": "全部",

@@ -14,8 +14,8 @@ import { LOCATION_ADDRESS } from '@/lib/places';
 import { displayValue, formatTemp, toCelsius, toF, type TempUnit } from '@/lib/temperature';
 import type { CurrentWeather, Item, SuggestRequest } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { PiecePicker } from './piece-picker';
 import { MoodField, moodRequest } from './mood';
+import { PiecePicker } from './piece-picker';
 
 const CONDITIONS = { sunny: 'clear', cloudy: 'cloudy', rainy: 'rain' } as const;
 const RAIN_CHANCE = { sunny: 10, cloudy: 30, rainy: 80 } as const;
@@ -121,10 +121,8 @@ export function Ask({ wish, onWish, current, children }: {
       ) : (
         <button ref={pick} type="button" className={cn(WORD, '-ml-2 block text-left')} onClick={() => setPicking(true)}>{t('baseItem.chooseItem')}</button>
       )}
-      <div className="flex items-center gap-2">
-        <MoodField value={wish.mood} onChange={(mood) => onWish({ mood })} />
-        {children}
-      </div>
+      <MoodField value={wish.mood} onChange={(mood) => onWish({ mood })} />
+      <div className="flex gap-2 [&>*]:min-h-11 [&>*]:min-w-0 [&>*]:flex-1">{children}</div>
       {picking && (
         <PiecePicker
           onClose={() => setPicking(false)}
