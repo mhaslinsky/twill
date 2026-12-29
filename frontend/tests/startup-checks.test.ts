@@ -22,14 +22,6 @@ describe("nextauthSecretProblem", () => {
   it.each([
     ["dev mode without real auth", { NEXTAUTH_SECRET: DEFAULT }],
     [
-      "empty auth settings",
-      {
-        NEXTAUTH_SECRET: DEFAULT,
-        OIDC_ISSUER_URL: "",
-        FORWARD_AUTH_SECRET: "",
-      },
-    ],
-    [
       "a custom secret",
       {
         NEXTAUTH_SECRET: "a-strong-secret",

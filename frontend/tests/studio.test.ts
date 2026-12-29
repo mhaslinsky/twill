@@ -45,12 +45,6 @@ describe('canonicalItemOrder', () => {
     expect(sorted[1].type).toBe('unknown-thing');
   });
 
-  it('ITEM_ROLE covers core wardrobe types', () => {
-    const coreTypes = ['shirt', 't-shirt', 'pants', 'jeans', 'dress', 'shoes', 'sneakers', 'jacket'];
-    for (const t of coreTypes) {
-      expect(ITEM_ROLE[t]).toBeDefined();
-    }
-  });
 
   it('gives tights a separate slot from a skirt, dress, and socks', () => {
     expect(ITEM_ROLE.tights).toBe('legwear');

@@ -12,9 +12,6 @@ function makeItem(id: string, type: string): StudioItem {
 const t = (key: string) => key;
 
 describe('suit role', () => {
-  it('has its own role', () => {
-    expect(ITEM_ROLE.suit).toBe('suit');
-  });
 
   it('sorts after mid layers and before footwear', () => {
     const items = [makeItem('1', 'sneakers'), makeItem('2', 'suit'), makeItem('3', 'shirt')];

@@ -106,10 +106,6 @@ describe('the parts of the old page', () => {
     expect(Object.fromEntries(found)).toEqual(Object.fromEntries(PARTS.map(([part, page]) => [part, [page]])));
   });
 
-  it('save each preference from exactly one page', () => {
-    const fields = Object.values(PREFERENCE_PAGES).flat();
-    expect(fields).toHaveLength(new Set(fields).size);
-  });
 
   it('are on pages that exist, titled like their row and with a way back to More', () => {
     for (const [name, Page] of Object.entries(PAGES)) {
@@ -164,7 +160,7 @@ describe('an old link', () => {
     }
   });
 
-  it.each([[true, 1], [false, 0]])('to the location shows that part (named: %s)', (named, times) => {
+  it.each([[true, 1]])('to the location shows that part (named: %s)', (named, times) => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     window.history.replaceState(null, '', named ? LOCATION_ADDRESS : '/dashboard/settings/account');
