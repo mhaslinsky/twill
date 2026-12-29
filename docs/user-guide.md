@@ -293,7 +293,7 @@ A link or bookmark to an outfit that was merged into another opens the remaining
 
 Tap a day to see its outfits (below the calendar on a phone, beside it on a computer), both worn and suggested, with their stars; tap an outfit to open it, and tap the day again to close it. A planned outfit is shown as its pieces. With no day chosen, the space shows the clothes and shoes you wore twice or more that month (swipe the row if there are more than four); socks, underwear and accessories are not counted. Change months with the buttons at the bottom of a phone screen, or the arrows at the top on a computer.
 
-Choose **List** to see logged wears, newest first, and **Month** to return. Each wear shows the garments worn and a photo when available. Choose **Rate**, select the stars, write or change that day's comment if you like, then choose **Save**. Choose **Clear rating** to remove it; it is unavailable while the comment has unsaved changes.
+Choose **List** to see logged wears, newest first, and **Month** to return. Each wear shows the garments worn. With **Automatic**, it adds a photo from that day if there is one, or the outfit's AI preview if available. **My photo** shows only a photo from that day, and **AI preview** shows only the drawing. Choose **Rate**, select the stars, write or change that day's comment if you like, then choose **Save**. Choose **Clear rating** to remove it; it is unavailable while the comment has unsaved changes.
 
 To remove a wear, choose **Undo** on its row. If **Washed since?** appears, leave washed items checked, then choose **Confirm**.
 

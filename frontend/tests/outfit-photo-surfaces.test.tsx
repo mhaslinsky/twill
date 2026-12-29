@@ -62,3 +62,40 @@ it('detail shows the own photo beside the pieces with the preview below', () => 
   expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
   expect(screen.getByText('Photo controls').closest('details')).toBeNull();
 });
+
+it('history frames the selected drawing once and gives it an AI preview label', async () => {
+  const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');
+  const picture = outfitPreviewNetworkFake.preview!.medium_url!;
+  const wear = {
+    id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items, photos: [],
+    card_image_url: picture, card_image_drawn: true,
+  };
+  const { container } = render(<OutfitHistoryCard
+    outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
+    wear={wear}
+  />);
+
+  const image = screen.getByRole('img', { name: 'title' });
+  expect(image).toHaveAttribute('src', picture);
+  expect(image.parentElement?.style.getPropertyValue('--ratio')).toBe(String(2 / 3));
+  expect(screen.queryByAltText('outfitPicture')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'show' }));
+  expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
+  expect(Array.from(container.querySelectorAll('img')).filter(
+    (entry) => entry.getAttribute('src') === picture,
+  )).toEqual([image]);
+});
+
+it('history shows the clothes alone when no picture was selected', () => {
+  const wear = {
+    id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items,
+    photos: [{ urls: { medium_url: fixture.card_image_url! } }],
+    card_image_url: null, card_image_drawn: false,
+  };
+  render(<OutfitHistoryCard
+    outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
+    wear={wear}
+  />);
+  expect(screen.getByRole('img', { name: 'Blue shirt' })).toBeVisible();
+  expect(screen.getAllByRole('img')).toHaveLength(1);
+});
