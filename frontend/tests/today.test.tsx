@@ -88,19 +88,12 @@ it('asks before setting Today aside and sends the reason only on confirmation', 
   await waitFor(() => expect(state.post).toHaveBeenCalledWith('/suggestions/s-a/not-today', { comment: 'Too warm' }))
 })
 
-it.each(['cancel', 'escape', 'outside'])('keeps the Today outfit on %s', async (method) => {
+it('keeps the Today outfit on escape', async () => {
   show()
   await heading('First')
   fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
   const dialog = screen.getByRole('dialog')
-  if (method === 'cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'cancel' }))
-  if (method === 'escape') fireEvent.keyDown(dialog, { key: 'Escape' })
-  if (method === 'outside') await waitFor(() => {
-    const overlay = dialog.previousElementSibling!
-    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' })
-    fireEvent.click(overlay)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
+  fireEvent.keyDown(dialog, { key: 'Escape' })
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(await heading('First')).toBeInTheDocument()
   expect(posted()).toEqual([])

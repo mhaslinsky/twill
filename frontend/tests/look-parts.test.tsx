@@ -5,7 +5,6 @@ import tailwindcss from 'tailwindcss';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ActionBar } from '@/components/look/action-bar';
-import { ClothesBand } from '@/components/look/clothes-band';
 import { PieceCaption } from '@/components/look/piece-caption';
 import { ScreenTitle } from '@/components/look/screen-title';
 import { cn } from '@/lib/utils';
@@ -25,12 +24,6 @@ it('allows either action to be missing, and draws nothing with neither', () => {
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   view.rerender(<ActionBar />);
   expect(view.container).toBeEmptyDOMElement();
-});
-
-it('puts one plate band behind a row of pieces', () => {
-  render(<ClothesBand aria-label="pieces"><span>one</span><span>two</span></ClothesBand>);
-  expect(screen.getByLabelText('pieces')).toHaveClass('bg-plate', 'flex');
-  expect(screen.getByLabelText('pieces').children).toHaveLength(2);
 });
 
 it('captions a piece, with or without a brand', () => {

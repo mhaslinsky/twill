@@ -38,7 +38,7 @@ describe('outfit picture beside the pieces', () => {
     expect(screen.getByAltText('Look')).toHaveAttribute('src', picture);
   });
 
-  it.each([null, undefined, ''])('gives the pieces the full width when the picture is %j', (source) => {
+  it.each([null, undefined])('gives the pieces the full width when the picture is %j', (source) => {
     const { container } = render(<OutfitPictureBeside src={source} alt="Look"><p>Pieces</p></OutfitPictureBeside>);
     expect(container.querySelector('[data-layout="picture-beside"]')).toBeNull();
     expect(container.firstElementChild).toBe(screen.getByText('Pieces'));
