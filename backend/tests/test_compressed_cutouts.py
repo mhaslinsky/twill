@@ -366,7 +366,11 @@ async def test_inactive_live_copy_missing_after_gallery_delete_is_history(
     response = await client.post(prefix + f"/images/{gallery_id}/set-primary", headers=auth_headers)
     assert response.status_code == 200, response.text
     assert response.json()["image_path"] != inactive["image_path"]
-    response = await client.delete(prefix + f"/images/{gallery_id}", headers=auth_headers)
+    response = await client.delete(
+        prefix + f"/images/{gallery_id}",
+        headers=auth_headers,
+        params={"shown": inactive["image_path"].rsplit("/", 1)[-1]},
+    )
     assert response.status_code == 204, response.text
     assert all(not service.get_image_path(path).exists() for path in inactive.values())
     totals = await load_script().compress_items(db_session, [item_id], service, False)
