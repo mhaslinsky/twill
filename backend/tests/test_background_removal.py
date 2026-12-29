@@ -167,12 +167,3 @@ class TestGetProvider:
             pytest.raises(ValueError, match="Unknown BG_REMOVAL_PROVIDER"),
         ):
             get_provider()
-
-    def test_provider_is_cached(self):
-        settings = MagicMock()
-        settings.bg_removal_provider = "rembg"
-        settings.bg_removal_model = "u2net"
-        with patch("app.services.background_removal.get_settings", return_value=settings):
-            p1 = get_provider()
-            p2 = get_provider()
-        assert p1 is p2

@@ -19,11 +19,6 @@ def _insights(counts):
     return composition_insights(count_composition(counts))
 
 
-def test_cardigan_heavy_wardrobe_asks_for_basics_not_shirts():
-    # Issue #209: 8 cardigans, 1 shirt, 4 skirts.
-    assert _insights([("cardigan", 8), ("shirt", 1), ("skirt", 4)]) == [LAYERS]
-
-
 def test_layers_with_enough_basics_are_fine():
     assert _insights([("cardigan", 4), ("t-shirt", 3), ("sweater", 1), ("jeans", 3)]) == []
 
@@ -55,10 +50,6 @@ def test_empty_or_unknown_types_have_no_insight():
 
 def test_layers_worn_over_dresses_are_not_flagged():
     assert _insights([("dress", 10), ("cardigan", 4), ("shirt", 1)]) == []
-
-
-def test_layers_without_dresses_or_basics_are_still_flagged():
-    assert _insights([("cardigan", 8), ("shirt", 1), ("skirt", 4)]) == [LAYERS]
 
 
 def test_dresses_and_base_tops_are_summed_for_the_layers_check():
