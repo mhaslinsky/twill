@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
@@ -14,11 +14,14 @@ import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { Outfit } from '@/lib/types';
 
+const photoUpdates = new EventTarget();
+
 function usePhotoUpdate(outfit: Outfit) {
   const client = useQueryClient();
   const { data: session } = useSession();
-  const mutation = useMutation({ mutationKey: [...queryKeys.outfit(outfit.id), 'photo-update'],
+  const mutation = useMutation({
     meta: { toastsOwnErrors: true },
+    onMutate: () => { photoUpdates.dispatchEvent(new Event(outfit.id)); },
     mutationFn: async ({ action, value }: { action: 'upload' | 'choice'; value: File | string }) => {
       const path = `/outfits/${outfit.id}/photo`;
       if (action === 'upload') {
@@ -62,8 +65,11 @@ export function OutfitPhoto({ outfit, large }: {
   const translate = useTranslations('outfits.photo');
   const { update, pending, failed, reset } = usePhotoUpdate(outfit);
   const [changed, setChanged] = useState(false);
-  const updating = useIsMutating({ mutationKey: [...queryKeys.outfit(outfit.id), 'photo-update'] });
-  if (updating && changed) setChanged(false);
+  useEffect(() => {
+    const clear = () => setChanged(false);
+    photoUpdates.addEventListener(outfit.id, clear);
+    return () => photoUpdates.removeEventListener(outfit.id, clear);
+  }, [outfit.id]);
   const client = useQueryClient();
   const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
