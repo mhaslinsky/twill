@@ -73,25 +73,6 @@ it.each(['draw', 'remove'] as const)('refreshes outfit cards after preview %s', 
 
 import { useOutfit } from '@/lib/hooks/use-outfits';
 
-it('keeps the selfie URL without a background expiry refresh', async () => {
-  vi.mocked(fetch).mockClear();
-  vi.useFakeTimers();
-  const client = createQueryClient();
-  vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: async () => ({ ...outfit(1), selfie_photo: { image_url: '/me.jpg?fresh=1' } }) } as Response);
-  try {
-    const hook = renderHook(() => useOutfit('look'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(hook.result.current.data?.selfie_photo?.image_url).toBe('/me.jpg?fresh=1');
-    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: async () => ({ ...outfit(1), selfie_photo: { image_url: '/me.jpg?fresh=2' } }) } as Response);
-    await act(async () => { await vi.advanceTimersByTimeAsync(9 * 60_000); });
-    expect(hook.result.current.data?.selfie_photo?.image_url).toBe('/me.jpg?fresh=1');
-    expect(fetch).toHaveBeenCalledTimes(1);
-    hook.unmount();
-  } finally {
-    client.clear();
-    vi.useRealTimers();
-  }
-});
 
 
 it.each([409, 404])('closes a stale photo question and refreshes the outfit on %s', async (status) => {

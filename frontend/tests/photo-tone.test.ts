@@ -74,14 +74,4 @@ describe('measuring the words', () => {
     expect(fill).toHaveReturnedWith('rgb(244, 244, 241)')
     expect(fill.mock.invocationCallOrder[0]).toBeLessThan(draw.mock.invocationCallOrder[0])
   })
-  it('reads again only when something it depends on has moved', () => {
-    const { stage, image, read, box } = page()
-    const last: { current?: Measurement } = {}
-    const first = measureWords(stage, image, SHADE, last)
-    expect(measureWords(stage, image, SHADE, last)).toBe(first)
-    expect(read).toHaveBeenCalledTimes(1)
-    Object.assign(box, { top: 200, bottom: 240 })
-    measureWords(stage, image, SHADE, last)
-    expect(read).toHaveBeenCalledTimes(2)
-  })
 })

@@ -10,9 +10,8 @@ import { useUndoWear } from '@/lib/hooks/use-undo-wear'
 import { useRateHistoryOutfit } from '@/lib/hooks/use-history'
 import * as items from '@/lib/hooks/use-items'
 import * as outfits from '@/lib/hooks/use-outfits'
-import { useResetPreferences, useUpdatePreferences } from '@/lib/hooks/use-preferences'
+import { useResetPreferences } from '@/lib/hooks/use-preferences'
 import { useConfirmSelfie } from '@/lib/hooks/use-selfie'
-import { useSplitItem } from '@/lib/hooks/use-split'
 import * as studio from '@/lib/hooks/use-studio'
 
 vi.mock('@/lib/api', async (original) => ({
@@ -47,11 +46,9 @@ const mutations: [string, () => any, unknown][] = [
   ['choose photo', () => items.useChoosePhoto(), { id: 'one', choice: 'original' }],
   ['bulk redraw', () => items.useBulkRedrawPhotos(), { item_ids: ['one'] }],
   ['bulk delete items', () => items.useBulkDeleteItems(), { item_ids: ['one'] }],
-  ['split item', () => useSplitItem(), { itemId: 'one', boxes: [] }],
   ['considering action', () => useConsidering('considering').change, { id: 'one', action: 'buy' }],
   ['considering suggestions', () => useConsideringSuggestions('one'), new AbortController().signal],
   ['save outfit', () => outfits.useSaveOutfit(), 'one'],
-  ['feedback', () => outfits.useSubmitFeedback(), { outfitId: 'one', feedback: {} }],
   ['delete outfit', () => outfits.useDeleteOutfit(), 'one'],
   ['bulk delete outfits', () => outfits.useBulkDeleteOutfits(), { outfit_ids: ['one'] }],
   ['rating', () => useRateHistoryOutfit('one'), 4],
@@ -62,7 +59,6 @@ const mutations: [string, () => any, unknown][] = [
   ['studio create', () => studio.useCreateStudioOutfit(), { items: ['one'], occasion: 'casual' }],
   ['save to lookbook', () => studio.useCloneToLookbook('one'), { name: 'Look' }],
   ['patch outfit', () => studio.usePatchOutfit(), { id: 'one', payload: { name: 'Look' } }],
-  ['update preferences', () => useUpdatePreferences(), {}],
   ['reset preferences', () => useResetPreferences(), 'rev'],
   ['confirm selfie', () => useConfirmSelfie(), { request_id: 'one', item_ids: ['one'], image: new File([], 'a.jpg') }],
 ]

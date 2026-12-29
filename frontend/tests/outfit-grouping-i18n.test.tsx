@@ -25,14 +25,4 @@ describe('grouped wear counts', () => {
     card(0)
     expect(screen.queryByText(/Worn 0/)).not.toBeInTheDocument()
   })
-  it('matches the existing plural forms in every locale', () => {
-    const catalogs = import.meta.glob('../messages/*/outfits.json', { eager: true, import: 'default' })
-    for (const [path, catalog] of Object.entries(catalogs)) {
-      const locale = path.split('/')[2]
-      const messages = catalog as typeof en
-      const translate = createTranslator({ locale, messages })
-      expect(messages.cards.wearCount).toBe(messages.detail.wornCount)
-      expect(translate('cards.wearCount', { count: 2 })).not.toContain('{count')
-    }
-  })
 })

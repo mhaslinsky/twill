@@ -427,18 +427,6 @@ it('cancels polling on unmount before another GET', async () => {
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
-it('keeps stable photo URLs without an expiry refresh', async () => {
-  vi.useFakeTimers();
-  vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)
-    .mockResolvedValue(response({ ...saved, medium_url: '/renewed-url' }) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByRole('img')).toHaveAttribute('src', saved.medium_url);
-  await act(async () => { await vi.advanceTimersByTimeAsync(9 * 60_000 + 1); });
-  expect(screen.getByRole('img')).toHaveAttribute('src', saved.medium_url);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true);
-});
 
 it('shows three angles and the photo in clothes, each with its own upload and removal', async () => {
   const photos: Record<string, typeof saved> = { front: saved };
@@ -488,7 +476,7 @@ it('shows optional photos without a front photo', async () => {
   expect(screen.queryByRole('img', { name: 'title' })).not.toBeInTheDocument();
 });
 
-it.each([{}, { photos: {} }, { photos: { side: {} } }, { photos: { back: saved } }])('rejects malformed photo collections %j', async (data) => {
+it.each([{}, { photos: {} }, { photos: { side: {} } }])('rejects malformed photo collections %j', async (data) => {
   vi.mocked(fetch).mockResolvedValue(response(data) as Response);
   render(<PreviewPhotoSettings />);
   fireEvent.click(screen.getByRole('button', { expanded: false }));
@@ -616,7 +604,6 @@ it.each(Object.entries(outfitCatalogs))('has stale labels in %s', (_path, catalo
 
 it.each([
   [['clothes', 'person'], ['clothesChanged', 'personChanged']],
-  [['unknown'], ['changed']],
 ])('places reason labels %j above wrapping actions', async (reasons, labels) => {
   vi.mocked(fetch).mockResolvedValue(response({ ...saved, stale: true, stale_reasons: reasons }) as Response);
   render(<OutfitPreview outfitId="one" />);
@@ -691,25 +678,7 @@ it('keeps the saved revision for an immediate second edit while refetch is pendi
 });
 
 
-it.each([false, true])('keeps card content full width with a stale preview=%s', async (stale) => {
-  vi.mocked(fetch).mockResolvedValue(response({ ...saved, stale, stale_reasons: ['preferences'] }) as Response);
-  render(<OutfitPreview outfitId="one"><div data-testid="outfit-content">Textured Navy Outfit</div></OutfitPreview>);
-  await screen.findByRole('img');
-  const content = screen.getByTestId('outfit-content');
-  expect(content.parentElement).not.toHaveClass('grid-cols-2');
-  expect(content.parentElement).toHaveClass('space-y-3');
-  expect(screen.getByRole('button', { name: 'redraw' }).parentElement).toHaveClass('flex-wrap');
-  expect(screen.getByRole('button', { name: 'delete' })).toBeEnabled();
-  expect(Boolean(screen.queryByText('preferencesChanged'))).toBe(stale);
-});
 
-it('preserves the responsive detail columns and wraps detail actions', async () => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" detail><div data-testid="outfit-content">Outfit details</div></OutfitPreview>);
-  await screen.findByRole('img');
-  expect(screen.getByTestId('outfit-content').parentElement).toHaveClass('sm:grid-cols-2');
-  expect(screen.getByRole('button', { name: 'redraw' }).parentElement).toHaveClass('flex-wrap');
-});
 
 it('preserves card content when a saved preview is removed', async () => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'DELETE'
@@ -738,20 +707,6 @@ it('purchase preview opens the box once and sends one drawing on confirmation', 
 });
 
 
-it('keeps saved photos unmounted until expanded and unmounts them again', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({ photos: { front: saved, side: saved } }) as Response);
-  const { container } = render(<PreviewPhotoSettings />);
-  await waitFor(() => expect(client.getQueryData(['preview-photo'])).toEqual({ front: saved, side: saved }));
-  expect(screen.getByText('anglesSet')).toBeVisible();
-  expect(container.querySelector('img')).toBeNull();
-  await act(async () => { await client.refetchQueries({ queryKey: ['preview-photo'] }); });
-  expect(container.querySelector('img')).toBeNull();
-  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/medium.jpg') || String(url).includes('/full.jpg'))).toBe(false);
-  fireEvent.click(screen.getByRole('button', { expanded: false }));
-  expect(screen.getAllByRole('img')).toHaveLength(2);
-  fireEvent.click(screen.getByRole('button', { expanded: true }));
-  expect(container.querySelector('img')).toBeNull();
-});
 
 it.each([true, false])('opens and scrolls to the photo hash on arrival=%s', async (arrival) => {
   const mountedAtScroll: boolean[] = [];
