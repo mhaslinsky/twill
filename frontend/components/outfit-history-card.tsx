@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { garmentImageUrl } from '@/lib/garment-image';
+import { selectedOutfitPicture } from '@/lib/selected-outfit-picture';
 import {
   useUndoHistoryWear, type HistoryOutfit, type HistoryWear, type WashItem,
 } from '@/lib/hooks/use-history';
@@ -33,10 +34,11 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
   const [washItems, setWashItems] = useState<WashItem[]>([]);
   const [washedIds, setWashedIds] = useState<string[]>([]);
   const busy = rating || undo.isPending;
-  const picture = wear.card_image_url === undefined
+  const selected = selectedOutfitPicture(wear);
+  const picture = selected.url ?? (wear.card_image_url === undefined
     ? garmentImageUrl(wear.photos[0]?.urls, 'card')
-    : wear.card_image_url;
-  const drawn = wear.card_image_drawn === true;
+    : null);
+  const drawn = selected.drawn;
 
   async function undoWear(confirmedIds?: string[]) {
     try {

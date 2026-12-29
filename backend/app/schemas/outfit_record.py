@@ -75,6 +75,7 @@ class OutfitPhotoResponse(BaseModel):
 class OutfitWearResponse(BaseModel):
     card_image_url: str | None = None
     card_image_drawn: bool = False
+    selfie_photo: dict[str, str] | None = None
     id: UUID
     local_date: date
     note: str | None = None
