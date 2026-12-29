@@ -2,25 +2,85 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, deploy/home]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, deploy/home]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+      docker: ${{ steps.diff.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed files
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          docs_only=false
+          docker=false
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
+            if [[ -s "$RUNNER_TEMP/changed-paths" ]]; then docs_only=true; fi
+          elif [[ "$REF_NAME" == deploy/home ]]; then
+            docker=true
+            touch "$RUNNER_TEMP/changed-paths"
+          else
+            if [[ "$BEFORE" =~ ^0+$ ]]; then
+              BEFORE=$(git hash-object -t tree /dev/null)
+            fi
+            git diff --no-renames --name-only -z "$BEFORE" HEAD > "$RUNNER_TEMP/changed-paths"
+          fi
+          while IFS= read -r -d '' changed_path; do
+            case "$changed_path" in
+              *.md|docs/*) ;;
+              *) docs_only=false ;;
+            esac
+            case "${changed_path##*/}" in
+              Dockerfile|Dockerfile.*|requirements*.txt|package.json|package-lock.json) docker=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
+          printf 'docs-only=%s\ndocker=%s\n' "$docs_only" "$docker" >> "$GITHUB_OUTPUT"
+
   actionlint:
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
     name: Actionlint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Run actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
 
   backend-lint:
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
     name: Backend Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -49,7 +109,14 @@ jobs:
         run: python backend/scripts/check_migration_heads.py
 
   backend-test:
-    name: Backend Tests
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
+    name: Backend Tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -78,6 +145,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -87,32 +156,31 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt
+        working-directory: backend
+        run: pip install -r requirements-dev.txt
 
       - name: Run tests
+        working-directory: backend
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/wardrobe_test
           REDIS_URL: redis://localhost:6379/0
-          SECRET_KEY: test-secret-key-for-ci
           STORAGE_PATH: /tmp/wardrobe
+          CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          cd backend
-          pytest -v --tb=short --cov=app --cov-report=xml
+          if [[ "$CI_SHARD" == 1/* ]]; then python -m pytest --collect-only -q; fi
+          python -m pytest -p ci_shard -n 4
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v6
-        with:
-          files: backend/coverage.xml
-          flags: backend
-        continue-on-error: true
 
   frontend-lint:
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
     name: Frontend Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -151,10 +219,19 @@ jobs:
           npm run vocab:check
 
   frontend-test:
-    name: Frontend Tests
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
+    name: Frontend Tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -169,15 +246,26 @@ jobs:
           npm ci
 
       - name: Run tests
+        working-directory: frontend
+        env:
+          CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          cd frontend
-          npm test -- --run
+          if [[ "$CI_SHARD" == 1/* ]]; then
+            npx vitest list --json="$RUNNER_TEMP/vitest-collection.json"
+            node -e 'console.log("Full Vitest collection:", require(process.argv[1]).length)' "$RUNNER_TEMP/vitest-collection.json"
+          fi
+          npm test -- --shard="$CI_SHARD"
 
   frontend-build:
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    timeout-minutes: 6
     name: Frontend Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -197,10 +285,15 @@ jobs:
           npm run build
 
   docker-build:
+    needs: route
+    if: needs.route.outputs.docker == 'true'
+    timeout-minutes: 12
     name: Docker Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -226,3 +319,33 @@ jobs:
           tags: wardrowbe/frontend:test
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+  script-test:
+    needs: route
+    if: needs.route.outputs.docs-only == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - run: node --test scripts/*.test.mts
+
+  ci-result:
+    if: always()
+    needs: [route, actionlint, backend-lint, backend-test, frontend-lint, frontend-test, frontend-build, docker-build, script-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - run: node scripts/ci-result.mts
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
