@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
@@ -30,8 +30,6 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
   const [rating, setRating] = useState(false);
   const undo = useUndoHistoryWear(wear.id, outfit.id);
   const [rateOpen, setRateOpen] = useState(false);
-  const previewControlsId = useId();
-  const [previewControls, setPreviewControls] = useState<'unopened' | 'open' | 'closed'>('unopened');
   const [washItems, setWashItems] = useState<WashItem[]>([]);
   const [washedIds, setWashedIds] = useState<string[]>([]);
   const busy = rating || undo.isPending;
@@ -79,20 +77,6 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
           </div>
         </OutfitPictureBeside>
         {picture && !drawn && <OutfitPreview outfitId={outfit.id} cardImageUrl={picture} cardImageIsPreview={false} />}
-        {picture && drawn && <>
-          <Button
-            variant="outline"
-            className="min-h-11"
-            aria-controls={previewControlsId}
-            aria-expanded={previewControls === 'open'}
-            onClick={() => setPreviewControls(previewControls === 'open' ? 'closed' : 'open')}
-          >
-            {preview(previewControls === 'open' ? 'hide' : 'show')}
-          </Button>
-          <div id={previewControlsId} hidden={previewControls !== 'open'}>
-            {previewControls !== 'unopened' && <OutfitPreview outfitId={outfit.id} cardImageUrl={picture} cardImageIsPreview detail />}
-          </div>
-        </>}
         {wear.note && <p className="text-sm">{wear.note}</p>}
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setRateOpen(true)}>

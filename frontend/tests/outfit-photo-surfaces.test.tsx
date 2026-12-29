@@ -1,5 +1,5 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
-import { fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render as testingRender, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OutfitHistoryCard } from '@/components/outfit-history-card';
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page';
@@ -39,6 +39,7 @@ vi.mock('@/components/outfit-photo', () => ({ OutfitPhoto: () => <p>Photo contro
 vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: undefined }) }));
 
 it('history keeps its selected picture and pieces with reachable preview controls', () => {
+  previewRead.mockClear();
   render(<OutfitHistoryCard
     outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
     wear={{
@@ -51,6 +52,7 @@ it('history keeps its selected picture and pieces with reachable preview control
   expect(screen.getByAltText('Blue shirt')).toBeVisible();
   expect(screen.queryByRole('img', { name: 'see' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'show' }));
+  expect(previewRead).toHaveBeenCalledWith(fixture.id);
   expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
 });
 
@@ -66,7 +68,7 @@ it('detail shows the own photo beside the pieces with the preview below', () => 
   expect(screen.getByText('Photo controls').closest('details')).toBeNull();
 });
 
-it('history frames the selected drawing once and gives it an AI preview label', async () => {
+it('history frames the selected drawing without preview controls or a preview read', async () => {
   previewRead.mockClear();
   const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');
   const picture = outfitPreviewNetworkFake.preview!.medium_url!;
@@ -84,9 +86,8 @@ it('history frames the selected drawing once and gives it an AI preview label', 
   expect(image).toHaveAttribute('src', picture);
   expect(image.parentElement?.style.getPropertyValue('--ratio')).toBe(String(2 / 3));
   expect(screen.queryByAltText('outfitPicture')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'show' }));
-  await waitFor(() => expect(previewRead).toHaveBeenCalledWith(fixture.id));
-  expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'show' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'redraw' })).not.toBeInTheDocument();
   expect(Array.from(container.querySelectorAll('img')).filter(
     (entry) => entry.getAttribute('src') === picture,
   )).toEqual([image]);
