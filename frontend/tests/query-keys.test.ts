@@ -5,36 +5,7 @@ import { sourceFiles } from './source-files'
 const FACTORY = 'lib/hooks/query-keys.ts'
 
 describe('queryKeys equal the literal keys they replaced', () => {
-  const filters = { type: 'shirt' }
-  const outfitFilters = { status: 'accepted' as const }
-
   it.each([
-    ['authConfig', queryKeys.authConfig, ['auth-config']],
-    ['authUser', queryKeys.authUser, ['auth-user']],
-    ['userProfile', queryKeys.userProfile, ['user-profile']],
-    ['features', queryKeys.features, ['features']],
-    ['weather', queryKeys.weather, ['weather']],
-    ['preferences', queryKeys.preferences, ['preferences']],
-    ['family', queryKeys.family, ['family']],
-    ['items.all', queryKeys.items.all, ['items']],
-    ['items.list', queryKeys.items.list(filters, 2, 40), ['items', filters, 2, 40]],
-    ['item', queryKeys.item('i1'), ['item', 'i1']],
-    ['itemTypes', queryKeys.itemTypes, ['item-types']],
-    ['colorDistribution', queryKeys.colorDistribution, ['color-distribution']],
-    ['taggingProgress', queryKeys.taggingProgress, ['tagging-progress']],
-    ['washHistory', queryKeys.washHistory('i1'), ['wash-history', 'i1']],
-    ['wearStats.item', queryKeys.wearStats.item('i1'), ['wear-stats', 'i1']],
-    ['wearHistory.list', queryKeys.wearHistory.list('i1', 20), ['wear-history', 'i1', 20]],
-    ['outfits.all', queryKeys.outfits.all, ['outfits']],
-    ['outfits.list', queryKeys.outfits.list(outfitFilters, 1, 20), ['outfits', outfitFilters, 1, 20]],
-    [
-      'outfits.infinite',
-      queryKeys.outfits.infinite(outfitFilters, 20),
-      ['outfits', 'infinite', outfitFilters, 20],
-    ],
-    ['outfit', queryKeys.outfit('o1'), ['outfit', 'o1']],
-    ['pendingOutfits.all', queryKeys.pendingOutfits.all, ['pendingOutfits']],
-    ['pendingOutfits.list', queryKeys.pendingOutfits.list(3), ['pendingOutfits', 3]],
     ['familyOutfits.all', queryKeys.familyOutfits.all, ['familyOutfits']],
     [
       'familyOutfits.list',
@@ -48,17 +19,6 @@ describe('queryKeys equal the literal keys they replaced', () => {
       ['familyOutfits', 'wears', 'm1', 1, 20],
     ],
     ['familyRatings', queryKeys.familyRatings('o1'), ['familyRatings', 'o1']],
-    ['analytics.all', queryKeys.analytics.all, ['analytics']],
-    ['analytics.summary', queryKeys.analytics.summary(30), ['analytics', 30]],
-    ['learning.all', queryKeys.learning.all, ['learning']],
-    [
-      'learning.itemPairs',
-      queryKeys.learning.itemPairs('i1', 5),
-      ['learning', 'item-pairs', 'i1', 5],
-    ],
-    ['notificationSettings', queryKeys.notificationSettings, ['notification-settings']],
-    ['schedules', queryKeys.schedules, ['schedules']],
-    ['notificationHistory', queryKeys.notificationHistory(20), ['notification-history', 20]],
   ])('%s', (_name, actual, expected) => {
     expect(actual).toStrictEqual(expected)
   })

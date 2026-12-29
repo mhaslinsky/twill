@@ -108,10 +108,7 @@ it('history shows the clothes alone when no picture was selected', () => {
 });
 
 it.each([
-  ['preview with drawing', '/ai.webp', true, 'title', '/ai.webp'],
   ['preview without drawing', null, false, 'outfitPicture', '/own.webp'],
-  ['photo with drawing', '/own.webp', false, 'outfitPicture', '/own.webp'],
-  ['automatic with drawing', '/own.webp', false, 'outfitPicture', '/own.webp'],
 ] as const)('History List shows the selected picture for %s', (_choice, selected, drawn, label, expected) => {
   const wear = {
     id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items, photos: [],

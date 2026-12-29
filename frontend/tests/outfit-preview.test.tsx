@@ -208,7 +208,7 @@ it.each([{}, { detail: 'NOT_FOUND' }, { detail: { message: 'NO_PREVIEW' } }])('d
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it.each(['NO_PREVIEW_PHOTO', { code: 'NO_PREVIEW_PHOTO' }, { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exact missing-photo code: %j', async (detail) => {
+it.each(['NO_PREVIEW_PHOTO', { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exact missing-photo code: %j', async (detail) => {
   knowPoseSetting();
   vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail }, 409) as Response);

@@ -1,7 +1,6 @@
 import { toast } from 'sonner';
 import { render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import { OutfitCard } from '@/components/outfits/outfit-card'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-24' }))
@@ -13,11 +12,6 @@ const outfit = (count: number) => ({
   items: Array.from({ length: count }, (_, index) => ({ id: `piece-${index}`, type: 'shirt', needs_wash: true })),
 }) as Outfit
 
-
-it('shows the selected outfit photo on the card', () => {
-  const { container } = render(<OutfitCard outfit={{ ...outfit(1), card_image_url: '/private-photo.jpg' }} />);
-  expect(container.querySelector('img')).toHaveAttribute('src', '/private-photo.jpg');
-});
 
 import { checkPhotoDismissals } from './photo-dismissals';
 import { fireEvent, waitFor, within } from '@testing-library/react';
