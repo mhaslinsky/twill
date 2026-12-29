@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -43,6 +44,7 @@ from app.services.preview_dressed import (
 )
 from app.services.preview_face import face_reference, reference_hash
 from app.services.preview_learning_service import queue_note
+from app.services.preview_refusal import PreviewRefused, refusal_reason
 from app.services.tryon_service import TryOnError, TryOnService
 from app.utils.garment_vocabulary import CAN_BE_MID_LAYER_TYPES, ITEM_ROLE
 from app.utils.photo_urls import image_url
@@ -326,6 +328,8 @@ def layer_prompt(
         "change_request": note,
         "preview_preferences": preferences["lines"],
     }
+    if note:
+        prompt += "\n" + load_prompt("outfit_preview_refusal")
     material = (item.tags or {}).get("material")
     if material:
         blocks["garment_data"]["material"] = material
@@ -347,6 +351,7 @@ def base_prompt(
     keep_glasses,
     reference_count,
     has_face,
+    more_calls,
 ):
     """The first drawing without a photo in clothes: the person from the reference photos."""
     garments = [
@@ -407,6 +412,8 @@ def base_prompt(
     prompt += "\n" + load_prompt("outfit_preview_pose_choice").replace("{pose}", POSES[pose])
     if note:
         prompt += "\n" + load_prompt("outfit_preview_typed_pose")
+        refusal_line = "outfit_preview_refusal_first" if more_calls else "outfit_preview_refusal"
+        prompt += "\n" + load_prompt(refusal_line)
     blocks = {
         "style_notes": style_notes,
         "body_measurements": measurements,
@@ -415,7 +422,8 @@ def base_prompt(
     return prompt + "".join(data_block(name, value) for name, value in blocks.items() if value)
 
 
-async def request_preview_image(provider, images, prompt, usage, call_ids):
+async def request_preview_image(provider, images, prompt, usage, call_ids, note):
+    refusable = {"also_text": True, "refusal": partial(refusal_reason, note=note)} if note else {}
     payload = await provider.request(
         images,
         prompt,
@@ -423,6 +431,7 @@ async def request_preview_image(provider, images, prompt, usage, call_ids):
         mime_type="image/jpeg",
         model=get_settings().ai_preview_model,
         image_config=PREVIEW_IMAGE_CONFIG,
+        **refusable,
     )
     counts = provider.usage.get("IMAGE", {})
     if not isinstance(counts, dict):
@@ -449,6 +458,9 @@ async def request_preview_image(provider, images, prompt, usage, call_ids):
             usage[name] = list(details.values())
     if provider.telemetry.last_call_id:
         call_ids.append(str(provider.telemetry.last_call_id))
+    # Without a note there are no words to change, so a block stays a failure.
+    if note and refusal_reason(payload, note) is not None:
+        raise PreviewRefused
     inline = next(
         part["inlineData"]["data"]
         for part in response_parts(payload)
@@ -885,7 +897,7 @@ class PreviewService:
             )
 
             async def send(images, prompt):
-                return await request_preview_image(provider, images, prompt, usage, call_ids)
+                return await request_preview_image(provider, images, prompt, usage, call_ids, note)
 
             if dressed:
                 output = await draw_dressed(
@@ -918,6 +930,7 @@ class PreviewService:
                     keep_glasses=keep_glasses,
                     reference_count=len(reference_images),
                     has_face=face is not None,
+                    more_calls=bool(layers),
                 )
                 output = await send(reference_images + images, prompt)
             for garment_image, garment in layers:
@@ -1069,6 +1082,8 @@ class PreviewService:
                 await self.db.commit()
             if isinstance(error, HTTPException) or not isinstance(error, Exception):
                 raise
+            if isinstance(error, PreviewRefused):
+                raise HTTPException(422, "PREVIEW_REFUSED") from error
             logger.warning(
                 "Preview failed: %s status=%s",
                 type(error).__name__,

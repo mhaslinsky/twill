@@ -10,7 +10,7 @@ import { LightboxProvider } from '@/lib/lightbox-context'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 
 vi.unmock('next-intl')
-const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, draw: vi.fn(), compare: vi.fn() }))
+const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, refused: false, drawingFailed: false, draw: vi.fn(), compare: vi.fn() }))
 const page = vi.hoisted(() => ({ outfit: {} as Record<string, unknown> }))
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ai }))
 vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: { preview_preferences: { pose: 'casual' } } }) }))
@@ -45,6 +45,7 @@ const large = () => document.querySelector('[data-layout="picture-beside"] butto
 beforeEach(() => {
   page.outfit = { ...base }
   ai.preview = null
+  ai.refused = false
   recorded.data = null
   ai.draw.mockReset().mockResolvedValue(true)
 })
@@ -85,6 +86,7 @@ it('offers the picture to show only with both pictures', () => {
   expect(screen.getByRole('combobox', { name: 'Picture to show' }).closest('details')).toBeNull()
   view.unmount()
   ai.preview = null
+  ai.refused = false
   show(<OutfitDetailPage />)
   expect(screen.queryByRole('combobox', { name: 'Picture to show' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('Add photo')).toBeInTheDocument()
@@ -198,4 +200,100 @@ it('offers Redraw on Today over a drawn picture on Automatic, not over a photo f
   show(stage({ ...drawnCard, other_day_photo_url: '/other-day.webp' }))
   expect(document.querySelector('[data-stage="current"] img')).toHaveAttribute('src', '/other-day.webp')
   expect(screen.queryByRole('button', { name: 'Redraw' })).not.toBeInTheDocument()
+})
+
+const REFUSED = "The AI won't draw that. Try other words."
+const drawnCard = { card_image_url: '/ai.webp', card_image_choice: 'preview' as const, card_image_drawn: true }
+const places = [
+  ['the outfit page', 'See it on me', () => <OutfitDetailPage />],
+  ['the preview section', 'Redraw', () => <OutfitPreview outfitId="o1" detail cardImageIsPreview={false} />],
+  ['Today without a picture', 'See it on me', () => stage({})],
+  ['Today over a drawn picture', 'Redraw', () => stage(drawnCard)],
+] as const
+
+it.each(places)('says on %s that the AI would not draw the note, until the words change', async (_place, label, ui) => {
+  if (label === 'Redraw') ai.preview = drawn
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
+  show(ui())
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
+  fireEvent.click(box().getByRole('button', { name: label }))
+
+  await screen.findByRole('dialog')
+  expect(box().getByRole('alert')).toHaveTextContent(REFUSED)
+  expect(box().getByRole('textbox')).toHaveValue('a fist fight')
+  expect(screen.queryByText('Preview failed')).not.toBeInTheDocument()
+
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a smile' } })
+  expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
+})
+
+it.each(places)('does not repeat the refusal on %s when the box is closed and opened again', async (_place, label, ui) => {
+  if (label === 'Redraw') ai.preview = drawn
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
+  show(ui())
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
+  fireEvent.click(box().getByRole('button', { name: label }))
+  await screen.findByText(REFUSED)
+  fireEvent.click(box().getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  expect(box().queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('leaves the pieces and See it on me on Today after a refused first drawing', async () => {
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
+  show(stage({ items: [{ id: 'shirt', type: 'shirt', name: 'Shirt', image_url: '/shirt.webp' }] as Outfit['items'] }))
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
+  fireEvent.click(box().getByRole('button', { name: 'See it on me' }))
+  await screen.findByText(REFUSED)
+  fireEvent.click(box().getByRole('button', { name: 'Cancel' }))
+
+  expect(screen.getByRole('img', { name: 'Shirt' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'See it on me' })).toBeEnabled()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it.each(places)('closes the box on %s at a press outside it', async (_place, label, ui) => {
+  if (label === 'Redraw') ai.preview = drawn
+  show(ui())
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  // The dialog starts to listen a task after it opens, so the press is repeated until it is heard.
+  await waitFor(() => {
+    const overlay = screen.getByRole('dialog').previousElementSibling!
+    fireEvent.pointerDown(overlay, { isPrimary: true, button: 0, pointerId: 1, pointerType: 'mouse' })
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+  expect(ai.draw).not.toHaveBeenCalled()
+})
+
+it('neither flicks nor answers Today with the press that closes the box', async () => {
+  const onFlick = vi.fn()
+  show(stage({}, onFlick))
+  fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
+  const overlay = screen.getByRole('dialog').previousElementSibling!
+  fireEvent.pointerDown(overlay, { isPrimary: true, button: 0, pointerId: 1, clientX: 0 })
+  fireEvent.pointerMove(overlay, { pointerId: 1, clientX: 300 })
+  fireEvent.pointerUp(overlay, { pointerId: 1, clientX: 300 })
+  expect(onFlick).not.toHaveBeenCalled()
+})
+
+it('keeps the comparison linked to the try after a refusal', async () => {
+  ai.preview = drawn
+  ai.compare.mockResolvedValue({ note: 'a fist fight', call_id: 'c1' })
+  ai.draw.mockImplementationOnce(async () => { ai.refused = true; return null }).mockResolvedValue(false)
+  show(<OutfitPreview outfitId="o1" detail hasRealPhoto cardImageIsPreview={false} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with my photo' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm' })) })
+  fireEvent.click(box().getByRole('button', { name: 'Redraw' }))
+  await screen.findByText(REFUSED)
+  ai.refused = false
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a longer hem' } })
+  expect(screen.queryByText(/comparison/i)).not.toBeInTheDocument()
+  fireEvent.click(box().getByRole('button', { name: 'Redraw' }))
+  await waitFor(() => expect(ai.draw).toHaveBeenLastCalledWith(true, 'a longer hem', 'c1', 'casual'))
 })

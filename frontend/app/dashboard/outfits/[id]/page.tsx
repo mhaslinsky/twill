@@ -68,8 +68,8 @@ export default function OutfitDetailPage() {
   const getUserToday = useUserToday();
   const { wear, logged } = useLoggedWear(`/dashboard/outfits/${addressId}`);
   // Reading only: a picture is drawn when the person asks for one.
-  const { preview, drawing, pending, error: drawFailed, conflict, missingPhoto, draw } = useOutfitPreview(outfitId ?? '');
-  const { open: openBox, box } = useDrawBox({ draw, pending, error: drawFailed, conflict, missingPhoto });
+  const { preview, drawing, pending, error: drawFailed, conflict, missingPhoto, refused, draw } = useOutfitPreview(outfitId ?? '');
+  const { open: openBox, box } = useDrawBox({ draw, pending, error: drawFailed, conflict, missingPhoto, refused });
 
   const saved = record ? record.rating : outfit?.feedback?.rating ?? null;
   const { rating, save: saveRating } = useLatestRating(outfitId ?? '', saved, () => toast.error(t('cards.ratingError')));

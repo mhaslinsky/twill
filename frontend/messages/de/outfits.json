@@ -245,6 +245,7 @@
     "pose": "Pose",
     "delete": "Vorschau löschen",
     "deleteConfirm": "Vorschau löschen?",
+    "refused": "Die KI zeichnet das nicht. Formuliere es anders.",
     "redrawConflict": "Eine Vorschau wird bereits erstellt. Bitte gleich erneut versuchen.",
     "clothesChanged": "Kleidung geändert",
     "personChanged": "Deine Fotos oder Maße wurden geändert",

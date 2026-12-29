@@ -57,7 +57,7 @@ it('waits for a running drawing instead of asking for another', async () => {
   answer = () => none(true);
   const { result } = screenOf();
   await wait();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => { outcome = result.current.draw(); await vi.advanceTimersByTimeAsync(1); });
   answer = () => response(saved);
   await wait(2001);
@@ -196,4 +196,35 @@ it('drops the failure when a new picture turns up', async () => {
   await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
   await wait();
   expect(result.current).toMatchObject({ preview: saved, error: false });
+});
+
+it('says the drawing was refused, and not that it failed', async () => {
+  const { result } = screenOf();
+  await wait();
+  await act(async () => { void result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ refused: true, error: false, drawing: false });
+});
+
+it('keeps a refusal from also reading as a failed drawing that was followed', async () => {
+  answer = () => response({ ...saved, drawing: false });
+  const { result } = screenOf();
+  await wait();
+  await act(async () => { void result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  // A read during the drawing sees it, and the next one sees that it ended without a picture.
+  answer = () => response({ ...saved, drawing: true });
+  await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
+  answer = () => response(saved);
+  await wait(2001);
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ refused: true, error: false, drawingFailed: false });
+});
+
+it('answers a refused drawing apart from a failed one', async () => {
+  const { result } = screenOf();
+  await wait();
+  let outcome!: Promise<boolean | null>;
+  await act(async () => { outcome = result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(await outcome).toBeNull();
 });

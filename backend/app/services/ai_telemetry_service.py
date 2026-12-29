@@ -5,7 +5,7 @@ import json
 import logging
 import math
 from asyncio import create_task
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -262,13 +262,16 @@ async def record_ai_call(
     feature: str | None = None,
     response_format: Literal["chat", "decision"] = "chat",
     notice_status: str | None = None,
+    refusal: Callable[[object], str | None] | None = None,
 ) -> httpx.Response:
     """POST a model request and record the attempt without awaiting database writes.
 
     New providers use this function with a request-local CallContext containing
     the signed-in user's ID and feature. Inputs retain only byte counts and hashes.
     Structured answers are preserved; plain-text answers and images retain only
-    counts and hashes.
+    counts and hashes, except a reason that `refusal` reads: it is kept as the model wrote
+    it, less exact copies of the note, so it can quote part of the note. With `refusal`,
+    an answer with neither a picture nor a reason is a failed call.
     The original response or exception is preserved even if recording fails.
     Health checks must call their HTTP client directly.
     """
@@ -335,6 +338,14 @@ async def record_ai_call(
                 ] = notice_status
             if response.status_code >= 400:
                 metadata["error_kind"] = "http_error"
+            # There is no answer to read when the body was not a JSON object.
+            elif refusal and "answer" in metadata:
+                reason = refusal(response.json())
+                if reason is not None:
+                    metadata["error_kind"] = "refused"
+                    metadata["answer"]["refusal"] = reason
+                elif not metadata["answer"]["images"]:
+                    metadata.setdefault("error_kind", "invalid_answer")
             context.failure_reason = metadata.get("error_kind")
             _enqueue(
                 {

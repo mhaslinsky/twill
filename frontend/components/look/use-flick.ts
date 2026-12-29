@@ -43,6 +43,8 @@ export function useFlick({ target, enabled, onFlick, onLean }: {
       onPointerDown: (event: React.PointerEvent) => {
         // A second finger is a pinch.
         if (!event.isPrimary) return end();
+        // A dialog's events reach here through React from outside the picture.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (!enabled || !target || event.button !== 0 || (event.target as Element).closest('a, button')) return;
         start.current = { x: event.clientX, pointer: event.pointerId, target };
       },

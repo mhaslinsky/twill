@@ -269,13 +269,16 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
     const cancelRead = () => { void client.cancelQueries({ queryKey: key }); };
     controller.signal.addEventListener('abort', cancelRead, { once: true });
     try { await mutation.mutateAsync({ regenerate, signal: controller.signal, note, comparisonCallId, pose }); return true; }
-    catch { return false; }
+    // A refusal is null: still falsy, and apart from a failure for a caller that has to know.
+    catch (error) { return previewErrorCode(error) === 'PREVIEW_REFUSED' ? null : false; }
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
   };
+  const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
   const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || (!!query.data?.drawing && !isFinal(query.error));
-  return { preview: query.data?.preview, drawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS'].includes(previewErrorCode(mutation.error) ?? ''),
+  return { preview: query.data?.preview, drawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
-    drawingFailed: !drawing && !!query.data?.failed && !query.data.missed,
+    drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,
+    refused,
     conflict: mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
     missingPhoto: previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
     piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, compare };

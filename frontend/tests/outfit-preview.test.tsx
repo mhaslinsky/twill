@@ -250,7 +250,7 @@ it.each([504, 524, 'network', 'deadline'] as const)('recovers a redraw after a r
   const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   await waitFor(() => expect(result.current.preview).toEqual(saved));
   vi.useFakeTimers();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => {
     outcome = result.current.draw(true, 'Looser sleeves');
     await vi.advanceTimersByTimeAsync(failure === 'deadline' ? 200_000 : 0);
@@ -274,7 +274,7 @@ it('stops timeout recovery at the poll deadline', async () => {
   const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   await waitFor(() => expect(result.current.preview).toEqual(saved));
   vi.useFakeTimers();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => { outcome = result.current.draw(true); await vi.advanceTimersByTimeAsync(200_000); });
   expect(await outcome).toBe(false);
   expect(result.current.preview).toEqual(saved);
@@ -287,7 +287,7 @@ it('cancels timeout recovery on unmount', async () => {
   const { result, unmount } = renderHook(() => useOutfitPreview('one'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   await waitFor(() => expect(result.current.preview).toEqual(saved));
   vi.useFakeTimers();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => { outcome = result.current.draw(true); await vi.advanceTimersByTimeAsync(0); });
   unmount();
   await act(async () => { await vi.advanceTimersByTimeAsync(200_000); });
@@ -533,7 +533,7 @@ it('rejects a noted redraw conflict instead of adopting another draw', async () 
   const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   await waitFor(() => expect(result.current.preview).toEqual(saved));
   vi.useFakeTimers();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => { outcome = result.current.draw(true, 'Looser sleeves'); await vi.advanceTimersByTimeAsync(2001); });
   expect(await outcome).toBe(false);
   expect(result.current.conflict).toBe(true);

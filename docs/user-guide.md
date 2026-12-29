@@ -409,6 +409,8 @@ Under **Settings > Preview photo**, **Pose** sets how you stand: **Casual**, **H
 
 You can also type a pose under **What should change?**, such as “put me in a superhero pose” or “arms crossed, looking away.” It wins over the **Pose** choice, for that picture only. Your clothes, face and build stay the same. A prop or costume appears only if you ask for it.
 
+If the AI will not draw what your note asks, the dialog opens again with your note and says **The AI won't draw that. Try other words.** No new picture is saved, and the one you had stays. Change the words and send them again. The refused attempt can still cost an AI call.
+
 With an **In clothes** photo, every drawing takes two image-generation calls: the clothes, then the stance. Without one, layered outfits are drawn in stages: the base outfit first, then up to two outer layers from the inside out. Each layer edit requires another image-generation call. A drawing takes about a minute, and **Drawing your picture** shows in the picture's place meanwhile. You can leave the page: the drawing goes on, and it shows again when you come back. If the connection times out, the preview keeps checking for the finished image.
 
 When configured, layered outfits drawn without an **In clothes** photo use a try-on step for fit before the image model refines each garment's details.
@@ -547,7 +549,7 @@ Sources: [color settings](../frontend/components/settings/color-settings.tsx), [
 
 ### AI call records
 
-AI results and feedback are recorded to improve the app. These records keep prompt and image sizes and hashes, structured answers, and provider usage when available. Plain-text answers are kept only as sizes and hashes. Preview comments and redraw notes refer to the image you judged; outfit ratings and comments follow the source AI call. Older results and dropped recordings can have no linked call. Call records are deleted with your account.
+AI results and feedback are recorded to improve the app. These records keep prompt and image sizes and hashes, structured answers, and provider usage when available. Plain-text answers are kept only as sizes and hashes, except the reason when the AI will not draw a note: it is kept as the model wrote it and can quote part of your note. Preview comments and redraw notes refer to the image you judged; outfit ratings and comments follow the source AI call. Older results and dropped recordings can have no linked call. Call records are deleted with your account.
 
 Signed-in integrations can read their own records with `GET /api/v1/ai-calls` and `GET /api/v1/ai-calls/{id}`. The list accepts `limit` (1 to 100) and returns `next_cursor` for the next page. Pass it back as `cursor`. Family membership does not grant access to another person's call records or private feedback.
 
