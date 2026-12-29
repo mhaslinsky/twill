@@ -487,8 +487,15 @@ it.each([true, false])('keeps the typing dialog interactive on a phone (starts a
     query.matches = true;
     act(() => query.dispatchEvent(new Event('change')));
   }
-  expect(box.closest('[inert]')).toBeNull();
-  fireEvent.change(within(box).getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  const outside = document.createElement('aside');
+  document.body.append(outside);
+  fireEvent.click(within(box).getByRole('button', { name: 'cancel' }));
+  expect(outside).toHaveAttribute('inert');
+  outside.remove();
+  tap('seeOnMe');
+  const retry = await screen.findByRole('dialog', { name: 'see' });
+  expect(retry.closest('[inert]')).toBeNull();
+  fireEvent.change(within(retry).getByRole('textbox'), { target: { value: 'Show the shoes' } });
   await sendBox();
   expect(await screen.findByRole('alert')).toHaveTextContent('refused');
   const reopened = await screen.findByRole('dialog', { name: 'see' });
@@ -515,8 +522,30 @@ it.each(['refused', 'failed'])('restores the note when returning to a drawing th
   const restored = within(await screen.findByRole('dialog', { name: 'see' }));
   expect(restored.getByRole('textbox')).toHaveValue('Show the tee');
   expect(restored.getByRole('alert')).toHaveTextContent(failure);
-  fireEvent.click(restored.getByRole('button', { name: 'cancel' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  server.refuseNote = false;
+  server.failDraw = false;
+  await sendBox();
+  await pictured('/try-1-1.jpg');
+});
+
+it('keeps the note and refreshes the try on the next tap after the server changes small pieces', async () => {
+  await open();
+  await wear('Grey socks');
+  tap('seeOnMe');
+  const box = within(await screen.findByRole('dialog', { name: 'see' }));
+  fireEvent.change(box.getByRole('textbox'), { target: { value: 'Show the socks' } });
+  server.records[0].items = ['tee', 'jeans', 'red'];
+  await sendBox();
+  expect(await screen.findByRole('textbox', { name: 'note' })).toHaveValue('Show the socks');
+  expect(screen.getByRole('alert')).toHaveTextContent('piecesChanged');
+  expect(draws()).toHaveLength(0);
+  await sendBox();
+  await waitFor(() => expect(tries()).toBe(2));
+  expect(await screen.findByRole('textbox', { name: 'note' })).toHaveValue('Show the socks');
+  expect(draws()).toHaveLength(0);
+  await sendBox();
+  await pictured('/try-1-1.jpg');
+  expect(server.sent).toEqual([{ item_ids: ['grey', 'jeans', 'tee'], note: 'Show the socks' }]);
 });
 
 it('shows loading rather than drawing while the free lookup is held', async () => {

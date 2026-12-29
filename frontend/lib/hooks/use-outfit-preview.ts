@@ -281,6 +281,8 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,
     refused,
+    resetDraw: mutation.reset,
+    refreshPreview: query.refetch,
     conflict: mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
     missingPhoto: previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
     piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, compare };

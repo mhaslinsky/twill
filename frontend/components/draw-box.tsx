@@ -23,7 +23,7 @@ interface Asked {
 const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 /** The one box that asks for a note and a pose before a picture is drawn. */
-export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refused }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto' | 'refused'>, visible = true) {
+export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refused }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto' | 'refused'>, visible = true, notice?: string) {
   const t = useTranslations('outfits.preview');
   const tc = useTranslations('common');
   const [shown, setShown] = useState(false);
@@ -46,7 +46,6 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
     setComparisonCallId(asked.comparisonCallId);
     setComparisonNotice(false);
     setAnswered(false);
-    setFailed(false);
     setShown(true);
   }, []);
   const send = async () => {
@@ -71,10 +70,11 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
           <Textarea aria-label={field} maxLength={500} value={note} onChange={(event) => { setNote(event.target.value); setAnswered(false); }} />
         </label>
         <RedrawPose chosen={pose} onChange={setPose} selectRef={poseSelect} />
+        {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
         {saysRefused && <p role="alert" className="text-sm text-destructive">{t('refused')}</p>}
         {comparisonNotice && !refused && <p role="alert" className="text-sm text-destructive">{t('comparisonChanged')}</p>}
-        {conflict && <p role="alert" className="text-sm text-destructive">{t('redrawConflict')}</p>}
-        {error && failed && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
+        {conflict && answered && <p role="alert" className="text-sm text-destructive">{t('redrawConflict')}</p>}
+        {error && failed && answered && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
         {missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" className="min-h-11" onClick={() => show(false)}>{tc('cancel')}</Button>
