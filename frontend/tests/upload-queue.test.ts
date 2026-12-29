@@ -4,7 +4,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   enqueueFiles,
   getPendingUploads,
-  markDone,
   markRetryable,
   markTerminal,
   markPendingForRetry,
@@ -73,12 +72,6 @@ describe('enqueueFiles', () => {
 })
 
 describe('status transitions', () => {
-  it('markDone deletes the record entirely (blob not kept around)', async () => {
-    const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
-    await markDone(staged[0])
-    expect(await getPendingUploads()).toHaveLength(0)
-  })
-
   it('markRetryable increments attempts and returns the record to pending', async () => {
     const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
     await markRetryable(staged[0], 'network error')

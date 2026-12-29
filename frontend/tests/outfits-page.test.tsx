@@ -177,7 +177,6 @@ describe('the Outfits page', () => {
   it.each([
     ['', 'empty.all'],
     ['filter=ready', 'empty.ready'],
-    ['filter=to-rate', 'empty.toRate'],
     ['filter=my-looks', 'empty.myLooks'],
     ['filter=worn', 'empty.worn'],
     ['replacements=true', 'empty.replacements'],

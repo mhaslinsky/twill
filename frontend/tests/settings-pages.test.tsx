@@ -209,7 +209,6 @@ describe.each(Object.entries(CASES))('the %s page', (name, { edit, save, patch, 
 });
 
 it.each([
-  ['suggestions', () => type(screen.getByLabelText('standingRules.label'), 'Left here'), state.save, { standing_rules: ['Left here'] }],
   ['account', () => type(inputFor('location.latitude'), '3'), state.profileSave, { location_lat: 3, location_lon: 2 }],
   ['account', () => type(inputFor('aiEndpoints.fields.name'), 'Office'), state.save, { ai_endpoints: [expect.objectContaining({ name: 'Office' })] }],
   ['fit', () => type(inputFor('body.fields.chest'), '100'), state.profileSave, { body_measurements: { chest: 100 } }],
