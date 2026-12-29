@@ -546,7 +546,7 @@ async def test_an_unpinned_wear_of_a_suggestions_outfit_shows_the_suggestions_oc
     assert await feed_occasions(client, db_session, studio_user) == ["work"]
 
 
-async def test_a_lookbook_wear_of_a_suggestions_outfit_keeps_its_own_occasion(
+async def test_a_lookbook_wear_uses_the_matching_suggestion_occasion(
     client, db_session, studio_user, wardrobe_items
 ):
     pieces = [item.id for item in wardrobe_items[:2]]
@@ -557,11 +557,13 @@ async def test_a_lookbook_wear_of_a_suggestions_outfit_keeps_its_own_occasion(
     template.occasion = "sporty"
     await db_session.commit()
 
-    await StudioService(db_session).wear_today(studio_user, outfit_id, None)
+    await outfit_route(client, studio_user, outfit_id, get_user_today(studio_user), pieces)
     await db_session.commit()
 
     assert (await only_wear(db_session, studio_user)).suggestion_id == suggestion_id
-    assert await feed_occasions(client, db_session, studio_user) == ["sporty"]
+    await db_session.refresh(suggestion)
+    assert suggestion.status == "worn"
+    assert await feed_occasions(client, db_session, studio_user) == ["work"]
 
 
 @pytest.mark.parametrize("swapped", [False, True])

@@ -490,7 +490,9 @@ async def test_selfie_of_an_outfit_worn_that_day_reports_that_wear(
 ):
     ids = await _items(db_session, test_user.id)
     record_id = await keyed_outfit(db_session, test_user, ids)
-    logged = await confirm_client.post(f"/api/v1/outfits/{record_id}/wear-today", json={})
+    logged = await confirm_client.post(
+        f"/api/v1/outfits/{record_id}/wore", json={"date": str(get_user_today(test_user))}
+    )
     assert logged.status_code == 200, logged.text
     existing_id = logged.json()["id"]
     before_outfits, before_wears = await stored(db_session, test_user.id)

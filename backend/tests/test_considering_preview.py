@@ -232,7 +232,9 @@ async def test_preview_learning_stays_unchanged_until_bought(
         await client.post(f"{PATH}/{anchor.id}/bought", headers=auth_headers)
     ).status_code == 200
     worn = await client.post(
-        f"/api/v1/outfits/{outfit_id}/wear-today", headers=auth_headers, json={}
+        f"/api/v1/outfits/{outfit_id}/wore",
+        headers=auth_headers,
+        json={"date": str(get_user_today(test_user))},
     )
     assert worn.status_code == 200, worn.text
     assert worn.json()["unowned_item_ids"] == []
@@ -271,7 +273,6 @@ async def test_direct_preview_rejects_unavailable_anchor(
         "reject",
         "feedback-accept",
         "skip",
-        "wear-today",
         "selfie",
     ],
 )
@@ -292,7 +293,6 @@ async def test_unowned_source_refuses_wear_overrides_and_acceptance(
         "wore-instead": {"items": [str(anchor.id)]},
         "feedback": {"actually_worn": False, "wore_instead_items": [str(anchor.id)]},
         "feedback-accept": {"accepted": True},
-        "wear-today": {},
         "selfie": {"request_id": str(uuid4()), "item_ids": [str(anchor.id)]},
     }.get(action, {})
     suffix = "feedback" if action == "feedback-accept" else action
@@ -301,7 +301,7 @@ async def test_unowned_source_refuses_wear_overrides_and_acceptance(
     )
     response = await client.post(endpoint, headers=auth_headers, json=payload)
     assert response.status_code == (
-        403 if action in ("wore", "wore-instead", "feedback", "wear-today", "selfie") else 422
+        403 if action in ("wore", "wore-instead", "feedback", "selfie") else 422
     ), response.text
     assert (await db_session.get(Outfit, UUID(outfit_id))).status == "pending"
     assert (
@@ -643,7 +643,9 @@ async def test_a_suggestion_on_an_outfit_with_unowned_socks_is_worn_without_them
     refused = await client.post(url, headers=auth_headers, json=worn_socks)
     assert refused.status_code == 403, refused.text
     refused = await client.post(
-        f"/api/v1/outfits/{record_id}/wear-today", headers=auth_headers, json={}
+        f"/api/v1/outfits/{record_id}/wore",
+        headers=auth_headers,
+        json={"date": str(get_user_today(test_user))},
     )
     assert refused.status_code == 403, refused.text
 

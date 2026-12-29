@@ -71,19 +71,6 @@ export function useCloneToLookbook(sourceOutfitId: string) {
   });
 }
 
-export function useWearToday(templateId: string) {
-  const qc = useQueryClient();
-  useSetTokenIfAvailable();
-  return useMutation({
-    mutationFn: (payload: { scheduled_for?: string | null }) =>
-      api.post<Outfit & WearReply>(`/outfits/${templateId}/wear-today`, payload),
-    onSuccess: () => {
-      invalidateOutfitViews(qc);
-      invalidateEveryItemWearCache(qc);
-    },
-  });
-}
-
 export interface PatchOutfitPayload {
   name?: string;
   items?: string[];

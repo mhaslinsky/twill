@@ -352,7 +352,7 @@ it('uses the returned outfit ID for actions reached from a merged ID', async () 
   fireEvent.click(await screen.findByRole('button', { name: 'Log wear' }))
 
   await waitFor(() => expect(post).toHaveBeenCalled())
-  expect(post.mock.calls[0][0]).toBe('/outfits/o1/wear-today')
+  expect(post.mock.calls[0][0]).toBe('/outfits/o1/wore')
   expect(get).not.toHaveBeenCalledWith('/outfit-records/old')
   expect(replace).toHaveBeenCalledWith('/dashboard/outfits/o1')
   view.unmount()

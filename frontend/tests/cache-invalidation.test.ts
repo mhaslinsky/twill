@@ -34,8 +34,8 @@ import {
   useCreateStudioOutfit,
   useCreateWoreInstead,
   usePatchOutfit,
-  useWearToday,
 } from '@/lib/hooks/use-studio'
+import { useLogDayWear } from '@/lib/hooks/use-day-outfits'
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -186,12 +186,12 @@ describe('mutation cache invalidation', () => {
       [...VIEWS, ['analytics'], ['learning'], ...EVERY_ITEM_WEAR],
     ],
     [
-      'useWearToday',
+      'useLogDayWear',
       () => {
         vi.mocked(api.post).mockResolvedValueOnce({ id: 'o2' })
-        return invalidatedKeys(() => useWearToday('o1'), {})
+        return invalidatedKeys(useLogDayWear, { outfitId: 'o1', date: '2026-10-05' })
       },
-      [...VIEWS, ...EVERY_ITEM_WEAR],
+      [...VIEWS, ['analytics'], ['learning'], ...EVERY_ITEM_WEAR],
     ],
     [
       'usePatchOutfit',
