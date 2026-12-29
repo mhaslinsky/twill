@@ -66,6 +66,7 @@ export function useDismissDaySuggestion() {
   useSetTokenIfAvailable();
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { toastsOwnErrors: true },
     mutationFn: async ({ suggestionId, action, comment }: { suggestionId: string; action: 'not-today' | 'never'; comment?: string }) => {
       // A rating arriving after Never would clear it.
       const saving = action === 'never' ? ratingSaves() : null;
