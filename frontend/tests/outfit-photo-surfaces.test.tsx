@@ -42,6 +42,7 @@ it('history keeps its selected picture and pieces with reachable preview control
     wear={{
       id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items,
       photos: [{ urls: { medium_url: fixture.card_image_url! } }],
+      card_image_url: fixture.card_image_url, card_image_drawn: false,
     }}
   />);
   expect(screen.getByAltText('outfitPicture')).toHaveAttribute('src', '/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg');
@@ -116,4 +117,16 @@ it.each([
   />);
 
   expect(screen.getByRole('img', { name: label })).toHaveAttribute('src', expected);
+});
+
+it('history leaves legacy photo rows out of picture selection', () => {
+  const wear = {
+    id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items,
+    photos: [{ urls: { medium_url: fixture.card_image_url! } }],
+  };
+  render(<OutfitHistoryCard
+    outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
+    wear={wear}
+  />);
+  expect(screen.queryByAltText('outfitPicture')).toBeNull();
 });
