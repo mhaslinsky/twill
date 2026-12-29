@@ -346,6 +346,8 @@ The **Outfit** switches save which clothing types should distinguish one outfit 
 3. Open **More > Laundry** or follow the laundry count under the groups in **Closet**. **In the wash** includes items with only some copies dirty and shows how many copies are still clean. Untick anything you did not wash. Footwear starts unticked. Select **Mark [count] washed** to make every copy of the ticked items clean.
 4. To add laundry, select **Put in the wash** next to an item under **Worn since last wash**, or use **Add pieces** to choose items from your closet and put them in the wash.
 
+**Worn since last wash** leaves out footwear, belts, bags and other accessories and lists the most due pieces first.
+
 When you undo a wear and leave an item unchecked under **Washed since?**, the app removes its later wash records and rebuilds its wash status using the current laundry mode. This restores any **Put in the wash** mark those washes cleared. In **I'll mark it** mode, an item stays clean if the removed washes cleared only dirt from counted wears. After you switch back to **Count wears**, undo counts the remaining wears using the current wash interval.
 
 Use the item's wash and wear history to check a surprising status. Logging what you actually wore keeps this count useful.

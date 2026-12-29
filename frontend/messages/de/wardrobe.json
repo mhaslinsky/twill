@@ -9,7 +9,6 @@
     "washed": "{count} gewaschen",
     "washError": "Markieren fehlgeschlagen",
     "loadError": "Wäsche konnte nicht geladen werden",
-    "cleanCount": "{count} von {total} sauber",
     "wears": "{count, plural, one {# Mal getragen} other {# Mal getragen}}",
     "closetCount": "{count, plural, one {# Stück in der Wäsche} other {# Stücke in der Wäsche}}"
   },

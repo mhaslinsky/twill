@@ -132,14 +132,14 @@ export function ItemPicker({
     if (itemsData?.items.some((item) => !accumulatedIds.has(item.id))) return;
     const container = scrollContainerRef.current;
     const fillList = () => {
-      if (slotFilters && container && container.scrollHeight <= container.clientHeight + 100) loadMore();
+      if ((slotFilters || canPick) && container && container.scrollHeight <= container.clientHeight + 100) loadMore();
     };
     if (itemsData?.items.every((item) => !matchesSlot(item))) loadMore();
     fillList();
     const observer = new ResizeObserver(fillList);
     if (container) observer.observe(container);
     return () => observer.disconnect();
-  }, [items.length, slot, slotFilters, outfitTypesOnly, itemsData, loadMore, matchesSlot, accumulatedItems]);
+  }, [items.length, slot, slotFilters, canPick, outfitTypesOnly, itemsData, loadMore, matchesSlot, accumulatedItems]);
 
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {

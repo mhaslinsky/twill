@@ -6,10 +6,9 @@
     "noneWorn": "Nessun capo indossato dopo l’ultimo lavaggio.",
     "addPieces": "Aggiungi capi",
     "markWashed": "Segna {count} come lavati",
-    "washed": "{count} lavati",
+    "washed": "{count, plural, =1 {# lavato} other {# lavati}}",
     "washError": "Impossibile segnare come lavati",
     "loadError": "Impossibile caricare il bucato",
-    "cleanCount": "{count} di {total} puliti",
     "wears": "{count, plural, one {Indossato # volta} other {Indossato # volte}}",
     "closetCount": "{count, plural, one {# capo nel bucato} other {# capi nel bucato}}"
   },

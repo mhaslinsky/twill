@@ -9,7 +9,6 @@
     "washed": "已洗 {count} 件",
     "washError": "无法标为已洗",
     "loadError": "无法加载洗衣列表",
-    "cleanCount": "{total} 件中有 {count} 件干净",
     "wears": "穿过 {count} 次",
     "closetCount": "{count} 件待洗"
   },

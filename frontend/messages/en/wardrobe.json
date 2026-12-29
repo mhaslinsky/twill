@@ -9,7 +9,6 @@
     "washed": "{count} washed",
     "washError": "Could not mark as washed",
     "loadError": "Could not load laundry",
-    "cleanCount": "{count} of {total} clean",
     "wears": "{count, plural, one {# wear} other {# wears}}",
     "closetCount": "{count, plural, one {# piece in the wash} other {# pieces in the wash}}"
   },

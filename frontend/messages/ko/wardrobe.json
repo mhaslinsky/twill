@@ -9,7 +9,6 @@
     "washed": "{count}개 세탁 완료",
     "washError": "세탁 완료로 표시할 수 없습니다",
     "loadError": "세탁 목록을 불러올 수 없습니다",
-    "cleanCount": "{total}개 중 {count}개 깨끗함",
     "wears": "{count}회 착용",
     "closetCount": "세탁할 옷 {count}개"
   },

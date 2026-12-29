@@ -6,10 +6,9 @@
     "noneWorn": "Aucun vêtement porté depuis le dernier lavage.",
     "addPieces": "Ajouter des vêtements",
     "markWashed": "Marquer {count} comme lavés",
-    "washed": "{count} lavés",
+    "washed": "{count, plural, =1 {# lavé} other {# lavés}}",
     "washError": "Impossible de marquer comme lavés",
     "loadError": "Impossible de charger la lessive",
-    "cleanCount": "{count} sur {total} propres",
     "wears": "{count, plural, one {Porté # fois} other {Porté # fois}}",
     "closetCount": "{count, plural, one {# pièce au linge sale} other {# pièces au linge sale}}"
   },
