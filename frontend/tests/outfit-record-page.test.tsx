@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
@@ -435,4 +436,19 @@ it.each([
   renderPage()
   expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
   expect(screen.queryAllByText(reasoning.trim(), { selector: 'p' })).toHaveLength(lines)
+})
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));
+
+it('refreshes the record after a stale wear photo and tells the person once', async () => {
+  record = { ...emptyRecord, wears: [wear('wear-id', '2026-10-01', [{ id: 'photo-id', urls: { image_url: '/wear.jpg' } }])] }
+  remove.mockRejectedValueOnce(new ApiError('Changed', 409, { detail: { error_code: 'PHOTO_CHANGED' } }))
+  renderPage()
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete photo' }))
+  const question = screen.getByRole('dialog')
+  const readsBefore = get.mock.calls.filter(([path]) => path === '/outfit-records/o1').length
+  fireEvent.click(within(question).getByRole('button', { name: 'Delete photo' }))
+  await waitFor(() => expect(question).not.toBeInTheDocument())
+  await waitFor(() => expect(get.mock.calls.filter(([path]) => path === '/outfit-records/o1').length).toBeGreaterThan(readsBefore))
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('The photo changed.')
 })

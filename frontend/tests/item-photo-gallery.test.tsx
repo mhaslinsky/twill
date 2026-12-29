@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -337,6 +338,7 @@ it('recovers when the primary swap answer is lost', async () => {
     <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
   </QueryClientProvider>;
   const { rerender } = render(view(item));
+  const refresh = vi.spyOn(client, 'invalidateQueries');
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   await interact(() => { fireEvent.click(screen.getByTitle('titles.setAsPrimary')); });
   await interact(() => { rerender(view(item)); });
@@ -348,6 +350,8 @@ it('recovers when the primary swap answer is lost', async () => {
   await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
   expect(mutations.deleteImage).toHaveBeenCalledWith(expect.objectContaining({ imageId: 'extra', shown: 'extra.webp' }));
   expect(screen.queryByRole('dialog', { name: 'confirmAngle' })).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('changed');
-  await interact(() => { rerender(view({ ...item, image_url: '/extra.webp' })); });
+  expect(refresh).toHaveBeenCalledWith({ queryKey: queryKeys.item(item.id) });
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
 });
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));

@@ -252,8 +252,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const addImage = useAddItemImage();
   const deleteImage = useDeleteItemImage();
   const setPrimary = useSetPrimaryImage();
-  const [photoWasChanged, setPhotoWasChanged] = useState(false);
-  const photoText = useTranslations('outfits.photo');
   const deletedPhoto = useRef<{id: string; index: number} | null>(null);
   const queryClient = useQueryClient();
   const removalStartedFor = useRef<{ id: string; running: boolean } | null>(null);
@@ -809,7 +807,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                               disabled={setPrimary.isPending} title={t('titles.deleteImage')}>
                               <X className="h-2.5 w-2.5" />
                             </button>}
-                            onStart={() => setPhotoWasChanged(false)}
                             onRemove={async (accepted) => {
                               deletedPhoto.current = { id: img.id, index: idx + comparisonImages.length };
                               try {
@@ -817,7 +814,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                               } catch (error) {
                                 deletedPhoto.current = null;
                                 if (!photoChanged(error)) throw error;
-                                setPhotoWasChanged(true);
                                 accepted(true);
                                 await invalidatePrimaryImageQueries(queryClient, item.id);
                               }
@@ -853,7 +849,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
               )}
             </div>
 
-            {photoWasChanged && <p role="status">{photoText('changed')}</p>}
             {/* Details */}
             <div className="space-y-4">
               {isEditing ? (

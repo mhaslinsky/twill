@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, type ReactElement } from 'react';
+import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -47,10 +48,14 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
     setFailed(false);
     try {
       if (await onRemove((changed) => {
+        if (accepted.current) return;
         accepted.current = true;
         setPending(false);
         setRefreshing(true);
-        if (changed) setOpen(false);
+        if (changed) {
+          setOpen(false);
+          toast.info(photo('changed'));
+        }
       }) !== false) {
         setOpen(false);
         return;

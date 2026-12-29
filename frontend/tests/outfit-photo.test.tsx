@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { OutfitCard } from '@/components/outfits/outfit-card'
@@ -100,6 +101,7 @@ it('keeps the selfie URL without a background expiry refresh', async () => {
 
 
 it.each([409, 404])('closes a stale photo question and refreshes the outfit on %s', async (status) => {
+  vi.mocked(toast.info).mockClear();
   vi.mocked(fetch).mockReset().mockResolvedValue({
     ok: false, status, json: async () => ({ detail: { error_code: 'PHOTO_CHANGED' } }),
   } as Response);
@@ -112,8 +114,10 @@ it.each([409, 404])('closes a stale photo question and refreshes the outfit on %
   const question = within(screen.getByRole('dialog'));
   expect(question.getByRole('img', { name: 'title' })).toHaveAttribute('src', '/older.jpg?size=original');
   fireEvent.click(question.getByRole('button', { name: 'remove' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('changed');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
   expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/outfits/look/photo?shown=older.jpg', expect.objectContaining({ method: 'DELETE' }));
   expect(client.getQueryState(queryKeys.outfit('look'))?.isInvalidated).toBe(true);
 });
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));

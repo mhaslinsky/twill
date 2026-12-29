@@ -96,15 +96,14 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
   const client = useQueryClient();
   // The dialog resets its text when this object changes, so it is made once per opening.
   const [noted, setNoted] = useState<{ id: string; feedback: { rating: null; comment: string | null } }>();
-  const photoText = useTranslations('outfits.photo');
   const removePhoto = async (photoId: string, accepted: (changed?: boolean) => void) => {
+    let changed = false;
     try { await deleteOutfitPhoto(record.id, { photoId }); }
     catch (error) {
       if (!photoChanged(error)) throw error;
-      toast.info(photoText('changed'));
-      accepted(true);
+      changed = true;
     }
-    accepted();
+    accepted(changed);
     invalidateOutfitCaches(client);
     // The photo can also sit on a copy's page or its record's.
     await client.invalidateQueries({ queryKey: queryKeys.everyOutfit });

@@ -11,7 +11,7 @@ import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview';
 import { createQueryClient } from '@/lib/query-client';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { toast } from 'sonner';
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 const translation = vi.hoisted(() => ({ locale: null as 'ja' | 'zh-CN' | 'zh-TW' | null }));
 vi.mock('next-intl', async (original) => {
   const actual = await original<typeof import('next-intl')>();
@@ -1021,4 +1021,20 @@ it.each(['PREVIEW_FAILED', 'NO_PREVIEW_PHOTO'])('shows %s only in the reopened b
   const message = detail === 'PREVIEW_FAILED' ? 'failed' : 'addPhoto';
   expect(reopened.getByText(message)).toBeVisible();
   expect(screen.getAllByText(message)).toHaveLength(1);
+});
+
+it('refreshes reference photos after a stale delete and tells the person once', async () => {
+  vi.mocked(toast.info).mockClear();
+  vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'DELETE'
+    ? response({ detail: { error_code: 'PHOTO_CHANGED' } }, 409) as Response
+    : response(saved) as Response);
+  render(<PreviewPhotoSettings />);
+  fireEvent.click(screen.getByRole('button', { expanded: false }));
+  fireEvent.click(await screen.findByRole('button', { name: 'remove' }));
+  const question = screen.getByRole('dialog');
+  fireEvent.click(within(question).getByRole('button', { name: 'remove' }));
+  await waitFor(() => expect(question).not.toBeInTheDocument());
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url, options]) =>
+    String(url).endsWith('/preview-photo') && options?.method !== 'DELETE')).toHaveLength(2));
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
 });
