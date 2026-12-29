@@ -431,6 +431,7 @@ export interface Outfit extends OutfitPhotoFields {
 }
 
 export interface SuggestRequest {
+  mood?: string;
   occasion: string;
   weather_override?: {
     temperature: number;

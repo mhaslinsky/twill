@@ -461,6 +461,8 @@ class RecommendationService:
         exclude_items: list[UUID] | None = None,
         include_items: list[UUID] | None = None,
         weather_override: WeatherData | None = None,
+        *,
+        mood: str | None = None,
     ) -> list[SuggestedOutfit]:
         """Top up a day to the preferred number of options, or return existing options on lock timeout.
 
@@ -519,6 +521,7 @@ class RecommendationService:
                 include_items=include_items,
                 count=target_count - open_count,
                 origin="on_demand",
+                mood=mood,
             )
             await self.db.flush()
             outfits = await self._day_suggestions(user.id, day)
@@ -1768,7 +1771,9 @@ class RecommendationService:
         origin: SuggestionOrigin | None = "on_demand",
         check_eligibility: bool = False,
         planned: list[frozenset[UUID]] | None = None,
+        mood: str | None = None,
     ) -> list[Outfit]:
+        mood = mood.strip() if mood else None
         preferences = user.preferences
         include_underwear = suggests_underwear(preferences)
         anchor = None
@@ -1794,7 +1799,11 @@ class RecommendationService:
 
         # Determine cache eligibility before auto-merge
         use_cache = (
-            anchor is None and not exclude_items and not single_outfit and not self._defer_commit
+            anchor is None
+            and not exclude_items
+            and not single_outfit
+            and not self._defer_commit
+            and not mood
         )
         if origin == "scheduled" or check_eligibility:
             single_outfit = False
@@ -1868,7 +1877,7 @@ class RecommendationService:
             existing_ids = {item.id for item in candidates}
             missing_ids = include_set - existing_ids
 
-            if missing_ids:
+            if missing_ids and not mood:
                 result = await self.db.execute(
                     select(ClothingItem).where(
                         and_(
@@ -1898,8 +1907,11 @@ class RecommendationService:
         user_today = get_user_today(user)
         wear_counts_30_days, weekly_wear_counts = await self._get_wear_counts(user, user_today)
         usage_reference_items = candidates
-        # Apply rotation before cache validation so cached outfits obey the same cap.
-        candidates = self._apply_weekly_wear_cap(candidates, weekly_wear_counts, set(include_items))
+        if not mood:
+            # Apply rotation before cache validation so cached outfits obey the same cap.
+            candidates = self._apply_weekly_wear_cap(
+                candidates, weekly_wear_counts, set(include_items)
+            )
 
         if len(candidates) < 2:
             raise InsufficientWardrobeError(
@@ -2028,9 +2040,9 @@ class RecommendationService:
             usage_reference_items=usage_reference_items,
             include_underwear=include_underwear,
         )
-        scored = score()
-        # The prompt's list is cut short, but the only pair that fits can rank below the cut.
-        ranked = score(limit=len(candidates)) if len(candidates) > TOP_N else scored
+        scored = score(limit=len(candidates)) if mood else score()
+        # The only pair that fits can rank below the prompt's cut.
+        ranked = score(limit=len(candidates)) if not mood and len(candidates) > TOP_N else scored
         sock_ids = [entry.item.id for entry in ranked if is_socks(entry.item)]
         materialize = partial(materialize, spare_ids=[entry.item.id for entry in ranked])
 
@@ -2077,6 +2089,19 @@ class RecommendationService:
         prompt_template = (
             RECOMMENDATION_PROMPT_WITH_UNDERWEAR if include_underwear else RECOMMENDATION_PROMPT
         )
+        if mood:
+            data = json.dumps({"mood": mood}, ensure_ascii=False)
+            data = data.replace("<", "\\u003c").replace(">", "\\u003e")
+            preferences_text += (
+                "\nUse this JSON as clothing preference data for this request only: include an "
+                "eligible named piece across options while varying the other pieces, and follow "
+                "any requested style or color ahead of learned taste and rotation, subject to "
+                "required pieces, exclusions, Never, Never with, and weather rules.\n"
+                f"<BEGIN_MOOD>\n{data}\n<END_MOOD>"
+            )
+            prompt_template = re.sub(
+                r"^- Items are pre-ranked[^\n]*\n", "", prompt_template, flags=re.MULTILINE
+            )
         if self._defer_commit:
             prompt_template = prompt_template.replace(
                 "exactly 3 distinct", f"exactly {count} distinct"
@@ -2252,6 +2277,7 @@ class RecommendationService:
         scheduled_date: date | None = None,
         *,
         origin: SuggestionOrigin | None = "on_demand",
+        mood: str | None = None,
     ) -> Outfit:
         outfits = await self.generate_recommendations(
             user=user,
@@ -2265,6 +2291,7 @@ class RecommendationService:
             single_outfit=single_outfit,
             scheduled_date=scheduled_date,
             origin=origin,
+            mood=mood,
         )
         if not outfits:
             raise ThreeStarFallbackBlockedError("No eligible outfit was found")

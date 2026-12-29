@@ -968,3 +968,14 @@ describe('flick', () => {
     await waitFor(() => expect(document.activeElement).toBe(count === 1 ? screen.getByRole('button', { name: 'undo' }) : picture()))
   })
 })
+
+it('sends the mood from Today when asking for options', async () => {
+  state.suggestions = []
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'my denim jacket' } })
+  fireEvent.click(screen.getByRole('button', { name: 'generate' }))
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith('/outfits/suggest-options', {
+    date: '2026-12-22', occasion: 'casual', mood: 'my denim jacket',
+  }))
+})

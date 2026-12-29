@@ -1632,3 +1632,111 @@ class TestIndoorOnlyCandidates:
             "jeans",
             "tee",
         }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["suggest", "suggest-options"])
+async def test_mood_rejects_overlong_text(client, auth_headers, monkeypatch, route):
+    monkeypatch.setattr(
+        "app.api.outfits.RecommendationService",
+        MagicMock(side_effect=ValueError("Generation should not start")),
+    )
+    response = await client.post(
+        f"/api/v1/outfits/{route}", json={"mood": "x" * 201}, headers=auth_headers
+    )
+    assert response.status_code == 422
+
+
+def test_blank_mood_equals_absent():
+    from app.api.outfits import SuggestRequest
+
+    absent = SuggestRequest.model_validate({})
+    blank = SuggestRequest.model_validate({"mood": " \t\n"})
+    assert blank.mood is absent.mood is None
+
+
+@pytest.mark.asyncio
+async def test_mood_prompt_and_cache(db_session, test_user, monkeypatch):
+    from app.services.item_scorer import TOP_N
+    from app.utils.timezone import get_user_today
+    from tests.recommendation_helpers import fake_ai
+
+    test_user.preferences = None
+    names = ["plain shirt"] * TOP_N + [
+        "low rank blue shirt",
+        "weekly cap boots",
+        "dirty shirt",
+        "excluded shirt",
+        *[f"spare boots {index}" for index in range(6)],
+    ]
+    items = [
+        ClothingItem(
+            id=uuid4(),
+            user_id=test_user.id,
+            type="boots" if "boots" in name else "shirt",
+            name=name,
+            status=ItemStatus.ready,
+            image_path=f"{index}.jpg",
+            needs_wash=name == "dirty shirt",
+        )
+        for index, name in enumerate(names)
+    ]
+    db_session.add_all(items)
+    await db_session.flush()
+    capped = items[TOP_N + 1]
+    today = get_user_today(test_user)
+    db_session.add_all(
+        [ItemHistory(item_id=capped.id, worn_at=today - timedelta(days=days)) for days in (1, 2)]
+    )
+    await db_session.commit()
+
+    service = RecommendationService(db_session)
+    from app.services import recommendation_service
+
+    score = recommendation_service.score_items
+
+    def low_score_last(**kwargs):
+        items = kwargs["items"]
+        kwargs["items"] = sorted(items, key=lambda item: item.name == "low rank blue shirt")
+        return score(**kwargs)
+
+    monkeypatch.setattr(recommendation_service, "score_items", low_score_last)
+    ai = fake_ai({"outfits": [{"items": [1, 2]}, {"items": [2, 3]}]})
+    pop, push = AsyncMock(return_value=None), AsyncMock()
+    monkeypatch.setattr(recommendation_service, "AIService", MagicMock(return_value=ai))
+    monkeypatch.setattr(recommendation_service, "pop_suggestion", pop)
+    monkeypatch.setattr(recommendation_service, "push_suggestions", push)
+    monkeypatch.setattr(service, "_materialize_option", AsyncMock(return_value=Outfit(items=[])))
+    kwargs = {
+        "weather_override": _weather(),
+        "time_of_day": TimeOfDay.afternoon,
+        "exclude_items": [items[TOP_N + 3].id],
+    }
+    await service.generate_recommendations(test_user, "casual", **kwargs)
+    plain = ai.generate_text.call_args.args[0]
+    await service.generate_recommendations(test_user, "casual", mood=None, **kwargs)
+    assert ai.generate_text.call_args.args[0] == plain
+    assert "weekly cap boots" not in plain
+    assert "low rank blue shirt" not in plain
+
+    mood = ' low rank blue shirt with {"tone":"<blue>"} '
+    await service.generate_recommendations(test_user, "casual", mood=mood, **kwargs)
+    prompt = ai.generate_text.call_args.args[0]
+    data = prompt.split("<BEGIN_MOOD>\n")[1].split("\n<END_MOOD>")[0]
+    assert json.loads(data) == {"mood": mood.strip()}
+    assert "<blue>" not in data
+    assert "weekly cap boots" in prompt
+    assert "dirty shirt" not in prompt
+    assert "excluded shirt" not in prompt
+    assert prompt.count("plain shirt") == TOP_N
+    assert "pre-ranked by suitability" not in prompt
+
+    kwargs.pop("exclude_items")
+    await service.generate_recommendations(test_user, "casual", **kwargs)
+    pop.assert_awaited_once()
+    push.assert_awaited_once()
+    pop.reset_mock()
+    push.reset_mock()
+    await service.generate_recommendations(test_user, "casual", mood=mood, **kwargs)
+    pop.assert_not_awaited()
+    push.assert_not_awaited()

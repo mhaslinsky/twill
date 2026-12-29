@@ -31,6 +31,7 @@ import { useUserProfile, useUserToday } from '@/lib/hooks/use-user';
 import { useWearsBetween } from '@/lib/hooks/use-wears';
 import { cn, formatShortDate } from '@/lib/utils';
 import { Ask, requestFor, type Wish } from './ask';
+import { useDayMood } from './mood';
 import { LookSheet, type DayLook, type Dismissal } from './look-sheet';
 import { PastOutfits } from './past-outfits';
 import { Worn } from './worn';
@@ -63,8 +64,10 @@ export function DayScreen() {
   });
 
   const { data: linkedPiece } = useItem(params.get('item') ?? '');
-  const [changed, setChanged] = useState<Partial<Wish>>({});
+  const [changed, setChanged] = useState<Partial<Omit<Wish, 'mood'>>>({});
+  const { mood, setMood } = useDayMood(day);
   const wish: Wish = {
+    mood,
     occasion: preferences?.default_occasion || 'casual',
     piece: linkedPiece ?? null,
     weather: null,
@@ -260,7 +263,10 @@ export function DayScreen() {
             <FreshOrWash wear={loggedWear} />
           </>
         ) : day >= today && (
-          <Ask wish={wish} onWish={(change) => setChanged((before) => ({ ...before, ...change }))} current={day === today}>
+          <Ask wish={wish} onWish={({ mood, ...change }) => {
+            if (mood !== undefined) setMood(mood);
+            else setChanged((before) => ({ ...before, ...change }));
+          }} current={day === today}>
             {!full && askButton('more', true)}
             {dayOptions.hasOptions && askButton('new', full)}
           </Ask>
