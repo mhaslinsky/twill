@@ -648,6 +648,7 @@ async def test_a_copy_lists_its_own_ride_along_pieces(client, db_session, test_u
         pytest.param(None, "photo", "drawn", None, False, id="prefer-photo"),
         pytest.param(None, "automatic", "running", None, False, id="drawing"),
         pytest.param("dayless", "automatic", "drawn", "wear", False, id="same-day-unlinked"),
+        pytest.param("midnight", "automatic", "drawn", "wear", False, id="local-day-unlinked"),
     ],
 )
 async def test_record_wear_picture(
@@ -655,6 +656,8 @@ async def test_record_wear_picture(
 ):
     from app.models.preview import OutfitPreview
 
+    if photo_day == "midnight":
+        test_user.timezone = "Asia/Tokyo"
     outfit = Outfit(
         user_id=test_user.id, identity_key=str(uuid4()), occasion="casual", card_image_choice=choice
     )
@@ -662,6 +665,9 @@ async def test_record_wear_picture(
     await db_session.flush()
     now = datetime.now(UTC)
     today = get_user_today(test_user)
+    if photo_day == "midnight":
+        now = datetime(2026, 12, 27, 23, 55, tzinfo=UTC)
+        today = now.date() + timedelta(days=1)
     wear = OutfitWear(user_id=test_user.id, outfit_id=outfit.id, local_date=today)
     other = OutfitWear(
         user_id=test_user.id, outfit_id=outfit.id, local_date=today - timedelta(days=1)
@@ -674,7 +680,7 @@ async def test_record_wear_picture(
                 user_id=test_user.id,
                 outfit_id=outfit.id,
                 created_at=now,
-                wear_id={"wear": wear.id, "other": other.id, "dayless": None}[photo_day],
+                wear_id={"wear": wear.id, "other": other.id}.get(photo_day),
                 paths={"image_path": "photos/wear.jpg"},
             )
         )
@@ -694,3 +700,8 @@ async def test_record_wear_picture(
         f"/photos/users/me/preview-photo/files/photos/{expected}.jpg" if expected else None
     )
     assert selected["card_image_drawn"] is drawn
+    if photo_day == "midnight":
+        earlier = next(entry for entry in listed["wears"] if entry["id"] == str(other.id))
+        assert selected["selfie_photo"]["image_url"].endswith("/wear.jpg")
+        assert earlier["selfie_photo"] is None
+        assert earlier["card_image_drawn"] is True
