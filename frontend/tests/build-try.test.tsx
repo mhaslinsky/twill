@@ -479,16 +479,18 @@ it.each([true, false])('keeps the typing dialog interactive on a phone (starts a
   query.matches = startsOnPhone;
   vi.spyOn(window, 'matchMedia').mockImplementation(() => query as MediaQueryList);
   server.refuseNote = true;
+  const outside = document.createElement('aside');
+  document.body.append(outside);
   await open();
   tap('typeAPiece');
+  if (startsOnPhone) await waitFor(() => expect(outside).toHaveAttribute('inert'));
   tap('seeOnMe');
   const box = await screen.findByRole('dialog', { name: 'see' });
   if (!startsOnPhone) {
     query.matches = true;
     act(() => query.dispatchEvent(new Event('change')));
   }
-  const outside = document.createElement('aside');
-  document.body.append(outside);
+  await waitFor(() => expect(outside).not.toHaveAttribute('inert'));
   fireEvent.click(within(box).getByRole('button', { name: 'cancel' }));
   await waitFor(() => expect(outside).toHaveAttribute('inert'));
   outside.remove();
