@@ -14,7 +14,6 @@ vi.mock('@/lib/hooks/use-outfits', () => ({ useRejectOutfit: () => ({ mutateAsyn
 vi.mock('@/lib/hooks/use-history', async (original) => ({
   ...(await original<typeof import('@/lib/hooks/use-history')>()),
   useRateHistoryOutfit: () => ({ isPending: false }),
-  useUndoHistoryWear: () => ({ isPending: false }),
 }));
 vi.mock('@/lib/hooks/use-outfit-preview', async () => {
   const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');

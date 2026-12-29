@@ -5,7 +5,8 @@ import { useDeleteOutfit, useInfiniteOutfits } from '@/lib/hooks/use-outfits'
 import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { api, ApiError } from '@/lib/api'
-import { loggedOutfitName, useLogDayWear, useGenerateDayOptions, useUndoDayWear } from '@/lib/hooks/use-day-outfits'
+import { loggedOutfitName, useLogDayWear, useGenerateDayOptions } from '@/lib/hooks/use-day-outfits'
+import { useUndoWear } from '@/lib/hooks/use-undo-wear'
 
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
@@ -81,9 +82,10 @@ it('undoes wear and refreshes item, calendar and learning caches', async () => {
   const client = new QueryClient()
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  const { result } = renderHook(useUndoDayWear, { wrapper })
+  const { result } = renderHook(useUndoWear, { wrapper })
   await act(() => result.current.mutateAsync({ outfitId: 'source', wearId: 'wear-1', washedItemIds: [] }))
   expect(api.post).toHaveBeenCalledWith('/wears/wear-1/undo', { washed_item_ids: [] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.everyOutfit })
   const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey)
   for (const key of ['outfits', 'pendingOutfits', 'analytics', 'learning', 'items', 'item', 'wear-stats', 'wear-history']) expect(keys).toContainEqual([key])
 })

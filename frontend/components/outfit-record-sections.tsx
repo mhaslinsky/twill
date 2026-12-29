@@ -13,8 +13,7 @@ import { api } from '@/lib/api';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { OutfitRecordDetail, RecordPhoto } from '@/lib/hooks/use-outfit-record';
-import { useUndoHistoryWear, type WashItem } from '@/lib/hooks/use-history';
-import { WashedQuestion } from '@/components/undo-wear-actions';
+import { UndoSingleWear } from '@/components/undo-single-wear';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
 import { formatDate } from '@/lib/utils';
 
@@ -49,36 +48,6 @@ function Photos({ photos, alt, removing, onRemove }: {
         </div>
       ))}
     </div>
-  );
-}
-
-function UndoWear({ wearId, outfitId, date }: { wearId: string; outfitId: string; date: string }) {
-  const t = useTranslations('outfits.record');
-  const text = useTranslations('outfits.day');
-  const history = useTranslations('history.card');
-  const undo = useUndoHistoryWear(wearId, outfitId);
-  const [washed, setWashed] = useState<WashItem[]>([]);
-  // The row stays until the wears are read again.
-  const [undone, setUndone] = useState(false);
-  const run = async (washedItemIds?: string[]) => {
-    try {
-      const result = await undo.mutateAsync(washedItemIds);
-      if ('washedItems' in result) {
-        setWashed(result.washedItems);
-        return;
-      }
-      setUndone(true);
-      setWashed([]);
-      toast.success(text(result.learning_stale ? 'learningStale' : 'undone'));
-    } catch {
-      toast.error(history('undoError'));
-    }
-  };
-  return (
-    <>
-      <Button variant="ghost" size="sm" aria-label={t('undoWearOn', { date })} disabled={undone || undo.isPending} onClick={() => void run()}>{t('undoWear')}</Button>
-      <WashedQuestion items={washed} disabled={undo.isPending} pending={undo.isPending} onConfirm={(ids) => void run(ids)} onClose={() => setWashed([])} />
-    </>
   );
 }
 
@@ -142,7 +111,7 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
                 </ul>
                 {wear.note && <p className="text-sm whitespace-pre-line">{wear.note}</p>}
                 <Button variant="ghost" size="sm" aria-label={t('addNoteFor', { date: day(wear.local_date) })} onClick={() => setNoted({ id: wear.id, feedback: { rating: null, comment: wear.note } })}>{detail('addNote')}</Button>
-                <UndoWear wearId={wear.id} outfitId={outfitId} date={day(wear.local_date)} />
+                <UndoSingleWear wearId={wear.id} outfitId={outfitId} date={day(wear.local_date)} />
                 {wear.modification_notes && (
                   <p className="text-sm text-muted-foreground whitespace-pre-line">{wear.modification_notes}</p>
                 )}

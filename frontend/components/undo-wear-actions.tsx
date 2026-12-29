@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearReply } from '@/lib/hooks/use-logged-wear';
-import { useLogDayWear, useUndoDayWear, type WashedItem } from '@/lib/hooks/use-day-outfits';
+import { useLogDayWear } from '@/lib/hooks/use-day-outfits';
+import { useUndoWear, type WashedItem } from '@/lib/hooks/use-undo-wear';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { ItemListResponse } from '@/lib/types';
@@ -111,7 +112,7 @@ export function UndoWearActions({ outfit, wearId, date, choices, choicesPending,
   undoClassName?: string;
 }) {
   const t = useTranslations('outfits.day');
-  const undo = useUndoDayWear();
+  const undo = useUndoWear();
   const wear = useLogDayWear();
   const busy = useRef(false);
   const [pending, setPending] = useState(false);

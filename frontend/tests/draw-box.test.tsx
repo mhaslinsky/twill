@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -23,7 +24,6 @@ vi.mock('@/lib/hooks/use-logged-wear', () => ({ useLoggedWear: () => ({ logged: 
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useParams: () => ({ id: 'o1' }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null, status: 'authenticated' }) }))
-vi.mock('@tanstack/react-query', async (original) => ({ ...(await original<typeof import('@tanstack/react-query')>()), useQueryClient: () => ({}), useMutation: () => ({ mutate: vi.fn(), isPending: false }) }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
 vi.mock('@/components/look/fresh-or-wash', () => ({ FreshOrWash: () => null }))
 vi.mock('@/components/look/outfit/delete-dialog', () => ({ DeleteOutfitDialog: () => null }))
@@ -33,7 +33,9 @@ const messages = Object.fromEntries(['outfits', 'common', 'history', 'constants'
   namespace, JSON.parse(readFileSync(resolve(__dirname, '..', 'messages', 'en', `${namespace}.json`), 'utf8')),
 ]))
 const show = (ui: React.ReactElement) => render(
-  <NextIntlClientProvider locale="en" messages={messages}><LightboxProvider>{ui}</LightboxProvider></NextIntlClientProvider>,
+  <QueryClientProvider client={new QueryClient()}>
+    <NextIntlClientProvider locale="en" messages={messages}><LightboxProvider>{ui}</LightboxProvider></NextIntlClientProvider>
+  </QueryClientProvider>,
 )
 
 const own = { image_url: '/own.jpg', medium_url: '/own_medium.jpg' }

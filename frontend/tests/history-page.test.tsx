@@ -45,7 +45,7 @@ beforeEach(() => {
       const body = JSON.parse(String(options.body));
       if (washed && body.washed_item_ids === undefined) {
         return Response.json({
-          detail: { error_code: 'WASH_SINCE_WEAR', items: [{ id: 'shirt', name: 'Blue shirt' }] },
+          detail: { error_code: 'WASH_SINCE_WEAR', items: [{ id: 'shirt', name: 'Blue shirt', washed_at: '2026-12-13' }] },
         }, { status: 409 });
       }
       outfits[0].wears = outfits[0].wears.filter((entry) => entry.id !== undo[1]);
@@ -94,7 +94,7 @@ it('shows one row per wear, newest first, including a later page of records', as
 it('undoes the selected wear and keeps the other wear of the same outfit', async () => {
   mount();
   const rows = await screen.findAllByRole('listitem');
-  fireEvent.click(within(rows[1]).getByRole('button', { name: 'undo' }));
+  fireEvent.click(within(rows[1]).getByRole('button', { name: 'undoWearOn' }));
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
   expect(screen.getByRole('listitem').querySelector('time')).toHaveAttribute('datetime', '2026-12-12');
   expect(requests).toHaveBeenCalledWith('/api/v1/wears/wear-early/undo', expect.objectContaining({ method: 'POST' }));
@@ -104,7 +104,7 @@ it('retries undo for the same wear with the chosen washed items', async () => {
   washed = true;
   mount();
   const rows = await screen.findAllByRole('listitem');
-  fireEvent.click(within(rows[0]).getByRole('button', { name: 'undo' }));
+  fireEvent.click(within(rows[0]).getByRole('button', { name: 'undoWearOn' }));
   const dialog = await screen.findByRole('dialog', { name: 'washedSince' });
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Blue shirt' }));
   fireEvent.click(within(dialog).getByRole('button', { name: 'confirm' }));

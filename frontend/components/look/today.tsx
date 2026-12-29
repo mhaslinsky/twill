@@ -25,7 +25,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
-import { loggedOutfitName, useDaySuggestions, useGenerateDayOptions, useLogDayWear, useUndoDayWear, useUndoNotToday, type WashedItem } from '@/lib/hooks/use-day-outfits';
+import { loggedOutfitName, useDaySuggestions, useGenerateDayOptions, useLogDayWear, useUndoNotToday } from '@/lib/hooks/use-day-outfits';
+import { useUndoWear, type WashedItem } from '@/lib/hooks/use-undo-wear';
 import { useLoggedWear } from '@/lib/hooks/use-logged-wear';
 import { useOutfitTitle } from '@/lib/hooks/use-outfit-title';
 import type { Outfit } from '@/lib/hooks/use-outfits';
@@ -128,7 +129,7 @@ export function Today() {
   const ahead = useSuggestionCards(shiftDay(today, 1), known, shiftDay(today, 2));
   const wear = useLogDayWear();
   const undoNotToday = useUndoNotToday();
-  const undoWear = useUndoDayWear();
+  const undoWear = useUndoWear();
   const queryClient = useQueryClient();
   const generate = useGenerateDayOptions();
   const [notice, setNotice] = useState('');

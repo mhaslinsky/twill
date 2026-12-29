@@ -1,3 +1,4 @@
+vi.mock('@/lib/hooks/use-undo-wear', () => ({ useUndoWear: () => ({ isPending: false }), useWearUndone: () => false }));
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { fireEvent, render as testingRender, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
@@ -25,7 +26,6 @@ vi.mock('@/lib/hooks/use-outfits', () => ({
 }));
 vi.mock('@/lib/hooks/use-history', () => ({
   useRateHistoryOutfit: () => ({ isPending: false }),
-  useUndoHistoryWear: () => ({ isPending: false }),
 }));
 vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({ ...await original<typeof import('@/lib/hooks/use-day-outfits')>(), useLogDayWear: () => ({ mutateAsync: vi.fn() }) }));
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-28' }));

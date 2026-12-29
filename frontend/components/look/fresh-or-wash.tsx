@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { WordRow } from '@/components/look/word-row';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
-import { useWearUndone } from '@/lib/hooks/use-day-outfits';
+import { useWearUndone } from '@/lib/hooks/use-undo-wear';
 import { usePutInWash } from '@/lib/hooks/use-items';
 import type { LoggedWear } from '@/lib/hooks/use-logged-wear';
 import { usePreferences } from '@/lib/hooks/use-preferences';

@@ -245,7 +245,7 @@ describe('day states', () => {
 
 describe('actions', () => {
   it('logs the wear through the suggestion and undoes it', async () => {
-    show()
+    const { client } = show()
     await heading('First')
     state.post.mockImplementation(async (path: string) => {
       if (path === '/suggestions/s-a/wear') state.wears = [answeredWear()]
@@ -256,10 +256,13 @@ describe('actions', () => {
     const back = await screen.findByRole('button', { name: 'undo' })
     expect(back.closest('[data-action-bar]')).not.toBeNull()
     await waitFor(() => expect(back).toBeEnabled())
+    const copiedRecord = queryKeys.outfitRecord('copy')
+    client.setQueryData(copiedRecord, {})
     fireEvent.click(back)
     expect(await heading('First')).toBeInTheDocument()
     expect(posted()).toEqual(['/suggestions/s-a/wear', '/wears/wear-2026-12-22/undo'])
     expect(screen.getByRole('status')).toHaveTextContent('undone')
+    expect(client.getQueryState(copiedRecord)?.isInvalidated).toBe(true)
   })
   it('moves on after Not today and brings the outfit back on Undo', async () => {
     show()

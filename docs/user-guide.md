@@ -302,7 +302,7 @@ Tap a day to see its outfits (below the calendar on a phone, beside it on a comp
 
 Choose **List** to see logged wears, newest first, and **Month** to return. Each row shows the garments you wore alongside any picture. Choose **Rate** and tap a star to save it. Write or change that day's comment and choose **Save**, or choose **Skip** to keep the rating without changing the note. Choose **Clear rating** to remove the rating. This button is unavailable while the comment has unsaved changes.
 
-To remove a wear, choose **Undo** on its row. If **Washed since?** appears, leave washed items checked, then choose **Confirm**.
+To remove a wear, choose **Undo** on its row. If **Washed since?** appears, leave any washes you want to keep checked, then choose **Confirm**.
 
 ### Log from an outfit selfie
 
