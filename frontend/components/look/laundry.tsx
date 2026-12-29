@@ -47,7 +47,10 @@ function Piece({ item, name, extra, action, children }: { item: Item; name: stri
         <PiecePlate className="size-14 shrink-0" picture={image && (
           <Image src={image} alt="" fill sizes="56px" className={cn(clothesClass(image), CUT_OUT, '!p-1')} />
         )} />
-        <PieceCaption name={name} extra={extra} />
+        <div className="min-w-0">
+          <PieceCaption name={name} />
+          {extra && <p className="text-label font-normal tracking-normal text-muted-foreground">{extra}</p>}
+        </div>
       </Link>
       {children}
     </li>
@@ -121,7 +124,7 @@ export function Laundry() {
                     <Piece key={item.id} item={item} name={name(item)}
                       extra={item.quantity > 1 ? wardrobe('cleanCount', { clean: item.clean_count, total: item.quantity }) : undefined}>
                       <label className="flex size-11 items-center justify-center">
-                        <input type="checkbox" className="size-5 accent-primary" aria-label={name(item)}
+                        <input type="checkbox" className="size-5 accent-highlight" aria-label={name(item)}
                           checked={selected(item)} disabled={mark.isPending}
                           onChange={(event) => setChoices({ ...choices, [item.id]: event.target.checked })} />
                       </label>
@@ -129,7 +132,7 @@ export function Laundry() {
                   ))}
                 </ul>
               )}
-              {wash.items.length > 0 && <Button className="min-h-11" disabled={checkedIds.length === 0 || mark.isPending} onClick={() => {
+              {wash.items.length > 0 && <Button className="min-h-11 bg-highlight text-highlight-foreground hover:bg-highlight/90" disabled={checkedIds.length === 0 || mark.isPending} onClick={() => {
                 setNotice(null);
                 mark.mutate(checkedIds, {
                   onSuccess: (result) => {
