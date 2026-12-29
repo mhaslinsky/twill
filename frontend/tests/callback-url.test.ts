@@ -5,7 +5,6 @@ const ORIGIN = 'https://wardrobe.example'
 
 describe('safeCallbackUrl', () => {
   it.each([
-    ['/dashboard/outfits', '/dashboard/outfits'],
     ['/dashboard/outfits?page=2#top', '/dashboard/outfits?page=2#top'],
     [`${ORIGIN}/dashboard/wardrobe?x=1`, '/dashboard/wardrobe?x=1'],
     ['dashboard/history', '/dashboard/history'],

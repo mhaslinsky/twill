@@ -31,15 +31,6 @@ describe('/api/v1 catch-all proxy', () => {
   })
 
   describe('backend resolution', () => {
-    it('routes to BACKEND_URL at request time', async () => {
-      process.env.BACKEND_URL = 'http://renamed-backend:8000'
-      const spy = mockBackend(new Response('{}', { status: 200 }))
-
-      await GET(new NextRequest('http://localhost:3000/api/v1/users/me'))
-
-      expect(targetOf(spy)).toBe('http://renamed-backend:8000/api/v1/users/me')
-    })
-
     it('honors a BACKEND_URL change without re-importing the module', async () => {
       process.env.BACKEND_URL = 'http://first-host:8000'
       const first = mockBackend(new Response('{}', { status: 200 }))

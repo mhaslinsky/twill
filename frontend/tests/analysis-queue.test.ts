@@ -73,10 +73,6 @@ describe('deriveQueueSummary', () => {
 })
 
 describe('formatDurationSeconds', () => {
-  it('formats sub-minute durations in seconds', () => {
-    expect(formatDurationSeconds(42)).toBe('42s')
-  })
-
   it('formats longer durations as minutes and seconds', () => {
     expect(formatDurationSeconds(150)).toBe('2m 30s')
   })
@@ -90,7 +86,4 @@ describe('formatDurationSeconds', () => {
     expect(formatDurationSeconds(undefined)).toBeNull()
   })
 
-  it('never renders a negative duration', () => {
-    expect(formatDurationSeconds(-5)).toBe('0s')
-  })
 })

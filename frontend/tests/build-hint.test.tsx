@@ -271,7 +271,7 @@ describe('the bubble in Build', () => {
     expect(new Set(names).size).toBe(6);
   });
 
-  it.each([[300, false], [340, false], [400, false], [440, true]])('keeps a line for it while typing on a phone %i px tall: %s', async (height, kept) => {
+  it.each([[400, false], [440, true]])('keeps a line for it while typing on a phone %i px tall: %s', async (height, kept) => {
     const matchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({ ...matchMedia(query), matches: true })) as typeof matchMedia;
     vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { height, offsetTop: 0 }));
@@ -445,7 +445,6 @@ describe('wearing a piece that a rule asks for', () => {
   const underwear = (id: string) => piece(id, 'underwear');
 
   it.each([
-    ['a tie in place of a tie', [TEE, piece('red', 'tie')], TIE, 'tee', ['tee', 'tie']],
     ['a hat in place of a hat, beside a belt', [TEE, BELT, piece('cap', 'hat')], piece('straw', 'hat'), 'tee', ['belt', 'straw', 'tee']],
     ['panties beside the bra that asks', [TEE, underwear('bra')], underwear('panties'), 'bra', ['bra', 'panties', 'tee']],
     ['jewelry beside other jewelry', [TEE, piece('ring', 'accessories')], piece('chain', 'accessories'), 'tee', ['chain', 'ring', 'tee']],

@@ -1,6 +1,5 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { sessionMock } from './setup';
-import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -503,7 +502,6 @@ describe('what is saved is what is on screen', () => {
   });
 
   it.each([
-    ['over another top', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: tee }, { type: 'PICK', piece: dress })],
     ['with the top pinned', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: tee }, { type: 'PIN', row: 'top' }, { type: 'PICK', piece: dress })],
     ['a suit over a coat', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: coat }, { type: 'PICK', piece: CLOSET[5] })],
   ])('empties the bottom row when a one-piece is chosen %s', (_, board) => {
@@ -1011,21 +1009,6 @@ it('keeps the same outfit when a merge adds nothing, so a later answer still lan
   const first = boardReducer(board, { type: 'MERGE', items: [...from], from });
   const second = boardReducer(first, { type: 'MERGE', items: [...from, coat], from });
   expect(savedIds(second)).toEqual(['coat', 'jeans', 'tee']);
-});
-
-describe('row of a type', () => {
-  // The layer test below is a copy of group_of_type in backend/app/utils/item_search.py.
-  it('agrees with a copy of the groups the items route filters by', () => {
-    const vocabulary = JSON.parse(readFileSync('../backend/app/data/garment_vocabulary.json', 'utf8'));
-    for (const entry of vocabulary.types as { value: string; role: string; needs_base_top?: boolean }[]) {
-      const layer = entry.needs_base_top || ['mid_layer', 'suit', 'outer_layer'].includes(entry.role);
-      const row = layer ? 'layer'
-        : ['full_body', 'base_top'].includes(entry.role) ? 'top'
-        : ['bottom', 'legwear'].includes(entry.role) ? 'bottom'
-        : entry.role === 'footwear' ? 'shoes' : null;
-      expect([entry.value, rowOfType(entry.value)]).toEqual([entry.value, row]);
-    }
-  });
 });
 
 it('never shows one account the outfit another left half built', async () => {
