@@ -40,13 +40,13 @@ export function DayHeading({ title, first, last, onStep, children }: {
 }
 
 /** At the thumb on a phone, where the button that was pressed may be far down the page. */
-export function DayNotice({ children }: { children: string }) {
+export function DayNotice({ children, action }: { children: string; action?: React.ReactNode }) {
   return (
-    <p
-      role="status"
-      className={cn(children && 'fixed inset-x-0 bottom-[var(--dock)] z-30 flex min-h-11 items-center border-t bg-background px-4 py-2 lg:static lg:border-0 lg:px-0')}
+    <div
+      className={cn((children || action) && 'fixed inset-x-0 bottom-[var(--dock)] z-30 flex min-h-11 items-center gap-2 border-t bg-background px-4 lg:static lg:border-0 lg:px-0')}
     >
-      {children}
-    </p>
+      <p role="status" className={cn('flex-1', children && 'py-2')}>{children}</p>
+      {action}
+    </div>
   );
 }

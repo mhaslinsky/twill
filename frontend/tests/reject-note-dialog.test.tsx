@@ -87,6 +87,18 @@ describe('RejectNoteDialog', () => {
     expect(screen.getByRole('textbox', { name: 'title' })).toHaveProperty('value', '')
   })
 
+  it('disables both animations for reduced motion and unmounts without an animation event', () => {
+    const { onCancel, onConfirm, view } = renderDialog()
+    const dialog = screen.getByRole('dialog')
+    const overlay = dialog.previousElementSibling
+    for (const layer of [dialog, overlay]) {
+      expect(layer).toHaveClass('motion-reduce:data-[state=open]:animate-none', 'motion-reduce:data-[state=closed]:animate-none')
+    }
+    view.rerender(<RejectNoteDialog open={false} onCancel={onCancel} onConfirm={onConfirm} />)
+    expect(dialog).not.toBeInTheDocument()
+    expect(overlay).not.toBeInTheDocument()
+  })
+
   it('does not send again while a reject is pending', () => {
     const onConfirm = vi.fn()
     render(<RejectNoteDialog open pending onCancel={vi.fn()} onConfirm={onConfirm} />)

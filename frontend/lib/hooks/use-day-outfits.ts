@@ -82,6 +82,19 @@ export function useDismissDaySuggestion() {
   });
 }
 
+export function useUndoNotToday() {
+  useSetTokenIfAvailable();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (suggestionId: string) => api.post<DaySuggestion>(`/suggestions/${suggestionId}/not-today/undo`),
+    onSettled: async (_data, error) => {
+      if (error && (!(error instanceof ApiError) || ![404, 409].includes(error.status))) return;
+      await readDaysAgain(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
+    },
+  });
+}
+
 /** Reads the days again. A first read still running is dropped, as the new one would join it and show the old plan. */
 async function readDaysAgain(queryClient: QueryClient) {
   await queryClient.cancelQueries({ queryKey: queryKeys.daySuggestions.all });
