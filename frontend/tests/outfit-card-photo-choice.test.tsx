@@ -1,6 +1,7 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { OutfitCard } from '@/components/outfits/outfit-card';
 import { OutfitPreview } from '@/components/outfit-preview';
@@ -9,7 +10,10 @@ import type { Outfit } from '@/lib/hooks/use-outfits';
 
 const render = (ui: Parameters<typeof testingRender>[0]) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return testingRender(<QueryClientProvider client={client}><LightboxProvider>{ui}</LightboxProvider></QueryClientProvider>);
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><LightboxProvider>{children}</LightboxProvider></QueryClientProvider>
+  );
+  return testingRender(ui, { wrapper });
 };
 
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-28' }));
