@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -19,6 +20,47 @@ from app.services.learning_service import (
     slot_composition,
 )
 from tests.learning_records import seed_record
+from tests.test_day_options import TEST_HANG_CEILING_SECONDS
+
+
+async def test_concurrent_first_actions_create_one_learning_profile(session_maker, test_user):
+    user_id = test_user.id
+    both_read = asyncio.Barrier(2)
+
+    async def first_action():
+        async with session_maker() as session:
+            execute = session.execute
+            first_statement = True
+
+            async def wait_after_first_read(statement):
+                nonlocal first_statement
+                result = await execute(statement)
+                if first_statement:
+                    first_statement = False
+                    await both_read.wait()
+                return result
+
+            with patch.object(session, "execute", wait_after_first_read):
+                profile = await LearningService(session)._get_or_create_profile(user_id)
+                await session.commit()
+                return profile.user_id
+
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS), asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(first_action())
+        second = tasks.create_task(first_action())
+
+    assert first.result() == second.result() == user_id
+    async with session_maker() as observer:
+        profile = (
+            await observer.scalars(
+                select(UserLearningProfile).where(UserLearningProfile.user_id == user_id)
+            )
+        ).one()
+    assert profile.learned_color_scores == profile.learned_style_scores == {}
+    assert profile.learned_occasion_patterns == profile.learned_weather_preferences == {}
+    assert profile.learned_temporal_patterns == {}
+    assert profile.feedback_count == profile.outfits_rated == 0
+    assert profile.model_version == "1.0"
 
 
 @pytest_asyncio.fixture
