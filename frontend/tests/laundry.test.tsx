@@ -1,16 +1,22 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ClosetLaundryLink, Laundry } from '@/components/look/laundry';
+import { NetworkError } from '@/lib/api';
+import { createQueryClient } from '@/lib/query-client';
+import { toast } from 'sonner';
 import type { Item } from '@/lib/types';
 
 const peer = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('next-intl', async (importOriginal) => ({
   ...await importOriginal<typeof import('next-intl')>(),
   useLocale: () => 'en',
-  useTranslations: () => (key: string, values?: { count?: number }) =>
-    values?.count === undefined ? key : `${key}:${values.count}`,
+  useTranslations: () => Object.assign(
+    (key: string, values?: { count?: number }) => values?.count === undefined ? key : `${key}:${values.count}`,
+    { has: () => true },
+  ),
 }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/api')>(),
   api: peer,
@@ -27,6 +33,7 @@ let worn: ReturnType<typeof piece>[];
 beforeEach(() => {
   wash = [piece('Shirt'), piece('Jeans', 'jeans'), piece('Shoes', 'sneakers')];
   worn = [];
+  vi.mocked(toast.error).mockClear();
   peer.get.mockReset().mockImplementation(async (_path, { params }) => {
     const items = params.in_wash ? wash : worn;
     const page = Number(params.page);
@@ -40,7 +47,8 @@ beforeEach(() => {
 });
 
 function show(component = <Laundry />) {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queries = createQueryClient();
+  queries.setDefaultOptions({ queries: { retry: false } });
   render(<QueryClientProvider client={queries}>{component}</QueryClientProvider>);
   return queries;
 }
@@ -80,7 +88,38 @@ it.each([false, true])('distinguishes an empty wash from a failed load (%s)', as
   show();
   expect(await screen.findByText(failed ? 'loadError' : 'empty')).toBeInTheDocument();
   if (failed) expect(screen.queryByText('empty')).toBeNull();
-  else expect(screen.getByRole('button', { name: 'addPieces' })).toBeEnabled();
+  else {
+    expect(screen.getByRole('button', { name: 'addPieces' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'markWashed:0' })).toBeNull();
+  }
+});
+
+it('shows the washed count after clearing the last piece', async () => {
+  wash = [piece('Shirt')];
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'markWashed:1' }));
+  expect(await screen.findByText('washed:1')).toBeInTheDocument();
+  expect(screen.getByText('empty')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'markWashed:0' })).toBeNull();
+});
+
+it('says a failed picker add once and keeps the unsent choices selected', async () => {
+  worn = ['Coat', 'Sweater', 'Scarf'].map((name) => piece(name, 'shirt', { clean_count: 1 }));
+  peer.post.mockResolvedValueOnce(worn[0]).mockRejectedValueOnce(new NetworkError('Offline'));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'addPieces' }));
+  const picker = within(await screen.findByRole('dialog'));
+  const choice = (name: string) => picker.getByRole('button', { name });
+  await picker.findByRole('button', { name: 'Coat' });
+  for (const name of ['Coat', 'Sweater', 'Scarf']) fireEvent.click(choice(name));
+  fireEvent.click(choice('itemDetail.actions.putInWash'));
+  await waitFor(() => expect(choice('itemDetail.actions.putInWash')).toBeEnabled());
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith('Offline');
+  expect(screen.queryByText('itemDetail.actions.putInWashError')).toBeNull();
+  expect(choice('Coat')).toHaveAttribute('aria-pressed', 'false');
+  expect(choice('Sweater')).toHaveAttribute('aria-pressed', 'true');
+  expect(choice('Scarf')).toHaveAttribute('aria-pressed', 'true');
+  expect(peer.post.mock.calls).toEqual([['/items/Coat/in-the-wash'], ['/items/Sweater/in-the-wash']]);
 });
 
 it('loads all pages and ticks newly arrived pieces without undoing manual choices', async () => {

@@ -64,7 +64,7 @@ export function Laundry() {
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [picker, setPicker] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const [notice, setNotice] = useState<{ count: number } | 'washError' | 'addError' | null>(null);
+  const [notice, setNotice] = useState<{ count: number } | 'washError' | null>(null);
   const [adding, setAdding] = useState(false);
   const canPick = useCallback((item: Item) => {
     const current = wash.items.find((dirty) => dirty.id === item.id);
@@ -91,17 +91,11 @@ export function Laundry() {
       }
       setPicker(false);
     } catch {
-      setNotice('addError');
+      // The query client shows the error, and the picker keeps the remaining choices.
     } finally {
       setAdding(false);
     }
   }
-
-  const error = typeof notice === 'string' ? (
-    <p role="alert" className="text-destructive">
-      {notice === 'washError' ? t('washError') : wardrobe('itemDetail.actions.putInWashError')}
-    </p>
-  ) : null;
 
   return (
     <SettingsScreen place="laundry" back={MORE}>
@@ -124,15 +118,15 @@ export function Laundry() {
                   ))}
                 </ul>
               )}
-              <Button className="min-h-11" disabled={checkedIds.length === 0 || mark.isPending} onClick={() => {
+              {wash.items.length > 0 && <Button className="min-h-11" disabled={checkedIds.length === 0 || mark.isPending} onClick={() => {
                 setNotice(null);
                 mark.mutate(checkedIds, {
                   onSuccess: (result) => setNotice({ count: result.washed_ids.length }),
                   onError: () => setNotice('washError'),
                 });
-              }}>{t('markWashed', { count: checkedIds.length })}</Button>
+              }}>{t('markWashed', { count: checkedIds.length })}</Button>}
               {notice && typeof notice === 'object' && <p role="status">{t('washed', notice)}</p>}
-              {!picker && error}
+              {notice === 'washError' && <p role="alert" className="text-destructive">{t('washError')}</p>}
             </section>
             <section className="space-y-2">
               <h2 className="font-title text-lg">{t('wornSinceWash')}</h2>
@@ -164,7 +158,6 @@ export function Laundry() {
                     return next;
                   });
                 }} />
-                {error}
                 <Button className="min-h-11" disabled={adding || picked.size === 0}
                   onClick={() => void add(Array.from(picked))}>{wardrobe('itemDetail.actions.putInWash')}</Button>
               </DialogContent>
