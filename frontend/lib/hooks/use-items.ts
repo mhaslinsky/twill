@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { redrawPhotos, type RedrawSelection } from '@/lib/photo-redraw';
 import { useQueries, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { useTranslations } from 'next-intl';
+import { toast } from 'sonner';
 import { api, API_BASE_PATH, getAccessToken, ApiError, NetworkError } from '@/lib/api';
 import { useSetTokenIfAvailable, applySessionToken } from '@/lib/hooks/use-session-token';
 import {
@@ -537,6 +539,29 @@ export function usePutInWash() {
       queryClient.invalidateQueries({ queryKey: queryKeys.item(id) });
       invalidateOutfitViews(queryClient);
     },
+  });
+}
+
+export function useStillClean() {
+  const queryClient = useQueryClient();
+  const { data: session } = useSession();
+  const translate = useTranslations('wardrobe.itemDetail.actions');
+
+  return useMutation({
+    meta: { toastsOwnErrors: true },
+    mutationFn: (id: string) => {
+      applySessionToken(session);
+      return api.post<Item>(`/items/${id}/still-clean`);
+    },
+    onSuccess: async (_, id) => {
+      invalidateOutfitViews(queryClient);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.item(id) }),
+      ]);
+      toast.success(translate('stillCleanSuccess'));
+    },
+    onError: () => toast.error(translate('stillCleanError')),
   });
 }
 
