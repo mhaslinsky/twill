@@ -347,6 +347,8 @@ The **Outfit** switches save which clothing types should distinguish one outfit 
 4. If a piece is still clean, select **Still clean** in its **Wash Status** or next to it under **In the wash**. This makes every copy clean and keeps the wear count and last wash date. **Mark Washed** records a wash and resets the wears since the last wash.
 5. To add laundry, select **Put in the wash** next to an item under **Worn since last wash**, or use **Add pieces** to choose items from your closet and put them in the wash.
 
+Trip planning can use a clean piece once even if it has reached its wash interval.
+
 **Worn since last wash** leaves out footwear, belts, bags and other accessories and lists the most due pieces first.
 
 When you undo a wear and leave an item unchecked under **Washed since?**, the app removes its later wash records and rebuilds its wash status using the current laundry mode. This restores any **Put in the wash** mark those washes cleared. In **I'll mark it** mode, an item stays clean if the removed washes cleared only dirt from counted wears. After you switch back to **Count wears**, undo counts the remaining wears using the current wash interval.

@@ -241,9 +241,9 @@
     "byBrand": "品牌：{brand}",
     "kind": "{subtype}（{type}）",
     "labels": {
-      "indoorOnly": "??????",
-      "quantity": "???{value}",
-      "size": "???{value}",
+      "indoorOnly": "僅限室內",
+      "quantity": "數量：{value}",
+      "size": "尺寸：{value}",
       "color": "顏色：{value}",
       "description": "描述：{value}",
       "details": "詳情：{value}",

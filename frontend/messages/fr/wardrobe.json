@@ -241,8 +241,8 @@
     "byBrand": "marque : {brand}",
     "kind": "{subtype} ({type})",
     "labels": {
-      "indoorOnly": "Int?rieur uniquement",
-      "quantity": "quantit? : {value}",
+      "indoorOnly": "Intérieur uniquement",
+      "quantity": "quantité : {value}",
       "size": "taille : {value}",
       "color": "couleur : {value}",
       "description": "Description : {value}",

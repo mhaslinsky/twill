@@ -241,9 +241,9 @@
     "byBrand": "브랜드: {brand}",
     "kind": "{subtype} ({type})",
     "labels": {
-      "indoorOnly": "?? ??",
-      "quantity": "??: {value}",
-      "size": "???: {value}",
+      "indoorOnly": "실내 전용",
+      "quantity": "수량: {value}",
+      "size": "사이즈: {value}",
       "color": "색상: {value}",
       "description": "설명: {value}",
       "details": "세부 정보: {value}",

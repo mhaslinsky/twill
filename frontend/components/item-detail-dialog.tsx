@@ -247,6 +247,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const hasDirtyCopies = Boolean(item && (item.needs_wash || item.clean_count < item.quantity));
   const putInWash = usePutInWash();
   const stillClean = useStillClean();
+  const washStatusPending = logWear.isPending || logWash.isPending || putInWash.isPending || stillClean.isPending;
   const { data: washHistory } = useWashHistory(item?.id || '');
   const { data: wearStats } = useItemWearStats(item?.id || '');
   const { data: wearHistory } = useItemWearHistory(item?.id || '', 20);
@@ -1120,7 +1121,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           size="sm"
                           className="min-h-11 text-xs"
                           onClick={handleLogWear}
-                          disabled={logWear.isPending}
+                          disabled={washStatusPending}
                         >
                           {logWear.isPending ? (
                             <Loader2 className="h-3 w-3 animate-spin mr-1" />
@@ -1134,7 +1135,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           size="sm"
                           className="min-h-11 text-xs"
                           onClick={hasDirtyCopies ? handleMarkWashed : handlePutInWash}
-                          disabled={logWash.isPending || putInWash.isPending || stillClean.isPending}
+                          disabled={washStatusPending}
                         >
                           {logWash.isPending || putInWash.isPending ? (
                             <Loader2 className="h-3 w-3 animate-spin mr-1" />
@@ -1148,7 +1149,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                             variant="outline"
                             size="sm"
                             className="min-h-11 text-xs"
-                            disabled={logWash.isPending || putInWash.isPending || stillClean.isPending}
+                            disabled={washStatusPending}
                             onClick={() => stillClean.mutate(item.id)}
                           >
                             {t('actions.stillClean')}

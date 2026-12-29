@@ -243,7 +243,7 @@
     "labels": {
       "indoorOnly": "Nur drinnen",
       "quantity": "Anzahl: {value}",
-      "size": "Gr??e: {value}",
+      "size": "Größe: {value}",
       "color": "Farbe: {value}",
       "description": "Beschreibung: {value}",
       "details": "Details: {value}",
