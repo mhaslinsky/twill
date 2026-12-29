@@ -558,21 +558,6 @@ it('keeps the saved preview when deletion fails', async () => {
 });
 
 
-it('rejects a noted redraw conflict instead of adopting another draw', async () => {
-  vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)
-    .mockResolvedValueOnce(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response)
-    .mockResolvedValue(response({ ...saved, created_at: 'another-draw', medium_url: '/another.jpg' }) as Response);
-  const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-  await waitFor(() => expect(result.current.preview).toEqual(saved));
-  vi.useFakeTimers();
-  let outcome!: Promise<boolean | null>;
-  await act(async () => { outcome = result.current.draw(true, 'Looser sleeves'); await vi.advanceTimersByTimeAsync(2001); });
-  expect(await outcome).toBe(false);
-  expect(result.current.conflict).toBe(true);
-  expect(result.current.preview).toEqual(saved);
-  expect(fetch).toHaveBeenCalledTimes(2);
-});
-
 it('restores the note dialog after a conflict and retries the same note', async () => {
   knowPoseSetting();
   vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)

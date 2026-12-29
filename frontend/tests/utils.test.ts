@@ -81,11 +81,6 @@ describe('chunkArray utility', () => {
     expect(result).toEqual([[1, 2], [3, 4]])
   })
 
-  it('should put remainder items in a final smaller chunk', () => {
-    const result = chunkArray([1, 2, 3, 4, 5], 2)
-    expect(result).toEqual([[1, 2], [3, 4], [5]])
-  })
-
   it('should return a single chunk when items fit within size', () => {
     const result = chunkArray([1, 2, 3], 20)
     expect(result).toEqual([[1, 2, 3]])

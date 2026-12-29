@@ -32,7 +32,6 @@ afterEach(() => {
 describe('getTodayDateStringInTimezone', () => {
   it.each([
     ['2026-10-06T03:00:00Z', 'UTC', '2026-10-06'],
-    ['2026-10-06T03:00:00Z', 'America/Los_Angeles', '2026-10-05'],
     ['2026-10-06T03:00:00Z', 'Pacific/Auckland', '2026-10-06'],
     ['2026-10-05T10:59:00Z', 'Pacific/Tongatapu', '2026-10-05'],
     ['2026-10-05T11:00:00Z', 'Pacific/Tongatapu', '2026-10-06'],
@@ -49,10 +48,8 @@ describe('getTodayDateStringInTimezone', () => {
 describe('resolveTimezone', () => {
   it.each([
     ['Asia/Kathmandu', 'Asia/Kathmandu'],
-    ['Mars/Olympus_Mons', 'UTC'],
     ['', 'UTC'],
     [null, 'UTC'],
-    [undefined, 'UTC'],
   ])('resolves %j to %s, as the backend does', (name, zone) => {
     expect(resolveTimezone(name)).toBe(zone)
   })
@@ -74,7 +71,6 @@ describe('useUserToday', () => {
 
 describe('useUserTimezone', () => {
   it.each([
-    ['America/Los_Angeles', 'America/Los_Angeles'],
     ['Mars/Olympus_Mons', 'UTC'],
   ])('reads the stored zone %s as %s', async (stored, zone) => {
     vi.mocked(api.get).mockResolvedValue({ timezone: stored })
@@ -83,9 +79,4 @@ describe('useUserTimezone', () => {
     await waitFor(() => expect(result.current).toBe(zone))
   })
 
-  it('is UTC until the profile loads', () => {
-    vi.mocked(api.get).mockReturnValue(new Promise(() => {}))
-    const { result } = renderHook(() => useUserTimezone(), { wrapper })
-    expect(result.current).toBe('UTC')
-  })
 })

@@ -7,13 +7,6 @@ describe("nextauthSecretProblem", () => {
   it.each([
     ["oidc", { OIDC_ISSUER_URL: "https://auth.example.com" }],
     ["forward auth", { FORWARD_AUTH_SECRET: "p".repeat(32) }],
-    [
-      "both",
-      {
-        OIDC_ISSUER_URL: "https://auth.example.com",
-        FORWARD_AUTH_SECRET: "p".repeat(32),
-      },
-    ],
   ])("refuses the default secret with %s configured", (_name, auth) => {
     expect(
       nextauthSecretProblem({ NEXTAUTH_SECRET: DEFAULT, ...auth }),

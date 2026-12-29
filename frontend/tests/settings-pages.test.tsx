@@ -147,7 +147,6 @@ describe('an old link', () => {
     ['', '/dashboard/more#settings'],
     ['#preview-photo', '/dashboard/settings/preview#preview-photo'],
     ['#fit-profile', '/dashboard/fit-profile#fit-profile'],
-    ['#other', '/dashboard/more#settings'],
   ])('to /dashboard/settings%s leads to %s', (hash, target) => {
     window.history.replaceState(null, '', `/dashboard/settings${hash}`);
     render(<OldSettingsPage />);

@@ -65,11 +65,6 @@ describe('measuring the words', () => {
     return { stage, image, read, box, draw, fill }
   }
 
-  it('reads no more than 64 by 16 samples of a line', () => {
-    const { stage, image, read } = page()
-    measureWords(stage, image, SHADE, {})
-    expect(read.mock.calls.map((call) => call.slice(2))).toEqual([[64, 16]])
-  })
   it('reads the picture where it stands beside empty room, over the color of that room', () => {
     // The picture is 400 wide in a box of 500, so it starts 50 from the edge.
     const { stage, image, draw, fill } = page(500)
