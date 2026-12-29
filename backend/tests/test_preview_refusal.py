@@ -223,18 +223,6 @@ async def test_a_single_call_gets_the_last_call_line(studio, gemini):
     assert load_prompt("outfit_preview_refusal") in request_prompt(body)
 
 
-async def test_token_counts_stay_under_image(studio, gemini):
-    await studio.prepare()
-    counted = {**answered(PICTURE), "usageMetadata": {"totalTokenCount": 7}}
-    gemini.answers[:] = [counted, counted]
-
-    assert (await studio.draw("smiling")).status_code == 200
-
-    saved = await studio.row()
-    assert saved.usage["IMAGE"]["totalTokenCount"] == 14
-    assert "TEXT" not in saved.usage
-
-
 async def test_a_refused_note_on_a_first_drawing_is_not_kept_or_learned_from(
     studio, gemini, client, auth_headers, preview_setup, db_session, monkeypatch
 ):

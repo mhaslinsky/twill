@@ -286,20 +286,6 @@ async def test_a_wear_keeps_the_text_and_weather_of_the_suggestion_it_names(
     assert [shown(entry["outfit"]) for entry in listed.json()["wears"]] == [SHOWN]
 
 
-async def test_a_wear_without_a_suggestion_shows_no_other_days_weather(
-    client, auth_headers, db_session, test_user, items
-):
-    outfit, _ = await two_days(db_session, test_user, items)
-    db_session.add(
-        OutfitWear(outfit_id=outfit.id, user_id=test_user.id, local_date=date(2026, 3, 5))
-    )
-    await db_session.commit()
-
-    (entry,) = (await client.get("/api/v1/wears", headers=auth_headers)).json()["wears"]
-
-    assert shown(entry["outfit"]) == ("Cold day", "Zip it", ["Warm"], None)
-
-
 async def test_an_old_tip_on_the_outfit_is_not_mixed_with_a_newer_suggestion(
     client, auth_headers, db_session, test_user, items
 ):

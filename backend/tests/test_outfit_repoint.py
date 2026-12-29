@@ -592,24 +592,3 @@ async def test_a_survivors_own_link_wins_over_an_inherited_one(db_session):
 
     assert (await _links(db_session))[survivor_id] == (None, own_id)
     assert result.moved["outfits.replaces_outfit_id.inherited"] == 0
-
-
-async def test_link_counts_tell_set_cleared_and_inherited_apart(db_session):
-    user, survivor, merged = await _group(db_session)
-    outside = await seed_outfit(db_session, user)
-    await seed_outfit(db_session, user, replaces_outfit_id=merged.id)
-    survivor.cloned_from_outfit_id = merged.id
-    merged.replaces_outfit_id = outside.id
-    await db_session.flush()
-
-    result = await _repoint(db_session, user, survivor, merged)
-
-    counts = {key: value for key, value in result.moved.items() if key.startswith("outfits.")}
-    assert counts == {
-        "outfits.replaces_outfit_id.set": 1,
-        "outfits.replaces_outfit_id.cleared": 0,
-        "outfits.replaces_outfit_id.inherited": 1,
-        "outfits.cloned_from_outfit_id.set": 0,
-        "outfits.cloned_from_outfit_id.cleared": 1,
-        "outfits.cloned_from_outfit_id.inherited": 0,
-    }

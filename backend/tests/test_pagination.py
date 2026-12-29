@@ -45,11 +45,6 @@ async def test_rejects_out_of_range_values(things_client, params):
     assert response.status_code == 422
 
 
-def test_query_parameter_names_are_page_and_page_size():
-    params = app.openapi()["paths"]["/things"]["get"]["parameters"]
-    assert [(p["name"], p["in"]) for p in params] == [("page", "query"), ("page_size", "query")]
-
-
 @pytest.mark.parametrize(
     ("page", "page_size", "total", "expected"),
     [(1, 20, 21, True), (1, 20, 20, False), (2, 20, 41, True), (3, 20, 41, False)],

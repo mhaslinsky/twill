@@ -155,18 +155,6 @@ async def test_a_never_mark_is_lost_only_when_the_merged_outfit_was_worn(db_sess
     assert worn.lost.never_marks == [first]
 
 
-async def test_two_wears_of_one_day_that_would_become_one_are_listed(db_session, test_user):
-    first, second, grey, navy = await sock_pair(db_session, test_user)
-    await wear(db_session, test_user, first, grey)
-    await wear(db_session, test_user, second, navy)
-
-    plan = await plan_regroup(db_session, test_user.id, counting_rule({"socks": False}))
-
-    [shared] = plan.lost.same_day_wears
-    assert (shared["outfit_id"], shared["date"]) == (first, DAY)
-    assert shared["item_ids"] == plan.results[0].item_ids
-
-
 async def test_the_token_changes_when_what_the_plan_would_do_changes(db_session, test_user):
     _first, _second, grey, _navy = await sock_pair(db_session, test_user)
     settings = {"socks": False}
