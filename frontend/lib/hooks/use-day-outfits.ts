@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useUserProfile, useUserToday } from '@/lib/hooks/use-user';
 import type { SuggestRequest } from '@/lib/types';
-import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
-import { invalidateEveryItemWearCache, invalidateOutfitCaches, invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
+import { cancelDaySuggestions, invalidateEveryItemWearCache, invalidateOutfitCaches, invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
 import type { WearReply } from '@/lib/hooks/use-logged-wear';
 import { ratingSaves } from './use-history';
 import { queryKeys } from '@/lib/hooks/query-keys';
@@ -66,6 +66,7 @@ export function useDismissDaySuggestion() {
   useSetTokenIfAvailable();
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { toastsOwnErrors: true },
     mutationFn: async ({ suggestionId, action, comment }: { suggestionId: string; action: 'not-today' | 'never'; comment?: string }) => {
       // A rating arriving after Never would clear it.
       const saving = action === 'never' ? ratingSaves() : null;
@@ -97,7 +98,7 @@ export function useUndoNotToday() {
 
 /** Reads the days again. A first read still running is dropped, as the new one would join it and show the old plan. */
 async function readDaysAgain(queryClient: QueryClient) {
-  await queryClient.cancelQueries({ queryKey: queryKeys.daySuggestions.all });
+  await cancelDaySuggestions(queryClient);
   invalidateOutfitViews(queryClient);
 }
 
@@ -141,55 +142,6 @@ export function useLogDayWear() {
       queryClient.invalidateQueries({ queryKey: queryKeys.everyOutfit });
       queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
       invalidateEveryItemWearCache(queryClient);
-    },
-  });
-}
-
-export type WashedItem = { id: string; name: string | null; washed_at: string };
-
-function washedItems(error: unknown): WashedItem[] | null {
-  if (!(error instanceof ApiError) || error.status !== 409) return null;
-  const detail = (error.data as { detail?: { error_code?: string; items?: unknown } } | null)?.detail;
-  if (detail?.error_code !== 'WASH_SINCE_WEAR' || !Array.isArray(detail.items) || !detail.items.length) return null;
-  return detail.items.every((item) => item && typeof item.id === 'string' && (item.name === null || typeof item.name === 'string') && typeof item.washed_at === 'string')
-    ? detail.items : null;
-}
-
-const UNDO_WEAR = ['undo-wear'];
-
-/** Whether this wear is being undone, or has been: true before the wears are read again. */
-export function useWearUndone(wearId: string) {
-  const undos = useMutationState({
-    filters: { mutationKey: UNDO_WEAR },
-    select: ({ state: { status, variables, data } }) => (variables as { wearId: string } | undefined)?.wearId === wearId
-      && (status === 'pending' || (status === 'success' && !('washedItems' in (data as object)))),
-  });
-  return undos.includes(true);
-}
-
-export function useUndoDayWear() {
-  useSetTokenIfAvailable();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: UNDO_WEAR,
-    mutationFn: async ({ wearId, washedItemIds }: { outfitId: string; wearId: string; washedItemIds?: string[] }) => {
-      try {
-        return await api.post<Outfit & { learning_stale: boolean }>(
-          `/wears/${wearId}/undo`,
-          washedItemIds !== undefined ? { washed_item_ids: washedItemIds } : {},
-        );
-      } catch (error) {
-        const items = washedItems(error);
-        if (items) return { washedItems: items };
-        throw error;
-      }
-    },
-    onSuccess: (result, { outfitId }) => {
-      if ('washedItems' in result) return;
-      invalidateOutfitCaches(queryClient, outfitId);
-      queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
-      invalidateEveryItemWearCache(queryClient);
-      queryClient.invalidateQueries({ queryKey: queryKeys.washHistory('').slice(0, 1) });
     },
   });
 }

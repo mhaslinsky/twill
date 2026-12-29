@@ -1,3 +1,5 @@
+import { toast } from 'sonner'
+import { createQueryClient } from '@/lib/query-client'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -5,6 +7,8 @@ import { Today } from '@/components/look/today'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { sessionMock } from './setup'
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
 const state = vi.hoisted(() => ({
   suggestions: [] as unknown[],
@@ -66,8 +70,7 @@ const wearOf = (date: string, name = 'Worn look') => ({ wear_id: `wear-${date}`,
 // A wear logged through a suggestion names it.
 const answeredWear = () => ({ ...wearOf('2026-12-22'), suggestion_id: 's-a' })
 
-function show() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+function show(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return { client, ...render(<QueryClientProvider client={client}><Today /></QueryClientProvider>) }
 }
 const posted = () => state.post.mock.calls.map(([path]) => path)
@@ -245,7 +248,7 @@ describe('day states', () => {
 
 describe('actions', () => {
   it('logs the wear through the suggestion and undoes it', async () => {
-    show()
+    const { client } = show()
     await heading('First')
     state.post.mockImplementation(async (path: string) => {
       if (path === '/suggestions/s-a/wear') state.wears = [answeredWear()]
@@ -256,10 +259,13 @@ describe('actions', () => {
     const back = await screen.findByRole('button', { name: 'undo' })
     expect(back.closest('[data-action-bar]')).not.toBeNull()
     await waitFor(() => expect(back).toBeEnabled())
+    const copiedRecord = queryKeys.outfitRecord('copy')
+    client.setQueryData(copiedRecord, {})
     fireEvent.click(back)
     expect(await heading('First')).toBeInTheDocument()
     expect(posted()).toEqual(['/suggestions/s-a/wear', '/wears/wear-2026-12-22/undo'])
     expect(screen.getByRole('status')).toHaveTextContent('undone')
+    expect(client.getQueryState(copiedRecord)?.isInvalidated).toBe(true)
   })
   it('moves on after Not today and brings the outfit back on Undo', async () => {
     show()
@@ -289,6 +295,17 @@ describe('actions', () => {
     expect(screen.getByRole('heading', { name: 'First', hidden: true })).toBeInTheDocument()
     if (name === 'notToday') expect(screen.getByRole('textbox')).toHaveValue('Too warm')
     expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
+  })
+  it('shows one error in the Not today question and no toast', async () => {
+    vi.mocked(toast.error).mockClear()
+    state.post.mockRejectedValueOnce(new ApiError('Server refused', 409, {}))
+    show(createQueryClient())
+    await heading('First')
+    fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
+    expect(await within(screen.getByRole('dialog')).findByText('failed')).toBeVisible()
+    expect(screen.getAllByText('failed')).toHaveLength(1)
+    expect(toast.error).not.toHaveBeenCalled()
   })
   it('asks once before Never', async () => {
     show()
@@ -822,12 +839,14 @@ describe('flick', () => {
   })
   it.each([[500, 1], [409, 1], [404, 0]])('after a %s the Undo of a wear is left %s times', async (status, left) => {
     serve()
-    show()
+    vi.mocked(toast.error).mockClear()
+    show(createQueryClient())
     await heading('First')
     await wornByDrag()
     state.post.mockRejectedValueOnce(new ApiError('no', status, {}))
     undo()
     await screen.findByText(left ? 'failed' : 'undoGone')
+    expect(toast.error).not.toHaveBeenCalled()
     expect(screen.queryAllByRole('button', { name: 'undo' }).filter((button) => button.closest('[data-action-bar]'))).toHaveLength(left)
   })
   it('stops asking for a new read once both lists have been read after an answer', async () => {

@@ -1,6 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
+export function cancelDaySuggestions(queryClient: QueryClient) {
+  return queryClient.cancelQueries({ queryKey: queryKeys.daySuggestions.all });
+}
+
 export function invalidateItemCaches(queryClient: QueryClient, itemId: string) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),

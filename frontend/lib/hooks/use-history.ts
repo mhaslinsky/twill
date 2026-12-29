@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import { API_BASE_PATH, ApiError, api, getAccessToken } from '@/lib/api';
-import { invalidateEveryItemWearCache, invalidateOutfitCaches } from './cache-invalidation';
+import { API_BASE_PATH, api, getAccessToken } from '@/lib/api';
 import { queryKeys } from './query-keys';
 import { useSetTokenIfAvailable } from './use-session-token';
 
@@ -24,8 +23,7 @@ export type HistoryOutfit = {
 };
 
 type OutfitsPage = { outfits: HistoryOutfit[]; has_more: boolean };
-type HistoryRow = { outfit: HistoryOutfit; wear: HistoryWear };
-export type WashItem = { id: string; name: string | null };
+export type HistoryRow = { outfit: HistoryOutfit; wear: HistoryWear };
 
 export function useHistory() {
   const { status } = useSession();
@@ -192,47 +190,5 @@ export function useRateHistoryOutfit(outfitId: string) {
     },
     // The server holds one of the overlapping values. Not awaited, so the failure shows at once.
     onError: (error) => { if (error instanceof FailedAfterOverlap) void reread(); },
-  });
-}
-
-function isWashItem(item: unknown): item is WashItem {
-  return !!item && typeof item === 'object' && 'id' in item && typeof item.id === 'string'
-    && 'name' in item && (item.name === null || typeof item.name === 'string');
-}
-
-export function useUndoHistoryWear(wearId: string, outfitId: string) {
-  const client = useQueryClient();
-
-  return useMutation({
-    meta: { toastsOwnErrors: true },
-    mutationFn: async (washedItemIds?: string[]) => {
-      try {
-        return await api.post<{ learning_stale: boolean }>(
-          `/wears/${wearId}/undo`,
-          { washed_item_ids: washedItemIds },
-        );
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 409) {
-          const detail = (error.data as { detail?: { error_code?: string; items?: unknown } } | null)?.detail;
-          if (detail?.error_code === 'WASH_SINCE_WEAR' && Array.isArray(detail.items)
-              && detail.items.length && detail.items.every(isWashItem)) {
-            return { washedItems: detail.items };
-          }
-        }
-        throw error;
-      }
-    },
-    onSuccess: (result) => {
-      if ('washedItems' in result) return;
-      client.setQueryData<HistoryRow[]>(
-        queryKeys.outfitWearHistory,
-        (rows) => rows?.filter(({ wear }) => wear.id !== wearId),
-      );
-      invalidateOutfitCaches(client, outfitId);
-      invalidateEveryItemWearCache(client);
-      void client.invalidateQueries({ queryKey: queryKeys.everyOutfit });
-      void client.invalidateQueries({ queryKey: queryKeys.learning.all });
-      void client.invalidateQueries({ queryKey: queryKeys.washHistory('').slice(0, 1) });
-    },
   });
 }

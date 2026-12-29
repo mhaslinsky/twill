@@ -27,7 +27,6 @@ vi.mock('@/lib/hooks/use-history', async (original) => ({
     }],
   }),
   useRateHistoryOutfit: () => ({ isPending: false }),
-  useUndoHistoryWear: () => ({ isPending: false }),
 }))
 
 vi.mock('@/lib/hooks/use-wears', () => ({

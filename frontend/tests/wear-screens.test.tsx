@@ -44,7 +44,7 @@ beforeEach(() => {
 
 function show(element: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>)
+  return { client, ...render(<QueryClientProvider client={client}>{element}</QueryClientProvider>) }
 }
 const section = (name: string) => screen.findByRole('region', { name })
 const row = (name: string) => screen.getByRole('link', { name }).closest('li')!
@@ -52,12 +52,15 @@ const pictures = (name: string) => Array.from(row(name).querySelectorAll('img'),
 
 it('shows both wears of a day, each with its own pieces and undo', async () => {
   wears = [entry('morning', '2026-10-24', ['shirt']), entry('evening', '2026-10-24', ['coat'], 'other')]
-  show(<DayScreen />)
+  const { client } = show(<DayScreen />)
+  const copiedRecord = queryKeys.outfitRecord('copy')
+  client.setQueryData(copiedRecord, {})
   const worn = await section('worn')
   expect(pictures('morning')).toEqual(['/shirt.webp'])
   expect(pictures('evening')).toEqual(['/coat.webp'])
   fireEvent.click(within(worn).getAllByRole('button', { name: 'undo' })[1])
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/wears/evening/undo', {}))
+  await waitFor(() => expect(client.getQueryState(copiedRecord)?.isInvalidated).toBe(true))
 })
 
 it('still shows a past day of an outfit worn again later', async () => {

@@ -1,11 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useDeleteOutfit, useInfiniteOutfits } from '@/lib/hooks/use-outfits'
 import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { api, ApiError } from '@/lib/api'
-import { loggedOutfitName, useLogDayWear, useGenerateDayOptions, useUndoDayWear } from '@/lib/hooks/use-day-outfits'
+import { loggedOutfitName, useLogDayWear, useGenerateDayOptions } from '@/lib/hooks/use-day-outfits'
+import { useUndoWear } from '@/lib/hooks/use-undo-wear'
 
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
@@ -81,9 +82,10 @@ it('undoes wear and refreshes item, calendar and learning caches', async () => {
   const client = new QueryClient()
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  const { result } = renderHook(useUndoDayWear, { wrapper })
+  const { result } = renderHook(useUndoWear, { wrapper })
   await act(() => result.current.mutateAsync({ outfitId: 'source', wearId: 'wear-1', washedItemIds: [] }))
   expect(api.post).toHaveBeenCalledWith('/wears/wear-1/undo', { washed_item_ids: [] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.everyOutfit })
   const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey)
   for (const key of ['outfits', 'pendingOutfits', 'analytics', 'learning', 'items', 'item', 'wear-stats', 'wear-history']) expect(keys).toContainEqual([key])
 })
@@ -93,4 +95,19 @@ it('serializes owned-only template selection without a laundry filter', async ()
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
   renderHook(() => useInfiniteOutfits({ is_lookbook: true, owned_only: true }), { wrapper })
   await waitFor(() => expect(api.get).toHaveBeenCalledWith('/outfits', { params: { page: '1', page_size: '20', is_lookbook: 'true', owned_only: 'true' } }))
+})
+
+it('restarts the first suggestions read after undo and shows the new list', async () => {
+  const queryKey = queryKeys.daySuggestions.forDate('2026-10-25')
+  const updated = ['restored suggestion']
+  const read = vi.fn().mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(updated)
+  vi.mocked(api.post).mockResolvedValue({ learning_stale: false })
+  const client = new QueryClient()
+  const { result } = renderHook(() => ({
+    suggestions: useQuery({ queryKey, queryFn: read }),
+    undo: useUndoWear(),
+  }), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  await act(() => result.current.undo.mutateAsync({ outfitId: 'source', wearId: 'wear-1' }))
+  await waitFor(() => expect(result.current.suggestions.data).toEqual(updated))
 })

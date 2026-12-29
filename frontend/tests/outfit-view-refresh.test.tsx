@@ -5,8 +5,9 @@ import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { useConsidering } from '@/lib/hooks/use-considering'
 import { useConsideringSuggestions } from '@/lib/hooks/use-considering-suggestions'
-import { useDismissDaySuggestion, useGenerateDayOptions, useLogDayWear, useUndoDayWear } from '@/lib/hooks/use-day-outfits'
-import { useRateHistoryOutfit, useUndoHistoryWear } from '@/lib/hooks/use-history'
+import { useDismissDaySuggestion, useGenerateDayOptions, useLogDayWear } from '@/lib/hooks/use-day-outfits'
+import { useUndoWear } from '@/lib/hooks/use-undo-wear'
+import { useRateHistoryOutfit } from '@/lib/hooks/use-history'
 import * as items from '@/lib/hooks/use-items'
 import * as outfits from '@/lib/hooks/use-outfits'
 import { useResetPreferences, useUpdatePreferences } from '@/lib/hooks/use-preferences'
@@ -58,9 +59,8 @@ const mutations: [string, () => any, unknown][] = [
   ['family rating', () => outfits.useSubmitFamilyRating(), { outfitId: 'one', rating: 4 }],
   ['delete family rating', () => outfits.useDeleteFamilyRating(), 'one'],
   ['rating', () => useRateHistoryOutfit('one'), 4],
-  ['history undo', () => useUndoHistoryWear('wear', 'one'), undefined],
   ['log day wear', () => useLogDayWear(), { outfitId: 'one', date: '2026-10-24' }],
-  ['undo day wear', () => useUndoDayWear(), { outfitId: 'one', wearId: 'wear' }],
+  ['undo wear', () => useUndoWear(), { outfitId: 'one', wearId: 'wear' }],
   ['dismiss suggestion', () => useDismissDaySuggestion(), { suggestionId: 'one', action: 'never' }],
   ['generate options', () => useGenerateDayOptions(), { date: '2026-10-24', occasion: 'casual' }],
   ['studio create', () => studio.useCreateStudioOutfit(), { items: ['one'], occasion: 'casual' }],
