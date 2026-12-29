@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HistoryList } from '@/components/look/month/history-list'
 import { MonthView } from '@/components/look/month/month-view'
@@ -17,7 +18,8 @@ const calendarOutfits = vi.hoisted(() => ({
   outfits: [{ id: 'o1', scheduled_for: '2026-10-02', source: 'scheduled', occasion: 'casual' }],
 }))
 
-vi.mock('@/lib/hooks/use-history', () => ({
+vi.mock('@/lib/hooks/use-history', async (original) => ({
+  ...(await original<typeof import('@/lib/hooks/use-history')>()),
   useHistory: () => ({
     data: [{
       outfit: { id: 'outfit-one', name: 'Look', rating: null },
@@ -78,7 +80,7 @@ describe.each(CASES)('date displays under $locale', ({ locale, wearDate, month, 
   })
 
   it('renders the history wear date in the app locale', () => {
-    render(<HistoryList />)
+    render(<QueryClientProvider client={new QueryClient()}><HistoryList /></QueryClientProvider>)
     expect(screen.getByText(wearDate)).toHaveAttribute('datetime', '2026-10-05')
   })
 

@@ -15,7 +15,6 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { BoxedPicture } from '@/components/look/outfit/picture-frame';
-import { OutfitCardRating } from '@/components/outfits/outfit-card-rating';
 import type { FeedbackTarget } from '@/components/feedback-dialog';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import type { Outfit } from '@/lib/hooks/use-outfits';
@@ -41,8 +40,6 @@ interface OutfitCardProps {
   hideWashWarnings?: boolean;
   onClick?: () => void;
   selectMode?: boolean;
-  // Only surfaces that refetch after a rating save show Rate, so the card never shows a stale rating.
-  showRating?: boolean;
   selected?: boolean;
   onSelect?: (id: string, checked: boolean) => void;
 }
@@ -107,7 +104,7 @@ function getMetaLabel(outfit: OutfitCardData, t: OutfitCardTranslator, locale: s
   }
 }
 
-export function OutfitCard({ outfit, onClick, selectMode, showRating, selected, onSelect, hideWashWarnings = false }: OutfitCardProps) {
+export function OutfitCard({ outfit, onClick, selectMode, selected, onSelect, hideWashWarnings = false }: OutfitCardProps) {
   const typeLabel = useTypeLabel();
   const t: OutfitCardTranslator = useTranslations('outfits.cards');
   const locale = useLocale();
@@ -248,13 +245,7 @@ export function OutfitCard({ outfit, onClick, selectMode, showRating, selected, 
     </Card>
   );
 
-  const linkedContent = selectMode || onClick || outfit.hidden_member_ids?.length
+  return selectMode || onClick || outfit.hidden_member_ids?.length
     ? content
     : <Link href={`/dashboard/outfits/${outfit.id}`} className="block">{content}</Link>;
-  if (selectMode || !showRating) return linkedContent;
-
-  return <div className="space-y-2">
-    {linkedContent}
-    <OutfitCardRating key={outfit.id} outfitId={outfit.id} rating={outfit.rating !== undefined ? outfit.rating : outfit.feedback?.rating ?? null} />
-  </div>;
 }

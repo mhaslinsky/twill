@@ -13,7 +13,7 @@ vi.mock('@/lib/hooks/use-items', () => ({
 describe('note-only feedback', () => {
   it('saves a trimmed note without changing wear or rating', async () => {
     const close = vi.fn()
-    render(<FeedbackDialog outfit={{ id: 'outfit-1', items: [], feedback: { rating: 4, comment: 'Old note' } }} open noteOnly onClose={close} />)
+    render(<FeedbackDialog outfit={{ id: 'outfit-1', items: [], feedback: { rating: 4, comment: 'Old note' } }} open onClose={close} />)
     expect(screen.queryByText('didYouWear')).not.toBeInTheDocument()
     expect(screen.queryByText('overallRating')).not.toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText('commentsPlaceholder'), { target: { value: '  You forgot a shirt  ' } })
@@ -23,7 +23,7 @@ describe('note-only feedback', () => {
   })
 
   it('can clear an existing note', async () => {
-    render(<FeedbackDialog outfit={{ id: 'outfit-2', items: [], feedback: { rating: null, comment: 'Old note' } }} open noteOnly onClose={() => {}} />)
+    render(<FeedbackDialog outfit={{ id: 'outfit-2', items: [], feedback: { rating: null, comment: 'Old note' } }} open onClose={() => {}} />)
     fireEvent.change(screen.getByPlaceholderText('commentsPlaceholder'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'outfit-2', feedback: { comment: '' } }))

@@ -1,5 +1,6 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { OutfitPictureBeside } from '@/components/outfit-picture-beside';
 import { OutfitCard } from '@/components/outfits/outfit-card';
@@ -10,7 +11,8 @@ vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-12-15' 
 vi.mock('@/lib/hooks/use-outfit-title', () => ({ useOutfitTitle: () => () => 'Look' }));
 vi.mock('@/lib/hooks/use-translated-constants', () => ({ useTypeLabel: () => (value: string) => value, useOccasionLabel: () => (value: string) => value }));
 vi.mock('@/lib/hooks/use-outfits', () => ({ useRejectOutfit: () => ({ mutateAsync: vi.fn(), isPending: false }) }));
-vi.mock('@/lib/hooks/use-history', () => ({
+vi.mock('@/lib/hooks/use-history', async (original) => ({
+  ...(await original<typeof import('@/lib/hooks/use-history')>()),
   useRateHistoryOutfit: () => ({ isPending: false }),
   useUndoHistoryWear: () => ({ isPending: false }),
 }));
@@ -101,7 +103,7 @@ describe('outfit picture beside the pieces', () => {
         photos: photo ? [{ urls: { medium_url: photo } }] : [],
         card_image_url: photo, card_image_drawn: false,
       }}
-    />, { wrapper: LightboxProvider });
+    />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}><LightboxProvider>{children}</LightboxProvider></QueryClientProvider> });
   }
 
   it('puts the history picture beside the pieces and keeps the preview control below', () => {

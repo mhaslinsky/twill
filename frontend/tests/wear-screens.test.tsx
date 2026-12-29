@@ -79,7 +79,7 @@ it('logs a past card again with the pieces it shows', async () => {
 })
 
 it('sends the wear ID and starts from that wear’s note when the dialog is opened from a wear', async () => {
-  show(<FeedbackDialog outfit={{ id: 'look', items: [], feedback: { rating: null, comment: 'Too warm' } }} wearId="wear-1" open noteOnly onClose={() => {}} />)
+  show(<FeedbackDialog outfit={{ id: 'look', items: [], feedback: { rating: null, comment: 'Too warm' } }} wearId="wear-1" open onClose={() => {}} />)
   expect(screen.getByRole('textbox')).toHaveValue('Too warm')
   fireEvent.click(screen.getByRole('button', { name: 'submit' }))
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/look/feedback', { wear_id: 'wear-1', comment: 'Too warm' }))

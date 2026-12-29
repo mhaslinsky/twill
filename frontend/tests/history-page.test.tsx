@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HistoryList } from '@/components/look/month/history-list';
+import { RatingProvider } from '@/components/outfits/rating-provider';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { HistoryOutfit, HistoryWear } from '@/lib/hooks/use-history';
@@ -69,8 +70,7 @@ function mount(showOutfitRating = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <HistoryList />
-      {showOutfitRating && <OutfitRatingRead />}
+      <RatingProvider scope="history"><HistoryList />{showOutfitRating && <OutfitRatingRead />}</RatingProvider>
     </QueryClientProvider>,
   );
 }
@@ -120,7 +120,7 @@ it('saves the outfit rating from a wear and refreshes the shared outfit query', 
   await waitFor(() => expect(screen.getByLabelText('Outfit rating')).toHaveTextContent('3'));
   fireEvent.click(within(rows[0]).getByRole('button', { name: 'rate' }));
   fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'rateStars' })[4]);
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'save' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'skip' }));
   await waitFor(() => expect(screen.getByLabelText('Outfit rating')).toHaveTextContent('5'));
   expect(requests).toHaveBeenCalledWith('/api/v1/outfits/outfit-one/rating', expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ rating: 5 }),

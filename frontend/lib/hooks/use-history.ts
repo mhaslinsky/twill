@@ -55,6 +55,7 @@ export function useHistory() {
 }
 
 export const ratingKey = (outfitId: string) => ['rate-outfit', outfitId];
+export const acceptedRatingKey = (outfitId: string) => ['accepted-outfit-rating', outfitId];
 
 async function putRating(outfitId: string, rating: number | null) {
   const token = getAccessToken();
@@ -144,6 +145,10 @@ function createSaver(outfitId: string) {
 
 const savers = new Map<string, ReturnType<typeof createSaver>>();
 
+export function outfitRatingSave(outfitId: string) {
+  return savers.get(outfitId)?.ended;
+}
+
 /** When every rating save now running has ended, saved or not; nothing when none is running. */
 export function ratingSaves() {
   return savers.size ? Promise.all(Array.from(savers.values(), (save) => save.ended)) : null;
@@ -151,22 +156,38 @@ export function ratingSaves() {
 
 export function useRateHistoryOutfit(outfitId: string) {
   const client = useQueryClient();
-  const reread = () => Promise.all([
-    invalidateOutfitCaches(client),
-    client.invalidateQueries({ queryKey: queryKeys.everyOutfit }),
-  ]);
+  const ratingLists = [queryKeys.everyOutfit, queryKeys.outfits.all, queryKeys.outfitWearHistory,
+    queryKeys.daySuggestions.all, queryKeys.pendingOutfits.all];
+  const reread = () => Promise.all(ratingLists.map((queryKey) => client.invalidateQueries({ queryKey })));
 
   return useMutation({
     mutationKey: ratingKey(outfitId),
     meta: { toastsOwnErrors: true },
+    onMutate: () => ({ written: false }),
     mutationFn: (rating: number | null) => {
       const save = savers.get(outfitId) ?? createSaver(outfitId);
       savers.set(outfitId, save);
       return save(rating);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, rating, write) => {
+      if (write) write.written = true;
       // A replaced choice settles at once, so that the stars never show it.
       if (!saved) return;
+      const key = acceptedRatingKey(outfitId);
+      const cache = client.getQueryCache();
+      const waiting = new Set(ratingLists.flatMap((queryKey) => cache.findAll({ queryKey, type: 'active' }))
+        .filter((query) => !query.isDisabled()));
+      const accepted = client.setQueryData(key, { rating, write: Symbol() });
+      const clear = () => { if (client.getQueryData(key) === accepted) client.setQueryData(key, null); };
+      const unsubscribe = cache.subscribe((event) => {
+        if (client.getQueryData(key) !== accepted) { unsubscribe(); return; }
+        if (event.type === 'removed' || (event.type === 'updated' && event.action.type === 'success' && !event.action.manual)) {
+          waiting.delete(event.query);
+          if (!waiting.size) { unsubscribe(); clear(); }
+        }
+      });
+      if (!waiting.size) { unsubscribe(); clear(); }
+      void client.invalidateQueries({ queryKey: queryKeys.analytics.all });
       await reread();
     },
     // The server holds one of the overlapping values. Not awaited, so the failure shows at once.
