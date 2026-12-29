@@ -262,6 +262,7 @@
     "automatic": "Automatic",
     "photo": "My photo",
     "preview": "AI preview",
+    "changed": "The photo changed.",
     "failed": "Photo update failed"
   },
   "record": {

@@ -5,10 +5,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
+import { deleteOutfitPhoto, photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoButton } from '@/components/photo-button';
 import { api, API_BASE_PATH, getAccessToken } from '@/lib/api';
 import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
+import { queryKeys } from '@/lib/hooks/query-keys';
 import type { Outfit } from '@/lib/types';
 
 function usePhotoUpdate(outfit: Outfit) {
@@ -16,7 +19,7 @@ function usePhotoUpdate(outfit: Outfit) {
   const { data: session } = useSession();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const update = async (action: 'upload' | 'remove' | 'choice', value?: File | string) => {
+  const update = async (action: 'upload' | 'choice', value?: File | string) => {
     if (pending) return;
     setPending(true); setFailed(false);
     try {
@@ -29,13 +32,12 @@ function usePhotoUpdate(outfit: Outfit) {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!response.ok) throw new Error('Photo upload failed');
-      } else if (action === 'remove') await api.delete(path);
-      else await api.patch(`${path}-choice`, { choice: value });
+      } else await api.patch(`${path}-choice`, { choice: value });
       invalidateOutfitCaches(client, outfit.id);
     } catch { setFailed(true); }
     finally { setPending(false); }
   };
-  return { update, pending, failed };
+  return { update, pending, failed, reset: () => setFailed(false) };
 }
 
 /** Which of the two pictures stands large, on the outfit page and on its card. */
@@ -61,10 +63,11 @@ export function OutfitPhoto({ outfit, large }: {
   large?: boolean;
 }) {
   const translate = useTranslations('outfits.photo');
-  const { update, pending, failed } = usePhotoUpdate(outfit);
+  const { update, pending, failed, reset } = usePhotoUpdate(outfit);
+  const client = useQueryClient();
   const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
-    <h2 className="font-medium">{translate('title')}</h2>
+    <h2 tabIndex={-1} className="font-medium">{translate('title')}</h2>
     {photo && !large && <PhotoButton src={photo.image_url} alt={translate('title')} className="!mt-0 block max-w-full">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={photo.medium_url || photo.image_url} alt={translate('title')} className="max-h-96 max-w-full rounded-lg" />
@@ -76,7 +79,22 @@ export function OutfitPhoto({ outfit, large }: {
         if (file) void update('upload', file);
       }} />
     </label>
-    {photo && <Button variant="outline" disabled={pending} onClick={() => void update('remove')}>{translate('remove')}</Button>}
+    {photo && <PhotoRemovalDialog key={photo.image_url} src={photo.medium_url || photo.image_url} alt={translate('title')}
+      onStart={reset}
+      trigger={<Button className="min-h-11" variant="outline" disabled={pending}>{translate('remove')}</Button>}
+      onRemove={async (accepted) => {
+        const shown = photoFilename(photo.image_url);
+        let changed = false;
+        try {
+          await deleteOutfitPhoto(outfit.id, { shown });
+        } catch (error) {
+          if (!photoChanged(error)) throw error;
+          changed = true;
+        }
+        accepted(changed);
+        invalidateOutfitCaches(client);
+        await client.invalidateQueries({ queryKey: queryKeys.outfit(outfit.id) });
+      }} />}
     {failed && <p role="alert" className="text-sm text-destructive">{translate('failed')}</p>}
   </section>;
 }

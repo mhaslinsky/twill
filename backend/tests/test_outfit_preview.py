@@ -538,7 +538,11 @@ async def test_reference_roundtrip_private_and_delete(
     assert (await client.get(backend_url(photo["medium_url"]))).status_code == 401
     generic_url = photo["image_url"].replace("users/me/preview-photo/files", "images")
     assert (await client.get(backend_url(generic_url), headers=auth_headers)).status_code == 404
-    assert (await client.delete(PHOTO, headers=auth_headers)).status_code == 204
+    assert (
+        await client.delete(
+            PHOTO, headers=auth_headers, params={"shown": photo["image_url"].rsplit("/", 1)[-1]}
+        )
+    ).status_code == 204
     assert (
         await client.get(backend_url(photo["image_url"]), headers=auth_headers)
     ).status_code == 404
@@ -734,12 +738,24 @@ async def test_missing_disabled_rate_limit_and_ownership(
     "action", ["reference-delete", "reference-replace", "outfit-delete", "user-delete"]
 )
 async def test_cleanup(action, client, auth_headers, preview_setup, provider, db_session):
+    old = await upload(client, auth_headers)
     photo = await upload(client, auth_headers)
     saved = (await client.post(preview_setup["url"], headers=auth_headers)).json()
     files = list(preview_setup["folder"].glob("*.jpg"))
     assert len(files) == 4
     if action == "reference-delete":
-        assert (await client.delete(PHOTO, headers=auth_headers)).status_code == 204
+        for params, status in (({}, 422), ({"shown": old["image_url"].rsplit("/", 1)[-1]}, 409)):
+            rejected = await client.delete(PHOTO, headers=auth_headers, params=params)
+            assert rejected.status_code == status
+            if status == 409:
+                assert rejected.json()["detail"]["error_code"] == "PHOTO_CHANGED"
+            assert all(file.exists() for file in files)
+            assert (await client.get(preview_setup["url"], headers=auth_headers)).json() == saved
+        assert (
+            await client.delete(
+                PHOTO, headers=auth_headers, params={"shown": photo["image_url"].rsplit("/", 1)[-1]}
+            )
+        ).status_code == 204
     elif action == "reference-replace":
         await upload(client, auth_headers)
     elif action == "outfit-delete":
@@ -908,7 +924,7 @@ async def test_jpeg_threads_and_prompt_fence(
 async def test_delete_during_generation(
     action, client, auth_headers, preview_setup, provider_gate, db_session, session_maker
 ):
-    await upload(client, auth_headers)
+    photo = await upload(client, auth_headers)
     if action == "trip":
         outfit = await db_session.get(Outfit, preview_setup["outfit"])
         outfit.identity_key = str(outfit.id)
@@ -942,7 +958,11 @@ async def test_delete_during_generation(
                 ).one()
                 await db_session.commit()
             elif action == "reference":
-                response = await client.delete(PHOTO, headers=auth_headers)
+                response = await client.delete(
+                    PHOTO,
+                    headers=auth_headers,
+                    params={"shown": photo["image_url"].rsplit("/", 1)[-1]},
+                )
             elif action == "trip":
                 response = await client.delete(f"/api/v1/trips/{trip.id}", headers=auth_headers)
             elif action == "bulk":
@@ -2300,14 +2320,22 @@ async def test_a_new_tip_leaves_a_saved_preview_current_and_starts_no_image(
 async def test_only_deleting_the_preview_drops_it_as_the_chosen_picture(
     removed, chosen, after, client, auth_headers, preview_setup, provider, db_session
 ):
-    await upload(client, auth_headers)
+    photo = await upload(client, auth_headers)
     url = preview_setup["url"]
     assert (await client.post(url, headers=auth_headers)).status_code == 200
     choice = url.removesuffix("/preview") + "/photo-choice"
     response = await client.patch(choice, headers=auth_headers, json={"choice": chosen})
     assert response.status_code == 200, response.text
     target = url if removed == "preview" else PHOTO
-    assert (await client.delete(target, headers=auth_headers)).status_code == 204
+    assert (
+        await client.delete(
+            target,
+            headers=auth_headers,
+            params={"shown": photo["image_url"].rsplit("/", 1)[-1]}
+            if removed == "reference"
+            else None,
+        )
+    ).status_code == 204
     outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
     assert outfit.card_image_choice == after
 
@@ -2317,9 +2345,13 @@ async def test_deleting_the_chosen_photo_drops_it_as_the_chosen_picture(
 ):
     base = preview_setup["url"].removesuffix("/preview")
     files = {"image": ("me.jpg", _jpeg_bytes(), "image/jpeg")}
-    assert (await client.put(base + "/photo", headers=auth_headers, files=files)).is_success
+    attached = await client.put(base + "/photo", headers=auth_headers, files=files)
+    assert attached.is_success
+    shown = attached.json()["selfie_photo"]["image_url"].rsplit("/", 1)[-1]
     await client.patch(base + "/photo-choice", headers=auth_headers, json={"choice": "photo"})
-    assert (await client.delete(base + "/photo", headers=auth_headers)).status_code == 204
+    assert (
+        await client.delete(base + "/photo", headers=auth_headers, params={"shown": shown})
+    ).status_code == 204
     outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
     assert outfit.card_image_choice == "automatic"
 

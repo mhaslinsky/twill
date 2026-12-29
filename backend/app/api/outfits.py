@@ -72,7 +72,7 @@ from app.services.wear_list_service import latest_wears
 from app.services.wear_service import AlreadyThis, WearService, require_wear, wear_http
 from app.services.weather_service import WeatherData
 from app.utils.auth import get_current_user
-from app.utils.photo_urls import optional_image_url
+from app.utils.photo_urls import optional_image_url, require_shown_photo
 from app.utils.preview_poses import PoseSetting
 from app.utils.rate_limit import rate_limit_by_user
 from app.utils.scales import RATING_MAX, RATING_MIN
@@ -2218,12 +2218,17 @@ async def delete_outfit_photo(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
     photo_id: UUID | None = None,
+    shown: str | None = None,
 ):
     from app.services.outfit_photo_service import OutfitPhotoService
 
     service = OutfitPhotoService(db)
     outfit = await service.owned(outfit_id, current_user.id)
+    if (photo_id is None) == (shown is None):
+        raise HTTPException(422, "Provide exactly one of photo_id or shown")
     had_card = outfit.selfie_paths is not None
+    if shown is not None:
+        require_shown_photo((outfit.selfie_paths or {}).get("image_path"), shown)
     if photo_id is None:
         await service.clear(outfit)
     else:

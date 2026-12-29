@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { checkPhotoDismissals } from './photo-dismissals';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { act, fireEvent, render as testingRender, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -10,7 +11,7 @@ import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview';
 import { createQueryClient } from '@/lib/query-client';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { toast } from 'sonner';
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 const translation = vi.hoisted(() => ({ locale: null as 'ja' | 'zh-CN' | 'zh-TW' | null }));
 vi.mock('next-intl', async (original) => {
   const actual = await original<typeof import('next-intl')>();
@@ -156,15 +157,16 @@ it('uploads, replaces, confirms removal and resets the file input', async () => 
   fireEvent.change(frontInput('replaceAngle'), { target: { files: [file] } });
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(2));
   await waitFor(() => expect(screen.getByText('remove')).toBeEnabled());
-  fireEvent.click(screen.getByText('remove'));
-  expect(screen.getByText('confirm')).toBeVisible();
+  const open = () => fireEvent.click(screen.getByText('remove'));
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  await checkPhotoDismissals(open, question);
+  open();
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', saved.medium_url);
+  expect(within(question()).getByText('confirm')).toBeVisible();
   expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(0);
-  fireEvent.click(screen.getByText('cancel'));
-  expect(screen.queryByText('confirm')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('remove'));
-  fireEvent.click(screen.getByText('remove'));
+  fireEvent.click(within(question()).getByRole('button', { name: 'remove' }));
   await waitFor(() => expect(screen.queryByRole('img')).not.toBeInTheDocument());
-  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo', expect.objectContaining({ method: 'DELETE' }));
+  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?shown=full.jpg', expect.objectContaining({ method: 'DELETE' }));
   expect(client.getQueryState(['preview-photo'])?.isInvalidated).toBe(false);
 });
 
@@ -324,10 +326,11 @@ it('keeps failed removal open and clears its error after a successful upload', a
   fireEvent.click(screen.getByRole('button', { expanded: false }));
   await screen.findByRole('img');
   fireEvent.click(screen.getByText('remove'));
-  fireEvent.click(screen.getByText('remove'));
-  expect(await screen.findByRole('alert')).toBeVisible();
-  expect(screen.getByText('confirm')).toBeVisible();
-  expect(screen.getByText('cancel')).toBeEnabled();
+  const question = within(screen.getByRole('dialog'));
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
+  expect(await question.findByRole('alert')).toBeVisible();
+  expect(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('img')).toHaveAttribute('src', saved.medium_url);
+  fireEvent.click(question.getByRole('button', { name: 'cancel' }));
   fireEvent.change(frontInput('replaceAngle'), { target: { files: [new File(['photo'], 'photo.jpg')] } });
   await waitFor(() => expect(screen.getByText('remove')).toBeEnabled());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -460,12 +463,13 @@ it('shows three angles and the photo in clothes, each with its own upload and re
   }
   const side = within(screen.getByRole('group', { name: 'side' }));
   fireEvent.click(side.getByText('remove'));
-  expect(side.getByText('confirmAngle')).toBeVisible();
-  fireEvent.click(side.getByText('remove'));
+  const question = within(screen.getByRole('dialog', { name: 'confirmAngle' }));
+  expect(question.getByRole('img')).toHaveAttribute('src', '/side-medium');
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
   await waitFor(() => expect(screen.queryByRole('img', { name: 'side' })).not.toBeInTheDocument());
   expect(screen.getByRole('img', { name: 'quarter' })).toBeVisible();
   expect(screen.getByRole('img', { name: 'title' })).toBeVisible();
-  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?angle=side', expect.objectContaining({ method: 'DELETE' }));
+  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?shown=side&angle=side', expect.objectContaining({ method: 'DELETE' }));
 });
 
 it('leaves the photo in clothes out of the count of angles', async () => {
@@ -547,7 +551,9 @@ it('keeps the saved preview when deletion fails', async () => {
   render(<OutfitPreview outfitId="one" />);
   fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('failed');
+  expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }));
   expect(screen.getByRole('img')).toBeVisible();
 });
 
@@ -1015,4 +1021,20 @@ it.each(['PREVIEW_FAILED', 'NO_PREVIEW_PHOTO'])('shows %s only in the reopened b
   const message = detail === 'PREVIEW_FAILED' ? 'failed' : 'addPhoto';
   expect(reopened.getByText(message)).toBeVisible();
   expect(screen.getAllByText(message)).toHaveLength(1);
+});
+
+it('refreshes reference photos after a stale delete and tells the person once', async () => {
+  vi.mocked(toast.info).mockClear();
+  vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'DELETE'
+    ? response({ detail: { error_code: 'PHOTO_CHANGED' } }, 409) as Response
+    : response(saved) as Response);
+  render(<PreviewPhotoSettings />);
+  fireEvent.click(screen.getByRole('button', { expanded: false }));
+  fireEvent.click(await screen.findByRole('button', { name: 'remove' }));
+  const question = screen.getByRole('dialog');
+  fireEvent.click(within(question).getByRole('button', { name: 'remove' }));
+  await waitFor(() => expect(question).not.toBeInTheDocument());
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url, options]) =>
+    String(url).endsWith('/preview-photo') && options?.method !== 'DELETE')).toHaveLength(2));
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
 });

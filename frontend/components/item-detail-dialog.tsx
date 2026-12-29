@@ -75,6 +75,8 @@ import { toast } from 'sonner';
 import { SplitPhotoDialog } from '@/components/split-photo-dialog';
 import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
+import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
 import { CLOTHING_SUBTYPES, Item } from '@/lib/types';
 import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
@@ -250,6 +252,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const addImage = useAddItemImage();
   const deleteImage = useDeleteItemImage();
   const setPrimary = useSetPrimaryImage();
+  const deletedPhoto = useRef<{id: string; index: number} | null>(null);
   const queryClient = useQueryClient();
   const removalStartedFor = useRef<{ id: string; running: boolean } | null>(null);
   const itemId = item?.id;
@@ -291,6 +294,13 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const comparisonCount = item?.photo_choices?.original && item?.photo_choices?.redrawn
     ? (item.photo_redraw?.selected === 'original' || item.photo_redraw?.selected === 'redrawn' ? 1 : 2) : 0;
   useEffect(() => { setActiveImageIndex(0); }, [comparisonCount]);
+
+  useEffect(() => {
+    const deleted = deletedPhoto.current;
+    if (!deleted || !item || item.additional_images?.some((photo) => photo.id === deleted.id)) return;
+    deletedPhoto.current = null;
+    setActiveImageIndex((index) => index > deleted.index ? index - 1 : index);
+  }, [item]);
 
   if (!item) return null;
   const normalizedItemType = (item.type ?? '').trim().toLowerCase();
@@ -533,7 +543,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
         <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden [&>button]:hidden">
           {/* Header - sticky */}
           <DialogHeader className="flex flex-row items-center gap-2 space-y-0 p-4 border-b flex-shrink-0">
-            <DialogTitle className="min-w-0 flex-1 text-left text-xl leading-tight line-clamp-2 break-words">
+            <DialogTitle tabIndex={-1} data-photo-heading className="min-w-0 flex-1 text-left text-xl leading-tight line-clamp-2 break-words">
               {item.name || (typeInfo ? typeInfo.label : item.type)}
             </DialogTitle>
             <div className="-mr-2 flex shrink-0 items-center">
@@ -786,23 +796,28 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           <button
                             className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
-                            onClick={() => {
-                              setPrimary.mutate({ itemId: item.id, imageId: img.id });
-                              setActiveImageIndex(0);
-                            }}
+                            disabled={setPrimary.isPending || deleteImage.isPending}
+                            onClick={() => { void setPrimary.mutateAsync({ itemId: item.id, imageId: img.id }).then(() => setActiveImageIndex(0), () => {}); }}
                           >
                             <Star className="h-2.5 w-2.5" />
                           </button>
-                          <button
-                            className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
-                            title={t('titles.deleteImage')}
-                            onClick={() => {
-                              deleteImage.mutate({ itemId: item.id, imageId: img.id });
-                              if (activeImageIndex > idx + comparisonImages.length) setActiveImageIndex((currentIndex) => currentIndex - 1);
-                            }}
-                          >
-                            <X className="h-2.5 w-2.5" />
-                          </button>
+                          <PhotoRemovalDialog src={img.image_url} alt={item.name || typeLabel(item.type)}
+                            trigger={<button type="button"
+                              className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
+                              disabled={setPrimary.isPending} title={t('titles.deleteImage')}>
+                              <X className="h-2.5 w-2.5" />
+                            </button>}
+                            onRemove={async (accepted) => {
+                              deletedPhoto.current = { id: img.id, index: idx + comparisonImages.length };
+                              try {
+                                await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id, shown: photoFilename(img.image_url), accepted: () => accepted() });
+                              } catch (error) {
+                                deletedPhoto.current = null;
+                                if (!photoChanged(error)) throw error;
+                                accepted(true);
+                                await invalidatePrimaryImageQueries(queryClient, item.id);
+                              }
+                            }} />
                         </div>
                       )}
                     </div>

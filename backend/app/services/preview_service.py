@@ -47,7 +47,7 @@ from app.services.preview_learning_service import queue_note
 from app.services.preview_refusal import PreviewRefused, refusal_reason
 from app.services.tryon_service import TryOnError, TryOnService
 from app.utils.garment_vocabulary import CAN_BE_MID_LAYER_TYPES, ITEM_ROLE
-from app.utils.photo_urls import image_url
+from app.utils.photo_urls import image_url, require_shown_photo
 from app.utils.preview_poses import POSES, pose_to_draw, stored_pose
 from app.utils.prompts import load_prompt
 from app.utils.rate_limit import rate_limit_by_user
@@ -514,8 +514,12 @@ class PreviewService:
             raise HTTPException(404, "NO_PREVIEW_PHOTO")
         return record
 
-    async def clear(self, user_id, angle="front"):
+    async def clear(self, user_id, angle="front", shown=None):
         await self.lock_user(user_id)
+        reference = await self.db.get(PreviewPhoto, user_id, populate_existing=True)
+        if shown is not None:
+            paths = reference.paths.get(angle, {}) if reference else {}
+            require_shown_photo(paths.get("image_path"), shown)
         if angle == "front":
             records = list(
                 (
@@ -526,7 +530,6 @@ class PreviewService:
             )
             for record in records:
                 await self.db.delete(record)
-        reference = await self.db.get(PreviewPhoto, user_id, populate_existing=True)
         if reference is not None and angle in reference.paths:
             removed = reference.paths[angle]
             reference.paths = {key: value for key, value in reference.paths.items() if key != angle}

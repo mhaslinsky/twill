@@ -1,8 +1,10 @@
+import { toast } from 'sonner';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { checkPhotoDismissals } from './photo-dismissals'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -42,7 +44,7 @@ const wear = (id: string, day: string, photos: unknown[] = []) => ({
 })
 const emptyRecord = {
   id: 'o1', notes: null as string | null, rating: null as number | null, pieces: [] as unknown[],
-  wears: [] as unknown[], ride_along_item_ids: [] as string[], photos: [], suggested_dates: [] as unknown[], similar: [] as unknown[],
+  wears: [] as unknown[], ride_along_item_ids: [] as string[], photos: [] as { id: string; urls: { image_url: string } }[], suggested_dates: [] as unknown[], similar: [] as unknown[],
 }
 let record = emptyRecord
 
@@ -53,7 +55,7 @@ function choose(name: string) {
 
 function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const messages = Object.fromEntries(
-    ['outfits', 'common', 'history', 'constants', 'suggest'].map((namespace) => [
+    ['outfits', 'common', 'history', 'constants', 'suggest', 'settings'].map((namespace) => [
       namespace,
       JSON.parse(readFileSync(resolve(__dirname, '..', 'messages', 'en', `${namespace}.json`), 'utf8')),
     ]),
@@ -285,15 +287,29 @@ it('shows the own photo once when the list card uses the drawn picture', async (
   expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
 })
 
-it('removes a photo listed under a wear', async () => {
-  record = { ...emptyRecord, wears: [wear('w1', '2026-10-01', [{ id: 'p1', urls: { image_url: '/photos/wear.jpg' } }])] }
-  remove.mockImplementation(async () => {
+it.each(['Photos', 'Wears'])('asks before removing a photo from %s', async (section) => {
+  const photos = [{ id: 'p1', urls: { image_url: '/photos/wear.jpg' } }]
+  const inWears = section === 'Wears'
+  const alt = inWears ? 'Photo from Oct 1, 2026' : 'Photos'
+  record = { ...emptyRecord, photos: inWears ? [] : photos, wears: [wear('w1', '2026-10-01', inWears ? photos : [])] }
+  remove.mockRejectedValueOnce(new Error('Refused')).mockImplementation(async () => {
     record = { ...emptyRecord, wears: [wear('w1', '2026-10-01')] }
   })
   renderPage()
-  fireEvent.click(await screen.findByRole('button', { name: 'Delete photo' }))
-  await waitFor(() => expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument())
-  expect(remove).toHaveBeenCalledWith('/outfits/o1/photo?photo_id=p1')
+  await screen.findByRole('button', { name: 'Delete photo' })
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Delete photo' }))
+  const question = () => screen.getByRole('dialog', { name: 'Remove photo?' })
+  await checkPhotoDismissals(open, question)
+  open()
+  expect(remove).not.toHaveBeenCalled()
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/photos/wear.jpg')
+  const confirm = () => fireEvent.click(within(question()).getByRole('button', { name: 'Delete photo' }))
+  confirm()
+  expect(await within(question()).findByRole('alert')).toHaveTextContent('Photo update failed')
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/photos/wear.jpg')
+  confirm()
+  await waitFor(() => expect(screen.queryByRole('img', { name: alt })).not.toBeInTheDocument())
+  expect(remove.mock.calls).toEqual([['/outfits/o1/photo?photo_id=p1'], ['/outfits/o1/photo?photo_id=p1']])
 })
 
 const conflict = (error_code: string, detail = {}) => new ApiError('Refused', 409, { detail: { error_code, ...detail } })
@@ -381,7 +397,11 @@ it('disables Delete photo while it runs and then refreshes every outfit', async 
   renderPage(client)
   const button = await screen.findByRole('button', { name: 'Delete photo' })
   fireEvent.click(button)
-  expect(button).toBeDisabled()
+  const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete photo' })
+  fireEvent.click(confirm)
+  expect(confirm).toBeDisabled()
+  fireEvent.click(confirm)
+  expect(remove).toHaveBeenCalledTimes(1)
   finish()
   await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['outfit'] }))
 })
@@ -416,4 +436,19 @@ it.each([
   renderPage()
   expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
   expect(screen.queryAllByText(reasoning.trim(), { selector: 'p' })).toHaveLength(lines)
+})
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));
+
+it('refreshes the record after a stale wear photo and tells the person once', async () => {
+  record = { ...emptyRecord, wears: [wear('wear-id', '2026-10-01', [{ id: 'photo-id', urls: { image_url: '/wear.jpg' } }])] }
+  remove.mockRejectedValueOnce(new ApiError('Changed', 409, { detail: { error_code: 'PHOTO_CHANGED' } }))
+  renderPage()
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete photo' }))
+  const question = screen.getByRole('dialog')
+  const readsBefore = get.mock.calls.filter(([path]) => path === '/outfit-records/o1').length
+  fireEvent.click(within(question).getByRole('button', { name: 'Delete photo' }))
+  await waitFor(() => expect(question).not.toBeInTheDocument())
+  await waitFor(() => expect(get.mock.calls.filter(([path]) => path === '/outfit-records/o1').length).toBeGreaterThan(readsBefore))
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('The photo changed.')
 })

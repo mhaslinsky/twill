@@ -479,30 +479,32 @@ it.each([true, false])('keeps the typing dialog interactive on a phone (starts a
   query.matches = startsOnPhone;
   vi.spyOn(window, 'matchMedia').mockImplementation(() => query as MediaQueryList);
   server.refuseNote = true;
+  const outside = document.createElement('aside');
+  document.body.append(outside);
   await open();
   tap('typeAPiece');
+  if (startsOnPhone) await waitFor(() => expect(outside).toHaveAttribute('inert'));
   tap('seeOnMe');
   const box = await screen.findByRole('dialog', { name: 'see' });
   if (!startsOnPhone) {
     query.matches = true;
     act(() => query.dispatchEvent(new Event('change')));
   }
-  const outside = document.createElement('aside');
-  document.body.append(outside);
+  await waitFor(() => expect(outside).not.toHaveAttribute('inert'));
   fireEvent.click(within(box).getByRole('button', { name: 'cancel' }));
-  expect(outside).toHaveAttribute('inert');
+  await waitFor(() => expect(outside).toHaveAttribute('inert'));
   outside.remove();
   tap('seeOnMe');
   const retry = await screen.findByRole('dialog', { name: 'see' });
-  expect(retry.closest('[inert]')).toBeNull();
+  await waitFor(() => expect(retry.closest('[inert]')).toBeNull());
   fireEvent.change(within(retry).getByRole('textbox'), { target: { value: 'Show the shoes' } });
   await sendBox();
   expect(await screen.findByRole('alert')).toHaveTextContent('refused');
   const reopened = await screen.findByRole('dialog', { name: 'see' });
-  expect(reopened.closest('[inert]')).toBeNull();
+  await waitFor(() => expect(reopened.closest('[inert]')).toBeNull());
   expect(within(reopened).getByRole('textbox')).toHaveValue('Show the shoes');
   fireEvent.click(within(reopened).getByRole('button', { name: 'cancel' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
 it.each(['refused', 'failed'])('restores the note when returning to a drawing that %s offscreen', async (failure) => {
