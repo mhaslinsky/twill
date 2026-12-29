@@ -50,8 +50,7 @@ function ListedCard() {
   return data ? <OutfitCard outfit={data} showRating /> : null
 }
 
-function mount() {
-  const client = createQueryClient()
+function mount(client = createQueryClient()) {
   const en = { outfits: messages('en', 'outfits'), common: messages('en', 'common'), suggest: messages('en', 'suggest') }
   return render(
     <NextIntlClientProvider locale="en" messages={en}>
@@ -102,6 +101,22 @@ describe('card Rate control', () => {
 
   const sent = (path: string) => requests.mock.calls.filter(([url, options]) => url.endsWith(path) && options?.method)
     .map(([, options]) => JSON.parse(String(options?.body)))
+
+  it('keeps the accepted card rating until close and reads the server value when reopened', async () => {
+    const client = createQueryClient()
+    mount(client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(sent('/rating')).toEqual([{ rating: 4 }]))
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    record = unwornRecord(2)
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.outfit('outfit-one') }) })
+    await screen.findByRole('img', { name: 'Rated 2 stars out of 5' })
+    fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
+    expect(screen.getByRole('dialog', { name: 'Why 2 stars?' })).toBeVisible()
+  })
 
   function holdWrites(read: boolean) {
     let release = () => {}

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
+import { queryKeys } from '@/lib/hooks/query-keys'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
 
 const get = vi.hoisted(() => vi.fn())
@@ -129,6 +130,30 @@ it('restores the saved score in the prompt when the page tap fails', async () =>
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('keeps a page-tapped rating in the open prompt after refresh and uses a later server rating on reopen', async () => {
+  const client = new QueryClient()
+  record = { ...emptyRecord, rating: 2 }
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    record = { ...emptyRecord, rating: 4 }
+    return { ok: true }
+  }))
+  try {
+    renderPage(client)
+    await screen.findByText('Not worn yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    record = { ...emptyRecord, rating: 2 }
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.outfitRecord('o1') }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rate 2 stars' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('links a shoe-swap outfit as similar and marks the ride-along piece', async () => {

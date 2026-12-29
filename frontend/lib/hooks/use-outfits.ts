@@ -246,17 +246,12 @@ export function useRejectOutfit() {
 
 export function useSubmitFeedback(target?: { outfitId: string; wearId?: string }) {
   const queryClient = useQueryClient();
-  const cache = queryClient.getMutationCache();
-  const accountGuard = cache.config.onMutate;
 
   return useMutation({
     meta: { toastsOwnErrors: true },
     scope: target && { id: JSON.stringify(['outfit-feedback', target.outfitId, target.wearId]) },
     mutationFn: async ({ outfitId, feedback }: { outfitId: string; feedback: FeedbackData }) => {
-      if (target) {
-        await outfitRatingSave(outfitId);
-        if (cache.config.onMutate !== accountGuard) return new Promise<never>(() => {});
-      }
+      if (target) await outfitRatingSave(outfitId);
       return api.post<FeedbackResponse>(`/outfits/${outfitId}/feedback`, feedback);
     },
     onSuccess: (_, { outfitId, feedback }) => {

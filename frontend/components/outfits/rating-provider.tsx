@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
@@ -10,9 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useVisualViewport } from '@/components/look/build/use-visual-viewport';
 import { useLatestRating } from '@/lib/hooks/use-latest-rating';
-import { queryKeys } from '@/lib/hooks/query-keys';
-import type { OutfitRecordDetail } from '@/lib/hooks/use-outfit-record';
-import { useSubmitFeedback, type Outfit } from '@/lib/hooks/use-outfits';
+import { acceptedRatingKey } from '@/lib/hooks/use-history';
+import { useSubmitFeedback } from '@/lib/hooks/use-outfits';
 
 type RatingTarget = {
   outfitId: string;
@@ -44,15 +43,16 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
   const common = useTranslations('common');
   const cards = useTranslations('outfits.cards');
   const client = useQueryClient();
-  const readSaved = () => {
-    const record = client.getQueryData<OutfitRecordDetail>(queryKeys.outfitRecord(target.outfitId));
-    const outfit = client.getQueryData<Outfit & { rating?: number | null }>(queryKeys.outfit(target.outfitId));
-    if (record) return record.rating;
-    if (outfit?.rating !== undefined) return outfit.rating;
-    return outfit?.feedback ? outfit.feedback.rating : target.rating;
-  };
-  const saved = useSyncExternalStore((notify) => client.getQueryCache().subscribe(notify), readSaved, readSaved);
-  const { rating: stars, save } = useLatestRating(target.outfitId, saved, () => toast.error(cards('ratingError')));
+  const [base, setBase] = useState(target.rating);
+  useEffect(() => {
+    const remember = () => {
+      const accepted = client.getQueryData<{ rating: number | null } | null>(acceptedRatingKey(target.outfitId));
+      if (accepted) setBase(accepted.rating);
+    };
+    remember();
+    return client.getQueryCache().subscribe(remember);
+  }, [client, target.outfitId]);
+  const { rating: stars, save } = useLatestRating(target.outfitId, base, () => toast.error(cards('ratingError')));
   const savedNote = target.wear?.note ?? '';
   const [note, setNote] = useState(savedNote);
   const [submitting, setSubmitting] = useState(false);

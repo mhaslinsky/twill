@@ -171,8 +171,13 @@ export function useRateHistoryOutfit(outfitId: string) {
       if (write) write.written = true;
       // A replaced choice settles at once, so that the stars never show it.
       if (!saved) return;
-      client.setQueryData(acceptedRatingKey(outfitId), { rating });
-      await reread();
+      const key = acceptedRatingKey(outfitId);
+      const accepted = client.setQueryData(key, { rating, write: Symbol() });
+      try {
+        await reread();
+      } finally {
+        if (client.getQueryData(key) === accepted) client.setQueryData(key, null);
+      }
     },
     // The server holds one of the overlapping values. Not awaited, so the failure shows at once.
     onError: (error) => { if (error instanceof FailedAfterOverlap) void reread(); },

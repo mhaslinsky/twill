@@ -7,7 +7,7 @@ import { acceptedRatingKey, ratingKey, useRateHistoryOutfit } from '@/lib/hooks/
 export function useLatestRating(outfitId: string, saved: number | null, onError: () => void) {
   const client = useQueryClient();
   const rate = useRateHistoryOutfit(outfitId);
-  const { data: accepted } = useQuery<{ rating: number | null }>({
+  const { data: accepted } = useQuery<{ rating: number | null } | null>({
     queryKey: acceptedRatingKey(outfitId), queryFn: skipToken,
   });
   const unsettled = useMutationState({
