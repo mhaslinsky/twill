@@ -78,6 +78,7 @@ class TestGetIdsByFilterCursor:
 
         assert len(await service.get_ids_by_filter(user_id=test_user.id, limit=3)) == 3
 
+
 class TestExplicitIdListIsCapped:
     @pytest.mark.asyncio
     async def test_a_list_at_the_cap_is_accepted(

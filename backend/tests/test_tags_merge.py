@@ -549,6 +549,7 @@ class TestAiMaySet:
     def test_a_normal_analysis_only_fills_what_is_empty(self, field, current, expected):
         assert _ai_may_set(field, current, "x", replace=False, kept=NOBODY) is expected
 
+
 # --------------------------------------------------------------------------
 # the worker
 # --------------------------------------------------------------------------
@@ -884,6 +885,7 @@ class TestReplaceInTheWorker:
         assert item.ai_description == "A fresh description."
         assert float(item.ai_confidence) == pytest.approx(0.9)
         assert item.status == ItemStatus.ready
+
 
 # --------------------------------------------------------------------------
 # the endpoint

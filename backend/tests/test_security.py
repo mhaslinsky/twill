@@ -268,6 +268,7 @@ class TestMattermostWebhookValidation:
         with pytest.raises(ValidationError):
             MattermostConfig(webhook_url="https://mattermost.example.com/api/abc")
 
+
 class TestHealthEndpointInfoLeak:
     @pytest.mark.asyncio
     async def test_ai_health_strips_sensitive_info(self, client):

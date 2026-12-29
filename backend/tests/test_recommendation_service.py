@@ -304,6 +304,7 @@ class TestTempRangeText:
         assert "°" not in text
         assert not any(character.isdigit() for character in text)
 
+
 def _fit_prefs(**kwargs) -> UserPreference:
     return UserPreference(
         user_id=uuid4(),

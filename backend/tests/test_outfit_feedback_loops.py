@@ -128,6 +128,7 @@ class TestPreferencesPrompt:
         text = self._prefs(number_map=number_map, rejected_pairs=pairs)
         assert text.count("[") == REJECTED_PAIR_PROMPT_LIMIT
 
+
 async def _two_item_outfit(db_session, user_id, status=OutfitStatus.pending):
     items = [
         ClothingItem(
@@ -561,6 +562,7 @@ class TestInsightsAfterAnswers:
 
         titles = [insight.title for insight in showing]
         assert titles and "Navy suits you" not in titles
+
 
 class TestDaySuggestionOrder:
     @pytest.mark.asyncio

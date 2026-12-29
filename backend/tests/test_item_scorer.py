@@ -663,6 +663,7 @@ class TestScoreItems:
         sweater_pos = next(i for i, s in enumerate(result) if s.item.id == sweater.id)
         assert sweater_pos < shirt_pos
 
+
 class TestSeasonScoreThresholds:
     def test_high_sensitivity_lowers_the_hot_threshold(self):
         item = _item(season=["summer"])

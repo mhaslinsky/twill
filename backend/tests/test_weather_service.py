@@ -601,6 +601,7 @@ class TestGeocodeLocationName:
 
         assert result == cached == (51.5074, -0.1278, "London, England, UK")
 
+
 class TestGetDailyForecast:
     @pytest.mark.asyncio
     async def test_returns_forecast_days(self, weather_service, mock_redis):
@@ -793,6 +794,7 @@ class TestWearingHoursSettings:
     def test_a_day_that_cannot_form_a_window_is_refused(self, start, end):
         with pytest.raises(ValueError, match="WEARING_DAY_END_HOUR must be later"):
             Settings(_env_file=None, wearing_day_start_hour=start, wearing_day_end_hour=end)
+
 
 class TestTomorrowFallbackIsLogged:
     @pytest.mark.asyncio

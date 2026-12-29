@@ -182,6 +182,7 @@ class TestAIEndpointPreferences:
         assert len(data.get("ai_endpoints", [])) == 1
         assert data["ai_endpoints"][0]["name"] == "local-ollama"
 
+
 class TestPreferenceValidation:
     """Tests for preference validation."""
 

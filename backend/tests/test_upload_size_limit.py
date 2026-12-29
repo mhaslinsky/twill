@@ -71,6 +71,7 @@ class TestReadUploadWithinLimit:
         with pytest.raises(UploadTooLargeError):
             await read_upload_within_limit(upload, 1)
 
+
 @pytest.mark.usefixtures("one_mb_limit")
 class TestSingleUploadLimit:
     @pytest.mark.asyncio

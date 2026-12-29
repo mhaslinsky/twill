@@ -235,6 +235,7 @@ class TestCropToJpeg:
         with Image.open(BytesIO(data)) as crop:
             assert crop.size == (400, 600)
 
+
 def _jpeg_bytes(size=(400, 600)) -> bytes:
     buf = BytesIO()
     Image.new("RGB", size, (200, 200, 200)).save(buf, format="JPEG")
