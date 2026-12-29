@@ -1,12 +1,14 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
+import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { checkPhotoDismissals } from './photo-dismissals'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
+import { queryKeys } from '@/lib/hooks/query-keys'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
 
 const get = vi.hoisted(() => vi.fn())
@@ -60,7 +62,7 @@ function renderPage(client = new QueryClient({ defaultOptions: { queries: { retr
   const tree = () => (
     <NextIntlClientProvider locale="en" messages={messages}>
       <QueryClientProvider client={client}>
-        <LightboxProvider><OutfitDetailPage /></LightboxProvider>
+        <LightboxProvider><RatingProvider scope="record"><OutfitDetailPage /></RatingProvider></LightboxProvider>
       </QueryClientProvider>
     </NextIntlClientProvider>
   )
@@ -109,6 +111,50 @@ it('saves a tapped star on the page and shows the new rating', async () => {
     expect.objectContaining({ method: 'PUT', body: JSON.stringify({ rating: 4 }) }),
   )
   vi.unstubAllGlobals()
+})
+
+it('restores the saved score in the prompt when the page tap fails', async () => {
+  record = { ...emptyRecord, rating: 2 }
+  let answer = (_response: { ok: boolean }) => {}
+  vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve })))
+  try {
+    renderPage()
+    await screen.findByText('Not worn yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 3 stars' }))
+    const prompt = within(screen.getByRole('dialog', { name: 'Why 3 stars?' }))
+    fireEvent.change(prompt.getByRole('textbox'), { target: { value: 'Keep this' } })
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    await act(async () => answer({ ok: false }))
+    const restored = within(await screen.findByRole('dialog', { name: 'Why 2 stars?' }))
+    expect(restored.getByRole('button', { name: 'Rate 2 stars' })).toHaveAttribute('aria-pressed', 'true')
+    expect(restored.getByRole('textbox')).toHaveValue('Keep this')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps a page-tapped rating in the open prompt after refresh and uses a later server rating on reopen', async () => {
+  const client = new QueryClient()
+  record = { ...emptyRecord, rating: 2 }
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    record = { ...emptyRecord, rating: 4 }
+    return { ok: true }
+  }))
+  try {
+    renderPage(client)
+    await screen.findByText('Not worn yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    record = { ...emptyRecord, rating: 2 }
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.outfitRecord('o1') }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rate 2 stars' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('links a shoe-swap outfit as similar and marks the ride-along piece', async () => {
@@ -371,7 +417,7 @@ it('uses the returned outfit ID for actions reached from a merged ID', async () 
   fireEvent.click(await screen.findByRole('button', { name: 'Log wear' }))
 
   await waitFor(() => expect(post).toHaveBeenCalled())
-  expect(post.mock.calls[0][0]).toBe('/outfits/o1/wear-today')
+  expect(post.mock.calls[0][0]).toBe('/outfits/o1/wore')
   expect(get).not.toHaveBeenCalledWith('/outfit-records/old')
   expect(replace).toHaveBeenCalledWith('/dashboard/outfits/o1')
   view.unmount()

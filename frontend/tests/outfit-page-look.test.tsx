@@ -1,4 +1,5 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
+import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -62,7 +63,7 @@ function renderPage(client = new QueryClient({ defaultOptions: { queries: { retr
   const tree = () => (
     <NextIntlClientProvider locale="en" messages={messages}>
       <QueryClientProvider client={client}>
-        <LightboxProvider><OutfitDetailPage /></LightboxProvider>
+        <LightboxProvider><RatingProvider scope={route.id}><OutfitDetailPage /></RatingProvider></LightboxProvider>
       </QueryClientProvider>
     </NextIntlClientProvider>
   )
@@ -203,7 +204,7 @@ it('logs today from Wear today', async () => {
   post.mockResolvedValue({ id: 'o1' })
   renderPage()
   fireEvent.click(await screen.findByRole('button', { name: 'Wear today' }))
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wear-today', { scheduled_for: '2026-10-05' }))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wore', { date: '2026-10-05' }))
 })
 
 it('offers a new outfit from this one, unless a piece is not bought', async () => {
@@ -314,6 +315,8 @@ it('goes back to the saved rating when a save fails, with the pointer still on t
   expect(filled()).toBe(5)
   saves.answer(false)
   await waitFor(() => expect(filled()).toBe(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+  expect(filled()).toBe(2)
   vi.unstubAllGlobals()
 })
 
@@ -324,7 +327,7 @@ it('logs the date of the tap when the day changed since the page was drawn', asy
   await screen.findByText('Not worn yet')
   clock.today = '2026-10-06'
   fireEvent.click(button)
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wear-today', { scheduled_for: '2026-10-06' }))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wore', { date: '2026-10-06' }))
 })
 
 it('lets the menu scroll on a short screen', async () => {

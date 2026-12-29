@@ -31,6 +31,7 @@
     "pieces": "Pieces",
     "position": "1 of {count}",
     "setAside": "Set aside for today",
+    "setAsideForDay": "Set aside",
     "setLocation": "Set location",
     "swapOne": "Swap one",
     "undoGone": "That can no longer be undone",

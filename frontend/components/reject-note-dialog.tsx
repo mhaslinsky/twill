@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 
 const MAX_NOTE_LENGTH = 1000;
@@ -13,6 +13,7 @@ interface RejectNoteDialogProps {
   pending?: boolean;
   error?: string | null;
   confirmLabel?: string;
+  neverName?: string;
   onCancel: () => void;
   onConfirm: (note: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -23,12 +24,14 @@ export function RejectNoteDialog({
   pending = false,
   error,
   confirmLabel,
+  neverName,
   onCancel,
   onConfirm,
   onCloseAutoFocus,
 }: RejectNoteDialogProps) {
   const t = useTranslations('suggest.rejectNote');
   const tCommon = useTranslations('common');
+  const today = useTranslations('dashboard.today');
   const [note, setNote] = useState('');
 
   // The note survives a failed reject so it can be sent again; it clears once the dialog closes.
@@ -37,7 +40,7 @@ export function RejectNoteDialog({
   }, [open]);
 
   const close = () => {
-    onCancel();
+    if (!pending) onCancel();
   };
 
   const confirm = () => {
@@ -46,9 +49,15 @@ export function RejectNoteDialog({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && close()}>
-      <DialogContent className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent className="sm:max-w-md" {...(neverName === undefined && { 'aria-describedby': undefined })} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>{t('title')}</DialogTitle>
+          <DialogTitle>{neverName === undefined ? t('title') : today('neverTitle')}</DialogTitle>
+          {neverName !== undefined && (
+            <DialogDescription>
+              <strong className="block text-foreground">{neverName}</strong>
+              {today('neverText')}
+            </DialogDescription>
+          )}
         </DialogHeader>
         <Textarea
           autoFocus
@@ -68,7 +77,7 @@ export function RejectNoteDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" className="min-h-11" onClick={close}>
+          <Button variant="ghost" className="min-h-11" onClick={close} disabled={pending}>
             {tCommon('cancel')}
           </Button>
           <Button variant="destructive" className="min-h-11" onClick={confirm} disabled={pending}>

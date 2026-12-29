@@ -7,14 +7,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import { useSubmitFeedback, type FeedbackSummary, type Outfit } from '@/lib/hooks/use-outfits';
 import { useTranslations } from 'next-intl';
-import { StarRatingInput } from '@/components/shared/star-rating';
 
 export type FeedbackTarget = Pick<Outfit, 'id' | 'items'> & {
   feedback: (Pick<FeedbackSummary, 'rating' | 'comment'> & Partial<Pick<FeedbackSummary, 'worn_at'>>) | null;
 };
 
 interface FeedbackDialogProps {
-  noteOnly?: boolean;
   // Set when the dialog edits one wear's note; without it the note joins the outfit's notes.
   wearId?: string;
   outfit: FeedbackTarget;
@@ -22,17 +20,14 @@ interface FeedbackDialogProps {
   onClose: () => void;
 }
 
-export function FeedbackDialog({ outfit, open, onClose, noteOnly = false, wearId }: FeedbackDialogProps) {
+export function FeedbackDialog({ outfit, open, onClose, wearId }: FeedbackDialogProps) {
   const t = useTranslations('suggest.feedback');
   const tc = useTranslations('common');
-  const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
-  const submitFeedback = useSubmitFeedback();
-  const canRate = !noteOnly && !!outfit.feedback?.worn_at;
+  const submitFeedback = useSubmitFeedback({ outfitId: outfit.id, wearId });
 
   useEffect(() => {
     if (open) {
-      setRating(outfit.feedback?.rating ?? 0);
       setComment(outfit.feedback?.comment ?? '');
     }
   }, [open, outfit.id, outfit.feedback]);
@@ -42,7 +37,6 @@ export function FeedbackDialog({ outfit, open, onClose, noteOnly = false, wearId
       await submitFeedback.mutateAsync({
         outfitId: outfit.id,
         feedback: {
-          ...(canRate ? { rating: rating > 0 ? rating : undefined } : {}),
           ...(wearId ? { wear_id: wearId } : {}),
           comment: comment.trim(),
         },
@@ -55,11 +49,10 @@ export function FeedbackDialog({ outfit, open, onClose, noteOnly = false, wearId
   return <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
     <DialogContent className="max-w-md">
       <DialogHeader>
-        <DialogTitle>{canRate ? t('rateThisOutfit') : t('addNote')}</DialogTitle>
-        <DialogDescription>{canRate ? t('howDidItWork') : t('noteHint')}</DialogDescription>
+        <DialogTitle>{t('addNote')}</DialogTitle>
+        <DialogDescription>{t('noteHint')}</DialogDescription>
       </DialogHeader>
       <div className="space-y-4 py-4">
-        {canRate && <div><label className="text-sm font-medium mb-2 block">{t('overallRating')}</label><StarRatingInput value={rating} onChange={setRating} /></div>}
         <Textarea aria-label={t('commentsOptional')} placeholder={t('commentsPlaceholder')} value={comment} onChange={(event) => setComment(event.target.value)} />
       </div>
       <div className="flex justify-end gap-2">

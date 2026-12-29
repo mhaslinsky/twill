@@ -7,7 +7,8 @@ import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { OutfitPictureBeside } from '@/components/outfit-picture-beside';
 import { OutfitPreview } from '@/components/outfit-preview';
-import { RatingForm } from '@/components/outfits/outfit-card-rating';
+import { useRateOutfit } from '@/components/outfits/rating-provider';
+import { useLatestRating } from '@/lib/hooks/use-latest-rating';
 import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -27,12 +28,12 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
   const wardrobe = useTranslations('wardrobe.ai.queue');
   const locale = useLocale();
   const typeLabel = useTypeLabel();
-  const [rating, setRating] = useState(false);
+  const openRating = useRateOutfit();
+  const { rating } = useLatestRating(outfit.id, outfit.rating, () => {});
   const undo = useUndoHistoryWear(wear.id, outfit.id);
-  const [rateOpen, setRateOpen] = useState(false);
   const [washItems, setWashItems] = useState<WashItem[]>([]);
   const [washedIds, setWashedIds] = useState<string[]>([]);
-  const busy = rating || undo.isPending;
+  const busy = undo.isPending;
   const { url: picture, drawn } = selectedOutfitPicture(wear);
 
   async function undoWear(confirmedIds?: string[]) {
@@ -59,7 +60,7 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
           <h2 className="font-semibold">
             <Link href={`/dashboard/outfits/${outfit.id}`}>{outfit.name || t('outfitFallback')}</Link>
           </h2>
-          {outfit.rating !== null && <StarRatingDisplay value={outfit.rating} />}
+          {rating !== null && <StarRatingDisplay value={rating} />}
         </header>
         <OutfitPictureBeside
           src={picture}
@@ -79,7 +80,8 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
         {picture && !drawn && <OutfitPreview outfitId={outfit.id} cardImageUrl={picture} cardImageIsPreview={false} />}
         {wear.note && <p className="text-sm">{wear.note}</p>}
         <div className="flex gap-2">
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setRateOpen(true)}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={(event) =>
+            openRating({ outfitId: outfit.id, rating: outfit.rating, wear, opener: event.currentTarget, clearable: true })}>
             {t('rate')}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => undoWear()}>
@@ -87,12 +89,6 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
           </Button>
         </div>
       </CardContent>
-      <Dialog open={rateOpen} onOpenChange={(open) => { if (!busy) setRateOpen(open); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{t('rate')}</DialogTitle></DialogHeader>
-          {rateOpen && <RatingForm outfitId={outfit.id} rating={outfit.rating} wear={wear} onBusyChange={setRating} onDone={() => setRateOpen(false)} />}
-        </DialogContent>
-      </Dialog>
       <Dialog open={washItems.length > 0} onOpenChange={(open) => { if (!open && !busy) setWashItems([]); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>{day('washedSince')}</DialogTitle></DialogHeader>

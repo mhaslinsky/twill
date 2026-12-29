@@ -1,7 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarCheck, MoreHorizontal } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { FreshOrWash } from '@/components/look/fresh-or-wash';
@@ -17,11 +16,13 @@ import { YourOutfits } from '@/components/look/plan/your-outfits';
 import { ReadAgain } from '@/components/look/read-again';
 import { useAddressQuery } from '@/components/look/use-address-query';
 import { useLookedAtAgain } from '@/components/look/use-looked-at-again';
+import { useSetOutfitAside } from '@/components/look/use-set-outfit-aside';
 import { shiftDay } from '@/components/look/week-strip';
 import { WordRow } from '@/components/look/word-row';
 import { RejectNoteDialog } from '@/components/reject-note-dialog';
 import { Button } from '@/components/ui/button';
-import { loggedOutfitName, useDismissDaySuggestion, useLogDayWear, usePlanOutfit } from '@/lib/hooks/use-day-outfits';
+import { ApiError } from '@/lib/api';
+import { loggedOutfitName, useLogDayWear, usePlanOutfit, useUndoNotToday } from '@/lib/hooks/use-day-outfits';
 import { useItem } from '@/lib/hooks/use-items';
 import { useLoggedWear } from '@/lib/hooks/use-logged-wear';
 import { useOutfitTitle } from '@/lib/hooks/use-outfit-title';
@@ -31,7 +32,7 @@ import { useUserProfile, useUserToday } from '@/lib/hooks/use-user';
 import { useWearsBetween } from '@/lib/hooks/use-wears';
 import { cn, formatShortDate } from '@/lib/utils';
 import { Ask, requestFor, type Wish } from './ask';
-import { LookSheet, type DayLook, type Dismissal } from './look-sheet';
+import { LookSheet, type DayLook } from './look-sheet';
 import { useDayMood } from './mood';
 import { PastOutfits } from './past-outfits';
 import { Worn } from './worn';
@@ -46,7 +47,7 @@ export function DayScreen() {
   const to = useTranslations('outfits');
   const common = useTranslations('common');
   const locale = useLocale();
-  const router = useRouter();
+  const todayWords = useTranslations('dashboard.today');
   const titleOf = useOutfitTitle();
   const { data: profile } = useUserProfile();
   const { data: preferences } = usePreferences();
@@ -87,14 +88,16 @@ export function DayScreen() {
   const loggedWear = loggedWears.find((one) => one.day === day) ?? null;
   const plan = usePlanOutfit();
   const planProblem = usePlanProblem();
-  const dismiss = useDismissDaySuggestion();
+  const undoNotToday = useUndoNotToday();
   const [across] = useState(rememberedAcross);
   const [notice, setNotice] = useState({ day, text: '' });
   const [busyDays, setBusyDays] = useState<string[]>([]);
   const busy = busyDays.includes(day);
   const [opened, setSheet] = useState<{ day: string; look: DayLook } | null>(null);
   const sheet = opened?.day === day ? opened.look : null;
-  const [dismissing, setDismissing] = useState<{ suggestionId: string; action: Dismissal; error?: string } | null>(null);
+  const [dismissed, setDismissed] = useState<Record<string, string[]>>({});
+  const [undoFocusDay, setUndoFocusDay] = useState<string>();
+  const undoSending = useRef(false);
   const [list, setList] = useState('yours');
   // A second tap lands before the buttons have been drawn again.
   const sending = useRef(new Set<string>());
@@ -113,6 +116,11 @@ export function DayScreen() {
   const lists = useRef<HTMLDivElement>(null);
   const optionsBox = useRef<HTMLElement>(null);
   const focusLists = () => (optionsBox.current ?? lists.current)?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (!undoFocusDay) return;
+    if (undoFocusDay === day) focusLists();
+    setUndoFocusDay(undefined);
+  }, [day, undoFocusDay]);
   useEffect(() => {
     if (!opener.current || opener.current.isConnected) return;
     opener.current = null;
@@ -149,10 +157,7 @@ export function DayScreen() {
       const saved = await wear.mutateAsync({ outfitId: outfit.id, date: day, itemIds, ...(suggestionId ? { suggestionId } : {}) });
       closeSheet();
       say(words('logged'));
-      const elsewhere = shownDay.current === day && itemIds && 'outfit_id' in saved && saved.outfit_id !== outfit.id
-        ? `/dashboard/outfits/${saved.outfit_id}` : undefined;
-      wearLogged(saved, day, elsewhere);
-      if (elsewhere) router.push(elsewhere);
+      wearLogged(saved, day);
     } catch (error) {
       closeSheet();
       const name = await loggedOutfitName(error).catch(() => null);
@@ -175,19 +180,37 @@ export function DayScreen() {
     if (await dayOptions.ask(kind, requestFor(wish))) askedFor.current.add(day);
   });
 
-  const confirmDismissal = async (note: string) => {
-    if (!dismissing || dismiss.isPending) return;
-    const { suggestionId, action } = dismissing;
-    const stillAsked = (change: typeof dismissing | null) => setDismissing((now) => (now?.suggestionId === suggestionId ? change : now));
-    stillAsked({ suggestionId, action });
+  const aside = useSetOutfitAside({
+    onSaved: ({ suggestionId, action }) => {
+      if (action === 'not-today') {
+        setDismissed((days) => ({ ...days, [day]: [...(days[day] ?? []), suggestionId] }));
+        say(todayWords(day === today ? 'setAside' : 'setAsideForDay'));
+      }
+      if (askedFor.current.has(day) && shownDay.current === day && looks.every((look) => look.suggestionId === suggestionId)) void ask('more');
+    },
+  });
+
+  const lastDismissed = dismissed[day]?.at(-1);
+  const undoDismissal = async () => {
+    if (!lastDismissed || undoSending.current || asking === 'new') return;
+    undoSending.current = true;
+    const drop = () => setDismissed((days) => ({ ...days, [day]: days[day].filter((id) => id !== lastDismissed) }));
     try {
-      await dismiss.mutateAsync({ suggestionId, action, comment: note || undefined });
-    } catch {
-      stillAsked({ suggestionId, action, error: words('failed') });
-      return;
+      await undoNotToday.mutateAsync(lastDismissed);
+      await suggestions.refetch({ cancelRefetch: false });
+      if (shownDay.current === day) setUndoFocusDay(day);
+      drop();
+      say(logged ? todayWords('backUnderWorn') : words('undone'));
+    } catch (error) {
+      const gone = error instanceof ApiError && (error.status === 404 || error.status === 409);
+      if (gone) {
+        if (shownDay.current === day) setUndoFocusDay(day);
+        drop();
+      }
+      sayFailed(gone ? todayWords('undoGone') : words('failed'));
+    } finally {
+      undoSending.current = false;
     }
-    stillAsked(null);
-    if (askedFor.current.has(day) && shownDay.current === day && looks.every((look) => look.suggestionId === suggestionId)) void ask('more');
   };
 
   const tile = (look: DayLook) => {
@@ -273,10 +296,13 @@ export function DayScreen() {
         )}
         {dayOptions.countFailed && !logged && <ReadAgain message={to('calendar.suggestedError')} onRetry={dayOptions.countAgain} />}
         {dayOptions.problem && !logged && <p role="alert">{dayOptions.problem}</p>}
-        <DayNotice>{line}</DayNotice>
+        <DayNotice action={lastDismissed && (
+          <Button variant="outline" className="min-h-11 shrink-0" disabled={undoNotToday.isPending || aside.dialog.pending || asking === 'new'}
+            onClick={() => void undoDismissal()}>{words('undo')}</Button>
+        )}>{line}</DayNotice>
       </div>
 
-      <div ref={lists} tabIndex={-1} className={cn('mt-6 min-w-0 flex-1 space-y-6 outline-none lg:mt-0 lg:pb-0', line && 'pb-12')}>
+      <div ref={lists} tabIndex={-1} className={cn('mt-6 min-w-0 flex-1 space-y-6 outline-none lg:mt-0 lg:pb-0', (line || lastDismissed) && 'pb-14')}>
         {day >= today && (!logged || looks.length > 0) && (
           <section ref={optionsBox} tabIndex={-1} aria-label={words('options')} className="space-y-2 outline-none">
             <h2 className={PLAN_HEADING}>{words('options')}</h2>
@@ -322,21 +348,13 @@ export function DayScreen() {
           onSwap={day > today || logged ? undefined : (itemIds) => void log(sheet, itemIds)}
           onDismiss={(action) => {
             setSheet(null);
-            setDismissing({ suggestionId: sheet.suggestionId!, action });
+            if (sheet.suggestionId) aside.ask({ suggestionId: sheet.suggestionId, action, name: titleOf(sheet.outfit) });
           }}
           onClose={() => setSheet(null)}
           onCloseAutoFocus={giveFocusBack}
         />
       )}
-      <RejectNoteDialog
-        open={!!dismissing}
-        pending={dismiss.isPending}
-        error={dismissing?.error}
-        confirmLabel={words(dismissing?.action === 'never' ? 'never' : 'notToday')}
-        onCancel={() => setDismissing(null)}
-        onConfirm={(note) => void confirmDismissal(note)}
-        onCloseAutoFocus={giveFocusBack}
-      />
+      <RejectNoteDialog {...aside.dialog} onCloseAutoFocus={giveFocusBack} />
     </div>
   );
 }

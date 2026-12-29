@@ -82,6 +82,19 @@ export function useDismissDaySuggestion() {
   });
 }
 
+export function useUndoNotToday() {
+  useSetTokenIfAvailable();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (suggestionId: string) => api.post<DaySuggestion>(`/suggestions/${suggestionId}/not-today/undo`),
+    onSettled: async (_data, error) => {
+      if (error && (!(error instanceof ApiError) || ![404, 409].includes(error.status))) return;
+      await readDaysAgain(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
+    },
+  });
+}
+
 /** Reads the days again. A first read still running is dropped, as the new one would join it and show the old plan. */
 async function readDaysAgain(queryClient: QueryClient) {
   await queryClient.cancelQueries({ queryKey: queryKeys.daySuggestions.all });
@@ -123,9 +136,9 @@ export function useLogDayWear() {
       suggestionId
         ? api.post<SuggestionWear>(`/suggestions/${suggestionId}/wear`, itemIds ? { item_ids: itemIds } : undefined)
         : api.post<Outfit & WearReply>(`/outfits/${outfitId}/wore`, { date, ...(itemIds ? { item_ids: itemIds } : {}) }),
-    onSuccess: (outfit, { outfitId }) => {
-      invalidateOutfitCaches(queryClient, outfitId);
-      queryClient.invalidateQueries({ queryKey: queryKeys.outfit('outfit_id' in outfit ? outfit.outfit_id : outfit.id) });
+    onSuccess: () => {
+      invalidateOutfitCaches(queryClient);
+      queryClient.invalidateQueries({ queryKey: queryKeys.everyOutfit });
       queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
       invalidateEveryItemWearCache(queryClient);
     },

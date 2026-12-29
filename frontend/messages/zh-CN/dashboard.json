@@ -31,6 +31,7 @@
     "pieces": "单品",
     "position": "第 1 个,共 {count} 个",
     "setAside": "今天先不穿",
+    "setAsideForDay": "已暂时跳过",
     "setLocation": "设置位置",
     "swapOne": "换一件",
     "undoGone": "现在无法撤销了",

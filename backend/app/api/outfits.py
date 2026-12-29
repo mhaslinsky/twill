@@ -1750,12 +1750,6 @@ class CloneToLookbookRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
-class WearTodayRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    scheduled_for: date | None = None
-
-
 class WoreRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2043,36 +2037,6 @@ async def clone_outfit_to_lookbook(
 
     full = await service.get_full_outfit(clone.id)
     return await outfit_response(db, full, viewer_id=current_user.id)
-
-
-@router.post("/{outfit_id}/wear-today", response_model=WearOutfitResponse)
-@wear_http()
-async def wear_outfit_today(
-    outfit_id: UUID,
-    request: WearTodayRequest,
-    db: DbSession,
-    current_user: Annotated[User, Depends(get_current_user)],
-) -> WearOutfitResponse:
-    _check_studio_kill_switch()
-    await rate_limit_by_user(str(current_user.id), "wear_today", max_requests=10, window_seconds=60)
-
-    service = StudioService(db)
-    wear, already_logged = await service.wear_on(
-        user=current_user,
-        template_id=outfit_id,
-        scheduled_for=request.scheduled_for,
-    )
-
-    await db.commit()
-    if not already_logged:
-        await _run_learning_safely(db, wear.id, current_user.id)
-    await clear_suggestions(current_user.id, wear.occasion)
-
-    full = await service.get_full_outfit(wear.id)
-    return WearOutfitResponse(
-        **(await wear_response(db, full, service.wear_id, current_user.id)).model_dump(),
-        already_logged=already_logged,
-    )
 
 
 @router.patch("/{outfit_id}", response_model=OutfitResponse)

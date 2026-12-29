@@ -160,14 +160,12 @@ export function Heading({ lean, no, yes }: { lean: Side | null; no: string; yes:
   );
 }
 
-export function OutfitStage({ current, next, weather, undo, onSwap, disabled, className, onFlick, onLean, away, queued }: {
+export function OutfitStage({ current, next, weather, undo, onSwap, disabled, className, onFlick, onLean, away }: {
   /** A flick, or an arrow key while the picture has focus. */
   onFlick?: (side: Side, id: string) => void;
   onLean?: (side: Side | null) => void;
   /** The side the current picture has left by, while its answer is saved. */
   away?: Side;
-  /** The same for the next one, flicked before that save ended. */
-  queued?: Side;
   current: StageLook;
   next?: StageLook;
   weather?: React.ReactNode;
@@ -182,10 +180,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
   const words = { no: day('notToday'), yes: t('wear') };
   const titleOf = useOutfitTitle();
   const { outfit, label } = current;
-  // Once the current picture has left, the next one is in front and can be flicked.
-  const nextInFront = away === 'no' && !!next && !queued;
-  const front = away ? next : current;
-  const { moved, lean, handlers } = useFlick({ target: front?.id, enabled: !!onFlick && (away ? nextInFront : !disabled), onFlick, onLean });
+  const { moved, lean, handlers } = useFlick({ target: away ? undefined : current.id, enabled: !!onFlick && !disabled && !away, onFlick, onLean });
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [redrawSlot, setRedrawSlot] = useState<HTMLDivElement | null>(null);
   const [tone, setTone] = useState<Measured | undefined>(PLATE);
@@ -247,7 +242,7 @@ export function OutfitStage({ current, next, weather, undo, onSwap, disabled, cl
       className={cn('group/stage relative overflow-hidden bg-plate', onFlick && 'touch-pan-y touch-pinch-zoom select-none', className)}
     >
       {next && (
-        <div key={`next:${next.outfit.id}`} data-stage="next" aria-hidden="true" {...cardProps(queued, away ? moved : null)} {...(moved === null && !away && { className: 'invisible absolute inset-0' })}>
+        <div key={`next:${next.outfit.id}`} data-stage="next" aria-hidden="true" {...cardProps(undefined, null)} {...(moved === null && !away && { className: 'invisible absolute inset-0' })}>
           <Picture outfit={next.outfit} front={false} />
           <Heading lean={away ? lean : null} {...words} />
         </div>

@@ -10,6 +10,7 @@ import { OutfitPicture } from '@/components/look/outfit/picture';
 import { FramedPicture } from '@/components/look/outfit/picture-frame';
 import { OutfitPieces } from '@/components/look/outfit/pieces';
 import { OutfitStars } from '@/components/look/outfit/rating';
+import { useRateOutfit } from '@/components/outfits/rating-provider';
 import { DeleteOutfitDialog } from '@/components/look/outfit/delete-dialog';
 import { useLatestRating } from '@/lib/hooks/use-latest-rating';
 
@@ -40,7 +41,7 @@ import { LineageCard } from '@/components/shared/lineage-card';
 import { CloneToLookbookDialog } from '@/components/shared/clone-to-lookbook-dialog';
 import { useOutfit } from '@/lib/hooks/use-outfits';
 import { useLoggedWear } from '@/lib/hooks/use-logged-wear';
-import { useWearToday } from '@/lib/hooks/use-studio';
+import { useLogDayWear } from '@/lib/hooks/use-day-outfits';
 import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview';
 import { useUserToday } from '@/lib/hooks/use-user';
 import { useOutfitTitle } from '@/lib/hooks/use-outfit-title';
@@ -64,7 +65,8 @@ export default function OutfitDetailPage() {
   // An old link answers with the outfit it merged into, and only that ID takes actions.
   const outfitId = outfit?.id;
   const { data: record, isError: recordFailed } = useOutfitRecord(outfitId);
-  const wearTodayMutation = useWearToday(outfitId ?? '');
+  const wearMutation = useLogDayWear();
+  const sendingWear = useRef(false);
   const getUserToday = useUserToday();
   const { wear, logged } = useLoggedWear(`/dashboard/outfits/${addressId}`);
   // Reading only: a picture is drawn when the person asks for one.
@@ -73,6 +75,7 @@ export default function OutfitDetailPage() {
 
   const saved = record ? record.rating : outfit?.feedback?.rating ?? null;
   const { rating, save: saveRating } = useLatestRating(outfitId ?? '', saved, () => toast.error(t('cards.ratingError')));
+  const openRating = useRateOutfit();
 
   const [wearDate, setWearDate] = useState('');
   const [wearOpen, setWearOpen] = useState(false);
@@ -100,15 +103,19 @@ export default function OutfitDetailPage() {
   }
 
   const logWear = async (date: string) => {
-    if (!date || date > getUserToday() || outfit?.unowned_item_ids?.length) return;
+    if (sendingWear.current || !date || date > getUserToday() || outfit.unowned_item_ids?.length) return;
+    sendingWear.current = true;
     try {
-      const result = await wearTodayMutation.mutateAsync({ scheduled_for: date });
-      logged(result, date, result.id === addressId ? undefined : `/dashboard/outfits/${result.id}`);
-      toast.success(t(result.already_logged ? 'detail.alreadyLogged' : 'detail.wearSaved'));
+      const result = await wearMutation.mutateAsync({ outfitId: outfit.id, date });
+      const loggedId = 'outfit_id' in result ? result.outfit_id : result.id;
+      logged(result, date, loggedId === addressId ? undefined : `/dashboard/outfits/${loggedId}`);
+      toast.success(t('already_logged' in result && result.already_logged ? 'detail.alreadyLogged' : 'detail.wearSaved'));
       setWearOpen(false);
-      router.push(`/dashboard/outfits/${result.id}`);
+      router.push(`/dashboard/outfits/${loggedId}`);
     } catch (error) {
       toast.error(getErrorMessage(error, t('detail.wearDateError')));
+    } finally {
+      sendingWear.current = false;
     }
   };
 
@@ -162,7 +169,7 @@ export default function OutfitDetailPage() {
             }}
             className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto [&>*]:min-h-11">
             {canWear && (
-              <DropdownMenuItem disabled={unbought || wearTodayMutation.isPending} onSelect={openWearOn}>{t('detail.wearOn')}</DropdownMenuItem>
+              <DropdownMenuItem disabled={unbought || wearMutation.isPending} onSelect={openWearOn}>{t('detail.wearOn')}</DropdownMenuItem>
             )}
             {!picture && <DropdownMenuItem asChild><Link href={edit}>{tc('edit')}</Link></DropdownMenuItem>}
             <DropdownMenuItem asChild={!unbought} disabled={unbought}>
@@ -207,7 +214,7 @@ export default function OutfitDetailPage() {
           {/* One set of actions: a bar at the thumb on a phone, the head of this column on a computer. */}
           <ActionBar
             className="lg:static lg:h-11 lg:px-0 lg:pb-0 lg:[&>*]:border"
-            first={canWear ? { label: t('detail.wearToday'), onClick: () => void logWear(getUserToday()), disabled: unbought || wearTodayMutation.isPending, main: true } : undefined}
+            first={canWear ? { label: t('detail.wearToday'), onClick: () => void logWear(getUserToday()), disabled: unbought || wearMutation.isPending, main: true } : undefined}
             second={picture ? { label: tc('edit'), href: edit } : seeItOnMe}
           />
           {own && !preview && drawing && <FramedPicture alt={t('photo.preview')} drawn drawing className="[--tall:18rem]" />}
@@ -224,7 +231,10 @@ export default function OutfitDetailPage() {
                 )}
                 {record && !lastWorn && <p className="text-text text-muted-foreground">{t('detail.notWornYet')}</p>}
               </div>
-              <OutfitStars rating={rating} onRate={(next) => void saveRating(next)} />
+              <OutfitStars rating={rating} onRate={(next, opener) => {
+                void saveRating(next);
+                openRating({ outfitId: outfit.id, rating: saved, opener });
+              }} />
             </div>
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
@@ -284,14 +294,14 @@ export default function OutfitDetailPage() {
             onChange={(event) => setWearDate(event.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setWearOpen(false)}>{tc('cancel')}</Button>
-            <Button onClick={() => void logWear(wearDate)} disabled={!!outfit.unowned_item_ids?.length || !wearDate || wearDate > today || wearTodayMutation.isPending}>
+            <Button onClick={() => void logWear(wearDate)} disabled={!!outfit.unowned_item_ids?.length || !wearDate || wearDate > today || wearMutation.isPending}>
               {t('detail.logWear')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
       {/* This note joins the outfit's notes, so its field starts empty. */}
-      {feedbackOpen && <FeedbackDialog outfit={{ id: outfit.id, items: outfit.items, feedback: null }} open noteOnly onClose={() => setFeedbackOpen(false)} />}
+      {feedbackOpen && <FeedbackDialog outfit={{ id: outfit.id, items: outfit.items, feedback: null }} open onClose={() => setFeedbackOpen(false)} />}
 
       <DeleteOutfitDialog
         outfitId={outfit.id}

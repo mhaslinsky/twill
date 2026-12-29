@@ -72,6 +72,36 @@ function show() {
 }
 const posted = () => state.post.mock.calls.map(([path]) => path)
 const heading = (name: string) => screen.findByRole('heading', { name })
+const confirmAside = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'notToday' }))
+
+it('asks before setting Today aside and sends the reason only on confirmation', async () => {
+  show()
+  await heading('First')
+  fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(posted()).toEqual([])
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Too warm' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'notToday' }))
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith('/suggestions/s-a/not-today', { comment: 'Too warm' }))
+})
+
+it.each(['cancel', 'escape', 'outside'])('keeps the Today outfit on %s', async (method) => {
+  show()
+  await heading('First')
+  fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+  const dialog = screen.getByRole('dialog')
+  if (method === 'cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'cancel' }))
+  if (method === 'escape') fireEvent.keyDown(dialog, { key: 'Escape' })
+  if (method === 'outside') await waitFor(() => {
+    const overlay = dialog.previousElementSibling!
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(await heading('First')).toBeInTheDocument()
+  expect(posted()).toEqual([])
+})
 
 beforeEach(() => {
   // 10 PM on Dec 22 in New York, already Dec 23 in UTC.
@@ -114,6 +144,7 @@ describe('day states', () => {
     expect(screen.getByText('plannedOf')).toBeInTheDocument()
     expect(screen.queryByText('position')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await heading('Second')
     expect(await screen.findByText('position')).toBeInTheDocument()
   })
@@ -239,6 +270,7 @@ describe('actions', () => {
       return {}
     })
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     expect(await heading('Second')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'undo' }))
     expect(await heading('First')).toBeInTheDocument()
@@ -249,8 +281,13 @@ describe('actions', () => {
     show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name }))
+    if (name === 'notToday') {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Too warm' } })
+      confirmAside()
+    }
     expect(await screen.findByText('failed')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'First', hidden: true })).toBeInTheDocument()
+    if (name === 'notToday') expect(screen.getByRole('textbox')).toHaveValue('Too warm')
     expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
   })
   it('asks once before Never', async () => {
@@ -259,9 +296,13 @@ describe('actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'never' }))
     expect(state.post).not.toHaveBeenCalled()
     const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('First')).toBeInTheDocument()
+    expect(within(dialog).getByText('neverText')).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Too warm' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'never' }))
-    await waitFor(() => expect(posted()).toEqual(['/suggestions/s-a/never']))
+    await waitFor(() => expect(state.post).toHaveBeenCalledExactlyOnceWith('/suggestions/s-a/never', { comment: 'Too warm' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
   })
 })
 
@@ -349,7 +390,8 @@ describe('an action applies to what the person saw', () => {
     const { client } = show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
-    fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
+    confirmAside()
     expect(await screen.findByRole('button', { name: 'undo' })).toBeInTheDocument()
     await waitFor(() => expect(state.get.mock.calls.filter(([path]) => path === '/suggestions').length).toBeGreaterThan(1))
     await new Promise((done) => queueMicrotask(() => done(null)))
@@ -367,11 +409,14 @@ describe('an action applies to what the person saw', () => {
     show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await heading('Second')
     await ready()
     state.post.mockRejectedValueOnce(new ApiError('closed', 409, {}))
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     expect(await screen.findByText('failed')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }))
     expect(screen.getByRole('button', { name: 'undo' })).toBeInTheDocument()
   })
   it('drops an Undo that is refused and says so', async () => {
@@ -380,6 +425,7 @@ describe('an action applies to what the person saw', () => {
     show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await heading('Second')
     state.post.mockRejectedValueOnce(new ApiError('closed', 409, {}))
     fireEvent.click(await screen.findByRole('button', { name: 'undo' }))
@@ -466,6 +512,8 @@ describe('a swap and a list that cannot be read', () => {
     await client.invalidateQueries({ queryKey: ['day-suggestions'] })
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Second', hidden: true })).toBeInTheDocument())
     confirm()
+    expect(await screen.findByText('logged')).toBeInTheDocument()
+    expect(await heading('Second')).toBeInTheDocument()
     await waitFor(() => expect(state.post).toHaveBeenCalledWith('/suggestions/s-a/wear', { item_ids: ['spare'] }))
   })
   it('dates a swap opened before midnight when it is confirmed', async () => {
@@ -502,7 +550,7 @@ describe('a swap and a list that cannot be read', () => {
     show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name }))
-    if (name === 'never') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }))
+    if (name !== 'wear') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }))
     const again = await screen.findByRole('button', { name: 'tryAgain' })
     expect(screen.getByRole('button', { name: 'wear' })).toBeDisabled()
     state.fail = []
@@ -514,7 +562,7 @@ describe('a swap and a list that cannot be read', () => {
 })
 
 describe('flick', () => {
-  const picture = () => screen.getByRole('region', { name: 'outfit' })
+  const picture = () => document.querySelector<HTMLElement>('[data-picture]')!
   const drag = (distance: number, end: 'pointerUp' | 'pointerCancel' = 'pointerUp') => {
     const at = (clientX: number) => ({ pointerId: 1, isPrimary: true, button: 0, clientX })
     fireEvent.pointerDown(picture(), at(200))
@@ -546,6 +594,7 @@ describe('flick', () => {
     show()
     await heading('First')
     drag(distance)
+    if (distance < 0) confirmAside()
     expect(await screen.findByRole('button', { name: 'undo' })).toBeInTheDocument()
     expect(posted()).toEqual([path])
   })
@@ -557,11 +606,22 @@ describe('flick', () => {
     expect(state.post).not.toHaveBeenCalled()
     expect(picture().querySelector<HTMLElement>('[data-stage="current"]')!.style.transform).toBe('')
   })
+  it('springs back without answering when a left swipe is cancelled', async () => {
+    show()
+    await heading('First')
+    drag(-150)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await heading('First')).toBeInTheDocument()
+    expect(picture().querySelector<HTMLElement>('[data-stage="current"]')!.style.transform).toBe('')
+    expect(posted()).toEqual([])
+  })
   it('steps Undo back one at a time across both kinds', async () => {
     serve()
     show()
     await heading('First')
     drag(-150)
+    confirmAside()
     await heading('Second')
     await ready()
     drag(150)
@@ -581,6 +641,7 @@ describe('flick', () => {
     show()
     await heading('Only')
     drag(-150)
+    confirmAside()
     await heading('nothing')
     fireEvent.click(await screen.findByRole('button', { name: 'undo' }))
     expect(await heading('Only')).toBeInTheDocument()
@@ -591,11 +652,12 @@ describe('flick', () => {
     show()
     await heading('First')
     drag(distance)
+    if (distance < 0) confirmAside()
     expect(await screen.findByText('failed')).toBeInTheDocument()
     expect(picture().querySelector<HTMLElement>('[data-stage="current"]')!.style.transform).toBe('')
     expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
   })
-  it.each([['saved'], ['refused']])('holds a flick at the next outfit until the first is %s', async (outcome) => {
+  it.each([['saved'], ['refused']])('ignores a second flick while the first is being %s', async (outcome) => {
     serve()
     const save = state.post.getMockImplementation()!
     let release = () => {}
@@ -606,14 +668,20 @@ describe('flick', () => {
     await heading('First')
     drag(-150)
     drag(-150)
+    expect(posted()).toEqual([])
+    confirmAside()
+    drag(-150)
+    confirmAside()
     await waitFor(() => expect(posted()).toHaveLength(1))
     expect(posted()).toEqual(['/suggestions/s-a/not-today'])
     await act(async () => release())
     if (outcome === 'saved') {
-      await heading('Third')
-      expect(posted()).toEqual(['/suggestions/s-a/not-today', '/suggestions/s-b/not-today'])
+      await heading('Second')
+      await ready()
+      expect(posted()).toEqual(['/suggestions/s-a/not-today'])
     } else {
       expect(await screen.findByText('failed')).toBeInTheDocument()
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }))
       await ready()
       expect(posted()).toEqual(['/suggestions/s-a/not-today'])
       expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
@@ -629,6 +697,10 @@ describe('flick', () => {
     fireEvent.keyDown(screen.getByRole('link', { name: 'First' }), { key: other })
     await settle()
     fireEvent.keyDown(picture(), { key })
+    if (key === 'ArrowLeft') {
+      expect(posted()).toEqual([])
+      confirmAside()
+    }
     await waitFor(() => expect(posted()).toEqual([path]))
   })
   it.each([['altKey'], ['ctrlKey'], ['metaKey'], ['shiftKey'], ['repeat']])('leaves an arrow with %s alone', async (modifier) => {
@@ -656,9 +728,11 @@ describe('flick', () => {
     show()
     await heading('First')
     drag(-150)
+    confirmAside()
     await waitFor(() => expect(posted()).toHaveLength(1))
     fireEvent.pointerDown(picture(), at(200))
     fireEvent.pointerMove(picture(), at(40))
+    expect(picture().querySelector<HTMLElement>('[data-stage="next"]')!.style.transform).toBe('')
     await act(async () => gate.release(false))
     expect(await screen.findByText('failed')).toBeInTheDocument()
     expect(picture().querySelector<HTMLElement>('[data-stage="current"]')!.style.transform).toBe('')
@@ -761,6 +835,7 @@ describe('flick', () => {
     const { client } = show()
     await heading('First')
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await screen.findByRole('button', { name: 'tryAgain' })
     state.fail = []
     await act(async () => { await client.invalidateQueries() })
@@ -780,6 +855,7 @@ describe('flick', () => {
     fireEvent.click(again)
     state.fail = ['/wears']
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await heading('Second')
     await act(async () => { release(); await new Promise((done) => setTimeout(done, 0)) })
     expect(await screen.findByRole('button', { name: 'tryAgain' })).toBeInTheDocument()
@@ -789,6 +865,7 @@ describe('flick', () => {
     const { client } = show()
     await heading('First')
     drag(-150)
+    confirmAside()
     await heading('Second')
     await ready()
     state.wears = [wearOf('2026-12-22')]
@@ -858,6 +935,7 @@ describe('flick', () => {
     show()
     await heading('Only')
     drag(-150)
+    confirmAside()
     await heading('nothing')
     const back = await screen.findByRole('button', { name: 'undo' })
     back.focus()
@@ -876,6 +954,7 @@ describe('flick', () => {
     show()
     await heading('Only')
     drag(-150)
+    confirmAside()
     await heading('nothing')
     state.fail = ['/suggestions']
     vi.setSystemTime(new Date('2026-12-23T06:00:00Z'))
@@ -888,9 +967,11 @@ describe('flick', () => {
     show()
     await heading('First')
     drag(-150)
+    confirmAside()
     await heading('Second')
     await ready()
     drag(-150)
+    confirmAside()
     await heading('Third')
     await ready()
     state.post.mockRejectedValueOnce(new ApiError('missing', 404, {}))
@@ -912,6 +993,7 @@ describe('flick', () => {
     render(<QueryClientProvider client={client}><Today /><Month /></QueryClientProvider>)
     await heading('First')
     drag(-150)
+    confirmAside()
     expect(await screen.findByText('November read')).toBeInTheDocument()
   })
   it('leaves the focus alone when the picture was scrolled away, so an arrow answers nothing', async () => {
@@ -920,6 +1002,7 @@ describe('flick', () => {
     await heading('First')
     // Nothing has the focus, so the answer may place it.
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
+    confirmAside()
     await waitFor(() => expect(state.post).toHaveBeenCalled())
     vi.spyOn(picture(), 'getBoundingClientRect').mockReturnValue({ top: -900, bottom: -200 } as DOMRect)
     await act(async () => gate.release(true))
@@ -964,6 +1047,7 @@ describe('flick', () => {
     await heading(name)
     picture().focus()
     fireEvent.keyDown(picture(), { key: count === 1 ? 'ArrowLeft' : 'ArrowRight' })
+    if (count === 1) confirmAside()
     await waitFor(() => expect(screen.getByRole('button', { name: 'undo' })).toBeEnabled())
     await waitFor(() => expect(document.activeElement).toBe(count === 1 ? screen.getByRole('button', { name: 'undo' }) : picture()))
   })
