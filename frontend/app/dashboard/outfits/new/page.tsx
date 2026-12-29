@@ -124,7 +124,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
   const [wornConflictOpen, setWornConflictOpen] = useState(false);
   const [cloneDialogOpen, setCloneDialogOpen] = useState(false);
   // Whatever is open above the typing screen is never covered.
-  useCover(screen, covering && !saveOpen && !wornConflictOpen && !cloneDialogOpen);
+  useCover(screen, covering && !tryOn.boxShown && !saveOpen && !wornConflictOpen && !cloneDialogOpen);
 
   const createMutation = useCreateStudioOutfit();
   const patchMutation = usePatchOutfit();
@@ -529,7 +529,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
   const wished = !pageHref && items.some((item) => editOutfit?.unowned_item_ids?.includes(item.id));
   // One answer for swiping and typing alike: the outfit's own page, or a try, which may be off.
   const see: BarAction = pageHref ? { label: tb('seeOnMe'), href: pageHref } : {
-    label: tryOn.pending ? tp('drawing') : tryOn.failed ? tc('tryAgain') : tb('seeOnMe'),
+    label: tryOn.drawing ? tp('drawing') : tryOn.pending ? tc('loading') : tryOn.failed ? tc('tryAgain') : tb('seeOnMe'),
     onClick: tryOn.see,
     disabled: items.length === 0 || wished,
   };
@@ -568,7 +568,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
           <TryPicture tryOn={tryOn} />
           <ActionBar
             first={{ label: tb('changePieces'), onClick: tryOn.close }}
-            second={tryOn.preview?.stale ? { label: tryOn.pending ? tp('drawing') : tp('redraw'), onClick: tryOn.redraw, disabled: tryOn.pending, main: true } : undefined}
+            second={tryOn.preview?.stale ? { label: tryOn.drawing ? tp('drawing') : tp('redraw'), onClick: tryOn.redraw, disabled: tryOn.pending, main: true } : undefined}
           />
         </>
       ) : typing ? (

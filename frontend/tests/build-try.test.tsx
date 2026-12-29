@@ -100,11 +100,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
         const record = recordOf(url)!;
         checkPieces(record, body.item_ids);
         server.sent.push(body);
-        if (server.refuseNote) throw fail(422, 'PREVIEW_REFUSED');
         if (server.noPhoto) throw fail(409, 'NO_PREVIEW_PHOTO');
         record.drawing = true;
         await server.hold;
         record.drawing = false;
+        if (server.refuseNote) throw fail(422, 'PREVIEW_REFUSED');
         if (server.failDraw) throw fail(500, 'BROKEN');
         server.drawn += 1;
         record.picture = { image_url: `/${record.id}-${server.drawn}.jpg`, medium_url: `/${record.id}-${server.drawn}.jpg`, created_at: `${server.drawn}`, stale: false, comment: '' };
@@ -236,6 +236,7 @@ it('holds the picture’s place while it is drawn, and gives the rows back on re
   const release = gate();
   await open();
   await drawFromBuild();
+  await waitFor(() => expect(draws()).toHaveLength(1));
   expect(lane('top')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent('drawingTime');
   await waitFor(() => expect(screen.getByRole('link', { name: /Jeans/ })).toBeInTheDocument());
@@ -471,4 +472,60 @@ it('drops the unsent box when the pieces change', async () => {
   expect(draws()).toEqual([]);
   tap('seeOnMe');
   expect(within(await screen.findByRole('dialog', { name: 'see' })).getByRole('textbox')).toHaveValue('');
+});
+
+it.each([true, false])('keeps the typing dialog interactive on a phone (starts at phone width: %s)', async (startsOnPhone) => {
+  const query = new EventTarget() as EventTarget & { matches: boolean };
+  query.matches = startsOnPhone;
+  vi.spyOn(window, 'matchMedia').mockImplementation(() => query as MediaQueryList);
+  server.refuseNote = true;
+  await open();
+  tap('typeAPiece');
+  tap('seeOnMe');
+  const box = await screen.findByRole('dialog', { name: 'see' });
+  if (!startsOnPhone) {
+    query.matches = true;
+    act(() => query.dispatchEvent(new Event('change')));
+  }
+  expect(box.closest('[inert]')).toBeNull();
+  fireEvent.change(within(box).getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  await sendBox();
+  expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+  const reopened = await screen.findByRole('dialog', { name: 'see' });
+  expect(reopened.closest('[inert]')).toBeNull();
+  expect(within(reopened).getByRole('textbox')).toHaveValue('Show the shoes');
+  fireEvent.click(within(reopened).getByRole('button', { name: 'cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each(['refused', 'failed'])('restores the note when returning to a drawing that %s offscreen', async (failure) => {
+  const release = gate();
+  await open();
+  tap('seeOnMe');
+  const box = within(await screen.findByRole('dialog', { name: 'see' }));
+  fireEvent.change(box.getByRole('textbox'), { target: { value: 'Show the tee' } });
+  await sendBox();
+  await waitFor(() => expect(draws()).toHaveLength(1));
+  tap('changePieces');
+  swipeTo('top', 'Polo');
+  server.refuseNote = failure === 'refused';
+  server.failDraw = failure === 'failed';
+  await release();
+  swipeTo('top', 'Tee');
+  const restored = within(await screen.findByRole('dialog', { name: 'see' }));
+  expect(restored.getByRole('textbox')).toHaveValue('Show the tee');
+  expect(restored.getByRole('alert')).toHaveTextContent(failure);
+  fireEvent.click(restored.getByRole('button', { name: 'cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('shows loading rather than drawing while the free lookup is held', async () => {
+  let release = () => {};
+  server.refusal = new Promise<void>((resolve) => { release = resolve; });
+  await open();
+  tap('seeOnMe');
+  expect(screen.getByRole('status')).toHaveTextContent('loading');
+  expect(screen.getByRole('status')).not.toHaveTextContent('drawingTime');
+  expect(draws()).toEqual([]);
+  await act(async () => release());
 });

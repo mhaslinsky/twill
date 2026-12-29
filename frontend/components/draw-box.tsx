@@ -46,6 +46,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
     setComparisonCallId(asked.comparisonCallId);
     setComparisonNotice(false);
     setAnswered(false);
+    setFailed(false);
     setShown(true);
   }, []);
   const send = async () => {
@@ -73,7 +74,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
         {saysRefused && <p role="alert" className="text-sm text-destructive">{t('refused')}</p>}
         {comparisonNotice && !refused && <p role="alert" className="text-sm text-destructive">{t('comparisonChanged')}</p>}
         {conflict && <p role="alert" className="text-sm text-destructive">{t('redrawConflict')}</p>}
-        {error && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
+        {error && failed && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
         {missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" className="min-h-11" onClick={() => show(false)}>{tc('cancel')}</Button>
@@ -82,5 +83,5 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
       </DialogContent>
     </Dialog>
   </div>;
-  return { open, box, shown: shown && visible, /** The last drawing asked for here did not succeed. */ failed };
+  return { open, box, shown, /** The last drawing asked for here did not succeed. */ failed };
 }

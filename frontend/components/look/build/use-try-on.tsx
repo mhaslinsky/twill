@@ -52,6 +52,7 @@ interface Ask {
 interface Drawing {
   preview?: OutfitPreview | null;
   pending: boolean;
+  drawing: boolean;
   failed: boolean;
   missingPhoto: boolean;
   piecesChanged: boolean;
@@ -64,19 +65,27 @@ function Watcher({ id, piecesKey, answer, active, waiting, resumed, onChange }: 
   id: string; piecesKey: string; answer: TryAnswer; active: boolean; waiting: boolean;
   resumed: boolean; onChange: (id: string, drawing: Drawing) => void;
 }) {
-  const hook = useOutfitPreview(answer.outfit.id, answer.outfit.items.map((item) => item.id), () => setWaiting(piecesKey, true));
+  const [sent, setSent] = useState(false);
+  const hook = useOutfitPreview(answer.outfit.id, answer.outfit.items.map((item) => item.id), () => {
+    setWaiting(piecesKey, true);
+    setSent(true);
+  });
   const { preview, error, missingPhoto, piecesChanged } = hook;
   const { open, box, shown: boxShown } = useDrawBox(hook, active);
   const started = useRef(resumed);
   const pending = hook.pending || (preview === undefined && !error && !piecesChanged);
+  const drawing = hook.serverDrawing || (sent && hook.drawing);
+  useEffect(() => {
+    if (!hook.pending) setSent(false);
+  }, [hook.pending]);
   useEffect(() => {
     if (!active || !waiting || started.current || pending) return;
     started.current = true;
     if (preview === null && !error && !piecesChanged) open();
   }, [active, waiting, pending, preview, error, piecesChanged, open]);
   useEffect(() => {
-    onChange(id, { preview, pending, failed: error, missingPhoto, piecesChanged, boxShown, redraw: () => open({ redraw: true }) });
-  }, [id, preview, pending, error, missingPhoto, piecesChanged, boxShown, open, onChange]);
+    onChange(id, { preview, pending, drawing, failed: error, missingPhoto, piecesChanged, boxShown, redraw: () => open({ redraw: true }) });
+  }, [id, preview, pending, drawing, error, missingPhoto, piecesChanged, boxShown, open, onChange]);
   return box;
 }
 
@@ -102,12 +111,13 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
       return [other, { ...entry, waiting: false, open: other === key && (!current || current.pending) }];
     })));
   }, [key]);
-  // A finished drawing off the screen is let go; a tap finds its picture again.
+  // A finished drawing can go unless its box still holds a note.
   useEffect(() => {
     setAsks((previous) => {
-      const kept = Object.entries(previous).filter(([other, entry]) => (
-        other === key || (!entry.refused && (drawings[`${other}:${entry.run}`]?.pending ?? true))
-      ));
+      const kept = Object.entries(previous).filter(([other, entry]) => {
+        const current = drawings[`${other}:${entry.run}`];
+        return other === key || (!entry.refused && (!current || current.pending || current.boxShown));
+      });
       return kept.length === Object.keys(previous).length ? previous : Object.fromEntries(kept);
     });
   }, [key, drawings, asks]);
@@ -146,6 +156,7 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
   return {
     see,
     pending,
+    drawing: !!drawing?.drawing,
     answer: ask?.answer,
     preview,
     shown: !!(ask?.open && preview) || !!(ask?.waiting && pending),

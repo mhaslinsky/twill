@@ -16,13 +16,14 @@ type TryOn = ReturnType<typeof useTryOn>;
 export function TryLines({ tryOn, framed, className }: { tryOn: TryOn; /** The picture's own place says that it is being drawn. */ framed?: boolean; className?: string }) {
   const t = useTranslations('outfits.preview');
   const tb = useTranslations('outfits.build');
+  const tc = useTranslations('common');
   const line = cn('shrink-0 px-4 text-center text-label', className);
   return (
     <>
-      {tryOn.pending && !framed && (
+      {tryOn.pending && (!framed || !tryOn.drawing) && (
         <p role="status" className={cn(line, 'flex items-center justify-center gap-2')}>
           <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
-          {t('drawing')}
+          {tryOn.drawing ? t('drawing') : tc('loading')}
         </p>
       )}
       {!tryOn.boxShown && tryOn.missingPhoto && <Link className={cn(line, 'flex min-h-11 items-center justify-center underline')} href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
@@ -40,7 +41,7 @@ export function TryPicture({ tryOn }: { tryOn: TryOn }) {
   return (
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pb-[calc(3.5rem+0.5rem)]">
       <div className="lg:mx-auto lg:w-fit">
-        <OutfitPicture src={preview?.medium_url || preview?.image_url} full={preview?.image_url} alt={t('preview')} drawn drawing={tryOn.pending}>
+        <OutfitPicture src={preview?.medium_url || preview?.image_url} full={preview?.image_url} alt={t('preview')} drawn drawing={tryOn.drawing}>
           {answer && <OutfitPieces items={answer.outfit.items} rideAlongIds={[]} layout="column" />}
         </OutfitPicture>
       </div>
