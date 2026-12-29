@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useDrawBox } from '@/components/draw-box';
 import { api } from '@/lib/api';
 import { previewErrorCode, useOutfitPreview, type OutfitPreview } from '@/lib/hooks/use-outfit-preview';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
@@ -54,31 +55,29 @@ interface Drawing {
   failed: boolean;
   missingPhoto: boolean;
   piecesChanged: boolean;
+  boxShown: boolean;
   redraw: () => void;
 }
 
 /** Holds one drawing for as long as the screen is open, whatever pieces it shows meanwhile. */
-function Watcher({ id, answer, resumed, onChange }: { id: string; answer: TryAnswer; resumed: boolean; onChange: (id: string, drawing: Drawing) => void }) {
-  const hook = useOutfitPreview(answer.outfit.id, answer.outfit.items.map((item) => item.id));
-  const { preview, error, missingPhoto, piecesChanged, draw } = hook;
-  const [asked, setAsked] = useState(resumed);
+function Watcher({ id, piecesKey, answer, active, waiting, resumed, onChange }: {
+  id: string; piecesKey: string; answer: TryAnswer; active: boolean; waiting: boolean;
+  resumed: boolean; onChange: (id: string, drawing: Drawing) => void;
+}) {
+  const hook = useOutfitPreview(answer.outfit.id, answer.outfit.items.map((item) => item.id), () => setWaiting(piecesKey, true));
+  const { preview, error, missingPhoto, piecesChanged } = hook;
+  const { open, box, shown: boxShown } = useDrawBox(hook, active);
   const started = useRef(resumed);
+  const pending = hook.pending || (preview === undefined && !error && !piecesChanged);
   useEffect(() => {
-    let disposed = false;
-    queueMicrotask(() => {
-      if (disposed || started.current) return;
-      started.current = true;
-      void draw().finally(() => setAsked(true));
-    });
-    return () => { disposed = true; };
-  }, [draw]);
-  const pending = !asked || hook.pending || (resumed && preview === undefined && !error && !piecesChanged);
-  const redraw = useRef(draw);
-  redraw.current = draw;
+    if (!active || !waiting || started.current || pending) return;
+    started.current = true;
+    if (preview === null && !error && !piecesChanged) open();
+  }, [active, waiting, pending, preview, error, piecesChanged, open]);
   useEffect(() => {
-    onChange(id, { preview, pending, failed: error, missingPhoto, piecesChanged, redraw: () => void redraw.current(true) });
-  }, [id, preview, pending, error, missingPhoto, piecesChanged, onChange]);
-  return null;
+    onChange(id, { preview, pending, failed: error, missingPhoto, piecesChanged, boxShown, redraw: () => open({ redraw: true }) });
+  }, [id, preview, pending, error, missingPhoto, piecesChanged, boxShown, open, onChange]);
+  return box;
 }
 
 export function useTryOn(itemIds: string[], occasion: string | null) {
@@ -117,7 +116,6 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
     if (!key || asking.current.has(key)) return;
     asking.current.add(key);
     const run = ++runs.current;
-    if (!resumed) setWaiting(key, true);
     setAsks((previous) => ({ ...previous, [key]: { run, open: true, waiting: true, resumed } }));
     const settle = (result: Partial<Ask>) => setAsks((previous) => (
       previous[key]?.run === run ? { ...previous, [key]: { ...previous[key], ...result } } : previous
@@ -140,7 +138,7 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
   }, [key]);
   useEffect(() => {
     for (const [other, entry] of Object.entries(asks)) {
-      if (entry.refused || drawings[`${other}:${entry.run}`]?.pending === false) setWaiting(other, false);
+      if ((entry.refused || drawings[`${other}:${entry.run}`]?.pending === false) && waitingKeys().includes(other)) setWaiting(other, false);
     }
   }, [asks, drawings]);
 
@@ -155,15 +153,14 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
     conflict: ask?.refused === 'conflict' && !ask.resumed,
     missingPhoto: !!drawing?.missingPhoto,
     piecesChanged: !!drawing?.piecesChanged,
-    redraw: () => {
-      setWaiting(key, true);
-      drawing?.redraw();
-    },
+    boxShown: !!drawing?.boxShown,
+    redraw: () => drawing?.redraw(),
     // Without a picture yet, only the empty frame closes: the picture still opens when it lands.
     close: () => setAsks((previous) => (previous[key] ? { ...previous, [key]: { ...previous[key], waiting: false, open: !preview && previous[key].open } } : previous)),
     reset: () => { setAsks({}); setDrawings({}); },
     watchers: Object.entries(asks).map(([other, entry]) => entry.answer && (
-      <Watcher key={`${other}:${entry.run}`} id={`${other}:${entry.run}`} answer={entry.answer} resumed={entry.resumed} onChange={report} />
+      <Watcher key={`${other}:${entry.run}`} id={`${other}:${entry.run}`} piecesKey={other} answer={entry.answer}
+        active={other === key} waiting={entry.waiting} resumed={entry.resumed} onChange={report} />
     )),
   };
 }

@@ -25,9 +25,9 @@ export function TryLines({ tryOn, framed, className }: { tryOn: TryOn; /** The p
           {t('drawing')}
         </p>
       )}
-      {tryOn.missingPhoto && <Link className={cn(line, 'flex min-h-11 items-center justify-center underline')} href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
-      {tryOn.failed && <p role="alert" className={cn(line, 'text-destructive')}>{t('failed')}</p>}
-      {tryOn.conflict && <p role="alert" className={cn(line, 'text-destructive')}>{t('redrawConflict')}</p>}
+      {!tryOn.boxShown && tryOn.missingPhoto && <Link className={cn(line, 'flex min-h-11 items-center justify-center underline')} href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
+      {!tryOn.boxShown && tryOn.failed && <p role="alert" className={cn(line, 'text-destructive')}>{t('failed')}</p>}
+      {!tryOn.boxShown && tryOn.conflict && <p role="alert" className={cn(line, 'text-destructive')}>{t('redrawConflict')}</p>}
       {tryOn.piecesChanged && <p role="alert" className={cn(line, 'text-destructive')}>{tb('piecesChanged')}</p>}
     </>
   );

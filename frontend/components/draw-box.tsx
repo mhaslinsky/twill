@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type SyntheticEvent } from 'react';
+import { useCallback, useRef, useState, type SyntheticEvent } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
@@ -23,7 +23,7 @@ interface Asked {
 const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 /** The one box that asks for a note and a pose before a picture is drawn. */
-export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refused }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto' | 'refused'>) {
+export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refused }: Pick<ReturnType<typeof useOutfitPreview>, 'draw' | 'pending' | 'error' | 'conflict' | 'missingPhoto' | 'refused'>, visible = true) {
   const t = useTranslations('outfits.preview');
   const tc = useTranslations('common');
   const [shown, setShown] = useState(false);
@@ -39,7 +39,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
   const saysRefused = refused && answered;
   const show = (next: boolean) => { setShown(next); if (!next) setAnswered(false); };
 
-  const open = (asked: Asked = {}) => {
+  const open = useCallback((asked: Asked = {}) => {
     setRedraw(!!asked.redraw);
     setNote(asked.note ?? '');
     setPose(undefined);
@@ -47,7 +47,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
     setComparisonNotice(false);
     setAnswered(false);
     setShown(true);
-  };
+  }, []);
   const send = async () => {
     const chosen = (poseSelect.current?.value || undefined) as PreviewPose | undefined;
     setShown(false);
@@ -62,7 +62,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
   const field = t(redraw ? 'changeNote' : 'note');
 
   const box = <div className="contents" onKeyDown={keep} onDragStart={keep}>
-    <Dialog open={shown} onOpenChange={show}>
+    <Dialog open={shown && visible} onOpenChange={show}>
       <DialogContent aria-describedby={undefined} className="max-w-sm">
         <DialogTitle>{label}</DialogTitle>
         <label className="space-y-2">
@@ -82,5 +82,5 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
       </DialogContent>
     </Dialog>
   </div>;
-  return { open, box, /** The last drawing asked for here did not succeed. */ failed };
+  return { open, box, shown: shown && visible, /** The last drawing asked for here did not succeed. */ failed };
 }

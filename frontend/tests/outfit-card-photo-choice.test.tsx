@@ -1,12 +1,16 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
-import { fireEvent, render as testingRender, screen } from '@testing-library/react';
+import { fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { OutfitCard } from '@/components/outfits/outfit-card';
 import { OutfitPreview } from '@/components/outfit-preview';
 import { outfitPreviewNetworkFake } from './outfit-preview-network-fake';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 
-const render = (ui: Parameters<typeof testingRender>[0]) => testingRender(ui, { wrapper: LightboxProvider });
+const render = (ui: Parameters<typeof testingRender>[0]) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return testingRender(<QueryClientProvider client={client}><LightboxProvider>{ui}</LightboxProvider></QueryClientProvider>);
+};
 
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-28' }));
 vi.mock('@/lib/hooks/use-outfit-preview', async () => {
@@ -62,14 +66,19 @@ it('collapses the preview when the card switches from preview to photo', () => {
 });
 
 
-it('opens the no-preview panel and reaches creation and missing-photo guidance', () => {
+it('opens the no-preview panel and reaches creation and missing-photo guidance', async () => {
   outfitPreviewNetworkFake.preview = null;
   outfitPreviewNetworkFake.missingPhoto = true;
   render(<OutfitPreview outfitId="look" cardImageUrl="/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg" cardImageIsPreview={false} />);
   expect(screen.queryByRole('button', { name: 'see' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'title' }));
   fireEvent.click(screen.getByRole('button', { name: 'see' }));
+  expect(outfitPreviewNetworkFake.draw).not.toHaveBeenCalled();
+  const box = within(screen.getByRole('dialog', { name: 'see' }));
+  expect(box.getByRole('link', { name: 'addPhoto' })).toBeVisible();
+  fireEvent.click(box.getByRole('button', { name: 'see' }));
   expect(outfitPreviewNetworkFake.draw).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.getByRole('link', { name: 'addPhoto' })).toBeVisible();
 });
 

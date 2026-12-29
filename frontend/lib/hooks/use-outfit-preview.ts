@@ -132,7 +132,7 @@ function previewDeadline(signal: AbortSignal) {
 }
 
 /** `itemIds` are the pieces the caller means to see; the server refuses a record that holds others. */
-export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
+export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawingSent?: () => void) {
   useSetTokenIfAvailable();
   const client = useQueryClient();
   const active = useRef<AbortController | null>(null);
@@ -203,6 +203,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
       }
       if (signal.aborted) throw new Error('Preview cancelled');
       const request = previewDeadline(signal);
+      onDrawingSent?.();
       try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, regenerate || note?.trim() || pose ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent, { signal: request.signal })); }
       catch (error) {
         if (signal.aborted) throw error;
