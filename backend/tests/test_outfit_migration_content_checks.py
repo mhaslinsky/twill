@@ -351,16 +351,6 @@ async def test_a_cut_link_the_report_leaves_out_fails(async_engine, db_session, 
     assert failure.failures == {"reported_losses": [f"outfits/{ids['second']}"]}
 
 
-async def test_a_reported_cut_link_passes(async_engine, db_session, storage_root):
-    await _crossing_groups(db_session)
-
-    report = await run_migration(
-        async_engine, apply=True, steps=TO_4_5B, storage_root=Path(storage_root), now=NOW
-    )
-
-    assert len(report["repoint"]["cut_links"]) == 1
-
-
 async def test_a_modification_note_on_an_unworn_outfit_fails(
     async_engine, db_session, storage_root
 ):

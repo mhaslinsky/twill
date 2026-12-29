@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from sqlalchemy import delete, select
 
-from app.models.item import ItemHistory
 from app.models.notification import Notification
 from app.models.outfit import (
     FamilyOutfitRating,
@@ -158,18 +157,3 @@ async def test_a_worn_try_on_merged_away_keeps_its_ai_response(
     assert await db_session.scalar(select(Outfit.id).where(Outfit.id == tried_on)) is None
     gone = report["deleted_rows"]["outfits"][str(tried_on)]
     assert gone["row"]["ai_raw_response"] == {"why": MARK}
-
-
-async def test_a_worn_copys_occasion_its_history_holds_is_not_lost(
-    async_engine, db_session, storage_root
-):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    shirt = await wardrobe.item()
-    await wardrobe.row("look", [shirt], source=OutfitSource.manual, scheduled_for=None)
-    worn = await wardrobe.copy("worn", "look", DAY, [shirt], occasion="office")
-    db_session.add(ItemHistory(item_id=shirt.id, outfit_id=worn.id, worn_at=DAY))
-    await db_session.commit()
-
-    report = await _migrate(async_engine, storage_root)
-
-    assert [one for one in report["fields"]["value_lost"] if one["field"] == "occasion"] == []

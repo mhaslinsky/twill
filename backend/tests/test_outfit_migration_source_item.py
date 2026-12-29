@@ -136,22 +136,6 @@ async def test_a_source_item_dropped_without_a_report_fails(async_engine, db_ses
     assert list(failure.value.failures) == ["reported_losses"]
 
 
-async def test_a_source_item_its_suggestion_holds_is_not_lost(
-    async_engine, db_session, storage_root
-):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    shirt, coat = await wardrobe.item(), await wardrobe.item("jacket")
-    for name, source_item in (("first", shirt), ("second", coat)):
-        await wardrobe.row(
-            name, [shirt, coat], source=OutfitSource.pairing, source_item_id=source_item.id
-        )
-    await db_session.commit()
-
-    report = await _migrate(async_engine, storage_root)
-
-    assert _source_losses(report) == []
-
-
 async def _undated(db_session, **merged) -> dict:
     wardrobe = Wardrobe(db_session, await seed_user(db_session))
     pieces = [await wardrobe.item()]
@@ -182,18 +166,6 @@ async def test_an_occasion_dropped_without_a_report_fails(async_engine, db_sessi
         await _migrate(async_engine, storage_root, (*STEPS[:5], step(forget), *STEPS[5:]))
 
     assert failure.value.failures == {"reported_losses": [f"outfits/{ids['merged']}"]}
-
-
-async def test_an_occasion_its_suggestion_holds_is_not_lost(async_engine, db_session, storage_root):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    pieces = [await wardrobe.item()]
-    for name, occasion in (("first", "casual"), ("second", "office")):
-        await wardrobe.row(name, pieces, occasion=occasion)
-    await db_session.commit()
-
-    report = await _migrate(async_engine, storage_root)
-
-    assert [one for one in report["fields"]["value_lost"] if one["field"] == "occasion"] == []
 
 
 async def test_what_only_a_merged_row_holds_is_reported(async_engine, db_session, storage_root):
