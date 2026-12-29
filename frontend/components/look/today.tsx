@@ -424,7 +424,14 @@ export function Today() {
               <h1 className="text-title uppercase">{t('nothing')}</h1>
               <div className="flex w-full items-center gap-2">
                 <MoodField value={mood} onChange={setMood} />
-                <Button data-generate className="min-h-11" disabled={busy} onClick={() => generate.mutate({ date: today, occasion: preferences?.default_occasion || 'casual', ...moodRequest(mood) })}>
+                <Button data-generate className="min-h-11" disabled={busy} onClick={() => {
+                  const date = getToday();
+                  generate.mutate({
+                    date,
+                    occasion: preferences?.default_occasion || 'casual',
+                    ...moodRequest(date === today ? mood : ''),
+                  });
+                }}>
                   {day('generate')}
                 </Button>
               </div>
