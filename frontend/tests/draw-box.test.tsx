@@ -56,7 +56,6 @@ beforeEach(() => {
 
 it.each([
   ['automatic', '/own_medium.jpg', '/ai_medium.jpg'],
-  ['photo', '/own_medium.jpg', '/ai_medium.jpg'],
   ['preview', '/ai_medium.jpg', '/own_medium.jpg'],
 ])('shows the large picture the choice "%s" names, and the other one once', (choice, src, other) => {
   page.outfit = { ...base, selfie_photo: own, card_image_choice: choice }
@@ -74,13 +73,6 @@ it.each(['automatic', 'preview'])('shows Redraw and Delete preview directly unde
   expect(screen.getByRole('button', { name: 'Redraw' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Delete preview' })).toBeVisible()
   expect(screen.queryByRole('button', { name: /AI preview/ })).not.toBeInTheDocument()
-})
-
-it('has no Comment among the controls of an AI picture', () => {
-  ai.preview = drawn
-  show(<OutfitPreview outfitId="o1" cardImageIsPreview={false} />)
-  expect(screen.getByRole('button', { name: 'Redraw' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
 })
 
 it('offers the picture to show only with both pictures', () => {

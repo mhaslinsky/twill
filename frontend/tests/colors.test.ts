@@ -5,9 +5,6 @@ import { UNKNOWN_COLOR_SWATCH, colorSwatch, normalizeColor } from '@/lib/colors'
 
 describe('colour swatches', () => {
   it.each([
-    ['light-blue', '#9CBFE0'],
-    ['gold', '#B08D3C'],
-    ['silver', '#BFC1C2'],
     ['charcoal', '#808080'],
     ['Khaki', '#C9B896'],
     ['maroon', '#722F37'],

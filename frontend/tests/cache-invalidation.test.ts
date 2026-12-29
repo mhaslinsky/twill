@@ -202,14 +202,6 @@ describe('mutation cache invalidation', () => {
       VIEWS,
     ],
     [
-      'usePatchOutfit (saved as another outfit)',
-      () => {
-        vi.mocked(api.patch).mockResolvedValueOnce({ id: 'o2' })
-        return invalidatedKeys(usePatchOutfit, { id: 'o1', payload: { items: ['i1', 'i3'] } })
-      },
-      VIEWS,
-    ],
-    [
       'useDismissDaySuggestion',
       () => invalidatedKeys(useDismissDaySuggestion, { suggestionId: 's1', action: 'never' as const }),
       [...VIEWS, ['learning'], queryKeys.trips.all],

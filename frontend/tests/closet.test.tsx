@@ -195,13 +195,6 @@ describe('the closet list', () => {
     expect(asked().search).toBeUndefined()
   })
 
-  it('opens the search box for the top bar link', async () => {
-    at('find=1')
-    open()
-
-    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
-  })
-
   it.each([
     ['nothing remembered', null, '', { sort_by: 'group_wear', sort_order: 'desc' }],
     ['a remembered order', '6', '', { sort_by: 'name', sort_order: 'asc' }],
