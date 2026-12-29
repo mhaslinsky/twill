@@ -2,8 +2,10 @@ import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
 export function invalidateItemCaches(queryClient: QueryClient, itemId: string) {
-  queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
-  queryClient.invalidateQueries({ queryKey: queryKeys.item(itemId) });
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
+  ]);
 }
 
 export function invalidateItemWearCaches(queryClient: QueryClient, itemId: string) {
@@ -44,8 +46,8 @@ export function invalidateItemPhotoViews(queryClient: QueryClient) {
 }
 
 export function invalidatePrimaryImageQueries(queryClient: QueryClient, itemId: string) {
-  invalidateItemCaches(queryClient, itemId);
   invalidateItemPhotoViews(queryClient);
+  return invalidateItemCaches(queryClient, itemId);
 }
 
 export function invalidateOutfitCaches(queryClient: QueryClient, outfitId?: string) {

@@ -262,6 +262,7 @@
     "automatic": "自动",
     "photo": "我的照片",
     "preview": "AI预览",
+    "changed": "照片已更改。",
     "failed": "照片更新失败"
   },
   "record": {

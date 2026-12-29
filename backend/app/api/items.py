@@ -92,7 +92,7 @@ from app.services.learning_service import LearningService
 from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked
 from app.services.wear_service import WearService
 from app.utils.auth import get_current_user
-from app.utils.photo_urls import optional_image_url
+from app.utils.photo_urls import optional_image_url, require_shown_photo
 from app.utils.rate_limit import rate_limit_by_user
 from app.utils.timezone import get_user_today
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
@@ -2368,6 +2368,7 @@ async def add_item_image(
 async def delete_item_image(
     item_id: UUID,
     image_id: UUID,
+    shown: str,
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> None:
@@ -2380,8 +2381,11 @@ async def delete_item_image(
             detail="Item not found",
         )
 
+    await photos.lock_photo(db, item)
     result = await db.execute(
-        select(ItemImage).where(ItemImage.id == image_id, ItemImage.item_id == item_id)
+        select(ItemImage)
+        .where(ItemImage.id == image_id, ItemImage.item_id == item_id)
+        .execution_options(populate_existing=True)
     )
     item_image = result.scalar_one_or_none()
 
@@ -2391,7 +2395,7 @@ async def delete_item_image(
             detail="Image not found",
         )
 
-    # Delete image files
+    require_shown_photo(item_image.image_path, shown)
     image_service_inst = ImageService()
     image_service_inst.delete_images(
         {
@@ -2451,8 +2455,11 @@ async def set_primary_image(
             detail="Item not found",
         )
 
+    item = await photos.lock_photo(db, item)
     result = await db.execute(
-        select(ItemImage).where(ItemImage.id == image_id, ItemImage.item_id == item_id)
+        select(ItemImage)
+        .where(ItemImage.id == image_id, ItemImage.item_id == item_id)
+        .execution_options(populate_existing=True)
     )
     item_image = result.scalar_one_or_none()
 
@@ -2461,9 +2468,6 @@ async def set_primary_image(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Image not found",
         )
-
-    # Locked so that a running removal commits its backup before it is cleared here.
-    item = await photos.lock_photo(db, item)
 
     # Swap paths: current primary -> additional, additional -> primary
     old_primary = {

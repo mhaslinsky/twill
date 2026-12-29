@@ -262,6 +262,7 @@
     "automatic": "自動",
     "photo": "自分の写真",
     "preview": "AIプレビュー",
+    "changed": "写真が変更されました。",
     "failed": "写真を更新できませんでした"
   },
   "record": {

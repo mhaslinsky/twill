@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { OutfitCard } from '@/components/outfits/outfit-card'
@@ -18,7 +19,8 @@ it('shows the selected outfit photo on the card', () => {
   expect(container.querySelector('img')).toHaveAttribute('src', '/private-photo.jpg');
 });
 
-import { fireEvent, waitFor } from '@testing-library/react';
+import { checkPhotoDismissals } from './photo-dismissals';
+import { fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '@/lib/query-client';
 import { OutfitPhoto, PictureChoice } from '@/components/outfit-photo';
@@ -38,8 +40,22 @@ it('attaches, chooses, deletes and reports failures', async () => {
   fireEvent.change(screen.getByLabelText('choice'), { target: { value: 'preview' } });
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/photo-choice'), expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ choice: 'preview' }) })));
   await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'remove' }));
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo'), expect.objectContaining({ method: 'DELETE' })));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  const deletes = () => vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'DELETE');
+  await checkPhotoDismissals(open, question);
+  open();
+  expect(deletes()).toHaveLength(0);
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/small.jpg');
+  const confirm = () => fireEvent.click(within(question()).getByRole('button', { name: 'remove' }));
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({}) } as Response);
+  confirm();
+  expect(await within(question()).findByRole('alert')).toHaveTextContent('failed');
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/small.jpg');
+  confirm();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(deletes()).toHaveLength(2);
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo?shown=me.jpg'), expect.objectContaining({ method: 'DELETE' })));
   await waitFor(() => expect(screen.getByLabelText('choice')).toBeEnabled());
   vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, json: async () => ({}) } as Response);
   fireEvent.change(screen.getByLabelText('choice'), { target: { value: 'photo' } });
@@ -82,3 +98,26 @@ it('keeps the selfie URL without a background expiry refresh', async () => {
     vi.useRealTimers();
   }
 });
+
+
+it.each([409, 404])('closes a stale photo question and refreshes the outfit on %s', async (status) => {
+  vi.mocked(toast.info).mockClear();
+  vi.mocked(fetch).mockReset().mockResolvedValue({
+    ok: false, status, json: async () => ({ detail: { error_code: 'PHOTO_CHANGED' } }),
+  } as Response);
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.outfit('look'), {});
+  render(<QueryClientProvider client={client}><LightboxProvider>
+    <OutfitPhoto outfit={{ ...outfit(1), selfie_photo: { image_url: '/older.jpg?size=original' } }} />
+  </LightboxProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+  const question = within(screen.getByRole('dialog'));
+  expect(question.getByRole('img', { name: 'title' })).toHaveAttribute('src', '/older.jpg?size=original');
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/outfits/look/photo?shown=older.jpg', expect.objectContaining({ method: 'DELETE' }));
+  expect(client.getQueryState(queryKeys.outfit('look'))?.isInvalidated).toBe(true);
+});
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));

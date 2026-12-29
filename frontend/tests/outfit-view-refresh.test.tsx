@@ -39,7 +39,7 @@ const mutations: [string, () => any, unknown][] = [
   ['mark washed', () => items.useLogWash(), { id: 'one' }],
   ['replace item image', () => items.useReplaceItemImage(), { itemId: 'one', file: new File([], 'a.jpg') }],
   ['restore original', () => items.useRestoreOriginal(), 'one'],
-  ['delete item image', () => items.useDeleteItemImage(), { itemId: 'one', imageId: 'image' }],
+  ['delete item image', () => items.useDeleteItemImage(), { itemId: 'one', imageId: 'image', shown: 'photo.jpg' }],
   ['set primary image', () => items.useSetPrimaryImage(), { itemId: 'one', imageId: 'image' }],
   ['rotate image', () => items.useRotateImage(), { id: 'one', direction: 'cw' }],
   ['redraw photo', () => items.useRedrawPhoto(), { id: 'one' }],

@@ -437,7 +437,7 @@ async def test_a_file_on_two_outfits_leaves_the_other_wears_photo(
     url = f"/api/v1/outfits/{first['id']}/photo"
 
     if action == "remove":
-        response = await client.delete(url, headers=auth_headers)
+        response = await client.delete(url, params={"shown": Path(paths["image_path"]).name}, headers=auth_headers)
         assert response.status_code == 204, response.text
     else:
         response = await client.put(url, headers=auth_headers, files=photo())
@@ -460,12 +460,24 @@ async def test_removing_the_card_photo_shows_the_newest_one_left(
     url = f"/api/v1/outfits/{older['id']}"
 
     response = await client.delete(
-        f"{url}/photo", headers=auth_headers, params={"photo_id": str(newest)} if by_id else {}
+        f"{url}/photo", headers=auth_headers, params={"photo_id": str(newest)} if by_id else {"shown": newer["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]}
     )
 
     assert response.status_code == 204, response.text
     card = await client.get(url, headers=auth_headers)
     assert card.json()["selfie_photo"] == older["selfie_photo"]
+    if not by_id:
+        for params, status in [
+            ({}, 422),
+            ({"shown": "different.jpg"}, 409),
+            ({"shown": newer["selfie_photo"]["image_url"].rsplit("/", 1)[-1]}, 409),
+        ]:
+            rejected = await client.delete(f"{url}/photo", headers=auth_headers, params=params)
+            assert rejected.status_code == status, rejected.text
+            if status == 409:
+                assert rejected.json()["detail"]["error_code"] == "PHOTO_CHANGED"
+            assert (await client.get(url, headers=auth_headers)).json()["selfie_photo"] == older["selfie_photo"]
+
 
 
 @pytest.mark.parametrize("route", ["wore", "selfie"])

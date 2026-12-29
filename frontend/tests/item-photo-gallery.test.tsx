@@ -1,15 +1,27 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { toast } from 'sonner';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ItemDetailDialog } from '@/components/item-detail-dialog';
-import type { Item } from '@/lib/types';
+import type { Item, Outfit } from '@/lib/types';
+import { OutfitPhoto } from '@/components/outfit-photo';
+import { OutfitRecordSections } from '@/components/outfit-record-sections';
+import { PreviewPhotoSettings } from '@/components/preview-photo-settings';
+import { LightboxProvider } from '@/lib/lightbox-context';
+import { ApiError } from '@/lib/api';
+import { queryKeys } from '@/lib/hooks/query-keys';
+import commonWords from '@/messages/en/common.json';
+import outfitWords from '@/messages/en/outfits.json';
+import settingWords from '@/messages/en/settings.json';
+import wardrobeWords from '@/messages/en/wardrobe.json';
 import * as intl from 'next-intl';
 import { openItemMenu } from './item-menu';
 
-const mutations = vi.hoisted(() => ({ deleteImage: vi.fn(), setPrimary: vi.fn() }));
+const mutations = vi.hoisted(() => ({ deleteImage: vi.fn(), setPrimary: vi.fn().mockResolvedValue(undefined), primaryPending: false }));
 const preferenceState = vi.hoisted(() => ({ data: undefined as { wash_intervals: Record<string, number> } | undefined }));
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: preferenceState.data }),
+  useUpdatePreferences: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock('next/image', () => ({ default: ({ fill, ...props }: any) => <img {...props} /> }));
 vi.mock('@/components/item-usage', () => ({ ItemUsage: () => null }));
@@ -18,7 +30,7 @@ vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: {} }) }
 vi.mock('@/lib/hooks/use-items', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/hooks/use-items')>();
   return Object.fromEntries(Object.keys(original).map((key) => [key,
-    () => ({ data: undefined, isPending: false, mutateAsync: vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
+    () => ({ data: undefined, isPending: key === 'useSetPrimaryImage' && mutations.primaryPending, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : key === 'useSetPrimaryImage' ? mutations.setPrimary : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
   ]));
 });
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); preferenceState.data = undefined; });
@@ -146,15 +158,24 @@ it('shows both stored versions after a custom primary photo', async () => {
 });
 
 it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo actions correct with comparison slides: %s', async (action) => {
-  render(<QueryClientProvider client={new QueryClient()}>
-    <ItemDetailDialog item={customItem} open onOpenChange={vi.fn()} />
-  </QueryClientProvider>);
+  const client = new QueryClient();
+  const view = (value: Item) => <QueryClientProvider client={client}>
+    <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>;
+  const { rerender } = render(view(customItem));
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   const extra = document.querySelector('button img[src="/extra.webp"]')!;
   await interact(() => { fireEvent.click(extra.closest('button')!); });
   await interact(() => { fireEvent.click(screen.getByTitle(action)); });
+  if (action === 'titles.deleteImage') {
+    await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
+  }
   const mutation = action === 'titles.deleteImage' ? mutations.deleteImage : mutations.setPrimary;
-  expect(mutation).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
+  expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'shirt', imageId: 'extra' }));
+  if (action === 'titles.deleteImage') {
+    expect(screen.getByLabelText('open', { exact: true }).querySelector('img')).toHaveAttribute('src', '/extra.webp');
+    await interact(() => { rerender(view({ ...customItem, additional_images: [] })); });
+  }
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
   const source = action === 'titles.deleteImage' ? '/redrawn.jpg' : item.image_url;
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', source);
@@ -186,15 +207,43 @@ it('resets an open viewer when stored comparison photos arrive', async () => {
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', item.image_url);
 });
 
-it('keeps the active comparison when an extra photo is deleted', async () => {
+it('asks before deleting an extra photo and keeps the active comparison', async () => {
+  const closeItem = vi.fn();
   render(<QueryClientProvider client={new QueryClient()}>
-    <ItemDetailDialog item={customItem} open onOpenChange={vi.fn()} />
+    <ItemDetailDialog item={customItem} open onOpenChange={closeItem} />
   </QueryClientProvider>);
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   await interact(() => { fireEvent.click(comparisonButton('photoViewer.redrawn')); });
   expect(screen.getByLabelText('open', { exact: true }).querySelector('img')).toHaveAttribute('src', '/redrawn.jpg');
-  await interact(() => { fireEvent.click(screen.getByTitle('titles.deleteImage')); });
-  expect(mutations.deleteImage).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
+  const trigger = screen.getByTitle('titles.deleteImage');
+  const question = () => screen.getByRole('dialog', { name: 'confirmAngle' });
+  for (const dismiss of [
+    () => fireEvent.click(within(question()).getByRole('button', { name: 'cancel' })),
+    () => fireEvent.keyDown(question(), { key: 'Escape' }),
+    () => {
+      const overlay = question().previousElementSibling!;
+      fireEvent.pointerDown(overlay, { button: 0 });
+      fireEvent.click(overlay);
+    },
+  ]) {
+    await interact(() => { fireEvent.click(trigger); });
+    await interact(dismiss);
+    expect(question).toThrow();
+    expect(trigger).toHaveFocus();
+    expect(closeItem).not.toHaveBeenCalled();
+  }
+  await interact(() => { fireEvent.click(trigger); });
+  expect(mutations.deleteImage).not.toHaveBeenCalled();
+  expect(within(question()).getByRole('img', { name: 'Shirt' })).toHaveAttribute('src', '/extra.webp');
+  const confirm = () => interact(() => { fireEvent.click(within(question()).getByRole('button', { name: 'remove' })); });
+  mutations.deleteImage.mockRejectedValueOnce(new Error('Refused'));
+  await confirm();
+  expect(within(question()).getByRole('alert')).toHaveTextContent('failed');
+  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/extra.webp');
+  await confirm();
+  expect(mutations.deleteImage.mock.calls).toEqual([
+    [expect.objectContaining({ itemId: 'shirt', imageId: 'extra' })], [expect.objectContaining({ itemId: 'shirt', imageId: 'extra' })],
+  ]);
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', '/redrawn.jpg');
 });
@@ -213,3 +262,96 @@ it('hides outfit generation for underwear and restores actions for other types',
     expect(offered).toHaveLength(type === 'underwear' ? 0 : 1);
   }
 });
+
+
+it('uses the same question and confirm words for every own photo', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const original = intl.useTranslations;
+  const photo = { image_url: '/own.jpg' };
+  const translation = vi.spyOn(intl, 'useTranslations').mockImplementation((namespace) => {
+    const words: Record<string, Record<string, unknown>> = {
+      common: commonWords,
+      'outfits.photo': outfitWords.photo,
+      'settings.previewPhoto': settingWords.previewPhoto,
+    };
+    return Object.assign((key: string) => {
+      if (key === 'titles.deleteImage') return wardrobeWords.itemDetail.titles.deleteImage;
+      const value = namespace ? words[namespace]?.[key] : undefined;
+      return typeof value === 'string' && !value.includes('{') ? value : key;
+    }, original(namespace)) as ReturnType<typeof intl.useTranslations>;
+  });
+  const renderSurface = (surface: React.ReactNode) => render(
+    <QueryClientProvider client={client}><LightboxProvider>{surface}</LightboxProvider></QueryClientProvider>,
+  );
+  const checkQuestion = async (trigger: HTMLElement) => {
+    await interact(() => { fireEvent.click(trigger); });
+    const question = within(screen.getByRole('dialog', { name: 'Remove photo?' }));
+    expect(question.getByRole('button', { name: 'Delete photo' })).toBeEnabled();
+    await interact(() => { fireEvent.click(question.getByRole('button', { name: 'Cancel' })); });
+  };
+
+  try {
+    const outfit = renderSurface(<OutfitPhoto outfit={{ id: 'look', selfie_photo: photo } as Outfit} />);
+    await checkQuestion(screen.getByRole('button', { name: 'Delete photo' }));
+    outfit.unmount();
+
+    const record = renderSurface(<OutfitRecordSections outfitId="look" record={{
+      id: 'look', notes: null, rating: null, ride_along_item_ids: [], pieces: [], suggested_dates: [], similar: [],
+      photos: [{ id: 'outfit-photo', urls: photo }],
+      wears: [{
+        id: 'wear', local_date: '2026-10-28', items: [], note: null, modification_notes: null,
+        photos: [{ id: 'wear-photo', urls: photo }],
+      }],
+    }} />);
+    const recordButtons = screen.getAllByRole('button', { name: 'Delete photo' });
+    expect(recordButtons).toHaveLength(2);
+    for (const trigger of recordButtons) await checkQuestion(trigger);
+    record.unmount();
+
+    const editor = renderSurface(<ItemDetailDialog item={item} open onOpenChange={vi.fn()} />);
+    await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
+    await checkQuestion(screen.getByTitle('Delete image'));
+    editor.unmount();
+
+    client.setQueryData(queryKeys.previewPhoto, { front: photo, quarter: photo, side: photo, dressed: photo });
+    const settings = renderSurface(<PreviewPhotoSettings />);
+    await interact(() => { fireEvent.click(screen.getByRole('button', { expanded: false })); });
+    const referenceButtons = screen.getAllByRole('button', { name: 'Remove' });
+    expect(referenceButtons).toHaveLength(4);
+    for (const trigger of referenceButtons) await checkQuestion(trigger);
+    settings.unmount();
+  } finally {
+    translation.mockRestore();
+    client.clear();
+  }
+});
+
+
+it('recovers when the primary swap answer is lost', async () => {
+  let finish!: () => void;
+  mutations.setPrimary.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    mutations.primaryPending = true;
+    finish = () => { mutations.primaryPending = false; reject(new Error('Offline')); };
+  }));
+  const client = new QueryClient();
+  const view = (value: Item) => <QueryClientProvider client={client}>
+    <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>;
+  const { rerender } = render(view(item));
+  const refresh = vi.spyOn(client, 'invalidateQueries');
+  await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
+  await interact(() => { fireEvent.click(screen.getByTitle('titles.setAsPrimary')); });
+  await interact(() => { rerender(view(item)); });
+  expect(screen.queryByTitle('titles.setAsPrimary')).toBeDisabled();
+  expect(screen.queryByTitle('titles.deleteImage')).toBeDisabled();
+  await interact(() => { finish(); rerender(view(item)); });
+  mutations.deleteImage.mockRejectedValueOnce(new ApiError('Changed', 409, {detail: {error_code: 'PHOTO_CHANGED'}}));
+  await interact(() => { fireEvent.click(screen.getByTitle('titles.deleteImage')); });
+  await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
+  expect(mutations.deleteImage).toHaveBeenCalledWith(expect.objectContaining({ imageId: 'extra', shown: 'extra.webp' }));
+  expect(screen.queryByRole('dialog', { name: 'confirmAngle' })).toBeNull();
+  expect(refresh).toHaveBeenCalledWith({ queryKey: queryKeys.item(item.id) });
+  expect(toast.info).toHaveBeenCalledExactlyOnceWith('changed');
+});
+
+vi.mock('sonner', async (original) => ({ ...(await original<typeof import('sonner')>()), toast: { ...(await original<typeof import('sonner')>()).toast, info: vi.fn() } }));

@@ -9,16 +9,15 @@ import type { Preferences } from '@/lib/types';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { SELECT_BOX, SettingsPart, SettingsRow, WORD_BUTTON } from '@/components/settings/rows';
 import { Button } from '@/components/ui/button';
+import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import { PhotoButton } from '@/components/photo-button';
 import { PreviewPoseSelect } from '@/components/preview-pose-select';
-import { cn } from '@/lib/utils';
-import { previewAngles, type PreviewPhotoKind, usePreviewPhoto } from '@/lib/hooks/use-outfit-preview';
+import { previewAngles, usePreviewPhoto } from '@/lib/hooks/use-outfit-preview';
 
 export function PreviewPhotoSettings() {
   const t = useTranslations('settings.previewPhoto');
   const common = useTranslations('common');
-  const { photos, loading, pending, error, save } = usePreviewPhoto();
-  const [confirm, setConfirm] = useState<PreviewPhotoKind | null>(null);
+  const { photos, loading, pending, error, save, remove } = usePreviewPhoto();
   const [open, setOpen] = useState(false);
   const [scrollPending, setScrollPending] = useState(false);
   const card = useRef<HTMLDivElement>(null);
@@ -69,7 +68,7 @@ export function PreviewPhotoSettings() {
           const photo = photos?.[angle];
           const label = t(photo ? 'replaceAngle' : 'uploadAngle', { angle: t(angle) });
           return <fieldset key={angle} className="min-w-0 space-y-3">
-            <legend className="text-text font-semibold">{t(angle)}</legend>
+            <legend tabIndex={-1} className="text-text font-semibold">{t(angle)}</legend>
             {angle === 'dressed' && <p className="text-sm text-muted-foreground">{t('dressedGuidance')}</p>}
             {photo && <PhotoButton src={photo.image_url} alt={t(angle === 'front' ? 'title' : angle)} className="!mt-0 block">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -82,17 +81,13 @@ export function PreviewPhotoSettings() {
                 className="block min-h-11 w-full text-sm file:mr-3 file:h-11 file:border-0 file:bg-secondary file:px-4 file:text-secondary-foreground" onChange={(event) => {
                   const file = event.target.files?.[0];
                   event.target.value = '';
-                  if (file) { setConfirm(null); void save(file, angle); }
+                  if (file) void save(file, angle);
                 }} />
             </label>
-            {photo && confirm !== angle && <button type="button" className={cn(WORD_BUTTON, 'text-destructive')} disabled={pending} onClick={() => setConfirm(angle)}>{common('remove')}</button>}
-            {confirm === angle && <div className="space-y-2">
-              <p>{t(angle === 'front' ? 'confirm' : 'confirmAngle')}</p>
-              <div className="flex gap-2">
-                <Button variant="destructive" className="h-11" disabled={pending} onClick={async () => { if (await save(undefined, angle)) setConfirm(null); }}>{common('remove')}</Button>
-                <Button variant="outline" className="h-11" disabled={pending} onClick={() => setConfirm(null)}>{common('cancel')}</Button>
-              </div>
-            </div>}
+            {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url} alt={t(angle)}
+              description={angle === 'front' ? t('confirm') : undefined}
+              trigger={<button type="button" className={`${WORD_BUTTON} text-destructive`} disabled={pending}>{common('remove')}</button>}
+              onRemove={(accepted) => remove({ angle, url: photo.image_url, accepted })} />}
           </fieldset>;
         })}
       </div>

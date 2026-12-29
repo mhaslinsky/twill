@@ -187,7 +187,7 @@ async def test_automatic_brings_back_a_photo_removed_while_the_preview_was_chose
         return reply.json()
 
     await choose("preview")
-    assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    assert (await client.delete(url, params={"shown": "shown.jpg"}, headers=auth_headers)).status_code == 204
     chosen = await choose("automatic")
 
     assert chosen["card_image_url"].endswith("older_medium.jpg")

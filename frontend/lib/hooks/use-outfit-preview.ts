@@ -5,6 +5,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useSession } from 'next-auth/react';
 import { api, ApiError, NetworkError, API_BASE_PATH, getAccessToken } from '@/lib/api';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
+import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import type { PreviewPose } from '@/lib/generated/preview-poses';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
@@ -101,14 +102,24 @@ export function usePreviewPhoto() {
   });
   const remove = useMutation({
     meta: { toastsOwnErrors: true },
-    mutationFn: async (angle: PreviewPhotoKind) => { await api.delete(`/users/me/preview-photo${angle === 'front' ? '' : `?angle=${angle}`}`); },
+    mutationFn: async ({ angle, url, accepted }: { angle: PreviewPhotoKind; url: string; accepted: (changed?: boolean) => void }) => {
+      const params = new URLSearchParams({ shown: photoFilename(url) });
+      if (angle !== 'front') params.set('angle', angle);
+      try { await api.delete(`/users/me/preview-photo?${params}`); }
+      catch (error) {
+        if (!photoChanged(error)) throw error;
+        accepted(true);
+        return;
+      }
+      accepted();
+    },
     onSuccess: refresh,
   });
   return { photo: query.data?.front, photos: query.data, loading: query.isPending, pending: upload.isPending || remove.isPending,
-    error: query.isError || upload.isError || remove.isError,
-    save: async (file?: File, angle: PreviewPhotoKind = 'front') => {
+    error: query.isError || upload.isError, remove: remove.mutateAsync,
+    save: async (file: File, angle: PreviewPhotoKind = 'front') => {
       upload.reset(); remove.reset();
-      try { if (file) await upload.mutateAsync({ file, angle }); else await remove.mutateAsync(angle); return true; }
+      try { await upload.mutateAsync({ file, angle }); return true; }
       catch { return false; }
     } };
 }
@@ -277,7 +288,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
   const serverDrawing = !!query.data?.drawing && !isFinal(query.error);
   const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || serverDrawing;
-  return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
+  return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,
     refused,

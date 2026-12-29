@@ -262,6 +262,7 @@
     "automatic": "Automatisch",
     "photo": "Mein Foto",
     "preview": "KI-Vorschau",
+    "changed": "Das Foto wurde geändert.",
     "failed": "Foto konnte nicht aktualisiert werden"
   },
   "record": {

@@ -187,13 +187,14 @@ async def put_preview_photo(
 
 @router.delete("/preview-photo", status_code=204)
 async def delete_preview_photo(
+    shown: str,
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
     angle: Literal["front", "quarter", "side", "dressed"] = "front",
 ):
     from app.services.preview_service import PreviewService
 
-    await PreviewService(db).clear(current_user.id, angle)
+    await PreviewService(db).clear(current_user.id, angle, shown)
     await db.commit()
 
 

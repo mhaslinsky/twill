@@ -25,6 +25,6 @@ it.each(['replacing', 'removing'])('reads the outfit lists again after %s the re
   const { result } = renderHook(() => usePreviewPhoto(), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
-  await act(async () => { await result.current.save(action === 'replacing' ? new File(['photo'], 'me.jpg') : undefined) })
+  await act(async () => { if (action === 'replacing') await result.current.save(new File(['photo'], 'me.jpg')); else await result.current.remove({ angle: 'front', url: '/me.jpg', accepted: () => {} }) })
   expect(client.getQueryState(list)?.isInvalidated).toBe(true)
 })
