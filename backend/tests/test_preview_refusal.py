@@ -255,3 +255,14 @@ async def test_a_refused_note_on_a_first_drawing_is_not_kept_or_learned_from(
     assert other.status_code == 200, other.text
     assert [entry.note for entry in (await db_session.scalars(kept)).all()] == ["smiling"]
     learned.assert_awaited_once()
+
+
+async def test_an_answer_with_no_picture_and_no_refusal_is_recorded_as_failed(studio, gemini):
+    await studio.prepare()
+    gemini.answers[:] = [answered({"text": "Here is an idea."}, finishReason="STOP")]
+
+    assert (await studio.draw()).status_code == 502
+
+    [call] = gemini.records
+    assert (call["error_kind"], call["outcome"]) == ("invalid_answer", "error")
+    assert "refusal" not in call["answer"]

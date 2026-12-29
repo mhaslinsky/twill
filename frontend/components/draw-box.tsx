@@ -54,7 +54,7 @@ export function useDrawBox({ draw, pending, error, conflict, missingPhoto, refus
     setFailed(false);
     setAnswered(true);
     const success = await draw(redraw, note, note.trim() ? comparisonCallId : undefined, chosen);
-    if (!success && comparisonCallId) { setComparisonCallId(undefined); setComparisonNotice(true); }
+    if (success === false && comparisonCallId) { setComparisonCallId(undefined); setComparisonNotice(true); }
     if (!success && note.trim()) setShown(true);
     setFailed(!success);
   };

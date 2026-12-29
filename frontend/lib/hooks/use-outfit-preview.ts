@@ -269,7 +269,8 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
     const cancelRead = () => { void client.cancelQueries({ queryKey: key }); };
     controller.signal.addEventListener('abort', cancelRead, { once: true });
     try { await mutation.mutateAsync({ regenerate, signal: controller.signal, note, comparisonCallId, pose }); return true; }
-    catch { return false; }
+    // A refusal is null: still falsy, and apart from a failure for a caller that has to know.
+    catch (error) { return previewErrorCode(error) === 'PREVIEW_REFUSED' ? null : false; }
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
   };
   const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';

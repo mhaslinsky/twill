@@ -38,7 +38,11 @@ def _given_reason(payload: dict, note: str | None) -> str | None:
 
 
 def refusal_reason(payload: object, note: str | None) -> str | None:
-    """The reason to keep with the call, or None. A note the model repeats is left out."""
+    """The reason to keep with the call, or None.
+
+    It is the model's text and can quote part of the note: only an exact copy of the
+    whole note, in any letter case, is replaced.
+    """
     reason = _given_reason(payload, note) if isinstance(payload, dict) else None
     if reason is None:
         return None

@@ -219,3 +219,12 @@ it('keeps a refusal from also reading as a failed drawing that was followed', as
   await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
   expect(result.current).toMatchObject({ refused: true, error: false, drawingFailed: false });
 });
+
+it('answers a refused drawing apart from a failed one', async () => {
+  const { result } = screenOf();
+  await wait();
+  let outcome!: Promise<boolean | null>;
+  await act(async () => { outcome = result.current.draw(true, 'a fist fight'); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(1); });
+  expect(await outcome).toBeNull();
+});

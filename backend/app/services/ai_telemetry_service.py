@@ -269,7 +269,9 @@ async def record_ai_call(
     New providers use this function with a request-local CallContext containing
     the signed-in user's ID and feature. Inputs retain only byte counts and hashes.
     Structured answers are preserved; plain-text answers and images retain only
-    counts and hashes. A reason that `refusal` reads from the answer is kept as is.
+    counts and hashes, except a reason that `refusal` reads: it is kept as the model wrote
+    it, less exact copies of the note, so it can quote part of the note. With `refusal`,
+    an answer with neither a picture nor a reason is a failed call.
     The original response or exception is preserved even if recording fails.
     Health checks must call their HTTP client directly.
     """
@@ -342,6 +344,8 @@ async def record_ai_call(
                 if reason is not None:
                     metadata["error_kind"] = "refused"
                     metadata["answer"]["refusal"] = reason
+                elif not metadata["answer"]["images"]:
+                    metadata.setdefault("error_kind", "invalid_answer")
             context.failure_reason = metadata.get("error_kind")
             _enqueue(
                 {

@@ -213,7 +213,7 @@ const places = [
 
 it.each(places)('says on %s that the AI would not draw the note, until the words change', async (_place, label, ui) => {
   if (label === 'Redraw') ai.preview = drawn
-  ai.draw.mockImplementation(async () => { ai.refused = true; return false })
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
   fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
@@ -230,7 +230,7 @@ it.each(places)('says on %s that the AI would not draw the note, until the words
 
 it.each(places)('does not repeat the refusal on %s when the box is closed and opened again', async (_place, label, ui) => {
   if (label === 'Redraw') ai.preview = drawn
-  ai.draw.mockImplementation(async () => { ai.refused = true; return false })
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
   fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
@@ -244,7 +244,7 @@ it.each(places)('does not repeat the refusal on %s when the box is closed and op
 })
 
 it('leaves the pieces and See it on me on Today after a refused first drawing', async () => {
-  ai.draw.mockImplementation(async () => { ai.refused = true; return false })
+  ai.draw.mockImplementation(async () => { ai.refused = true; return null })
   show(stage({ items: [{ id: 'shirt', type: 'shirt', name: 'Shirt', image_url: '/shirt.webp' }] as Outfit['items'] }))
   fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
   fireEvent.change(box().getByRole('textbox'), { target: { value: 'a fist fight' } })
@@ -280,4 +280,20 @@ it('neither flicks nor answers Today with the press that closes the box', async 
   fireEvent.pointerMove(overlay, { pointerId: 1, clientX: 300 })
   fireEvent.pointerUp(overlay, { pointerId: 1, clientX: 300 })
   expect(onFlick).not.toHaveBeenCalled()
+})
+
+it('keeps the comparison linked to the try after a refusal', async () => {
+  ai.preview = drawn
+  ai.compare.mockResolvedValue({ note: 'a fist fight', call_id: 'c1' })
+  ai.draw.mockImplementationOnce(async () => { ai.refused = true; return null }).mockResolvedValue(false)
+  show(<OutfitPreview outfitId="o1" detail hasRealPhoto cardImageIsPreview={false} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with my photo' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm' })) })
+  fireEvent.click(box().getByRole('button', { name: 'Redraw' }))
+  await screen.findByText(REFUSED)
+  ai.refused = false
+  fireEvent.change(box().getByRole('textbox'), { target: { value: 'a longer hem' } })
+  expect(screen.queryByText(/comparison/i)).not.toBeInTheDocument()
+  fireEvent.click(box().getByRole('button', { name: 'Redraw' }))
+  await waitFor(() => expect(ai.draw).toHaveBeenLastCalledWith(true, 'a longer hem', 'c1', 'casual'))
 })
