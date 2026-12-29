@@ -1,4 +1,18 @@
 {
+  "laundry": {
+    "inWash": "待洗",
+    "empty": "沒有待洗衣物。",
+    "wornSinceWash": "上次洗滌後穿過",
+    "noneWorn": "上次洗滌後沒有穿過衣物。",
+    "addPieces": "新增衣物",
+    "markWashed": "將 {count} 件標為已洗",
+    "washed": "已洗 {count} 件",
+    "washError": "無法標為已洗",
+    "loadError": "無法載入洗衣清單",
+    "cleanCount": "{total} 件中有 {count} 件乾淨",
+    "wears": "穿過 {count} 次",
+    "closetCount": "{count} 件待洗"
+  },
   "clearOut": {
     "noWear": "自 {date} 起沒有穿著記錄",
     "keep": "保留",

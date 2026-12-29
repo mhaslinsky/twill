@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import DbSession
@@ -27,16 +27,13 @@ from app.services.item_service import ItemService
 from app.services.learning_service import LearningService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import AlreadyThis, DayLogged, WearService, map_wear_error, wear_http
-from app.utils.garment_vocabulary import types_for_role
 from app.utils.timezone import get_user_today
-from app.utils.washing import never_washed
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
 router = APIRouter(prefix="/ha", tags=["home-assistant"])
 
-FOOTWEAR_TYPES = frozenset(types_for_role("footwear"))
 TODAY_ITEM_LIMIT = 6
 
 
@@ -266,27 +263,6 @@ async def laundry_done(request: Request, db: DbSession) -> JSONResponse:
     if user is None:
         return _error(status.HTTP_404_NOT_FOUND, "user_not_found")
 
-    # A concurrent call waits on these row locks, then rechecks the dirty state and washes nothing.
-    result = await db.execute(
-        select(ClothingItem)
-        .where(
-            owned_item(),
-            ClothingItem.user_id == user.id,
-            ClothingItem.is_archived.is_(False),
-            or_(
-                ClothingItem.needs_wash.is_(True),
-                ClothingItem.clean_count < ClothingItem.quantity,
-            ),
-            ClothingItem.type.not_in(FOOTWEAR_TYPES),
-            ~never_washed(ClothingItem),
-        )
-        .order_by(ClothingItem.id)
-        .with_for_update()
-    )
-    items = list(result.scalars().all())
-    today = get_user_today(user)
-    item_service = ItemService(db)
-    for item in items:
-        await item_service.log_wash(item=item, washed_at=today)
+    washed = await ItemService(db).laundry_done(user.id, get_user_today(user))
     await db.commit()
-    return JSONResponse({"ok": True, "washed": len(items)})
+    return JSONResponse({"ok": True, "washed": len(washed)})

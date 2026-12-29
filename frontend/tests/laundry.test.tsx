@@ -1,0 +1,125 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { ClosetLaundryLink, Laundry } from '@/components/look/laundry';
+import type { Item } from '@/lib/types';
+
+const peer = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('next-intl', async (importOriginal) => ({
+  ...await importOriginal<typeof import('next-intl')>(),
+  useLocale: () => 'en',
+  useTranslations: () => (key: string, values?: { count?: number }) =>
+    values?.count === undefined ? key : `${key}:${values.count}`,
+}));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/api')>(),
+  api: peer,
+}));
+
+function piece(id: string, type = 'shirt', extra: Partial<Item> = {}) {
+  return { id, name: id, type, quantity: 1, clean_count: 0, wears_since_wash: 1,
+    effective_wash_interval: 2, ...extra };
+}
+
+let wash: ReturnType<typeof piece>[];
+let worn: ReturnType<typeof piece>[];
+
+beforeEach(() => {
+  wash = [piece('Shirt'), piece('Jeans', 'jeans'), piece('Shoes', 'sneakers')];
+  worn = [];
+  peer.get.mockReset().mockImplementation(async (_path, { params }) => {
+    const items = params.in_wash ? wash : worn;
+    const page = Number(params.page);
+    const size = Number(params.page_size);
+    return { items: items.slice((page - 1) * size, page * size), total: items.length, has_more: page * size < items.length };
+  });
+  peer.post.mockReset().mockImplementation(async (_path, { item_ids }) => {
+    wash = wash.filter((item) => !item_ids.includes(item.id));
+    return { washed_ids: item_ids, failed: [] };
+  });
+});
+
+function show(component = <Laundry />) {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queries}>{component}</QueryClientProvider>);
+  return queries;
+}
+
+const tick = (name: string) => screen.getByRole('checkbox', { name });
+const mark = (count: number) => screen.getByRole('button', { name: `markWashed:${count}` });
+
+it('starts with footwear unticked and sends only the checked pieces', async () => {
+  show();
+  await screen.findByRole('checkbox', { name: 'Shirt' });
+  expect(tick('Shirt')).toBeChecked();
+  expect(tick('Jeans')).toBeChecked();
+  expect(tick('Shoes')).not.toBeChecked();
+  fireEvent.click(tick('Jeans'));
+  fireEvent.click(mark(1));
+  await waitFor(() => expect(tick('Jeans')).not.toBeChecked());
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Shirt' })).toBeNull());
+  expect(peer.post).toHaveBeenCalledWith('/items/laundry-done', { item_ids: ['Shirt'] });
+  expect(mark(0)).toBeDisabled();
+});
+
+it('keeps ticks on failure and reports the actual number on retry', async () => {
+  peer.post.mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce({ washed_ids: ['Shirt'], failed: [] });
+  show();
+  await screen.findByRole('checkbox', { name: 'Shirt' });
+  fireEvent.click(mark(2));
+  expect(await screen.findByRole('alert')).toHaveTextContent('washError');
+  expect(tick('Shirt')).toBeChecked();
+  expect(tick('Jeans')).toBeChecked();
+  fireEvent.click(mark(2));
+  expect(await screen.findByText('washed:1')).toBeInTheDocument();
+});
+
+it.each([false, true])('distinguishes an empty wash from a failed load (%s)', async (failed) => {
+  wash = [];
+  if (failed) peer.get.mockRejectedValue(new Error('offline'));
+  show();
+  expect(await screen.findByText(failed ? 'loadError' : 'empty')).toBeInTheDocument();
+  if (failed) expect(screen.queryByText('empty')).toBeNull();
+  else expect(screen.getByRole('button', { name: 'addPieces' })).toBeEnabled();
+});
+
+it('loads all pages and ticks newly arrived pieces without undoing manual choices', async () => {
+  wash = Array.from({ length: 60 }, (_, index) => piece(`Piece ${index}`));
+  const queries = show();
+  expect(await screen.findByRole('checkbox', { name: 'Piece 59' })).toBeChecked();
+  fireEvent.click(tick('Piece 0'));
+  wash.push(piece('New piece'));
+  await queries.invalidateQueries();
+  expect(await screen.findByRole('checkbox', { name: 'New piece' })).toBeChecked();
+  expect(tick('Piece 0')).not.toBeChecked();
+  expect(mark(60)).toBeEnabled();
+});
+
+it('orders worn pieces by urgency and latest wear and moves a piece into the wash', async () => {
+  worn = [
+    piece('Never', 'shirt', { effective_wash_interval: 999, wears_since_wash: 5000 }),
+    piece('Older', 'shirt', { last_worn_at: '2026-12-26' }),
+    piece('Recent', 'shirt', { last_worn_at: '2026-12-27' }),
+    piece('Due', 'shirt', { wears_since_wash: 2 }),
+  ];
+  peer.post.mockImplementationOnce(async () => {
+    wash.push(worn.pop()!);
+    return wash.at(-1);
+  });
+  show();
+  const due = await screen.findByRole('link', { name: 'Due' });
+  const list = due.closest('ul')!;
+  expect(within(list).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Due', 'Recent', 'Older', 'Never']);
+  fireEvent.click(within(due.closest('li')!).getByRole('button', { name: 'itemDetail.actions.putInWash' }));
+  expect(await screen.findByRole('checkbox', { name: 'Due' })).toBeChecked();
+  await waitFor(() => expect(within(list).queryByRole('link', { name: 'Due' })).toBeNull());
+  expect(peer.post).toHaveBeenCalledWith('/items/Due/in-the-wash');
+});
+
+it('shows the Closet link only for a positive laundry count', async () => {
+  const queries = show(<ClosetLaundryLink />);
+  expect(await screen.findByRole('link', { name: 'closetCount:3' })).toHaveAttribute('href', '/dashboard/laundry');
+  wash = [];
+  await queries.invalidateQueries();
+  await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
+});

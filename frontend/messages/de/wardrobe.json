@@ -1,4 +1,18 @@
 {
+  "laundry": {
+    "inWash": "In der Wäsche",
+    "empty": "Nichts in der Wäsche.",
+    "wornSinceWash": "Seit der letzten Wäsche getragen",
+    "noneWorn": "Seit der letzten Wäsche nichts getragen.",
+    "addPieces": "Kleidungsstücke hinzufügen",
+    "markWashed": "{count} als gewaschen markieren",
+    "washed": "{count} gewaschen",
+    "washError": "Markieren fehlgeschlagen",
+    "loadError": "Wäsche konnte nicht geladen werden",
+    "cleanCount": "{count} von {total} sauber",
+    "wears": "{count, plural, one {# Mal getragen} other {# Mal getragen}}",
+    "closetCount": "{count, plural, one {# Stück in der Wäsche} other {# Stücke in der Wäsche}}"
+  },
   "clearOut": {
     "noWear": "Kein Tragen erfasst seit {date}",
     "keep": "Behalten",

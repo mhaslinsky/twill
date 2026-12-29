@@ -1,4 +1,18 @@
 {
+  "laundry": {
+    "inWash": "In the wash",
+    "empty": "Nothing in the wash.",
+    "wornSinceWash": "Worn since last wash",
+    "noneWorn": "Nothing worn since the last wash.",
+    "addPieces": "Add pieces",
+    "markWashed": "Mark {count} washed",
+    "washed": "{count} washed",
+    "washError": "Could not mark as washed",
+    "loadError": "Could not load laundry",
+    "cleanCount": "{count} of {total} clean",
+    "wears": "{count, plural, one {# wear} other {# wears}}",
+    "closetCount": "{count, plural, one {# piece in the wash} other {# pieces in the wash}}"
+  },
   "clearOut": {
     "noWear": "No wear logged since {date}",
     "keep": "Keep",

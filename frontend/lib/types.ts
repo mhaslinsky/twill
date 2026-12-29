@@ -162,6 +162,8 @@ export interface ItemFilter {
   status?: string;
   favorite?: boolean;
   needs_wash?: boolean;
+  in_wash?: boolean;
+  worn_since_wash?: boolean;
   is_archived?: boolean;
   search?: string;
   sort_by?: string;

@@ -12,6 +12,7 @@ import {
 import { useConsidering } from '@/lib/hooks/use-considering';
 import { useItems } from '@/lib/hooks/use-items';
 import { WordRow } from '@/components/look/word-row';
+import { ClosetLaundryLink } from '@/components/look/laundry';
 import { ClosetView, GROUPS } from './use-closet-view';
 
 export function ClosetHeader({ view, onAdd, onSelect, onExport }: {
@@ -68,6 +69,7 @@ export function ClosetHeader({ view, onAdd, onSelect, onExport }: {
         current={view.group}
         onChoose={view.chooseGroup}
       />
+      <ClosetLaundryLink />
     </div>
   );
 }

@@ -1,4 +1,18 @@
 {
+  "laundry": {
+    "inWash": "Au linge sale",
+    "empty": "Rien au linge sale.",
+    "wornSinceWash": "Portés depuis le dernier lavage",
+    "noneWorn": "Aucun vêtement porté depuis le dernier lavage.",
+    "addPieces": "Ajouter des vêtements",
+    "markWashed": "Marquer {count} comme lavés",
+    "washed": "{count} lavés",
+    "washError": "Impossible de marquer comme lavés",
+    "loadError": "Impossible de charger la lessive",
+    "cleanCount": "{count} sur {total} propres",
+    "wears": "{count, plural, one {Porté # fois} other {Porté # fois}}",
+    "closetCount": "{count, plural, one {# pièce au linge sale} other {# pièces au linge sale}}"
+  },
   "clearOut": {
     "noWear": "Aucun port noté depuis le {date}",
     "keep": "Garder",
