@@ -392,9 +392,9 @@ async def test_undated_wear_today_real_route(client, db_session, auth_headers, w
     chosen.ai_raw_response = {"inspiration": {}} if kind == "external" else None
     await db_session.commit()
     response = await client.post(
-        f"/api/v1/outfits/{chosen.id}/wear-today",
+        f"/api/v1/outfits/{chosen.id}/wore",
         headers=auth_headers,
-        json={"scheduled_for": str(today - timedelta(days=1))},
+        json={"date": str(today - timedelta(days=1))},
     )
     assert response.status_code == 200
     assert response.json()["id"] == str(chosen.id)
@@ -439,14 +439,14 @@ async def test_wore_instead_feedback_leaves_the_posted_outfit_unmarked(
 
 
 @pytest.mark.parametrize(
-    "endpoint,missing", [("wear-today", True), ("wore-instead", True), ("wore-instead", False)]
+    "endpoint,missing", [("wore", True), ("wore-instead", True), ("wore-instead", False)]
 )
 async def test_legacy_error_contracts(client, auth_headers, wear_case, endpoint, missing):
     ids, today, chosen = wear_case
     response = await client.post(
         f"/api/v1/outfits/{uuid4() if missing else chosen.id}/{endpoint}",
         headers=auth_headers,
-        json={} if endpoint == "wear-today" else {"items": [str(uuid4())]},
+        json={"date": str(today)} if endpoint == "wore" else {"items": [str(uuid4())]},
     )
     assert response.status_code == (404 if missing else 403)
     assert response.json()["detail"]["error_code"] == (
@@ -475,7 +475,7 @@ async def test_wore_is_limited(client, auth_headers, wear_case):
     limiter.assert_awaited_once()
 
 
-WRITERS = ("wore", "ha", "wear-today", "wore-instead", "studio", "feedback")
+WRITERS = ("wore", "ha", "wore-instead", "studio", "feedback")
 
 
 HANG_CEILING = 15
@@ -491,12 +491,8 @@ async def writer_cases(db_session, test_user):
             db_session,
             test_user,
             ids[:2],
-            day=None if writer == "wear-today" else today,
-            kind="manual"
-            if writer == "wear-today"
-            else "scheduled"
-            if writer == "ha"
-            else "on_demand",
+            day=today,
+            kind="scheduled" if writer == "ha" else "on_demand",
         )
         if writer == "ha":
             db_session.add(
@@ -698,10 +694,9 @@ async def test_retry_never_records_wears(db_session, test_user):
     [
         ("studio", "wore"),
         ("feedback", "ha"),
-        ("wear-today", "wore-instead"),
+        ("wore", "wore-instead"),
         ("wore", "studio"),
         ("wore", "feedback"),
-        ("wore", "wear-today"),
     ],
 )
 async def test_overlapping_writer_pairs(
@@ -814,8 +809,10 @@ async def make_template(db_session, studio_user, wardrobe_items):
 
 async def test_future_wear_rejected(db_session, studio_user, wardrobe_items):
     template = await make_template(db_session, studio_user, wardrobe_items)
-    with pytest.raises(ValueError, match="future"):
-        await StudioService(db_session).wear_today(studio_user, template.id, date(2999, 1, 1))
+    with pytest.raises(HTTPException, match="future"):
+        await WearService(db_session).log_worn(
+            studio_user, template, date(2999, 1, 1), caller="wore"
+        )
 
 
 @pytest.mark.asyncio
@@ -829,9 +826,9 @@ async def test_wash_boundary(
     item.last_washed_at = date(2026, 10, 20)
     item.wash_interval = 1
     template = await make_template(db_session, studio_user, wardrobe_items)
-    with patch("app.services.studio_service.get_user_today", return_value=date(2026, 10, 23)):
-        await StudioService(db_session).wear_today(
-            studio_user, template.id, date(2026, 10, 20) + timedelta(days=offset)
+    with patch("app.services.wear_service.get_user_today", return_value=date(2026, 10, 23)):
+        await WearService(db_session).log_worn(
+            studio_user, template, date(2026, 10, 20) + timedelta(days=offset), caller="wore"
         )
     await db_session.refresh(item)
     assert item.wear_count == 1
@@ -862,14 +859,10 @@ async def test_api_duplicate_and_dated_lists(
     )
     assert created.status_code == 201
     template_id = created.json()["id"]
-    endpoint = f"/api/v1/outfits/{template_id}/wear-today"
-    with patch("app.services.studio_service.get_user_today", return_value=date(2026, 10, 23)):
-        first = await client.post(
-            endpoint, json={"scheduled_for": "2026-10-01"}, headers=auth_headers
-        )
-        second = await client.post(
-            endpoint, json={"scheduled_for": "2026-10-01"}, headers=auth_headers
-        )
+    endpoint = f"/api/v1/outfits/{template_id}/wore"
+    with patch("app.services.wear_service.get_user_today", return_value=date(2026, 10, 23)):
+        first = await client.post(endpoint, json={"date": "2026-10-01"}, headers=auth_headers)
+        second = await client.post(endpoint, json={"date": "2026-10-01"}, headers=auth_headers)
     assert first.status_code == second.status_code == 200
     assert first.json()["already_logged"] is False
     assert second.json()["already_logged"] is True
@@ -896,12 +889,10 @@ async def test_api_duplicate_and_dated_lists(
     ]
     assert str(pending.id) not in listed_ids
 
-    rejected = await client.post(
-        endpoint, json={"scheduled_for": rejected_date}, headers=auth_headers
-    )
+    rejected = await client.post(endpoint, json={"date": rejected_date}, headers=auth_headers)
     assert rejected.status_code == 422
-    with patch("app.services.studio_service.get_user_today", return_value=date(2026, 10, 23)):
-        defaulted = await client.post(endpoint, json={}, headers=auth_headers)
+    with patch("app.services.wear_service.get_user_today", return_value=date(2026, 10, 23)):
+        defaulted = await client.post(endpoint, json={"date": "2026-10-23"}, headers=auth_headers)
     assert defaulted.status_code == 200
     assert defaulted.json()["feedback"]["worn_at"] == "2026-10-23"
 
@@ -932,11 +923,14 @@ async def test_concurrent_wear_on_creates_one_row(
 
     async def log_and_commit(session, checked):
         try:
-            wear, already_logged = await StudioService(session).wear_on(
-                studio_user, template_id, date(2026, 10, 1)
-            )
+            service = WearService(session)
+            day = date(2026, 10, 1)
+            await service.begin(studio_user, day)
+            source_outfit = await service._load(studio_user.id, template_id)
+            result = await service.log_worn(studio_user, source_outfit, day, caller="wore")
+            assert isinstance(result, (AlreadyThis, Created))
             await session.commit()
-            return wear.id, already_logged
+            return result.outfit.id, isinstance(result, AlreadyThis)
         finally:
             checked.set()
 

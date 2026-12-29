@@ -20,7 +20,7 @@ from app.models.outfit_record import InspirationImport, OutfitSuggestion, Outfit
 from app.models.preview import OutfitPreview
 from app.models.selfie_confirm import SelfieConfirm
 from app.services.outfit_migration import STEPS, run_migration
-from app.services.studio_service import StudioService
+from app.services.wear_service import Created, WearService
 from tests.outfit_migration_helpers import (
     CREATED,
     empty_database,  # noqa: F401
@@ -334,7 +334,8 @@ async def test_a_rejected_outfit_gets_no_never_mark_and_can_be_worn(async_engine
     [rejected] = await _outfits(db_session, rejected_id)
     assert (rejected.never_at, rejected.status) == (None, OutfitStatus.pending)
     await db_session.refresh(user)
-    await StudioService(db_session).wear_today(user, rejected_id, DAY)
+    result = await WearService(db_session).log_worn(user, rejected, DAY, caller="wore")
+    assert isinstance(result, Created)
     assert await db_session.scalar(
         select(OutfitWear.local_date).where(OutfitWear.outfit_id == rejected_id)
     )

@@ -3,7 +3,6 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useDeleteOutfit, useInfiniteOutfits } from '@/lib/hooks/use-outfits'
 import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview'
-import { useWearToday } from '@/lib/hooks/use-studio'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { api, ApiError } from '@/lib/api'
 import { loggedOutfitName, useLogDayWear, useGenerateDayOptions, useUndoDayWear } from '@/lib/hooks/use-day-outfits'
@@ -26,8 +25,7 @@ it('sends the date and corrected items, then invalidates every wear cache includ
   for (const key of ['outfits', 'pendingOutfits', 'analytics', 'learning', 'items', 'item', 'wear-stats', 'wear-history']) {
     expect(keys).toContainEqual([key])
   }
-  expect(keys).toContainEqual(['outfit', 'source'])
-  expect(keys).toContainEqual(['outfit', 'wear'])
+  expect(keys).toContainEqual(['outfit'])
 })
 it('omits optional items for an unchanged outfit', async () => {
   vi.mocked(api.post).mockResolvedValue({ id: 'source' })
@@ -57,7 +55,7 @@ it.each(['generate', 'preview', 'deletePreview', 'wearToday', 'delete'] as const
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   const { result } = renderHook(() => ({
     generate: useGenerateDayOptions(), preview: useOutfitPreview('source'),
-    wearToday: useWearToday('source'), delete: useDeleteOutfit(),
+    wearToday: useLogDayWear(), delete: useDeleteOutfit(),
   }), { wrapper })
   await act(async () => {
     if (operation === 'generate') {
@@ -69,7 +67,7 @@ it.each(['generate', 'preview', 'deletePreview', 'wearToday', 'delete'] as const
       expect(await result.current.preview.remove()).toBe(true)
       expect(api.delete).toHaveBeenCalledWith('/outfits/source/preview')
     } else if (operation === 'wearToday') {
-      await result.current.wearToday.mutateAsync({})
+      await result.current.wearToday.mutateAsync({ outfitId: 'source', date: '2026-10-25' })
     } else {
       await result.current.delete.mutateAsync({ outfitId: 'source', undoWears: false })
     }

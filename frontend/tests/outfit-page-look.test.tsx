@@ -203,7 +203,7 @@ it('logs today from Wear today', async () => {
   post.mockResolvedValue({ id: 'o1' })
   renderPage()
   fireEvent.click(await screen.findByRole('button', { name: 'Wear today' }))
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wear-today', { scheduled_for: '2026-10-05' }))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wore', { date: '2026-10-05' }))
 })
 
 it('offers a new outfit from this one, unless a piece is not bought', async () => {
@@ -324,7 +324,7 @@ it('logs the date of the tap when the day changed since the page was drawn', asy
   await screen.findByText('Not worn yet')
   clock.today = '2026-10-06'
   fireEvent.click(button)
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wear-today', { scheduled_for: '2026-10-06' }))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/outfits/o1/wore', { date: '2026-10-06' }))
 })
 
 it('lets the menu scroll on a short screen', async () => {

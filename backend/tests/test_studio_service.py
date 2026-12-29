@@ -11,9 +11,10 @@ from app.models.outfit_record import OutfitWear
 from app.models.user import User
 from app.services.studio_service import (
     ItemOwnershipError,
-    OutfitNotTemplateError,
     StudioService,
 )
+from app.services.wear_service import Created, WearService
+from app.utils.timezone import get_user_today
 
 
 @pytest_asyncio.fixture
@@ -287,12 +288,13 @@ async def test_wear_today(db_session, studio_user, wardrobe_items):
     await db_session.commit()
 
     today = date.today()
-    wear = await service.wear_today(user=studio_user, template_id=template.id, scheduled_for=today)
+    result = await WearService(db_session).log_worn(studio_user, template, today, caller="wore")
     await db_session.commit()
 
-    assert (await db_session.get(OutfitWear, service.wear_id)).local_date == today
-    assert wear.id == template.id
-    assert len(wear.items) == 3
+    assert isinstance(result, Created)
+    assert (await db_session.get(OutfitWear, result.wear_id)).local_date == today
+    assert result.outfit.id == template.id
+    assert len(result.outfit.items) == 3
     assert template.status == OutfitStatus.pending
 
     await db_session.refresh(shirt)
@@ -319,36 +321,16 @@ async def test_wear_today_defaults_to_the_users_local_day(db_session, studio_use
 
     with patch("app.utils.timezone.datetime") as mock_datetime:
         mock_datetime.now.return_value = datetime(2020, 1, 1, 3, 0, tzinfo=UTC)
-        wear = await service.wear_today(
-            user=studio_user, template_id=template.id, scheduled_for=None
+        result = await WearService(db_session).log_worn(
+            studio_user, template, get_user_today(studio_user), caller="wore"
         )
     await db_session.commit()
 
-    assert wear.id == template.id
-    assert (await db_session.get(OutfitWear, service.wear_id)).local_date == date(2019, 12, 31)
+    assert isinstance(result, Created)
+    assert result.outfit.id == template.id
+    assert (await db_session.get(OutfitWear, result.wear_id)).local_date == date(2019, 12, 31)
     await db_session.refresh(shirt)
     assert shirt.last_worn_at == date(2019, 12, 31)
-
-
-@pytest.mark.asyncio
-async def test_wear_today_requires_template(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    shirt = wardrobe_items[0]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=date.today(),
-        mark_worn=False,
-        source_item_id=None,
-    )
-    outfit.saved_at = None
-    await db_session.commit()
-
-    with pytest.raises(OutfitNotTemplateError):
-        await service.wear_today(user=studio_user, template_id=outfit.id, scheduled_for=None)
 
 
 @pytest.mark.asyncio

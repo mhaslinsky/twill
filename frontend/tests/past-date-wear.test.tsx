@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page'
@@ -36,7 +36,6 @@ vi.mock('@/lib/hooks/use-outfits', () => ({
   useOutfits: () => ({ data: undefined }),
   useDeleteOutfit: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
-vi.unmock('@/lib/hooks/use-studio')
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn() }, setAccessToken: vi.fn() }))
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))
@@ -57,10 +56,14 @@ function choose(name: string) {
 }
 
 beforeEach(() => { vi.mocked(api.post).mockReset(); vi.mocked(api.post).mockResolvedValue({ id: 'wear' }); });
-function openPicker() {
-  const en = Object.fromEntries(['outfits', 'common', 'history', 'constants'].map(namespace => [namespace, messages('en', namespace)]));
+function renderOutfit() {
+  const en = Object.fromEntries(['outfits', 'common', 'history', 'constants', 'nav'].map(namespace => [namespace, messages('en', namespace)]));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><NextIntlClientProvider locale="en" messages={en}><OutfitDetailPage /></NextIntlClientProvider></QueryClientProvider>);
+  return client;
+}
+function openPicker() {
+  renderOutfit();
   choose('Wear on…');
   return screen.getByLabelText('Wear date');
 }
@@ -70,7 +73,24 @@ it('defaults to today and submits a past date', async () => {
   expect(input).toHaveAttribute('max', '2026-10-05');
   fireEvent.change(input, { target: { value: '2026-10-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Log wear' }));
-  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/o1/wear-today', { scheduled_for: '2026-10-01' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/o1/wore', { date: '2026-10-01' }));
+});
+it.each(['Wear today', 'Log wear'])('%s sends one request before the button can disable', async (name) => {
+  if (name === 'Log wear') openPicker();
+  else renderOutfit();
+  const button = screen.getByRole('button', { name });
+  let finish!: () => void;
+  vi.mocked(api.post).mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ id: 'o1' });
+  }));
+  act(() => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+  await waitFor(() => expect(button).toBeDisabled());
+  const requests = vi.mocked(api.post).mock.calls.length;
+  await act(async () => finish());
+  expect(requests).toBe(1);
 });
 it('blocks empty and future dates and resets after cancel', () => {
   const input = openPicker();
