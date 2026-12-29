@@ -1,4 +1,4 @@
-﻿import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect } from 'vitest';
 
 export async function checkPhotoDismissals(open: () => void, question: () => HTMLElement, parentClosed?: () => void) {

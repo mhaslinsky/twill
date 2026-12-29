@@ -2,7 +2,16 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ItemDetailDialog } from '@/components/item-detail-dialog';
-import type { Item } from '@/lib/types';
+import type { Item, Outfit } from '@/lib/types';
+import { OutfitPhoto } from '@/components/outfit-photo';
+import { OutfitRecordSections } from '@/components/outfit-record-sections';
+import { PreviewPhotoSettings } from '@/components/preview-photo-settings';
+import { LightboxProvider } from '@/lib/lightbox-context';
+import { queryKeys } from '@/lib/hooks/query-keys';
+import commonWords from '@/messages/en/common.json';
+import outfitWords from '@/messages/en/outfits.json';
+import settingWords from '@/messages/en/settings.json';
+import wardrobeWords from '@/messages/en/wardrobe.json';
 import * as intl from 'next-intl';
 import { openItemMenu } from './item-menu';
 
@@ -10,6 +19,7 @@ const mutations = vi.hoisted(() => ({ deleteImage: vi.fn(), setPrimary: vi.fn() 
 const preferenceState = vi.hoisted(() => ({ data: undefined as { wash_intervals: Record<string, number> } | undefined }));
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: preferenceState.data }),
+  useUpdatePreferences: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock('next/image', () => ({ default: ({ fill, ...props }: any) => <img {...props} /> }));
 vi.mock('@/components/item-usage', () => ({ ItemUsage: () => null }));
@@ -242,5 +252,68 @@ it('hides outfit generation for underwear and restores actions for other types',
     openItemMenu();
     const offered = screen.queryAllByRole('menuitem', { name: 'titles.suggestOutfit' });
     expect(offered).toHaveLength(type === 'underwear' ? 0 : 1);
+  }
+});
+
+
+it('uses the same question and confirm words for every own photo', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const original = intl.useTranslations;
+  const photo = { image_url: '/own.jpg' };
+  const translation = vi.spyOn(intl, 'useTranslations').mockImplementation((namespace) => {
+    const words: Record<string, Record<string, unknown>> = {
+      common: commonWords,
+      'outfits.photo': outfitWords.photo,
+      'settings.previewPhoto': settingWords.previewPhoto,
+    };
+    return Object.assign((key: string) => {
+      if (key === 'titles.deleteImage') return wardrobeWords.itemDetail.titles.deleteImage;
+      const value = namespace ? words[namespace]?.[key] : undefined;
+      return typeof value === 'string' && !value.includes('{') ? value : key;
+    }, original(namespace)) as ReturnType<typeof intl.useTranslations>;
+  });
+  const renderSurface = (surface: React.ReactNode) => render(
+    <QueryClientProvider client={client}><LightboxProvider>{surface}</LightboxProvider></QueryClientProvider>,
+  );
+  const checkQuestion = async (trigger: HTMLElement) => {
+    await interact(() => { fireEvent.click(trigger); });
+    const question = within(screen.getByRole('dialog', { name: 'Remove photo?' }));
+    expect(question.getByRole('button', { name: 'Delete photo' })).toBeEnabled();
+    await interact(() => { fireEvent.click(question.getByRole('button', { name: 'Cancel' })); });
+  };
+
+  try {
+    const outfit = renderSurface(<OutfitPhoto outfit={{ id: 'look', selfie_photo: photo } as Outfit} />);
+    await checkQuestion(screen.getByRole('button', { name: 'Delete photo' }));
+    outfit.unmount();
+
+    const record = renderSurface(<OutfitRecordSections outfitId="look" record={{
+      id: 'look', notes: null, rating: null, ride_along_item_ids: [], pieces: [], suggested_dates: [], similar: [],
+      photos: [{ id: 'outfit-photo', urls: photo }],
+      wears: [{
+        id: 'wear', local_date: '2026-10-28', items: [], note: null, modification_notes: null,
+        photos: [{ id: 'wear-photo', urls: photo }],
+      }],
+    }} />);
+    const recordButtons = screen.getAllByRole('button', { name: 'Delete photo' });
+    expect(recordButtons).toHaveLength(2);
+    for (const trigger of recordButtons) await checkQuestion(trigger);
+    record.unmount();
+
+    const editor = renderSurface(<ItemDetailDialog item={item} open onOpenChange={vi.fn()} />);
+    await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
+    await checkQuestion(screen.getByTitle('Delete image'));
+    editor.unmount();
+
+    client.setQueryData(queryKeys.previewPhoto, { front: photo, quarter: photo, side: photo, dressed: photo });
+    const settings = renderSurface(<PreviewPhotoSettings />);
+    await interact(() => { fireEvent.click(screen.getByRole('button', { expanded: false })); });
+    const referenceButtons = screen.getAllByRole('button', { name: 'Remove' });
+    expect(referenceButtons).toHaveLength(4);
+    for (const trigger of referenceButtons) await checkQuestion(trigger);
+    settings.unmount();
+  } finally {
+    translation.mockRestore();
+    client.clear();
   }
 });

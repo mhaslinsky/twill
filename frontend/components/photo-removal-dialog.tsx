@@ -50,7 +50,7 @@ export function PhotoRemovalDialog({ trigger, src, onRemove, description, words 
   };
 
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <span ref={target}><DialogTrigger asChild>{trigger}</DialogTrigger></span>
+    <span className="contents" ref={target}><DialogTrigger asChild>{trigger}</DialogTrigger></span>
     <DialogContent className="max-w-sm" {...(description ? {} : { 'aria-describedby': undefined })}
       onCloseAutoFocus={(event) => {
         event.preventDefault();

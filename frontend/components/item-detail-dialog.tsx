@@ -783,9 +783,9 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         <Image src={img.thumbnail_url || img.image_url} alt="" fill className="object-cover" sizes="48px" />
                       </button>
                       {isEditing && (
-                        <div className="flex gap-1">
+                        <div className="absolute -top-1 -right-1 flex gap-0.5">
                           <button
-                            className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
+                            className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
                             onClick={() => {
                               setPrimary.mutate({ itemId: item.id, imageId: img.id });
@@ -796,7 +796,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           </button>
                           <PhotoRemovalDialog src={img.image_url}
                             trigger={<button type="button"
-                              className="grid size-11 place-items-center rounded-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
                               title={t('titles.deleteImage')}>
                               <X className="h-2.5 w-2.5" />
                             </button>}
