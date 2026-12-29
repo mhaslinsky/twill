@@ -84,7 +84,7 @@ function Watcher({ id, piecesKey, answer, active, waiting, resumed, onChange, on
     }
     return false;
   };
-  const { open, box, shown: boxShown } = useDrawBox({ ...hook, draw }, active, piecesChanged ? t('piecesChanged') : undefined);
+  const { open, box, shown: boxShown } = useDrawBox({ ...hook, draw, error: error && !piecesChanged }, active, piecesChanged ? t('piecesChanged') : undefined);
   const started = useRef(resumed);
   const pending = hook.pending || (preview === undefined && !error && !piecesChanged);
   const drawing = hook.serverDrawing || (sent && hook.drawing);
