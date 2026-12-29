@@ -17,7 +17,9 @@ def test_shards_keep_files_whole_and_cover_the_collection_once(monkeypatch):
         monkeypatch.setenv("CI_SHARD", shard)
         excluded = []
         config = SimpleNamespace(
-            hook=SimpleNamespace(pytest_deselected=lambda items: excluded.extend(items))
+            hook=SimpleNamespace(
+                pytest_deselected=lambda items, excluded=excluded: excluded.extend(items)
+            )
         )
         items = collected.copy()
         pytest_collection_modifyitems(config, items)
