@@ -129,7 +129,7 @@ async def test_deleting_a_photo_removes_its_row_and_file(
     (row,) = await photo_rows(db_session, preview_setup["user"])
     paths = dict(row.paths)
     assert on_disk(paths)
-    assert (await client.delete(url, headers=auth_headers, params={"shown": Path(paths["image_path"]).name})).status_code == 204
+    assert (await client.delete(url, headers=auth_headers, params={"shown": paths["image_path"].rsplit("/", 1)[-1]})).status_code == 204
     assert await photo_rows(db_session, preview_setup["user"]) == []
     assert not on_disk(paths)
 
