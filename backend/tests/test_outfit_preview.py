@@ -738,11 +738,19 @@ async def test_missing_disabled_rate_limit_and_ownership(
     "action", ["reference-delete", "reference-replace", "outfit-delete", "user-delete"]
 )
 async def test_cleanup(action, client, auth_headers, preview_setup, provider, db_session):
+    old = await upload(client, auth_headers)
     photo = await upload(client, auth_headers)
     saved = (await client.post(preview_setup["url"], headers=auth_headers)).json()
     files = list(preview_setup["folder"].glob("*.jpg"))
     assert len(files) == 4
     if action == "reference-delete":
+        for params, status in (({}, 422), ({"shown": old["image_url"].rsplit("/", 1)[-1]}, 409)):
+            rejected = await client.delete(PHOTO, headers=auth_headers, params=params)
+            assert rejected.status_code == status
+            if status == 409:
+                assert rejected.json()["detail"]["error_code"] == "PHOTO_CHANGED"
+            assert all(file.exists() for file in files)
+            assert (await client.get(preview_setup["url"], headers=auth_headers)).json() == saved
         assert (
             await client.delete(
                 PHOTO, headers=auth_headers, params={"shown": photo["image_url"].rsplit("/", 1)[-1]}

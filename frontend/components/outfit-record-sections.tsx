@@ -10,7 +10,7 @@ import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { PhotoButton } from '@/components/photo-button';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
-import { deleteOutfitPhoto } from '@/lib/delete-outfit-photo';
+import { deleteOutfitPhoto, photoChanged } from '@/lib/delete-outfit-photo';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { OutfitRecordDetail, RecordPhoto } from '@/lib/hooks/use-outfit-record';
@@ -33,7 +33,7 @@ function Section({ title, id, children }: { title: string; id?: string; children
 function Photos({ photos, alt, onRemove }: {
   photos: RecordPhoto[];
   alt: string;
-  onRemove: (id: string) => Promise<void>;
+  onRemove: (id: string, accepted: (changed?: boolean) => void) => Promise<void>;
 }) {
   const t = useTranslations('outfits.photo');
   if (!photos.length) return null;
@@ -47,7 +47,7 @@ function Photos({ photos, alt, onRemove }: {
           </PhotoButton>
           <PhotoRemovalDialog src={photo.urls.medium_url || photo.urls.image_url} alt={alt}
             trigger={<Button className="min-h-11" variant="ghost" size="sm">{t('remove')}</Button>}
-            onRemove={() => onRemove(photo.id)} />
+            onRemove={(accepted) => onRemove(photo.id, accepted)} />
         </div>
       ))}
     </div>
@@ -96,8 +96,15 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
   const client = useQueryClient();
   // The dialog resets its text when this object changes, so it is made once per opening.
   const [noted, setNoted] = useState<{ id: string; feedback: { rating: null; comment: string | null } }>();
-  const removePhoto = async (photoId: string) => {
-    await deleteOutfitPhoto(record.id, { photoId });
+  const photoText = useTranslations('outfits.photo');
+  const removePhoto = async (photoId: string, accepted: (changed?: boolean) => void) => {
+    try { await deleteOutfitPhoto(record.id, { photoId }); }
+    catch (error) {
+      if (!photoChanged(error)) throw error;
+      toast.info(photoText('changed'));
+      accepted(true);
+    }
+    accepted();
     invalidateOutfitCaches(client);
     // The photo can also sit on a copy's page or its record's.
     await client.invalidateQueries({ queryKey: queryKeys.everyOutfit });

@@ -1,14 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
-import { deleteOutfitPhoto } from '@/lib/delete-outfit-photo';
+import { deleteOutfitPhoto, photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoButton } from '@/components/photo-button';
-import { api, ApiError, API_BASE_PATH, getAccessToken } from '@/lib/api';
+import { api, API_BASE_PATH, getAccessToken } from '@/lib/api';
 import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
@@ -17,12 +17,9 @@ import type { Outfit } from '@/lib/types';
 function usePhotoUpdate(outfit: Outfit) {
   const client = useQueryClient();
   const { data: session } = useSession();
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const update = async (action: 'upload' | 'choice', value?: File | string) => {
-    if (pending) return;
-    setPending(true); setFailed(false);
-    try {
+  const mutation = useMutation({ mutationKey: [...queryKeys.outfit(outfit.id), 'photo-update'],
+    meta: { toastsOwnErrors: true },
+    mutationFn: async ({ action, value }: { action: 'upload' | 'choice'; value: File | string }) => {
       const path = `/outfits/${outfit.id}/photo`;
       if (action === 'upload') {
         const body = new FormData(); body.append('image', value as File);
@@ -34,10 +31,10 @@ function usePhotoUpdate(outfit: Outfit) {
         if (!response.ok) throw new Error('Photo upload failed');
       } else await api.patch(`${path}-choice`, { choice: value });
       invalidateOutfitCaches(client, outfit.id);
-    } catch { setFailed(true); }
-    finally { setPending(false); }
-  };
-  return { update, pending, failed, setFailed };
+    },
+  });
+  return { update: (action: 'upload' | 'choice', value: File | string) => mutation.mutate({ action, value }),
+    pending: mutation.isPending, failed: mutation.isError, reset: mutation.reset };
 }
 
 /** Which of the two pictures stands large, on the outfit page and on its card. */
@@ -63,8 +60,10 @@ export function OutfitPhoto({ outfit, large }: {
   large?: boolean;
 }) {
   const translate = useTranslations('outfits.photo');
-  const { update, pending, failed, setFailed } = usePhotoUpdate(outfit);
+  const { update, pending, failed, reset } = usePhotoUpdate(outfit);
   const [changed, setChanged] = useState(false);
+  const updating = useIsMutating({ mutationKey: [...queryKeys.outfit(outfit.id), 'photo-update'] });
+  if (updating && changed) setChanged(false);
   const client = useQueryClient();
   const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
@@ -81,16 +80,18 @@ export function OutfitPhoto({ outfit, large }: {
       }} />
     </label>
     {photo && <PhotoRemovalDialog key={photo.image_url} src={photo.medium_url || photo.image_url} alt={translate('title')}
-      onStart={() => { setFailed(false); setChanged(false); }}
+      onStart={() => { reset(); setChanged(false); }}
       trigger={<Button className="min-h-11" variant="outline" disabled={pending}>{translate('remove')}</Button>}
-      onRemove={async () => {
-        const shown = photo.image_url.split('?')[0].split('/').at(-1)!;
+      onRemove={async (accepted) => {
+        const shown = photoFilename(photo.image_url);
         try {
           await deleteOutfitPhoto(outfit.id, { shown });
         } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          if (!photoChanged(error)) throw error;
           setChanged(true);
+          accepted(true);
         }
+        accepted();
         invalidateOutfitCaches(client);
         await client.invalidateQueries({ queryKey: queryKeys.outfit(outfit.id) });
       }} />}

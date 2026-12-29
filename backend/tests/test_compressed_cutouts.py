@@ -363,9 +363,19 @@ async def test_inactive_live_copy_missing_after_gallery_delete_is_history(
     )
     assert response.status_code == 201, response.text
     gallery_id = response.json()["id"]
+    old_name = response.json()["image_url"].rsplit("/", 1)[-1]
     response = await client.post(prefix + f"/images/{gallery_id}/set-primary", headers=auth_headers)
     assert response.status_code == 200, response.text
     assert response.json()["image_path"] != inactive["image_path"]
+    address = prefix + f"/images/{gallery_id}"
+    for params, status in (({}, 422), ({"shown": old_name}, 409)):
+        rejected = await client.delete(address, headers=auth_headers, params=params)
+        assert rejected.status_code == status
+        if status == 409:
+            assert rejected.json()["detail"]["error_code"] == "PHOTO_CHANGED"
+        assert all(service.get_image_path(path).exists() for path in inactive.values())
+        assert all(service.get_image_path(path).exists() for path in paths_of(item).values())
+
     response = await client.delete(
         prefix + f"/images/{gallery_id}",
         headers=auth_headers,

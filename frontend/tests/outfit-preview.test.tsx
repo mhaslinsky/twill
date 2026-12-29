@@ -166,7 +166,7 @@ it('uploads, replaces, confirms removal and resets the file input', async () => 
   expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(0);
   fireEvent.click(within(question()).getByRole('button', { name: 'remove' }));
   await waitFor(() => expect(screen.queryByRole('img')).not.toBeInTheDocument());
-  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo', expect.objectContaining({ method: 'DELETE' }));
+  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?shown=full.jpg', expect.objectContaining({ method: 'DELETE' }));
   expect(client.getQueryState(['preview-photo'])?.isInvalidated).toBe(false);
 });
 
@@ -469,7 +469,7 @@ it('shows three angles and the photo in clothes, each with its own upload and re
   await waitFor(() => expect(screen.queryByRole('img', { name: 'side' })).not.toBeInTheDocument());
   expect(screen.getByRole('img', { name: 'quarter' })).toBeVisible();
   expect(screen.getByRole('img', { name: 'title' })).toBeVisible();
-  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?angle=side', expect.objectContaining({ method: 'DELETE' }));
+  expect(fetch).toHaveBeenCalledWith('/api/v1/users/me/preview-photo?shown=side&angle=side', expect.objectContaining({ method: 'DELETE' }));
 });
 
 it('leaves the photo in clothes out of the count of angles', async () => {
@@ -552,6 +552,7 @@ it('keeps the saved preview when deletion fails', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
   expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('failed');
+  expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }));
   expect(screen.getByRole('img')).toBeVisible();
 });

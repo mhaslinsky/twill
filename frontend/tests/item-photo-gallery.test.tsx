@@ -7,6 +7,7 @@ import { OutfitPhoto } from '@/components/outfit-photo';
 import { OutfitRecordSections } from '@/components/outfit-record-sections';
 import { PreviewPhotoSettings } from '@/components/preview-photo-settings';
 import { LightboxProvider } from '@/lib/lightbox-context';
+import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import commonWords from '@/messages/en/common.json';
 import outfitWords from '@/messages/en/outfits.json';
@@ -15,7 +16,7 @@ import wardrobeWords from '@/messages/en/wardrobe.json';
 import * as intl from 'next-intl';
 import { openItemMenu } from './item-menu';
 
-const mutations = vi.hoisted(() => ({ deleteImage: vi.fn(), setPrimary: vi.fn() }));
+const mutations = vi.hoisted(() => ({ deleteImage: vi.fn(), setPrimary: vi.fn().mockResolvedValue(undefined), primaryPending: false }));
 const preferenceState = vi.hoisted(() => ({ data: undefined as { wash_intervals: Record<string, number> } | undefined }));
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: preferenceState.data }),
@@ -28,7 +29,7 @@ vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: {} }) }
 vi.mock('@/lib/hooks/use-items', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/hooks/use-items')>();
   return Object.fromEntries(Object.keys(original).map((key) => [key,
-    () => ({ data: undefined, isPending: false, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : key === 'useSetPrimaryImage' ? mutations.setPrimary : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
+    () => ({ data: undefined, isPending: key === 'useSetPrimaryImage' && mutations.primaryPending, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : key === 'useSetPrimaryImage' ? mutations.setPrimary : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
   ]));
 });
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); preferenceState.data = undefined; });
@@ -169,7 +170,7 @@ it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo action
     await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
   }
   const mutation = action === 'titles.deleteImage' ? mutations.deleteImage : mutations.setPrimary;
-  expect(mutation).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
+  expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'shirt', imageId: 'extra' }));
   if (action === 'titles.deleteImage') {
     expect(screen.getByLabelText('open', { exact: true }).querySelector('img')).toHaveAttribute('src', '/extra.webp');
     await interact(() => { rerender(view({ ...customItem, additional_images: [] })); });
@@ -240,7 +241,7 @@ it('asks before deleting an extra photo and keeps the active comparison', async 
   expect(within(question()).getByRole('img')).toHaveAttribute('src', '/extra.webp');
   await confirm();
   expect(mutations.deleteImage.mock.calls).toEqual([
-    [{ itemId: 'shirt', imageId: 'extra' }], [{ itemId: 'shirt', imageId: 'extra' }],
+    [expect.objectContaining({ itemId: 'shirt', imageId: 'extra' })], [expect.objectContaining({ itemId: 'shirt', imageId: 'extra' })],
   ]);
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', '/redrawn.jpg');
@@ -325,9 +326,12 @@ it('uses the same question and confirm words for every own photo', async () => {
 });
 
 
-it('hides the gallery actions while switching the primary photo', async () => {
+it('recovers when the primary swap answer is lost', async () => {
   let finish!: () => void;
-  mutations.setPrimary.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  mutations.setPrimary.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    mutations.primaryPending = true;
+    finish = () => { mutations.primaryPending = false; reject(new Error('Offline')); };
+  }));
   const client = new QueryClient();
   const view = (value: Item) => <QueryClientProvider client={client}>
     <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
@@ -335,10 +339,15 @@ it('hides the gallery actions while switching the primary photo', async () => {
   const { rerender } = render(view(item));
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   await interact(() => { fireEvent.click(screen.getByTitle('titles.setAsPrimary')); });
-  expect(screen.queryByTitle('titles.setAsPrimary')).not.toBeInTheDocument();
-  expect(screen.queryByTitle('titles.deleteImage')).not.toBeInTheDocument();
-  await interact(finish);
-  expect(screen.queryByTitle('titles.deleteImage')).not.toBeInTheDocument();
+  await interact(() => { rerender(view(item)); });
+  expect(screen.queryByTitle('titles.setAsPrimary')).toBeDisabled();
+  expect(screen.queryByTitle('titles.deleteImage')).toBeDisabled();
+  await interact(() => { finish(); rerender(view(item)); });
+  mutations.deleteImage.mockRejectedValueOnce(new ApiError('Changed', 409, {detail: {error_code: 'PHOTO_CHANGED'}}));
+  await interact(() => { fireEvent.click(screen.getByTitle('titles.deleteImage')); });
+  await interact(() => { fireEvent.click(within(screen.getByRole('dialog', { name: 'confirmAngle' })).getByRole('button', { name: 'remove' })); });
+  expect(mutations.deleteImage).toHaveBeenCalledWith(expect.objectContaining({ imageId: 'extra', shown: 'extra.webp' }));
+  expect(screen.queryByRole('dialog', { name: 'confirmAngle' })).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('changed');
   await interact(() => { rerender(view({ ...item, image_url: '/extra.webp' })); });
-  expect(screen.getByTitle('titles.deleteImage')).toBeInTheDocument();
 });

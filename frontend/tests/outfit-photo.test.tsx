@@ -99,9 +99,9 @@ it('keeps the selfie URL without a background expiry refresh', async () => {
 });
 
 
-it('closes a stale photo question and refreshes the outfit', async () => {
+it.each([409, 404])('closes a stale photo question and refreshes the outfit on %s', async (status) => {
   vi.mocked(fetch).mockReset().mockResolvedValue({
-    ok: false, status: 409, json: async () => ({ detail: { error_code: 'PHOTO_CHANGED' } }),
+    ok: false, status, json: async () => ({ detail: { error_code: 'PHOTO_CHANGED' } }),
   } as Response);
   const client = createQueryClient();
   client.setQueryData(queryKeys.outfit('look'), {});

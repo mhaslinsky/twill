@@ -37,3 +37,21 @@ it('waits for the photo list before returning focus to its heading', async () =>
   await act(async () => { rerender(view(false)); finish(); });
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Photos' })).toHaveFocus());
 });
+
+
+it('allows Close during refresh and keeps confirmation disabled', async () => {
+  let finish!: () => void;
+  const refresh = new Promise<void>((resolve) => { finish = resolve; });
+  const remove = vi.fn(async (accepted: () => void) => { accepted(); await refresh; });
+  render(<PhotoRemovalDialog trigger={<button>Open</button>} onRemove={remove} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  const question = within(screen.getByRole('dialog'));
+  const confirm = question.getByRole('button', { name: 'remove' });
+  fireEvent.click(confirm);
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  fireEvent.click(question.getByRole('button', { name: 'close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(remove).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(); });
+});

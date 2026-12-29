@@ -75,6 +75,7 @@ import { toast } from 'sonner';
 import { SplitPhotoDialog } from '@/components/split-photo-dialog';
 import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
+import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
 import { CLOTHING_SUBTYPES, Item } from '@/lib/types';
@@ -251,8 +252,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const addImage = useAddItemImage();
   const deleteImage = useDeleteItemImage();
   const setPrimary = useSetPrimaryImage();
-  const [primaryChange, setPrimaryChange] = useState<{itemId: string; imageUrl: string | undefined}>();
-  const changingPrimary = primaryChange?.itemId === item?.id && primaryChange?.imageUrl === item?.image_url;
+  const [photoWasChanged, setPhotoWasChanged] = useState(false);
+  const photoText = useTranslations('outfits.photo');
   const deletedPhoto = useRef<{id: string; index: number} | null>(null);
   const queryClient = useQueryClient();
   const removalStartedFor = useRef<{ id: string; running: boolean } | null>(null);
@@ -792,36 +793,33 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                       >
                         <Image src={img.thumbnail_url || img.image_url} alt="" fill className="object-cover" sizes="48px" />
                       </button>
-                      {isEditing && !changingPrimary && (
+                      {isEditing && (
                         <div className="absolute -top-1 -right-1 flex gap-0.5">
                           <button
                             className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
-                            onClick={async () => {
-                              setPrimaryChange({ itemId: item.id, imageUrl: item.image_url });
-                              try {
-                                await setPrimary.mutateAsync({ itemId: item.id, imageId: img.id });
-                                setActiveImageIndex(0);
-                              } catch {
-                                setPrimaryChange(undefined);
-                              }
-                            }}
+                            disabled={setPrimary.isPending || deleteImage.isPending}
+                            onClick={() => { void setPrimary.mutateAsync({ itemId: item.id, imageId: img.id }).then(() => setActiveImageIndex(0), () => {}); }}
                           >
                             <Star className="h-2.5 w-2.5" />
                           </button>
                           <PhotoRemovalDialog src={img.image_url} alt={item.name || typeLabel(item.type)}
                             trigger={<button type="button"
                               className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
-                              title={t('titles.deleteImage')}>
+                              disabled={setPrimary.isPending} title={t('titles.deleteImage')}>
                               <X className="h-2.5 w-2.5" />
                             </button>}
-                            onRemove={async () => {
+                            onStart={() => setPhotoWasChanged(false)}
+                            onRemove={async (accepted) => {
                               deletedPhoto.current = { id: img.id, index: idx + comparisonImages.length };
                               try {
-                                await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id });
+                                await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id, shown: photoFilename(img.image_url), accepted: () => accepted() });
                               } catch (error) {
                                 deletedPhoto.current = null;
-                                throw error;
+                                if (!photoChanged(error)) throw error;
+                                setPhotoWasChanged(true);
+                                accepted(true);
+                                await invalidatePrimaryImageQueries(queryClient, item.id);
                               }
                             }} />
                         </div>
@@ -855,6 +853,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
               )}
             </div>
 
+            {photoWasChanged && <p role="status">{photoText('changed')}</p>}
             {/* Details */}
             <div className="space-y-4">
               {isEditing ? (

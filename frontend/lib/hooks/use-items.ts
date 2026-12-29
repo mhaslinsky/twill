@@ -668,9 +668,10 @@ export function useDeleteItemImage() {
 
   return useMutation({
     meta: { toastsOwnErrors: true },
-    mutationFn: async ({ itemId, imageId }: { itemId: string; imageId: string }) => {
+    mutationFn: async ({ itemId, imageId, shown, accepted }: { itemId: string; imageId: string; shown: string; accepted?: () => void }) => {
       applySessionToken(session);
-      return api.delete(`/items/${itemId}/images/${imageId}`);
+      await api.delete(`/items/${itemId}/images/${imageId}?shown=${encodeURIComponent(shown)}`);
+      accepted?.();
     },
     onSuccess: (_, variables) => {
       return invalidatePrimaryImageQueries(queryClient, variables.itemId);

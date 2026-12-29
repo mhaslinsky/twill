@@ -17,7 +17,9 @@ import { previewAngles, usePreviewPhoto } from '@/lib/hooks/use-outfit-preview';
 export function PreviewPhotoSettings() {
   const t = useTranslations('settings.previewPhoto');
   const common = useTranslations('common');
-  const { photos, loading, pending, error, save } = usePreviewPhoto();
+  const { photos, loading, pending, error, save, remove } = usePreviewPhoto();
+  const photoText = useTranslations('outfits.photo');
+  const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(false);
   const [scrollPending, setScrollPending] = useState(false);
   const card = useRef<HTMLDivElement>(null);
@@ -87,11 +89,13 @@ export function PreviewPhotoSettings() {
             {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url} alt={t(angle)}
               description={angle === 'front' ? t('confirm') : undefined}
               trigger={<button type="button" className={`${WORD_BUTTON} text-destructive`} disabled={pending}>{common('remove')}</button>}
-              onRemove={() => save(undefined, angle)} />}
+              onStart={() => setChanged(false)}
+              onRemove={(accepted) => remove({ angle, url: photo.image_url, accepted: (stale) => { if (stale) setChanged(true); accepted(stale); } })} />}
           </fieldset>;
         })}
       </div>
       {(loading || pending) && <p role="status">{common('loading')}</p>}
+      {changed && <p role="status">{photoText('changed')}</p>}
       {error && <p role="alert" className="text-destructive">{t('failed')}</p>}
     </div>
     </CollapsibleContent>

@@ -10,7 +10,7 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
   src?: string;
   alt?: string;
   onStart?: () => void;
-  onRemove: () => Promise<boolean | void>;
+  onRemove: (accepted: (changed?: boolean) => void) => Promise<boolean | void>;
   description?: string;
   words?: { title: string; confirm: string; failed: string };
 }) {
@@ -21,14 +21,17 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
   const opener = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLElement | null>(null);
   const running = useRef(false);
+  const accepted = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const changeOpen = (next: boolean) => {
-    if (!next && running.current) return;
+    if (running.current && (next ? accepted.current && refreshing : !accepted.current)) return;
     if (next) {
       running.current = false;
+      accepted.current = false;
       onStart?.();
       opener.current = target.current?.querySelector('button') ?? null;
       heading.current = target.current?.closest('section, fieldset, [role="dialog"]')
@@ -43,7 +46,12 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
     setPending(true);
     setFailed(false);
     try {
-      if (await onRemove() !== false) {
+      if (await onRemove((changed) => {
+        accepted.current = true;
+        setPending(false);
+        setRefreshing(true);
+        if (changed) setOpen(false);
+      }) !== false) {
         setOpen(false);
         return;
       }
@@ -51,6 +59,7 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
       // The photo stays available for another attempt.
     } finally {
       setPending(false);
+      setRefreshing(false);
     }
     running.current = false;
     setFailed(true);
@@ -82,8 +91,8 @@ export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, descr
       )}
       {failed && <p role="alert" className="text-sm text-destructive">{words?.failed ?? photo('failed')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button className="min-h-11" variant="outline" disabled={pending} onClick={() => changeOpen(false)}>{common('cancel')}</Button>
-        <Button className="min-h-11" variant="destructive" disabled={pending} onClick={confirm}>{words?.confirm ?? photo('remove')}</Button>
+        <Button className="min-h-11" variant="outline" disabled={pending} onClick={() => changeOpen(false)}>{common(refreshing ? 'close' : 'cancel')}</Button>
+        <Button className="min-h-11" variant="destructive" disabled={pending || refreshing || !open} onClick={confirm}>{words?.confirm ?? photo('remove')}</Button>
       </div>
     </DialogContent>
   </Dialog>;

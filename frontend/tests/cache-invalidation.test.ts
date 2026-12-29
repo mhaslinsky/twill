@@ -124,7 +124,7 @@ describe('mutation cache invalidation', () => {
     ['useAddItemImage', () => invalidatedKeys(useAddItemImage, { itemId: 'i1', file }), ITEM_ONLY],
     [
       'useDeleteItemImage',
-      () => invalidatedKeys(useDeleteItemImage, { itemId: 'i1', imageId: 'm1' }),
+      () => invalidatedKeys(useDeleteItemImage, { itemId: 'i1', imageId: 'm1', shown: 'photo.jpg' }),
       PHOTO_CHANGE,
     ],
     [

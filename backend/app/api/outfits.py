@@ -72,7 +72,7 @@ from app.services.wear_list_service import latest_wears
 from app.services.wear_service import AlreadyThis, WearService, require_wear, wear_http
 from app.services.weather_service import WeatherData
 from app.utils.auth import get_current_user
-from app.utils.photo_urls import optional_image_url
+from app.utils.photo_urls import optional_image_url, require_shown_photo
 from app.utils.preview_poses import PoseSetting
 from app.utils.rate_limit import rate_limit_by_user
 from app.utils.scales import RATING_MAX, RATING_MIN
@@ -2228,9 +2228,7 @@ async def delete_outfit_photo(
         raise HTTPException(422, "Provide exactly one of photo_id or shown")
     had_card = outfit.selfie_paths is not None
     if shown is not None:
-        image_path = (outfit.selfie_paths or {}).get("image_path")
-        if not image_path or image_path.rsplit("/", 1)[-1] != shown:
-            raise HTTPException(409, detail={"error_code": "PHOTO_CHANGED"})
+        require_shown_photo((outfit.selfie_paths or {}).get("image_path"), shown)
     if photo_id is None:
         await service.clear(outfit)
     else:
