@@ -661,3 +661,18 @@ it('keeps the mood after a failed request and starts the next day empty', async 
     date: TOMORROW, occasion: 'casual', include_items: [],
   })
 })
+
+it('keeps the mood after success and reuses it after the last option is set aside', async () => {
+  state.rows = []
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'blue layers' } })
+  await click('generate')
+  await tile('Fresh')
+  expect(mood).toHaveValue('blue layers')
+  await press('Fresh', 'more')
+  fireEvent.click(sheet().getByRole('button', { name: 'notToday' }))
+  await act(async () => { fireEvent.click(sheet().getByRole('button', { name: 'notToday' })) })
+  await waitFor(() => expect(posts(/suggest-options/)).toHaveLength(2))
+  expect(posts(/suggest-options/)[1][1]).toMatchObject({ date: TODAY, mood: 'blue layers' })
+})
