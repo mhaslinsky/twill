@@ -309,6 +309,8 @@ class ItemFilter(BaseModel):
     tagging_status: str | None = None
     favorite: bool | None = None
     needs_wash: bool | None = None
+    in_wash: bool = False
+    worn_since_wash: bool = False
     is_archived: bool = False
     search: str | None = None
     sort_by: str | None = None
@@ -526,6 +528,20 @@ class RemoveBackgroundRequest(BaseModel):
 class RemoveBackgroundQueuedResponse(BaseModel):
     status: Literal["queued"] = "queued"
     job_id: str
+
+
+class LaundryDoneRequest(BaseModel):
+    item_ids: list[UUID] = Field(min_length=1)
+
+
+class LaundryDoneFailure(BaseModel):
+    id: UUID
+    error: str
+
+
+class LaundryDoneResponse(BaseModel):
+    washed_ids: list[UUID]
+    failed: list[LaundryDoneFailure]
 
 
 class LogWashRequest(BaseModel):

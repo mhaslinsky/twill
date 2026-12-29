@@ -13,6 +13,7 @@ export interface Place {
 }
 
 export const CLEAR_OUT = '/dashboard/clear-out';
+export const LAUNDRY = '/dashboard/laundry';
 
 const PLACES: Place[] = [
   { id: 'today', href: '/dashboard', messageKey: 'today', group: 'main', claims: ['/dashboard/suggest', '/dashboard/plan'] },
@@ -22,6 +23,7 @@ const PLACES: Place[] = [
   { id: 'history', href: '/dashboard/history', messageKey: 'history', group: 'main', claims: ['/dashboard/history'] },
   { id: 'inspiration', href: '/dashboard/inspiration', messageKey: 'inspiration', group: 'top', claims: ['/dashboard/inspiration'] },
   { id: 'more', href: '/dashboard/more', messageKey: 'more', group: 'main' },
+  { id: 'laundry', href: LAUNDRY, messageKey: 'laundry', group: 'more' },
   { id: 'suggest', href: '/dashboard/suggest', messageKey: 'suggestOutfit', group: 'more' },
   { id: 'outfits', href: '/dashboard/outfits', messageKey: 'outfits', group: 'more' },
   { id: 'trips', href: '/dashboard/trips', messageKey: 'trips', group: 'more' },

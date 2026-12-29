@@ -43,6 +43,7 @@ interface ItemPickerProps {
   slotFilters?: boolean;
   /** A piece that cannot be picked, such as the one a rule is for. */
   withoutId?: string;
+  canPick?: (item: Item) => boolean;
 }
 
 export function ItemPicker({
@@ -55,6 +56,7 @@ export function ItemPicker({
   outfitTypesOnly = false,
   slotFilters = false,
   withoutId,
+  canPick,
 }: ItemPickerProps) {
   const typeLabel = useTypeLabel();
   const t = useTranslations('outfits.itemPicker');
@@ -113,8 +115,8 @@ export function ItemPicker({
     const role = ITEM_ROLE[itemType];
     const itemSlot = TYPE_SLOT[itemType];
     const inSlot = itemSlot ? itemSlot === slot : (SLOT_ROLES[slot] as string[]).includes(role);
-    return item.id !== withoutId && (!outfitTypesOnly || role !== 'underwear') && (!slotFilters || slot === 'all' || inSlot);
-  }, [outfitTypesOnly, slotFilters, slot, withoutId]);
+    return item.id !== withoutId && (!canPick || canPick(item)) && (!outfitTypesOnly || role !== 'underwear') && (!slotFilters || slot === 'all' || inSlot);
+  }, [canPick, outfitTypesOnly, slotFilters, slot, withoutId]);
   const items = (accumulatedItems.length > 0 ? accumulatedItems : itemsData?.items ?? [])
     .filter(matchesSlot);
 
@@ -130,14 +132,14 @@ export function ItemPicker({
     if (itemsData?.items.some((item) => !accumulatedIds.has(item.id))) return;
     const container = scrollContainerRef.current;
     const fillList = () => {
-      if (slotFilters && container && container.scrollHeight <= container.clientHeight + 100) loadMore();
+      if ((slotFilters || canPick) && container && container.scrollHeight <= container.clientHeight + 100) loadMore();
     };
     if (itemsData?.items.every((item) => !matchesSlot(item))) loadMore();
     fillList();
     const observer = new ResizeObserver(fillList);
     if (container) observer.observe(container);
     return () => observer.disconnect();
-  }, [items.length, slot, slotFilters, outfitTypesOnly, itemsData, loadMore, matchesSlot, accumulatedItems]);
+  }, [items.length, slot, slotFilters, canPick, outfitTypesOnly, itemsData, loadMore, matchesSlot, accumulatedItems]);
 
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {

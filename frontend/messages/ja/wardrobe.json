@@ -1,4 +1,17 @@
 {
+  "laundry": {
+    "inWash": "洗濯待ち",
+    "empty": "洗濯待ちのアイテムはありません。",
+    "wornSinceWash": "前回の洗濯後に着用",
+    "noneWorn": "前回の洗濯後に着用したアイテムはありません。",
+    "addPieces": "アイテムを追加",
+    "markWashed": "{count}点を洗濯済みにする",
+    "washed": "{count}点を洗濯済みにしました",
+    "washError": "洗濯済みにできませんでした",
+    "loadError": "洗濯リストを読み込めませんでした",
+    "wears": "{count}回着用",
+    "closetCount": "{count}点が洗濯待ち"
+  },
   "clearOut": {
     "noWear": "{date}以降の着用記録なし",
     "keep": "残す",

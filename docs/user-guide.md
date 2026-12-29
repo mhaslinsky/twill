@@ -343,8 +343,10 @@ The **Outfit** switches save which clothing types should distinguish one outfit 
 
 1. For a type set to **Count wears**, open an item and edit **Wash Interval** to override its type interval. To clear an override and use the type interval, leave the field blank and save. The **Default** placeholder shows the type interval.
 2. Use **Put in the wash** if it needs washing earlier. This puts every copy of the item in the wash. It is offered only while no copy is in the wash.
-3. After washing, open **Closet**, then **Filter** on a phone or the column on a computer, open **More**, choose **Needs wash**, open the clean items, and select **Mark Washed**. This resets their wash status so they can return to suggestions and makes every copy clean again.
-4. An item with only some copies in the wash from wear is not listed under **Needs wash**. Find it by its clean count on the wardrobe card (such as **1 of 3 clean**), open it, and select **Mark Washed**. The button shows **Mark Washed** whenever any copy is in the wash.
+3. Open **More > Laundry** or follow the laundry count under the groups in **Closet**. **In the wash** includes items with only some copies dirty and shows how many copies are still clean. Untick anything you did not wash. Footwear starts unticked. Select **Mark [count] washed** to make every copy of the ticked items clean.
+4. To add laundry, select **Put in the wash** next to an item under **Worn since last wash**, or use **Add pieces** to choose items from your closet and put them in the wash.
+
+**Worn since last wash** leaves out footwear, belts, bags and other accessories and lists the most due pieces first.
 
 When you undo a wear and leave an item unchecked under **Washed since?**, the app removes its later wash records and rebuilds its wash status using the current laundry mode. This restores any **Put in the wash** mark those washes cleared. In **I'll mark it** mode, an item stays clean if the removed washes cleared only dirt from counted wears. After you switch back to **Count wears**, undo counts the remaining wears using the current wash interval.
 

@@ -53,6 +53,8 @@ function itemListQuery(filters: ItemListFilter, page: number, pageSize: number) 
       if (filters.search) params.search = filters.search;
       if (filters.favorite !== undefined) params.favorite = String(filters.favorite);
       if (filters.needs_wash !== undefined) params.needs_wash = String(filters.needs_wash);
+      if (filters.in_wash) params.in_wash = 'true';
+      if (filters.worn_since_wash) params.worn_since_wash = 'true';
       if (filters.is_archived !== undefined) params.is_archived = String(filters.is_archived);
       if (filters.sort_by) params.sort_by = filters.sort_by;
       if (filters.sort_order) params.sort_order = filters.sort_order;
@@ -534,6 +536,31 @@ export function usePutInWash() {
       queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.item(id) });
       invalidateOutfitViews(queryClient);
+    },
+  });
+}
+
+export function useLaundryDone() {
+  const queryClient = useQueryClient();
+  const { data: session } = useSession();
+
+  return useMutation({
+    meta: { toastsOwnErrors: true },
+    mutationFn: (ids: string[]) => {
+      applySessionToken(session);
+      return drainIdList<BulkBatchResponse & { washed_ids: string[] }>(
+        '/items/laundry-done', {}, ids, [],
+      );
+    },
+    onSettled: async (_, __, ids) => {
+      invalidateOutfitViews(queryClient);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
+        ...ids.flatMap((id) => [
+          queryClient.invalidateQueries({ queryKey: queryKeys.item(id) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.washHistory(id) }),
+        ]),
+      ]);
     },
   });
 }

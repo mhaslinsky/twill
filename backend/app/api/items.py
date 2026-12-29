@@ -72,6 +72,9 @@ from app.schemas.item import (
     ItemResponse,
     ItemUpdate,
     ItemUpdateResponse,
+    LaundryDoneFailure,
+    LaundryDoneRequest,
+    LaundryDoneResponse,
     LogWashRequest,
     LogWearRequest,
     PhotoRedrawRequest,
@@ -229,6 +232,8 @@ async def list_items(
     tagging_status: str | None = None,
     favorite: bool | None = None,
     needs_wash: bool | None = None,
+    in_wash: bool = False,
+    worn_since_wash: bool = False,
     is_archived: bool = False,
     search: str | None = None,
     sort_by: str | None = None,
@@ -248,6 +253,8 @@ async def list_items(
             tagging_status=tagging_status,
             favorite=favorite,
             needs_wash=needs_wash,
+            in_wash=in_wash,
+            worn_since_wash=worn_since_wash,
             is_archived=is_archived,
             search=search,
             sort_by=sort_by,
@@ -1487,6 +1494,36 @@ async def get_tagging_progress(
         avg_duration_seconds=round(avg_duration, 1) if avg_duration is not None else None,
         eta_seconds=eta,
         concurrency=concurrency,
+    )
+
+
+@router.post("/laundry-done", response_model=LaundryDoneResponse)
+async def laundry_done(
+    request: LaundryDoneRequest,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> LaundryDoneResponse:
+    limit = settings.max_bulk_action_count
+    if len(request.item_ids) > limit:
+        raise HTTPException(400, f"Maximum {limit} items per bulk action")
+    item_ids = set(request.item_ids)
+    owned_ids = set(
+        await db.scalars(
+            select(ClothingItem.id).where(
+                ClothingItem.id.in_(item_ids), ClothingItem.user_id == current_user.id, owned_item()
+            )
+        )
+    )
+    washed_ids = await ItemService(db).laundry_done(
+        current_user.id, get_user_today(current_user), owned_ids
+    )
+    await db.commit()
+    return LaundryDoneResponse(
+        washed_ids=washed_ids,
+        failed=[
+            LaundryDoneFailure(id=item_id, error="Item not found")
+            for item_id in sorted(item_ids - owned_ids)
+        ],
     )
 
 

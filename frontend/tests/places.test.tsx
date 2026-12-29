@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhoneNav } from '@/components/phone-nav';
 import { TopNav } from '@/components/top-nav';
-import { currentPlace, morePlaces, phonePlaces, places, settingsPlaces, topPlaces } from '@/lib/places';
+import { currentPlace, morePlaces, phonePlaces, placeAt, places, settingsPlaces, topPlaces } from '@/lib/places';
 
 const state = vi.hoisted(() => ({ family: false }));
 vi.mock('@/lib/feature-switches', () => ({
@@ -37,6 +37,14 @@ it('reaches every place from the phone bar or More', () => {
 it('lists Clear out under More, next to Analytics', () => {
   const listed = morePlaces().map((place) => place.href);
   expect(listed[listed.indexOf('/dashboard/analytics') + 1]).toBe('/dashboard/clear-out');
+});
+
+it('puts Laundry first in the More group and names it on both layouts', () => {
+  const laundry = '/dashboard/laundry';
+  expect(morePlaces().find((place) => place.group === 'more')?.href).toBe(laundry);
+  expect(placeAt(laundry).messageKey).toBe('laundry');
+  expect(currentPlace(laundry, 'phone')).toBe('more');
+  expect(currentPlace(laundry, 'top')).toBe('more');
 });
 
 it('leaves a switched off feature out of every list', () => {

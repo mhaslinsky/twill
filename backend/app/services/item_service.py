@@ -23,6 +23,7 @@ from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.models.preference import UserPreference
 from app.schemas.item import USER_TAG_KEYS, ItemCreate, ItemFilter, ItemUpdate
+from app.utils.garment_vocabulary import types_for_role
 from app.utils.item_search import (
     GROUPS,
     search_clause,
@@ -38,6 +39,12 @@ from app.utils.washing import (
     wash_interval,
 )
 from app.workers.queues import IMAGE_PROCESSING_KINDS
+
+FOOTWEAR_TYPES = frozenset(types_for_role("footwear"))
+
+
+def in_wash():
+    return or_(ClothingItem.needs_wash.is_(True), ClothingItem.clean_count < ClothingItem.quantity)
 
 
 @dataclass
@@ -185,6 +192,15 @@ class ItemService:
 
         if filters.needs_wash is not None:
             query = query.where(ClothingItem.needs_wash == filters.needs_wash)
+        if filters.in_wash:
+            query = query.where(in_wash())
+        if filters.worn_since_wash:
+            query = query.where(
+                ~in_wash(),
+                ClothingItem.wears_since_wash > 0,
+                ~never_washed(ClothingItem),
+                ClothingItem.type.not_in(FOOTWEAR_TYPES | set(types_for_role("accessory"))),
+            )
 
         if filters.seasons:
             query = query.where(season_clause(filters.seasons))
@@ -849,6 +865,35 @@ class ItemService:
             self.db.expire(item)
         await self.db.flush()
         return histories
+
+    async def laundry_done(
+        self, user_id: UUID, washed_at: date, item_ids: set[UUID] | None = None
+    ) -> list[UUID]:
+        selection = (
+            ClothingItem.id.in_(item_ids)
+            if item_ids is not None
+            else ClothingItem.type.not_in(FOOTWEAR_TYPES)
+        )
+        # A second request rechecks dirtiness after acquiring the row lock.
+        result = await self.db.execute(
+            select(ClothingItem)
+            .where(
+                owned_item(),
+                ClothingItem.user_id == user_id,
+                ClothingItem.is_archived.is_(False),
+                in_wash(),
+                ~never_washed(ClothingItem),
+                selection,
+            )
+            .order_by(ClothingItem.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        washed = []
+        for item in result.scalars().all():
+            await self.log_wash(item=item, washed_at=washed_at)
+            washed.append(item.id)
+        return washed
 
     async def log_wash(
         self,
