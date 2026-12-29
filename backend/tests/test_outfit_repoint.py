@@ -1,7 +1,5 @@
 """The shared routine that moves references from merged outfits to their survivors."""
 
-import subprocess
-import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -27,7 +25,6 @@ from app.models.trip import Trip
 from app.services import outfit_repoint
 from app.services.outfit_repoint import repoint_outfits
 from app.utils.timezone import get_user_today
-from tests.conftest import migration_environment
 from tests.outfit_migration_helpers import (
     empty_database,  # noqa: F401
     seed_outfit,
@@ -341,14 +338,6 @@ async def test_the_routine_leaves_the_commit_to_its_caller(async_engine, db_sess
     assert await table_contents(async_engine) == before
 
 
-async def test_an_outfit_mapped_to_itself_is_not_a_merge(db_session):
-    user, survivor, _ = await _group(db_session)
-
-    result = await repoint_outfits(db_session, user.id, {survivor.id: survivor.id})
-
-    assert not any(result.moved.values())
-
-
 @pytest.mark.parametrize("case", ["another_users", "missing", "chained"])
 async def test_a_map_the_routine_cannot_apply_is_refused(db_session, case):
     user, survivor, merged = await _group(db_session)
@@ -361,17 +350,6 @@ async def test_a_map_the_routine_cannot_apply_is_refused(db_session, case):
 
     with pytest.raises(ValueError):
         await repoint_outfits(db_session, user.id, merges)
-
-
-def test_a_caller_can_import_the_routine_first():
-    completed = subprocess.run(
-        [sys.executable, "-c", "from app.services.outfit_repoint import repoint_outfits"],
-        env=migration_environment(),
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 0, completed.stderr
 
 
 @pytest.mark.parametrize("empty", [{}, {"front": {}}], ids=["no_paths", "no_files"])

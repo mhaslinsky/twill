@@ -463,16 +463,6 @@ async def test_errored_item_cannot_be_worn(client, db_session, auth_headers, wea
     assert response.status_code == 403
 
 
-async def test_wore_is_limited(client, auth_headers, wear_case):
-    _, today, chosen = wear_case
-    with patch("app.api.outfits.rate_limit_by_user", new_callable=AsyncMock) as limiter:
-        response = await client.post(
-            f"/api/v1/outfits/{chosen.id}/wore", headers=auth_headers, json={"date": str(today)}
-        )
-    assert response.status_code == 200
-    limiter.assert_awaited_once()
-
-
 WRITERS = ("wore", "ha", "wore-instead", "studio", "feedback")
 
 

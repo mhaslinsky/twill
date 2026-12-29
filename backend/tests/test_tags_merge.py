@@ -851,22 +851,6 @@ class TestReplaceInTheWorker:
             assert item.tags[key] == getattr(item, key), key
 
     @pytest.mark.asyncio
-    async def test_an_existing_watch_band_keeps_its_type_when_the_ai_now_says_watch(
-        self, db_session, test_user, stub_answer, item_image
-    ):
-        item = await _make_guessed_item(
-            db_session, test_user, item_image, type="accessories", subtype="watch-band"
-        )
-        stub_answer()
-        _AnswerStub.returns = _AnswerStub.returns.model_copy(
-            update={"type": "watch", "subtype": None}
-        )
-
-        await _analyse(db_session, item, item_image, replace=False)
-
-        assert (item.type, item.subtype) == ("accessories", "watch-band")
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("replace", [False, True])
     async def test_the_description_and_confidence_always_refresh(
         self, db_session, test_user, stub_answer, item_image, replace

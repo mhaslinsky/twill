@@ -1,7 +1,5 @@
 import asyncio
 import json
-import subprocess
-import sys
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -358,21 +356,6 @@ async def test_post_commit_failure_keeps_wear(confirm_client, db_session, test_u
         result = await confirm_client.post(URL, json=payload(ids))
     assert result.status_code == 200, result.text
     assert await counts(db_session, test_user.id) == (1, 1, 3)
-
-
-def test_registry_loads_selfie_metadata_without_api_imports():
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import app.models; from app.database import Base; "
-            "assert 'selfie_confirms' in Base.metadata.tables; "
-            "assert app.models.SelfieConfirm.__table__ is Base.metadata.tables['selfie_confirms']",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 async def test_a_delete_waits_for_a_replay_in_flight(

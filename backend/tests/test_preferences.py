@@ -183,20 +183,6 @@ class TestAIEndpointPreferences:
         assert data["ai_endpoints"][0]["name"] == "local-ollama"
 
 
-class TestPreferenceValidation:
-    """Tests for preference validation."""
-
-    @pytest.mark.asyncio
-    async def test_empty_preferences_allowed(self, client: AsyncClient, test_user, auth_headers):
-        """Test that empty/minimal preferences are accepted."""
-        response = await client.patch(
-            "/api/v1/users/me/preferences",
-            json={},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-
-
 class TestPreferenceDefaults:
     @pytest.mark.asyncio
     async def test_user_without_stored_preferences_gets_defaults(

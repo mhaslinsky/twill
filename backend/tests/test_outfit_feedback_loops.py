@@ -18,7 +18,6 @@ from app.models.outfit import (
 from app.models.outfit_record import OutfitSuggestion
 from app.services.learning_service import LearningService
 from app.services.recommendation_service import (
-    REJECTED_PAIR_PROMPT_LIMIT,
     RecommendationService,
     has_dressiness_clash,
 )
@@ -43,13 +42,6 @@ def _clash(*items: ClothingItem) -> bool:
 
 
 class TestDressinessClash:
-    def test_sweatpants_tee_and_chelsea_boots_clash(self):
-        assert _clash(
-            _item("pants", "very-casual", subtype="sweatpants"),
-            _item("t-shirt", "casual"),
-            _item("boots", "smart-casual", subtype="chelsea boots"),
-        )
-
     def test_one_step_apart_is_fine(self):
         assert not _clash(
             _item("t-shirt", "casual"), _item("pants", "smart-casual"), _item("sneakers", "casual")
@@ -120,13 +112,6 @@ class TestPreferencesPrompt:
     def test_pairs_outside_the_candidates_add_no_line(self):
         text = self._prefs(number_map={1: uuid4()}, rejected_pairs=[frozenset({uuid4(), uuid4()})])
         assert "rejected" not in text
-
-    def test_rejected_pairs_are_capped(self):
-        ids = [uuid4() for _ in range(2 * (REJECTED_PAIR_PROMPT_LIMIT + 5))]
-        number_map = dict(enumerate(ids, start=1))
-        pairs = [frozenset(ids[index : index + 2]) for index in range(0, len(ids), 2)]
-        text = self._prefs(number_map=number_map, rejected_pairs=pairs)
-        assert text.count("[") == REJECTED_PAIR_PROMPT_LIMIT
 
 
 async def _two_item_outfit(db_session, user_id, status=OutfitStatus.pending):

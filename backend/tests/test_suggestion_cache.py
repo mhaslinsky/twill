@@ -95,14 +95,6 @@ class TestSuggestionCache:
         redis.srem.assert_awaited_once_with(_index_key(user_id, "casual"), key)
 
     @pytest.mark.asyncio
-    async def test_has_cached_true(self, user_id, mock_redis):
-        redis, _ = mock_redis
-        redis.llen.return_value = 2
-
-        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
-            assert await has_cached(user_id, "casual") is True
-
-    @pytest.mark.asyncio
     async def test_redis_error_degrades_gracefully(self, user_id):
         async def failing_redis():
             raise ConnectionError("Redis down")

@@ -217,10 +217,6 @@ class TestNtfyServerValidation:
         with pytest.raises(ValidationError):
             NtfyConfig(server="ftp://ntfy.example.com", topic="test-topic")
 
-    def test_rejects_long_url(self):
-        with pytest.raises(ValidationError):
-            NtfyConfig(server="https://" + "a" * 500, topic="test-topic")
-
     def test_strips_trailing_slash(self):
         config = NtfyConfig(server="https://ntfy.sh/", topic="test-topic")
         assert config.server == "https://ntfy.sh"

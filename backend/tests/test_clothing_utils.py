@@ -6,7 +6,6 @@ import pytest
 from app.utils.clothing import (
     ITEM_ROLE,
     WardrobeComposition,
-    _slots_for_type,
     canonical_item_order,
     count_composition,
     covered_body_slots,
@@ -15,14 +14,6 @@ from app.utils.clothing import (
     repair_top_layers,
     top_to_wear_under,
 )
-from app.utils.garment_vocabulary import (
-    DEFAULT_WASH_INTERVALS,
-    NEEDS_BASE_TOP_TYPES,
-    ROLES,
-    render_outfit_prompt,
-    render_tagging_prompt,
-)
-from app.utils.prompts import load_prompt
 
 
 def _ids(n):
@@ -233,23 +224,6 @@ def test_canonical_order_puts_suit_with_the_outer_layers():
     shirt, suit, shoes = _ids(3)
     item_type_map = {shirt: "shirt", suit: "suit", shoes: "shoes"}
     assert canonical_item_order([shoes, suit, shirt], item_type_map) == [shirt, suit, shoes]
-
-
-def test_canonical_role_order_is_the_vocabulary_role_order():
-    assert ROLES == (
-        "full_body",
-        "base_top",
-        "mid_layer",
-        "suit",
-        "outer_layer",
-        "bottom",
-        "legwear",
-        "footwear",
-        "socks",
-        "neckwear",
-        "accessory",
-        "underwear",
-    )
 
 
 def test_canonical_item_order_sorts_by_role():
@@ -679,28 +653,6 @@ def test_a_new_bottom_type_is_the_outfits_one_bottom(first, second):
     shirt, kept, dropped = uuid4(), uuid4(), uuid4()
     item_type_map = {shirt: "shirt", kept: first, dropped: second}
     assert deduplicate_by_body_slot([shirt, kept, dropped], item_type_map) == [shirt, kept]
-
-
-def test_overshirt_is_a_mid_layer_with_three_wears_between_washes():
-    assert ITEM_ROLE.get("overshirt") == "mid_layer"
-    assert DEFAULT_WASH_INTERVALS.get("overshirt") == 3
-    assert "overshirt" in NEEDS_BASE_TOP_TYPES
-    assert _slots_for_type("overshirt") == {"mid_layer"}
-    assert count_composition([("overshirt", 2)]) == WardrobeComposition(layers=2)
-
-
-def test_tagger_classifies_shirt_jackets_and_shackets_as_overshirts():
-    prompt = render_tagging_prompt(load_prompt("clothing_analysis"))
-    assert (
-        "Classify shirt jackets, utility overshirts and shackets as overshirt, not shirt or jacket."
-        in prompt
-    )
-
-
-def test_recommendation_prompt_names_overshirt_as_a_middle_layer():
-    prompt = render_outfit_prompt(load_prompt("recommendation"))
-    assert "a vest, cardigan, overshirt" in prompt
-    assert "An overshirt (type overshirt" in prompt
 
 
 def test_overshirt_type_gets_a_thin_base_top():

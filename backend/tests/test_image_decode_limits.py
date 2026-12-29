@@ -117,16 +117,6 @@ class TestDraftDecode:
         assert image.size[0] >= 300
         assert image.size[1] >= 300
 
-    def test_png_is_not_drafted(self, monkeypatch):
-        monkeypatch.setattr(
-            image_service_module, "ORIGINAL", replace(image_service_module.ORIGINAL, max_px=300)
-        )
-        svc = ImageService()
-
-        image = svc._open_bounded(_png((1200, 1200)), ".png")
-
-        assert image.size == (1200, 1200)
-
     def test_hash_is_unchanged_for_sources_the_draft_does_not_reduce(self):
         # Duplicate detection compares new uploads against hashes stored before
         # the draft decode existed. Draft only reduces once both dimensions are

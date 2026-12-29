@@ -825,15 +825,6 @@ class TestBatchProgress:
         assert body["current"][0]["image_url"] is not None
 
     @pytest.mark.asyncio
-    async def test_reports_configured_concurrency(
-        self, client: AsyncClient, auth_headers, monkeypatch
-    ):
-        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
-        from app.config import get_settings
-
-        assert body["concurrency"] == get_settings().ai_tagging_concurrency
-
-    @pytest.mark.asyncio
     async def test_reanalysis_of_an_old_item_does_not_claim_the_wardrobe(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
     ):

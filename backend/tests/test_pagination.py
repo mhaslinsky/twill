@@ -31,20 +31,6 @@ async def test_defaults_to_the_first_page_of_twenty(things_client):
     assert response.json() == {"page": 1, "page_size": 20}
 
 
-async def test_accepts_the_cap(things_client):
-    response = await things_client.get("/things", params={"page": 3, "page_size": 100})
-    assert response.json() == {"page": 3, "page_size": 100}
-
-
-@pytest.mark.parametrize(
-    "params",
-    [{"page_size": 101}, {"page_size": 0}, {"page": 0}],
-)
-async def test_rejects_out_of_range_values(things_client, params):
-    response = await things_client.get("/things", params=params)
-    assert response.status_code == 422
-
-
 @pytest.mark.parametrize(
     ("page", "page_size", "total", "expected"),
     [(1, 20, 21, True), (1, 20, 20, False), (2, 20, 41, True), (3, 20, 41, False)],

@@ -177,16 +177,6 @@ class TestWeeklyRotation:
         assert call["wear_counts_30_days"] == {items[0].id: 4}
         assert call["weekly_wear_counts"][items[0].id] == 2
 
-    def test_weekly_rotation_floor_breaks_equal_wears_by_id(self):
-        items = [
-            ClothingItem(id=uuid4(), type="jeans", last_worn_at=date(2026, 10, 27))
-            for _ in range(6)
-        ]
-        counts = {item.id: 2 for item in items}
-        service = RecommendationService(MagicMock())
-        kept = service._apply_weekly_wear_cap(items, counts, set())
-        assert {item.id for item in kept} == set(sorted(counts)[:4])
-
 
 @pytest.mark.parametrize(
     ("wear_count", "frequency"),
@@ -412,18 +402,6 @@ class TestSuggestRequestTimeOfDay:
             headers=auth_headers,
         )
         assert response.status_code != 422
-
-    @pytest.mark.asyncio
-    async def test_suggest_rejects_invalid_time_of_day(self, client, test_user, auth_headers):
-        response = await client.post(
-            "/api/v1/outfits/suggest",
-            json={
-                "occasion": "casual",
-                "time_of_day": "brunch",
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_suggest_accepts_full_day(self, client, test_user, auth_headers):

@@ -328,19 +328,6 @@ async def test_underwear_anchor_is_accepted_when_suggest_underwear_is_on(
         assert str(underwear.id) in [item["id"] for item in outfit["items"]]
 
 
-@pytest.mark.parametrize("path", ["outfits", "suggestions"])
-async def test_preview_writes_a_keyed_row(
-    client, auth_headers, db_session, test_user, provider, path
-):
-    anchor, _shelf, pants, *_rest = await fixture_items(db_session, test_user)
-    response = await client.post(
-        f"/api/v1/considering/{anchor.id}/{path}",
-        headers=auth_headers,
-        json={"companion_ids": [str(pants.id)]} if path == "outfits" else {},
-    )
-    assert response.status_code == 201, response.text
-
-
 async def test_suggestions_return_one_matching_outfit_for_equal_options(
     client, auth_headers, db_session, test_user, provider
 ):

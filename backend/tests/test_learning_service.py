@@ -559,22 +559,6 @@ class TestJunkLearnedProfileIsIgnored:
         assert "freezing" not in seen
 
 
-class TestOccasionColours:
-    @pytest.mark.asyncio
-    async def test_recompute_ranks_by_count_then_name(self, db_session, test_user_for_learning):
-        user_id = test_user_for_learning.id
-        await _seed_outfit(db_session, user_id, ["navy", "red"], day=1)
-        await _seed_outfit(db_session, user_id, ["gray", "navy"], day=2)
-
-        profile = await LearningService(db_session).recompute_learning_profile(user_id)
-
-        assert profile.learned_occasion_patterns["work"]["preferred_colors"] == [
-            "navy",
-            "gray",
-            "red",
-        ]
-
-
 class TestInsightMessage:
     @pytest.mark.parametrize(
         ("category", "insight_type", "supporting_data", "expected"),

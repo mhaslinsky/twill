@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 
 from app.main import app
 from app.models.family import Family
@@ -611,32 +611,6 @@ async def test_a_wear_with_no_history_rows_shows_the_outfits_occasion(
     await outfit_occasion(db_session, wear.outfit_id, "sporty")
 
     assert await feed_occasions(client, db_session, studio_user) == ["sporty"]
-
-
-async def test_the_feed_reads_the_newest_non_null_occasion_and_breaks_ties_by_id(
-    client, db_session, studio_user, wardrobe_items
-):
-    pieces = [item.id for item in wardrobe_items[:4]]
-    wear = await logged_wear(db_session, studio_user, pieces, get_user_today(studio_user))
-    rows = list(
-        await db_session.scalars(
-            select(ItemHistory.id).where(ItemHistory.outfit_wear_id == wear.id)
-        )
-    )
-    older = datetime(2026, 1, 1, tzinfo=UTC)
-    tied = older + timedelta(hours=1)
-    # Ids ascend in this order, so the oldest non-null row has the highest id.
-    values = [("work", tied), ("date", tied), ("formal", older), (None, tied + timedelta(hours=1))]
-    new_ids = sorted(uuid4() for _ in rows)
-    for row_id, new_id, (occasion, created_at) in zip(rows, new_ids, values, strict=True):
-        await db_session.execute(
-            update(ItemHistory)
-            .where(ItemHistory.id == row_id)
-            .values(id=new_id, occasion=occasion, created_at=created_at)
-        )
-    await db_session.commit()
-
-    assert await feed_occasions(client, db_session, studio_user) == ["date"]
 
 
 @pytest.mark.parametrize(

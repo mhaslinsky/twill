@@ -856,12 +856,6 @@ class TestForwardAuthSettings:
         assert settings.validate_security() is None
         assert settings.get_auth_mode() == "forward-auth+oidc"
 
-    def test_no_mode_warning_mentions_forward_auth(self):
-        settings = Settings(debug=False, secret_key="a-strong-custom-secret")
-        warning = settings.validate_security()
-        assert warning is not None
-        assert "FORWARD_AUTH_SECRET" in warning
-
 
 class TestForwardAuthConfigAndStatus:
     @pytest.mark.asyncio

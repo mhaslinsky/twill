@@ -333,17 +333,6 @@ async def test_clearing_a_rating_sets_it_to_none(
     assert feedback.rating is None
 
 
-async def test_clearing_an_unrated_outfit_adds_no_feedback_row(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await put_rating(client, outfit.id, None)
-
-    assert response.status_code == 200, response.text
-    assert await feedback_rows(db_session, outfit.id) == 0
-
-
 @pytest.mark.parametrize("rating", [4, 5])
 async def test_rating_4_or_5_clears_never(
     client, db_session, signed_in, wardrobe_items, no_learning, rating

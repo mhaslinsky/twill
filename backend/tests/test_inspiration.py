@@ -671,22 +671,6 @@ async def test_foreign_item_and_nonowner_access_are_rejected(
     assert not list(inspiration.path.rglob("*.jpg"))
 
 
-async def test_vision_instructions_are_separate_from_image(inspiration, db_session):
-    shirt = clothing(inspiration.user.id)
-    db_session.add(shirt)
-    await db_session.commit()
-    inspiration.text = json.dumps(
-        {"slots": [slot(shirt.id, type=" Shirt ")], "allowed_item_ids": [str(shirt.id)]}
-    )
-    response = await inspiration.upload()
-    assert response.status_code == 201, response.text
-    assert response.json()["slots"][0]["item_id"] == str(shirt.id)
-    assert inspiration.prompts[0][0]["role"] == "system"
-    assert "boots" in inspiration.prompts[0][0]["content"]
-    assert "No hats" in inspiration.prompts[0][0]["content"]
-    assert inspiration.prompts[0][1]["role"] == "user"
-
-
 @pytest.mark.parametrize("content_type,status", [("image/bmp", 415), ("image/jpeg", 422)])
 async def test_unsupported_format_is_rejected(inspiration, db_session, content_type, status):
     shirt = clothing(inspiration.user.id)

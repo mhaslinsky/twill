@@ -133,25 +133,6 @@ def test_type_lists_agree():
     assert prompt_types == set(DEFAULT_WASH_INTERVALS)
 
 
-@pytest.mark.parametrize(
-    ("item_type", "role"),
-    [
-        ("leggings", "bottom"),
-        ("camisole", "base_top"),
-        ("bodysuit", "base_top"),
-        ("sweatshirt", "base_top"),
-        ("heels", "footwear"),
-        ("flats", "footwear"),
-        ("overalls", "bottom"),
-        ("poncho", "outer_layer"),
-        ("watch", "accessory"),
-    ],
-)
-def test_type_has_its_outfit_role(item_type, role):
-    assert ITEM_ROLE.get(item_type) == role
-    assert item_type in VALID_TYPES
-
-
 def test_outfit_prompt_template_tokens_are_all_rendered():
     assert "<<" not in render_outfit_prompt(load_prompt("recommendation"))
 

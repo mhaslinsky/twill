@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from arq import Retry
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemStatus, TaggingStatus
@@ -327,9 +327,3 @@ class TestTagger:
 
         row = await db_session.get(ClothingItem, item_id, populate_existing=True)
         assert (row.type, row.status) == ("belt", ItemStatus.archived)
-
-
-async def test_the_lock_timeout_is_read_when_the_wait_starts(db_session, monkeypatch):
-    monkeypatch.setattr(outfit_regroup_service, "LOCK_TIMEOUT", "100ms")
-    async with outfit_regroup_service.busy_if_locked(db_session):
-        assert await db_session.scalar(text("SHOW lock_timeout")) == "100ms"

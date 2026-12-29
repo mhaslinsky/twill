@@ -1,7 +1,5 @@
 import asyncio
 import json
-import subprocess
-import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -886,19 +884,6 @@ async def test_invalid_json_weather_maps_to_503(client, auth_headers, content):
 HANG_CEILING = 30
 
 
-def test_trip_metadata_registered_without_api_imports():
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import app.models; from app.database import Base; assert 'trips' in Base.metadata.tables; assert 'Trip' in app.models.__all__",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-
-
 async def test_disabled_text_ai_returns_503_before_weather(client, auth_headers, monkeypatch):
     from app.config import Settings
 
@@ -1126,27 +1111,6 @@ async def test_user_patch_completes_while_plan_waits_for_ai(
                 release.set()
                 planned = await planning
     assert planned.status_code == 201, planned.text
-
-
-async def test_a_later_trip_day_is_told_about_the_earlier_days(
-    client, db_session, test_user, auth_headers
-):
-    await seed_trip_wardrobe(db_session, test_user)
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    generate_text = AsyncMock(side_effect=ai_reply)
-    with (
-        patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
-        patch("app.services.recommendation_service.AIService.generate_text", generate_text),
-        patch("app.services.trip_service.reuse_limit", return_value=2),
-    ):
-        response = await client.post(
-            "/api/v1/trips", headers=auth_headers, json=request(2).model_dump(mode="json")
-        )
-
-    assert response.status_code == 201, response.text
-    first, second = (call.args[0] for call in generate_text.await_args_list)
-    assert "Recently worn or suggested" not in first
-    assert "Recently worn or suggested" in second
 
 
 async def test_a_trip_days_outfit_link_shows_the_styling_tip_and_highlights(

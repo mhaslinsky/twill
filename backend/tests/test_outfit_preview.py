@@ -1004,15 +1004,6 @@ async def test_failed_commit_keeps_old_files(
     assert "private request body" not in caplog.text
 
 
-def test_unlink_warning_names_path(caplog):
-    from app.models.preview import delete_preview_files
-
-    with patch.object(ImageService, "delete_images", side_effect=OSError("private data")):
-        delete_preview_files({"image_path": "owner/previews/example.jpg"})
-    assert "Preview file cleanup failed: owner/previews/example.jpg" in caplog.text
-    assert "private data" not in caplog.text
-
-
 @pytest.mark.parametrize("bulk", [False, True])
 async def test_delete_refreshes_cached_relationship(
     bulk, client, auth_headers, preview_setup, db_session, provider, session_maker

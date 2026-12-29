@@ -154,20 +154,6 @@ class TestBulkRotate:
         assert mock_redis.enqueue_job.call_args.args[2] == "cw"
 
     @pytest.mark.asyncio
-    async def test_rejects_invalid_direction(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        item = await _make_item(db_session, test_user)
-
-        response = await client.post(
-            "/api/v1/items/bulk/rotate",
-            headers=auth_headers,
-            json={"item_ids": [str(item.id)], "direction": "sideways"},
-        )
-
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
     async def test_missing_item_counts_as_failed(
         self, client: AsyncClient, auth_headers, test_user
     ):

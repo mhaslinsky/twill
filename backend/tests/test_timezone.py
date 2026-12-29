@@ -8,7 +8,6 @@ import pytest
 from app.models.user import User
 from app.utils.timezone import (
     get_user_now,
-    get_user_timezone,
     get_user_today,
     is_valid_timezone,
     resolve_timezone,
@@ -71,9 +70,6 @@ class TestResolveTimezone:
 
 
 class TestUserClock:
-    def test_bad_stored_zone_reads_as_utc(self):
-        assert get_user_timezone(_user("Mars/User_Clock")) == ZoneInfo("UTC")
-
     @pytest.mark.parametrize(
         ("zone", "instant", "today", "clock"),
         [

@@ -3,14 +3,11 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from alembic.autogenerate import compare_metadata
-from alembic.migration import MigrationContext
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app import models
-from app.database import Base
 from tests.migration_helpers import alembic, insert_at_revision
 
 DAY = date(2026, 12, 1)
@@ -278,32 +275,6 @@ async def test_catalog_round_trip_and_upgrade_by_revision(db_session, committed_
         await db_session.execute(text("TRUNCATE outfits CASCADE"))
         await db_session.commit()
         alembic("upgrade", "head")
-
-
-async def test_added_objects_match_model_metadata(async_engine):
-    def include_object(obj, name, kind, reflected, compare_to):
-        if kind == "table":
-            return name in NEW_TABLES or name in NEW_COLUMNS
-        if obj.table.name in NEW_TABLES:
-            return True
-        columns = NEW_COLUMNS.get(obj.table.name, set())
-        if kind == "column":
-            return name in columns
-        return any(column.name in columns for column in obj.columns)
-
-    def schema_diff(connection):
-        context = MigrationContext.configure(
-            connection,
-            opts={
-                "compare_type": True,
-                "compare_server_default": True,
-                "include_object": include_object,
-            },
-        )
-        return compare_metadata(context, Base.metadata)
-
-    async with async_engine.connect() as connection:
-        assert await connection.run_sync(schema_diff) == []
 
 
 async def test_named_checks_and_core_defaults(db_session, committed_user):

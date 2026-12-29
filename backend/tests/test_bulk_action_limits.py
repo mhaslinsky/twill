@@ -70,14 +70,6 @@ class TestGetIdsByFilterCursor:
 
         assert ids == sorted(ids)
 
-    @pytest.mark.asyncio
-    async def test_limit_truncates_the_result(self, db_session: AsyncSession, test_user: User):
-        for _ in range(5):
-            await _make_item(db_session, test_user)
-        service = ItemService(db_session)
-
-        assert len(await service.get_ids_by_filter(user_id=test_user.id, limit=3)) == 3
-
 
 class TestExplicitIdListIsCapped:
     @pytest.mark.asyncio

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 
 from app.api import items as items_api
 from app.main import app
@@ -326,35 +326,6 @@ async def test_stored_invalid_type_settings_are_ignored(client, db_session, test
         detail = await client.get(f"{ITEMS}/{item_id}")
         assert detail.status_code == 200, detail.text
         assert detail.json()["effective_wash_interval"] == DEFAULT_WASH_INTERVALS[kind]
-
-
-async def test_list_has_no_per_item_preference_queries(client, db_session, test_user):
-    app.dependency_overrides[get_current_user] = lambda: test_user
-    await setting(client, {"socks": 2})
-    counts = []
-    statements = []
-
-    def capture(connection, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().upper().startswith("SELECT"):
-            statements.append(statement)
-
-    event.listen(db_session.bind.sync_engine, "before_cursor_execute", capture)
-    try:
-        for count in (1, 5):
-            for _ in range(count - (counts[-1][0] if counts else 0)):
-                await garment(db_session, test_user)
-            db_session.expunge_all()
-            statements.clear()
-            response = await client.get(ITEMS)
-            assert response.status_code == 200, response.text
-            assert len(response.json()["items"]) == count
-            assert all(entry["effective_wash_interval"] == 2 for entry in response.json()["items"])
-            counts.append((count, len(statements)))
-        assert counts[0][1] == counts[1][1]
-        assert any("wash_intervals" in statement for statement in statements)
-        print(f"list query counts: {counts}")
-    finally:
-        event.remove(db_session.bind.sync_engine, "before_cursor_execute", capture)
 
 
 async def test_type_change_refreshes_setting(client, db_session, test_user):

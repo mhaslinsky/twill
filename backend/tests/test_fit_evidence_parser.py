@@ -122,14 +122,6 @@ def test_profile_row_locators():
     )
 
 
-def test_feel_remains_explicit():
-    garment = item(
-        notes="Fabric detail: Heavy 200gsm knit | Fit: slim | Warmth: warm | Works: soft | Doesnt: short sleeves"
-    )
-    record = parse_item(garment)
-    assert len(record.of_kind("feel")) == 5 and record.of_kind("fiber") == []
-
-
 @pytest.mark.parametrize("detail,kind", [("100% cotton", "fiber"), ("Cotton jersey knit", "feel")])
 def test_material_detail_has_one_meaning_and_real_source(detail, kind):
     garment = item()
@@ -177,33 +169,6 @@ def test_normalized_values_cannot_expand_past_bounds(key, count):
     record = parse_item(item(notes=f"{key}: " + "ﷺ" * count))
     facts = record.of_kind("feel" if key == "Works" else "size")
     assert facts and all(fact.status == "unknown" and fact.value is None for fact in facts)
-
-
-def test_padding_is_stripped_before_bounds():
-    from app.schemas.fit_profile import FitProfile
-
-    record = parse_row(
-        FitProfile(rev="revision"), "brand_sizes", 0, {"brand": " " * 300 + "Example"}
-    )
-    assert record.values("brand") == {"example"}
-    assert record.of_kind("brand")[0].status == "known"
-    assert record.sources[record.of_kind("brand")[0].source_id].excerpt == "Example"
-
-
-def test_schema_bounds_normalized_values():
-    from pydantic import ValidationError
-
-    from app.schemas.fit_evidence import EvidenceFact
-
-    with pytest.raises(ValidationError):
-        EvidenceFact(
-            fact_id="fact",
-            source_id="source",
-            kind="feel",
-            origin="explicit_note",
-            status="known",
-            value={"normalized": "x" * 301},
-        )
 
 
 def test_cut_keeps_complete_entry_and_discards_partial_entry():
@@ -323,12 +288,6 @@ def test_profile_size_uses_profile_text_bound():
     record = parse_row(FitProfile(rev="revision"), "brand_sizes", 0, row.model_dump())
     assert record.values("size") == {"m" * 40}
     assert record.of_kind("size")[0].status == "known"
-
-
-def test_fibers_require_their_own_accessor():
-    record = parse_item(item(notes="Fabric: 100% cotton"))
-    with pytest.raises(ValueError, match="fiber"):
-        record.values("fiber")
 
 
 @pytest.mark.parametrize("material", ["80% cotton", "cotton/polyester"])

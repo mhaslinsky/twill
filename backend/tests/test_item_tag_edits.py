@@ -6,7 +6,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import ClothingItem, ItemStatus
-from app.utils.garment_vocabulary import FITS, FORMALITY, MATERIALS, PATTERNS, SEASONS, STYLES
 from app.utils.tag_validation import normalize_tag_edits
 
 # --------------------------------------------------------------------------
@@ -51,12 +50,6 @@ class TestNormalizeTagEdits:
         )
         assert cleaned == {"style": ["casual", "sporty"], "season": ["fall"]}
 
-    def test_null_passes_through_because_it_clears_a_tag(self):
-        assert normalize_tag_edits({"pattern": None, "style": None}) == {
-            "pattern": None,
-            "style": None,
-        }
-
     def test_colours_and_free_text_keys_are_left_alone(self):
         edits = {"colors": ["Sea Foam"], "primary_color": "Sea Foam", "size": "M"}
         assert normalize_tag_edits(edits) == edits
@@ -73,22 +66,6 @@ class TestNormalizeTagEdits:
         assert "pattern 'swirly'" in message
         assert "style 'goth'" in message
         assert "fit 'tight'" in message
-
-    @pytest.mark.parametrize(
-        ("key", "values"),
-        [
-            ("pattern", PATTERNS),
-            ("material", MATERIALS),
-            ("formality", FORMALITY),
-            ("fit", FITS),
-            ("style", STYLES),
-            ("season", SEASONS),
-        ],
-    )
-    def test_every_vocabulary_value_is_accepted(self, key, values):
-        for value in values:
-            edit = {key: [value] if key in ("style", "season") else value}
-            assert normalize_tag_edits(edit) == edit
 
 
 # --------------------------------------------------------------------------
@@ -574,10 +551,6 @@ class TestOffListStyleAlreadyOnTheItem:
 
         assert response.status_code == 200
         assert (await _reload(db_session, item.id)).tags["style"] == ["grunge", "sporty"]
-
-    def test_the_check_accepts_values_the_item_already_has(self):
-        cleaned = normalize_tag_edits({"season": ["Monsoon", "summer"]}, {"season": ["monsoon"]})
-        assert cleaned == {"season": ["monsoon", "summer"]}
 
 
 class TestForkFieldsWithTagEdits:

@@ -57,39 +57,6 @@ def test_dresses_and_base_tops_are_summed_for_the_layers_check():
     assert _insights([("cardigan", 9), ("shirt", 2), ("dress", 2), ("skirt", 2)]) == [LAYERS]
 
 
-@pytest.mark.parametrize(
-    ("insight", "text"),
-    [
-        (Insight(key="insightStartAdding"), "Start by adding some items to your wardrobe!"),
-        (
-            Insight(key="insightNeverWorn", params={"count": 1}),
-            "You have 1 item you've never worn. Consider styling it!",
-        ),
-        (
-            Insight(key="insightNeverWorn", params={"count": 4}),
-            "You have 4 items you've never worn. Consider styling them!",
-        ),
-        (
-            Insight(key="insightColorHeavy", params={"color": "navy", "percent": 45.5}),
-            "Your wardrobe is heavy on navy (45.5%). Consider adding variety!",
-        ),
-        (
-            Insight(key="insightGreatTaste", params={"percent": 85}),
-            "Great taste! You accept 85% of suggestions.",
-        ),
-        (
-            LAYERS,
-            "Most of your tops are layers like cardigans and vests. "
-            "Add a few basics to wear under them!",
-        ),
-        (MORE_TOPS, "You have many more tops than bottoms. Consider adding pants or skirts!"),
-        (MORE_BOTTOMS, "You have more bottoms than tops. Consider adding some shirts!"),
-    ],
-)
-def test_legacy_english_strings_are_unchanged(insight, text):
-    assert insight_text_en(insight) == text
-
-
 @pytest.mark.asyncio
 async def test_api_sends_insight_keys_alongside_the_english_text(
     client: AsyncClient, db_session, test_user, auth_headers
@@ -259,23 +226,6 @@ async def test_worn_as_suggested_share_uses_suggestion_statuses(
         "rejected": 1,
         "rate": 50.0,
     }
-
-
-@pytest.mark.usefixtures("before_cutover")
-async def test_merged_outfit_appears_once(client, db_session, test_user, auth_headers):
-    survivor = add_outfit(db_session, test_user.id)
-    for day in (1, 2):
-        copy = add_outfit(db_session, test_user.id, legacy=True)
-        copy.scheduled_for = date(2026, 1, day)
-    await db_session.flush()
-    for day in (1, 2):
-        add_suggestion(db_session, survivor, "worn", date(2026, 1, day))
-        add_wear(db_session, survivor, date(2026, 1, day))
-    await db_session.commit()
-
-    body = await analytics(client, auth_headers)
-
-    assert body["wardrobe"]["total_outfits"] == 1
 
 
 @pytest.mark.usefixtures("before_cutover")

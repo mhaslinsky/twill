@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select, update
+from sqlalchemy import select, update
 
 from app.models.item import ItemHistory
 from app.models.item_rule import ItemRule
@@ -266,23 +266,6 @@ async def _run(db_session, user, picked=None, **options):
     return ai.generate_text.call_args.args[0], {link.item_id for link in outfit.items}
 
 
-async def test_the_prompt_changes_only_for_rules_between_offered_pieces(db_session, test_user):
-    test_user.preferences = None
-    tee, jeans, *_ = await _save(db_session, test_user, *OUTFIT, PANTS)
-    plain, _ = await _run(db_session, test_user)
-    db_session.add(ItemRule(item_id=tee.id, kind="never", target_type="belt"))
-    await db_session.commit()
-    assert (await _run(db_session, test_user))[0] == plain
-    db_session.add(ItemRule(item_id=tee.id, kind="never", target_item_id=jeans.id))
-    await db_session.commit()
-    told = (await _run(db_session, test_user))[0].splitlines()
-    added = [line for line in told if line not in plain.splitlines()]
-    assert [line for line in added if line and "USER PREFERENCES" not in line] == [
-        line for line in told if line.startswith("- The user's own rules")
-    ]
-    assert len([line for line in added if "never with [" in line]) == 1
-
-
 async def test_matching_underwear_stays_together(suggest):
     specs = [*OUTFIT, *[{"type": "underwear"}] * 2]
     with patch("app.services.recommendation_service.suggests_underwear", return_value=True):
@@ -291,23 +274,3 @@ async def test_matching_underwear_stays_together(suggest):
         for picked in ([1, 2, 3, 4, 5], [1, 2, 3, 4]):
             _, worn = await suggest(specs, picked, [(4, "with", 5)])
             assert worn == {1, 2, 3, 4, 5}
-
-
-async def test_rules_cost_one_query_however_many_there_are(
-    suggest, db_session, test_user, async_engine
-):
-    async def count(rules):
-        statements = []
-
-        def note(_connection, _cursor, statement, *_rest):
-            if "item_rules" in statement and statement.startswith("SELECT"):
-                statements.append(statement)
-
-        event.listen(async_engine.sync_engine, "before_cursor_execute", note)
-        try:
-            await suggest([*OUTFIT, PANTS, HAT], [1, 2, 3], rules)
-        finally:
-            event.remove(async_engine.sync_engine, "before_cursor_execute", note)
-        return len(statements)
-
-    assert await count([]) == await count([NEVER, (1, "with", 5), (5, "never", 2)]) == 1

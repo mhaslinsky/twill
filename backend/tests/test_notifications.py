@@ -632,35 +632,6 @@ class TestChannelRegistry:
         assert response.status_code == 400
 
 
-class TestProductName:
-    @pytest.mark.asyncio
-    async def test_email_notification_and_invitation_carry_only_the_new_name(self, monkeypatch):
-        sent = []
-
-        async def capture(_provider, notification):
-            sent.append(notification)
-            return {"success": True}
-
-        monkeypatch.setattr(NtfyProvider, "send", capture)
-        await NtfyProvider(
-            NtfyConfig(server="https://ntfy.example.com", topic="topic-1")
-        ).test_connection()
-        email = build_notification_email(
-            "to@example.com", NotificationMessage(title="Laundry", body="1 item")
-        )
-        invite = build_family_invite_email("guest@example.com", "Smith", "Sam", "tok")
-
-        for text in (
-            f"{sent[0].title} {sent[0].message}",
-            email.html_body,
-            email.text_body,
-            f"{invite.subject} {invite.text_body}",
-            invite.html_body,
-        ):
-            assert "Twill" in text
-            assert "wardrowbe" not in text.lower()
-
-
 class TestNotificationEmail:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

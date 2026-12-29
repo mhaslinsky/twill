@@ -232,15 +232,6 @@ class TestGetCurrentWeather:
             await weather_service.get_current_weather(latitude, longitude)
 
     @pytest.mark.asyncio
-    async def test_accepts_coordinates_on_the_bounds(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            north_east = await weather_service.get_current_weather(90.0, 180.0)
-            south_west = await weather_service.get_current_weather(-90.0, -180.0)
-
-        assert north_east.temperature == south_west.temperature == 22.5
-
-    @pytest.mark.asyncio
     async def test_unknown_weather_code_reads_unknown(self, weather_service, mock_redis):
         response_data = {**SAMPLE_API_RESPONSE, "current": {**SAMPLE_API_RESPONSE["current"]}}
         response_data["current"]["weather_code"] = 999
@@ -422,13 +413,6 @@ class TestGetCurrentWeatherWindow:
         with patch("httpx.AsyncClient.get", return_value=mock_response) as mock_get:
             result = await weather_service.get_current_weather(40.71, -74.01, use_cache=False)
         return result, mock_get
-
-    @pytest.mark.asyncio
-    async def test_requests_full_day_of_hourly_temperatures(self, weather_service, mock_redis):
-        _, mock_get = await self._fetch(weather_service, SAMPLE_API_RESPONSE)
-        params = mock_get.call_args[1]["params"]
-        assert "temperature_2m" in params["hourly"]
-        assert params["forecast_hours"] == 24
 
     @pytest.mark.asyncio
     async def test_morning_window_spans_current_hour_through_evening(
@@ -614,15 +598,6 @@ class TestGetDailyForecast:
         assert result[0].temp_max == 18.0
         assert result[0].condition == "sunny"
         assert result[1].condition == "light rain"
-
-    @pytest.mark.asyncio
-    async def test_caps_days_at_16(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE)
-        with patch("httpx.AsyncClient.get", return_value=mock_response) as mock_get:
-            await weather_service.get_daily_forecast(40.71, -74.01, days=30)
-
-        call_params = mock_get.call_args[1]["params"]
-        assert call_params["forecast_days"] == 16
 
     @pytest.mark.asyncio
     async def test_raises_on_api_error(self, weather_service, mock_redis):

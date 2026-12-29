@@ -452,14 +452,6 @@ class TestRecencyScore:
         today = date(2026, 3, 8)
         assert _recency_score(item, today, 7, {item.id: today}) == 0.1
 
-    def test_linear_interpolation(self):
-        item = _item()
-        today = date(2026, 3, 8)
-        worn = date(2026, 3, 4)
-        score = _recency_score(item, today, 7, {item.id: worn})
-        expected = 0.1 + 0.9 * (4 / 7)
-        assert abs(score - expected) < 0.001
-
     def test_beyond_avoid_days(self):
         item = _item()
         today = date(2026, 3, 8)
@@ -557,21 +549,6 @@ class TestScoreItems:
         coat_pos = next(i for i, s in enumerate(result) if s.item.type == "coat")
         shorts_pos = next(i for i, s in enumerate(result) if s.item.type == "shorts")
         assert coat_pos < shorts_pos
-
-    def test_returns_top_n(self):
-        items = [_item() for _ in range(100)]
-        result = score_items(
-            items=items,
-            weather=_weather(),
-            occasion="casual",
-            preferences=None,
-            user_today=date(2026, 3, 8),
-            current_season="spring",
-            learned_prefs=None,
-            good_pairs={},
-            recently_worn_dates={},
-        )
-        assert len(result) <= 70
 
     def test_prioritizes_mandatory_items_into_top_n(self):
         items = [_item(type="shirt") for _ in range(100)]

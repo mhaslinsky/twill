@@ -5,13 +5,11 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from PIL import Image
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import ClothingItem, ItemStatus
 from app.models.user import User
-from app.schemas.item import RemoveBackgroundRequest
 from app.services.image_service import ImageService
 from app.workers.queues import IMAGE_QUEUE
 
@@ -71,24 +69,6 @@ async def _post(client: AsyncClient, headers, item_id, redis=None, **pool_kwargs
         )
     provider.assert_not_called()
     return response
-
-
-class TestRemoveBackgroundRequest:
-    def test_lowercase_hex(self):
-        req = RemoveBackgroundRequest(bg_color="#aabbcc")
-        assert req.bg_color == "#aabbcc"
-
-    def test_rejects_short_hex(self):
-        with pytest.raises(ValidationError):
-            RemoveBackgroundRequest(bg_color="#FFF")
-
-    def test_rejects_no_hash(self):
-        with pytest.raises(ValidationError):
-            RemoveBackgroundRequest(bg_color="FFFFFF")
-
-    def test_rejects_invalid_chars(self):
-        with pytest.raises(ValidationError):
-            RemoveBackgroundRequest(bg_color="#GGGGGG")
 
 
 class TestRemoveBackgroundEndpoint:

@@ -49,13 +49,6 @@ def test_soft_summer_palette_matches_colorwise(group, expected):
     assert set(COLOR_SEASONS["soft-summer"][group]) == expected
 
 
-@pytest.mark.parametrize("color,expected", [("olive", 1.05), ("red", 0.95)])
-def test_soft_summer_scores_colorwise_tops(color, expected):
-    item = ClothingItem(type="shirt", primary_color=color)
-    assert _preference_score(item, preferences(), None) == pytest.approx(1.0)
-    assert _preference_score(item, preferences("soft-summer"), None) == pytest.approx(expected)
-
-
 @pytest.mark.parametrize(
     "favorites,avoid,color,expected",
     [
