@@ -55,7 +55,7 @@ it('puts a photo from another day before the AI picture on the large picture, un
   expect(screen.getByRole('img')).toHaveAttribute('src', '/ai.webp');
 });
 
-it('shows the AI picture, not another dayâ€™s photo, in the week strip and calendar', () => {
+it('shows the AI picture, not another day’s photo, in the week strip and calendar', () => {
   const wear = { wear_id: 'wear', local_date: '2026-12-28', outfit: withOtherDay } as unknown as WearEntry;
   const { container } = render(<WeekStrip today="2026-12-28" wears={[wear]} ahead={[]} />);
 
@@ -78,4 +78,15 @@ it.each([
   const image = container.querySelector('img');
   expect(image).toHaveAttribute('src', expected);
   expect(isDrawnPicture(outfit)).toBe(expectedDrawn);
+});
+
+it('shows the same-day photo in the week strip when the chosen drawing is unavailable', () => {
+  const outfit: Outfit = {
+    ...drawn, card_image_choice: 'preview', card_image_url: null, card_image_drawn: false,
+    selfie_photo: { image_url: '/own.webp' }, other_day_photo_url: '/other-day.webp',
+  };
+  const wear: WearEntry = { wear_id: 'wear', local_date: '2026-12-28', outfit };
+  const { container } = render(<WeekStrip today="2026-12-28" wears={[wear]} ahead={[]} />);
+
+  expect(container.querySelector('img')).toHaveAttribute('src', '/own.webp');
 });
