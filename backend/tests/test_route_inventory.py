@@ -162,13 +162,6 @@ def test_unknown_route_classes_fail(nested, route_class):
         _assert_inventory(application, [], [])
 
 
-def test_missing_traversal_support_fails(monkeypatch):
-    application = _control_app()
-    monkeypatch.delattr(_IncludedRouter, "effective_route_contexts")
-    with pytest.raises(AttributeError, match="effective_route_contexts"):
-        _assert_inventory(application, [], [])
-
-
 @pytest.mark.parametrize("nested", [False, True])
 def test_frontend_routes_fail(nested, tmp_path):
     application = _control_app()

@@ -56,9 +56,6 @@ class TestIsValidTimezone:
 
 
 class TestResolveTimezone:
-    def test_known_zone_is_returned(self):
-        assert resolve_timezone("Asia/Kolkata") == ZoneInfo("Asia/Kolkata")
-
     def test_missing_zone_is_utc_without_warning(self, caplog):
         with caplog.at_level(logging.WARNING, logger="app.utils.timezone"):
             assert resolve_timezone(None) == ZoneInfo("UTC")

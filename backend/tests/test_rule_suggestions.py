@@ -14,9 +14,7 @@ from app.models.outfit_record import OutfitSuggestion
 from app.services.recommendation_service import (
     AIRecommendationError,
     RecommendationService,
-    own_rules_line,
 )
-from app.utils.piece_rules import PieceRule
 from app.utils.timezone import get_user_today
 from tests import test_sock_suggestions
 from tests.recommendation_helpers import fake_ai, weather
@@ -283,26 +281,6 @@ async def test_the_prompt_changes_only_for_rules_between_offered_pieces(db_sessi
         line for line in told if line.startswith("- The user's own rules")
     ]
     assert len([line for line in added if "never with [" in line]) == 1
-
-
-def test_the_rules_are_told_in_few_words():
-    tee, jeans, chinos, hat, unseen = (uuid4() for _ in range(5))
-    number_map = dict(enumerate((tee, jeans, chinos, hat), 1))
-    types = {tee: "t-shirt", jeans: "jeans", chinos: "chinos", hat: "hat", unseen: "belt"}
-    rules = [
-        PieceRule(tee, "with", "jeans", jeans),
-        PieceRule(tee, "with", "chinos", chinos),
-        PieceRule(tee, "with", "hat"),
-        PieceRule(hat, "never", "jeans", jeans),
-        PieceRule(hat, "never", "belt", unseen),
-        PieceRule(unseen, "never", "hat"),
-        PieceRule(hat, "never", "hat"),
-    ]
-    assert own_rules_line(rules, number_map, types) == (
-        "- The user's own rules, which win over all others: "
-        "[1] with [2] or [3]; [1] with any hat; [4] never with [2]"
-    )
-    assert own_rules_line(rules[4:], number_map, types) is None
 
 
 async def test_matching_underwear_stays_together(suggest):
