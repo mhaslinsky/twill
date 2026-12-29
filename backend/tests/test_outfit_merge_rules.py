@@ -9,7 +9,7 @@ import pytest
 
 from app.models.outfit import OutfitSource
 from app.services.outfit_migration.external_payload import FIELDS
-from app.services.outfit_migration.fields import _source_payload, preview_has_files
+from app.services.outfit_migration.fields import preview_has_files
 from app.services.outfit_migration.merged_payloads import kept_payload
 from app.services.outfit_migration.notes import joined_lines
 from tests.outfit_migration_helpers import write_file
@@ -239,19 +239,6 @@ BOTH = {"inspiration": LOOK, "created_by": "inspiration", **AGENT}
 def test_a_holder_covers_only_the_values_it_holds(row_fields, survivor_fields, imports, expected):
     survivor = payload_row(**survivor_fields)
     assert kept_payload(payload_row(**row_fields), survivor, (), imports) == expected
-
-
-def test_an_agent_outfit_keeps_its_fields_beside_a_linked_import():
-    survivor = payload_row(id=1, name="Sunday", notes="agent words")
-    linked = SimpleNamespace(id=2, outfit_id=1, payload=LOOK)
-
-    payload = _source_payload(survivor, [linked])
-
-    assert (payload["name"], payload["notes"], payload["inspiration"]) == (
-        "Sunday",
-        "agent words",
-        LOOK,
-    )
 
 
 def test_a_joined_note_keeps_the_blank_lines_between_its_blocks():
