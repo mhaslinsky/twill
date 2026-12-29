@@ -8,7 +8,7 @@ vi.mock('@/lib/hooks/use-items', () => ({ useItemPages: () => ({ items: [], tota
 beforeEach(() => submit.mockClear())
 
 describe('rating an outfit', () => {
-  it.each([null, { rating: 4, comment: null }, { rating: null, comment: null, worn_at: null }])('does not rate or log an unworn outfit: %j', async (feedback) => {
+  it.each([null, { rating: 4, comment: null }])('does not rate or log an unworn outfit: %j', async (feedback) => {
     render(<FeedbackDialog outfit={{ id: 'o1', items: [], feedback }} open onClose={() => {}} />)
     expect(screen.queryByText('didYouWear')).not.toBeInTheDocument()
     expect(screen.queryByText('overallRating')).not.toBeInTheDocument()

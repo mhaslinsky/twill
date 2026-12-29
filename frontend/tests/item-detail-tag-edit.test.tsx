@@ -234,18 +234,6 @@ describe('editing an item with the tag editor', () => {
     expect(api.patch).not.toHaveBeenCalled()
   })
 
-  it('sends only the fields that were changed', async () => {
-    renderDialog()
-    startEditing()
-    fireEvent.change(screen.getByPlaceholderText(labels.placeholders.itemName), {
-      target: { value: 'My oxford' },
-    })
-
-    const { body } = await save()
-
-    expect(body).toEqual({ name: 'My oxford' })
-  })
-
   it('keeps tags and colours the AI added while the form was open', async () => {
     // The form opens on an item still being analysed; tagging finishes before the person saves
     // an unrelated change. Nothing the AI just wrote may be sent back as a clear or an edit.

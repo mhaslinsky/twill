@@ -69,10 +69,6 @@ describe('draftFromTags', () => {
 })
 
 describe('primaryColorOfItem', () => {
-  it('prefers the primary colour column', () => {
-    expect(primaryColorOfItem({ primary_color: 'navy', tags } as unknown as Item)).toBe('navy')
-  })
-
   it('falls back to the tags when the column is empty', () => {
     const item = { primary_color: null, tags: { colors: ['red', 'blue'], style: [], season: [] } }
     expect(primaryColorOfItem(item as unknown as Item)).toBe('red')

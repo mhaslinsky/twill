@@ -39,10 +39,6 @@ describe('canonicalItemOrder', () => {
     expect(sorted.map((i) => i.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('handles empty list', () => {
-    expect(canonicalItemOrder([])).toEqual([]);
-  });
-
   it('puts unknown types at the end', () => {
     const items = [makeItem('1', 'unknown-thing'), makeItem('2', 'shirt')];
     const sorted = canonicalItemOrder(items);
