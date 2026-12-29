@@ -52,6 +52,7 @@ export function useHistory() {
 }
 
 export const ratingKey = (outfitId: string) => ['rate-outfit', outfitId];
+export const acceptedRatingKey = (outfitId: string) => ['accepted-outfit-rating', outfitId];
 
 async function putRating(outfitId: string, rating: number | null) {
   const token = getAccessToken();
@@ -160,14 +161,17 @@ export function useRateHistoryOutfit(outfitId: string) {
   return useMutation({
     mutationKey: ratingKey(outfitId),
     meta: { toastsOwnErrors: true },
+    onMutate: () => ({ written: false }),
     mutationFn: (rating: number | null) => {
       const save = savers.get(outfitId) ?? createSaver(outfitId);
       savers.set(outfitId, save);
       return save(rating);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, rating, write) => {
+      if (write) write.written = true;
       // A replaced choice settles at once, so that the stars never show it.
       if (!saved) return;
+      client.setQueryData(acceptedRatingKey(outfitId), { rating });
       await reread();
     },
     // The server holds one of the overlapping values. Not awaited, so the failure shows at once.

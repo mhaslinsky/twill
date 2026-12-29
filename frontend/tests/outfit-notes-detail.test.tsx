@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
@@ -13,10 +14,17 @@ import type { Outfit } from '@/lib/hooks/use-outfits'
 
 const saveRating = vi.hoisted(() => vi.fn<(rating: number | null) => Promise<void>>())
 const ratingError = vi.hoisted(() => ({ current: () => {} }))
+const pendingRating = vi.hoisted(() => ({ rating: undefined as number | undefined, request: undefined as Promise<void> | undefined }))
 vi.mock('@/lib/hooks/use-latest-rating', () => ({
   useLatestRating: (_id: string, saved: number | null, onError: () => void) => {
-    ratingError.current = onError
-    return { rating: saved, save: saveRating }
+    const [rating, setRating] = useState(pendingRating.rating ?? saved)
+    ratingError.current = () => { setRating(saved); onError() }
+    return { rating, save: (next: number | null) => {
+      pendingRating.rating = next ?? undefined
+      setRating(next)
+      pendingRating.request = saveRating(next)
+      return pendingRating.request
+    } }
   },
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -48,7 +56,13 @@ const submitFeedback = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 
 vi.mock('@/lib/hooks/use-outfits', () => ({
   useOutfit: () => ({ data: outfit, isLoading: false }),
-  useSubmitFeedback: () => ({ mutateAsync: submitFeedback, isPending: false }),
+  useSubmitFeedback: (target?: object) => ({
+    mutateAsync: async (payload: unknown) => {
+      if (target) await pendingRating.request
+      return submitFeedback(payload)
+    },
+    isPending: false,
+  }),
   useDeleteOutfit: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 vi.mock('@/lib/hooks/use-studio', () => ({
@@ -100,6 +114,8 @@ function wornOutfit(id: string, wornAt: string, rating: number | null): Outfit {
 beforeEach(() => {
   outfit.scheduled_for = '2026-10-05'
   outfit.feedback = null
+  pendingRating.rating = undefined
+  pendingRating.request = undefined
   submitFeedback.mockClear()
   saveRating.mockReset().mockResolvedValue(undefined)
   vi.mocked(toast.error).mockClear()

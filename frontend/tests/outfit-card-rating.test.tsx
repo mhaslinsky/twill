@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutfitCard } from '@/components/outfits/outfit-card'
@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 import { toast } from 'sonner'
+import { createQueryClient } from '@/lib/query-client'
 
 vi.unmock('next-intl')
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -30,7 +31,7 @@ function messages(locale: string, namespace: string) {
 type CardOutfit = Parameters<typeof OutfitCard>[0]['outfit']
 
 let record: CardOutfit
-let requests: ReturnType<typeof vi.fn>
+let requests: ReturnType<typeof vi.fn<(url: string, options?: RequestInit) => Promise<Response>>>
 
 function unwornRecord(rating: number | null): CardOutfit {
   return {
@@ -50,7 +51,7 @@ function ListedCard() {
 }
 
 function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = createQueryClient()
   const en = { outfits: messages('en', 'outfits'), common: messages('en', 'common'), suggest: messages('en', 'suggest') }
   return render(
     <NextIntlClientProvider locale="en" messages={en}>
@@ -100,7 +101,87 @@ describe('card Rate control', () => {
   })
 
   const sent = (path: string) => requests.mock.calls.filter(([url, options]) => url.endsWith(path) && options?.method)
-    .map(([, options]) => JSON.parse(String(options.body)))
+    .map(([, options]) => JSON.parse(String(options?.body)))
+
+  function holdWrites(read: boolean) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const answer = requests.getMockImplementation()!
+    requests.mockImplementation(async (url, options) => {
+      if (url.endsWith('/rating') && JSON.parse(String(options?.body)).rating === 4 && !read) await held
+      if (url.endsWith('/outfit-records/outfit-one') && record.rating === 4 && read) await held
+      return answer(url, options)
+    })
+    return release
+  }
+
+  it.each([false, true])('reopens on the pending choice and lets the previous star win (read held: %s)', async (read) => {
+    record = unwornRecord(2)
+    const release = holdWrites(read)
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change rating' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(sent('/rating')).toEqual([{ rating: 4 }]))
+    if (read) await waitFor(() => expect(record.rating).toBe(4))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
+    const reopened = screen.getByRole('heading').textContent
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 2 stars' }))
+    release()
+    expect(reopened).toBe('Why 4 stars?')
+    await waitFor(() => expect(sent('/rating')).toEqual([{ rating: 4 }, { rating: 2 }]))
+    expect(record.rating).toBe(2)
+  })
+
+  it('restores the first accepted rating when the next write fails during its read', async () => {
+    record = unwornRecord(2)
+    const release = holdWrites(true)
+    const answer = requests.getMockImplementation()!
+    requests.mockImplementation(async (url, options) =>
+      url.endsWith('/rating') && JSON.parse(String(options?.body)).rating === 5
+        ? new Response(null, { status: 500 }) : answer(url, options))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change rating' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(record.rating).toBe(4))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 5 stars' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save rating'))
+    const restored = screen.getByRole('heading').textContent
+    release()
+    expect(restored).toBe('Why 4 stars?')
+  })
+
+  it('starts the first note before the rating read settles and keeps a second Save behind it', async () => {
+    const releaseRead = holdWrites(true)
+    let releaseNote = () => {}
+    const firstNote = new Promise<void>((resolve) => { releaseNote = resolve })
+    const answer = requests.getMockImplementation()!
+    requests.mockImplementation(async (url, options) => {
+      if (url.endsWith('/feedback') && JSON.parse(String(options?.body)).comment === 'First') await firstNote
+      return answer(url, options)
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
+    await waitFor(() => expect(record.rating).toBe(4))
+    const submit = (comment: string) => {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: comment } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    }
+    submit('First')
+    let early: unknown
+    try {
+      await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }]), { timeout: 500 })
+    } catch (error) { early = error }
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Rate' }))
+    await act(async () => { submit('Second'); releaseRead() })
+    try {
+      await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }]))
+      expect(early).toBeUndefined()
+    } finally { releaseNote() }
+    await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }, { comment: 'Second' }]))
+  })
 
   it('saves the stars immediately and sends the comment separately', async () => {
     mount()
@@ -139,6 +220,7 @@ describe('card Rate control', () => {
       url.endsWith('/feedback') ? new Response(null, { status: 500 }) : answer(url, options))
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(toast.error).toHaveBeenCalledTimes(1)
     expect(dialog.getByRole('textbox')).toHaveValue('Felt great')
     expect(sent('/rating')).toEqual([{ rating: 4 }])
     requests.mockImplementation(answer)
@@ -238,5 +320,7 @@ describe('card rating strings', () => {
   it.each(LOCALES)('%s carries every card rating string', (locale) => {
     const cards = messages(locale, 'outfits').cards
     for (const key of RATING_KEYS) expect(typeof cards[key] === 'string' && cards[key].length > 0, key).toBe(true)
+    const feedback = messages(locale, 'suggest').feedback
+    for (const key of ['howDidItWork', 'overallRating', 'rateThisOutfit']) expect(feedback[key], key).toBeUndefined()
   })
 })

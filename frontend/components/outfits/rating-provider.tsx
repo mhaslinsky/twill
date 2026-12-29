@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useVisualViewport } from '@/components/look/build/use-visual-viewport';
 import { useLatestRating } from '@/lib/hooks/use-latest-rating';
-import { outfitRatingSave, ratingKey } from '@/lib/hooks/use-history';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import type { OutfitRecordDetail } from '@/lib/hooks/use-outfit-record';
 import { useSubmitFeedback, type Outfit } from '@/lib/hooks/use-outfits';
@@ -21,7 +20,6 @@ type RatingTarget = {
   opener: HTMLElement;
   wear?: { id: string; note: string | null };
   clearable?: boolean;
-  saving?: Promise<void>;
 };
 
 const RatingContext = createContext<(target: RatingTarget) => void>(() => {
@@ -46,47 +44,30 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
   const common = useTranslations('common');
   const cards = useTranslations('outfits.cards');
   const client = useQueryClient();
-  const latestMutation = () => client.getMutationCache().findAll({
-    mutationKey: ratingKey(target.outfitId), exact: true,
-  }).at(-1);
-  const [initialMutation] = useState(() => target.saving ? latestMutation() : undefined);
-  const [initialSaved] = useState(() => {
-    if (!target.saving) return target.rating;
-    const record = client.getQueryData<OutfitRecordDetail | null>(queryKeys.outfitRecord(target.outfitId));
-    return record ? record.rating : client.getQueryData<Outfit>(queryKeys.outfit(target.outfitId))?.feedback?.rating ?? null;
-  });
-  const savedRating = useRef(initialSaved);
-  const [stars, setStars] = useState(target.rating);
-  const { save } = useLatestRating(target.outfitId, target.rating, () => {
-    setStars(savedRating.current);
-    toast.error(cards('ratingError'));
-  });
+  const readSaved = () => {
+    const record = client.getQueryData<OutfitRecordDetail>(queryKeys.outfitRecord(target.outfitId));
+    const outfit = client.getQueryData<Outfit & { rating?: number | null }>(queryKeys.outfit(target.outfitId));
+    if (record) return record.rating;
+    if (outfit?.rating !== undefined) return outfit.rating;
+    return outfit?.feedback ? outfit.feedback.rating : target.rating;
+  };
+  const saved = useSyncExternalStore((notify) => client.getQueryCache().subscribe(notify), readSaved, readSaved);
+  const { rating: stars, save } = useLatestRating(target.outfitId, saved, () => toast.error(cards('ratingError')));
   const savedNote = target.wear?.note ?? '';
   const [note, setNote] = useState(savedNote);
   const [submitting, setSubmitting] = useState(false);
-  const pending = useRef(target.saving);
-  useEffect(() => {
-    void target.saving?.then(() => {
-      if (initialMutation?.state.data === true) savedRating.current = target.rating;
-      if (initialMutation?.state.status === 'error' && pending.current === target.saving) {
-        setStars(savedRating.current);
-      }
-    });
-  }, [initialMutation, target.rating, target.saving]);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
-  const submit = useSubmitFeedback();
+  const submit = useSubmitFeedback({ outfitId: target.outfitId, wearId: target.wear?.id });
   const viewport = useVisualViewport();
   const words = note.trim();
 
   const saveNote = async () => {
     setSubmitting(true);
     try {
-      await pending.current;
-      await outfitRatingSave(target.outfitId);
       await submit.mutateAsync({
         outfitId: target.outfitId,
         feedback: { ...(target.wear ? { wear_id: target.wear.id } : {}), comment: words },
@@ -126,14 +107,7 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
       <fieldset disabled={submitting} className="min-w-0 space-y-3">
         <div className="[&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
           <StarRatingInput value={stars ?? 0} onChange={(next) => {
-            if (next === stars) return;
-            setStars(next);
-            const saving = save(next);
-            pending.current = saving;
-            const mutation = latestMutation();
-            void saving.then(() => {
-              if (mutation?.state.data === true) savedRating.current = next;
-            });
+            if (next !== stars) void save(next);
           }} />
         </div>
         <Textarea className="text-base" aria-label={feedback('commentsOptional')} placeholder={feedback('commentsPlaceholder')}

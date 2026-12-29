@@ -12,6 +12,7 @@ import type { FamilyRating, Outfit as BaseOutfit, OutfitStatus } from '@/lib/typ
 import { DEFAULT_PAGE_SIZE } from '@/lib/pagination';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { invalidateEveryItemWearCache, invalidateOutfitCaches, invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
+import { outfitRatingSave } from '@/lib/hooks/use-history';
 import { isHasWearsError } from '@/lib/studio/errors';
 
 export type {
@@ -243,12 +244,21 @@ export function useRejectOutfit() {
   });
 }
 
-export function useSubmitFeedback() {
+export function useSubmitFeedback(target?: { outfitId: string; wearId?: string }) {
   const queryClient = useQueryClient();
+  const cache = queryClient.getMutationCache();
+  const accountGuard = cache.config.onMutate;
 
   return useMutation({
-    mutationFn: ({ outfitId, feedback }: { outfitId: string; feedback: FeedbackData }) =>
-      api.post<FeedbackResponse>(`/outfits/${outfitId}/feedback`, feedback),
+    meta: { toastsOwnErrors: true },
+    scope: target && { id: JSON.stringify(['outfit-feedback', target.outfitId, target.wearId]) },
+    mutationFn: async ({ outfitId, feedback }: { outfitId: string; feedback: FeedbackData }) => {
+      if (target) {
+        await outfitRatingSave(outfitId);
+        if (cache.config.onMutate !== accountGuard) return new Promise<never>(() => {});
+      }
+      return api.post<FeedbackResponse>(`/outfits/${outfitId}/feedback`, feedback);
+    },
     onSuccess: (_, { outfitId, feedback }) => {
       const historyRefresh = invalidateOutfitCaches(queryClient, outfitId);
       if (feedback.worn) invalidateEveryItemWearCache(queryClient);

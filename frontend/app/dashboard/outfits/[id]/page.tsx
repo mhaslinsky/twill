@@ -226,8 +226,10 @@ export default function OutfitDetailPage() {
                 )}
                 {record && !lastWorn && <p className="text-text text-muted-foreground">{t('detail.notWornYet')}</p>}
               </div>
-              <OutfitStars rating={rating} onRate={(next, opener) =>
-                openRating({ outfitId: outfit.id, rating: next, opener, saving: saveRating(next) })} />
+              <OutfitStars rating={rating} onRate={(next, opener) => {
+                void saveRating(next);
+                openRating({ outfitId: outfit.id, rating: saved, opener });
+              }} />
             </div>
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
