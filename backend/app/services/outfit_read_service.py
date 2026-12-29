@@ -28,7 +28,12 @@ from app.services.outfit_identity import (
     default_ride_along_types,
     minimum_counting_types,
 )
-from app.services.outfit_photo_service import photo_fields, shows_preview
+from app.services.outfit_photo_service import (
+    photo_fields,
+    picture_fields,
+    shows_preview,
+    wear_photo_paths,
+)
 from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_text import outfit_text
 from app.services.outfit_tries import is_only_try
@@ -257,12 +262,16 @@ class OutfitReadService:
         worn_items = await self._worn_items(
             [wear.id for wears in wears_by_outfit.values() for wear in wears]
         )
-        wear_photos, outfit_photos = await self._photos(outfits)
+        wear_photos, outfit_photos, photos = await self._photos(outfits)
         suggestions = await self._suggestions(outfit_ids)
         timezone = await self.db.scalar(select(User.timezone).where(User.id == user_id))
-        local_today = datetime.now(UTC).astimezone(resolve_timezone(timezone)).date()
+        zone = resolve_timezone(timezone)
+        local_today = datetime.now(UTC).astimezone(zone).date()
+        day_photos = wear_photo_paths(
+            (wear for wears in wears_by_outfit.values() for wear in wears), reversed(photos), zone
+        )
         # On automatic any stored photo beats the AI picture.
-        preview_ids = [
+        record_preview_ids = {
             outfit.id
             for outfit in outfits
             if shows_preview(
@@ -271,7 +280,15 @@ class OutfitReadService:
                 or outfit_photos[outfit.id]
                 or any(wear_photos[wear.id] for wear in wears_by_outfit[outfit.id]),
             )
-        ]
+        }
+        preview_ids = record_preview_ids | {
+            outfit.id
+            for outfit in outfits
+            if any(
+                shows_preview(outfit.card_image_choice, day_photos[wear.id])
+                for wear in wears_by_outfit[outfit.id]
+            )
+        }
         previews = (
             dict(
                 (
@@ -302,7 +319,11 @@ class OutfitReadService:
                 suggestions[outfit.id],
                 candidates,
                 added_items,
-                photo_fields(outfit, previews.get(outfit.id)),
+                photo_fields(
+                    outfit, previews.get(outfit.id) if outfit.id in record_preview_ids else None
+                ),
+                day_photos,
+                previews.get(outfit.id),
                 unowned_ids,
                 outfit.id in replacement_ids,
                 local_today,
@@ -382,16 +403,23 @@ class OutfitReadService:
 
     async def _photos(
         self, outfits: list[Outfit]
-    ) -> tuple[dict[UUID, list[OutfitPhotoResponse]], dict[UUID, list[OutfitPhotoResponse]]]:
+    ) -> tuple[
+        dict[UUID, list[OutfitPhotoResponse]],
+        dict[UUID, list[OutfitPhotoResponse]],
+        list[OutfitPhoto],
+    ]:
         """Group photos by their wear, or by their outfit when no wear is linked."""
         outfit_ids = [outfit.id for outfit in outfits]
         wear_photos: dict[UUID, list[OutfitPhotoResponse]] = defaultdict(list)
         outfit_photos: dict[UUID, list[OutfitPhotoResponse]] = defaultdict(list)
-        for photo in await self.db.scalars(
-            select(OutfitPhoto)
-            .where(OutfitPhoto.outfit_id.in_(outfit_ids))
-            .order_by(OutfitPhoto.created_at, OutfitPhoto.id)
-        ):
+        photos = list(
+            await self.db.scalars(
+                select(OutfitPhoto)
+                .where(OutfitPhoto.outfit_id.in_(outfit_ids))
+                .order_by(OutfitPhoto.created_at, OutfitPhoto.id)
+            )
+        )
+        for photo in photos:
             outfit_id, wear_id = photo.outfit_id, photo.wear_id
             response = OutfitPhotoResponse(
                 id=photo.id,
@@ -403,7 +431,7 @@ class OutfitReadService:
                 outfit_photos[outfit_id].append(response)
             else:
                 wear_photos[wear_id].append(response)
-        return wear_photos, outfit_photos
+        return wear_photos, outfit_photos, photos
 
     async def _suggestions(self, outfit_ids: list[UUID]) -> dict[UUID, list[OutfitSuggestion]]:
         suggestions: dict[UUID, list[OutfitSuggestion]] = defaultdict(list)
@@ -430,6 +458,8 @@ class OutfitReadService:
         candidates: list[tuple[UUID, frozenset[str], str | None, int | None]],
         added_items: dict[str, WornItemResponse],
         picture: dict,
+        day_photos: dict[UUID, dict | None],
+        preview_paths: dict | None,
         unowned_ids: set[UUID],
         is_replacement: bool,
         local_today: date,
@@ -511,6 +541,7 @@ class OutfitReadService:
                     suggestion_id=wear.suggestion_id,
                     items=worn_items[wear.id],
                     photos=wear_photos[wear.id],
+                    **picture_fields(day_photos[wear.id], outfit.card_image_choice, preview_paths),
                 )
                 for wear in wears
             ],

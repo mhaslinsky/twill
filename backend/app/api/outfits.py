@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from sqlalchemy import and_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -119,6 +119,12 @@ class SuggestRequest(BaseModel):
     weather_override: WeatherOverrideRequest | None = None
     exclude_items: list[UUID] = Field(default_factory=list, description="Items to exclude")
     include_items: list[UUID] = Field(default_factory=list, description="Items to include")
+    mood: str | None = Field(default=None, max_length=200)
+
+    @field_validator("mood", mode="before")
+    @classmethod
+    def trim_mood(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
 
 
 class OutfitItemResponse(BaseModel):
@@ -672,6 +678,7 @@ async def suggest_outfit(
             exclude_items=request.exclude_items,
             include_items=request.include_items,
             time_of_day=request.time_of_day,
+            mood=request.mood,
         )
     except InsufficientWardrobeError as e:
         raise HTTPException(
@@ -746,6 +753,7 @@ async def suggest_outfit_options(
                 exclude_items=request.exclude_items,
                 include_items=request.include_items,
                 weather_override=weather_override,
+                mood=request.mood,
             )
         else:
             outfits = await service.generate_recommendations(
@@ -756,6 +764,7 @@ async def suggest_outfit_options(
                 include_items=request.include_items,
                 time_of_day=request.time_of_day,
                 count=3,
+                mood=request.mood,
             )
     except InsufficientWardrobeError as e:
         raise HTTPException(

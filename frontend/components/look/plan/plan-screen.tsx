@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
+import { MoodField, moodRequest, useDayMood } from '@/components/look/day/mood';
 import { LIST_BLEED, listColumns } from '@/components/look/list-grid';
 import { DayPicture } from '@/components/look/month/day-picture';
 import { PICTURE_ASPECT } from '@/components/look/outfit/picture-frame';
@@ -46,6 +47,7 @@ export function PlanScreen() {
   const known = !!profile.data || profile.isError;
   const tomorrow = shiftDay(today, 1);
   const day = planDay(asked, today) ?? tomorrow;
+  const { mood, setMood } = useDayMood(day);
   const { data: preferences } = usePreferences();
   const dayOptions = useDayOptions(day, known);
   const { suggestions, planned, full, asking } = dayOptions;
@@ -188,11 +190,16 @@ export function PlanScreen() {
             <div className="mb-1 flex items-center justify-between gap-3">
               <h2 className={PLAN_HEADING}>{words('options')}</h2>
               {canGenerate && (
-                <button type="button" className={PLAN_LINK} disabled={!dayOptions.canAsk || busy} onClick={() => void dayOptions.ask(full ? 'new' : 'more', { occasion: preferences?.default_occasion || 'casual' })}>
+                <button type="button" className={PLAN_LINK} disabled={!dayOptions.canAsk || busy} onClick={() => void dayOptions.ask(full ? 'new' : 'more', { occasion: preferences?.default_occasion || 'casual', ...moodRequest(mood) })}>
                   {asking ? common('loading') : full ? ask('options.generateNew') : words('generate')}
                 </button>
               )}
             </div>
+            {canGenerate && (
+              <div className="mb-2">
+                <MoodField value={mood} onChange={setMood} />
+              </div>
+            )}
             {canGenerate && dayOptions.countFailed && <ReadAgain message={to('calendar.suggestedError')} onRetry={dayOptions.countAgain} />}
             {dayOptions.problem && <p role="alert">{dayOptions.problem}</p>}
             {options.length > 0 ? (

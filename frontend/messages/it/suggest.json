@@ -1,4 +1,6 @@
 {
+  "mood": "Ho voglia di",
+  "moodExample": "la mia giacca di jeans",
   "aiOff": "IA non disponibile. Scegli uno dei tuoi outfit.",
   "baseItem": {
     "all": "Tutti",

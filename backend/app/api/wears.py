@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -23,7 +22,7 @@ from app.models.considering import ItemPurchase
 from app.models.outfit import OutfitStatus
 from app.models.outfit_record import OutfitWear
 from app.models.user import User
-from app.services.outfit_photo_service import photo_fields
+from app.services.outfit_photo_service import picture_fields
 from app.services.outfit_text import OutfitText, wear_texts
 from app.services.preview_service import urls
 from app.services.undo_wear_service import UndoWearService
@@ -59,7 +58,7 @@ def _as_worn(
     # The day's picture is this wear's photo, else one of no day added that day.
     # Another day's photo goes in its own field, for a large picture only.
     shown = entry.outfit
-    photo = photo_fields(_Photo(entry.photo_paths, shown.card_image_choice), entry.preview_paths)
+    photo = picture_fields(entry.photo_paths, shown.card_image_choice, entry.preview_paths)
     other_day = None
     if entry.photo_paths is None and entry.other_day_paths and shown.card_image_choice != "preview":
         found = urls(entry.other_day_paths)
@@ -83,12 +82,6 @@ def _as_worn(
             "feedback": feedback,
         }
     )
-
-
-@dataclass
-class _Photo:
-    selfie_paths: dict | None
-    card_image_choice: str
 
 
 @router.get("", response_model=WearListResponse)
