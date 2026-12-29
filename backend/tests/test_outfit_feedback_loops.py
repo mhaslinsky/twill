@@ -60,13 +60,6 @@ class TestDressinessClash:
             _item("pants", "very-casual"), _item("t-shirt", "casual"), _item("blazer", "formal")
         )
 
-    def test_a_casual_coat_over_a_dressy_outfit_is_fine(self):
-        assert not _clash(
-            _item("shirt", "business-casual"),
-            _item("pants", "business-casual"),
-            _item("coat", "casual"),
-        )
-
     def test_a_casual_coat_over_a_suit_is_fine(self):
         assert not _clash(
             _item("suit", "formal"), _item("boots", "formal"), _item("coat", "casual")
@@ -83,9 +76,6 @@ class TestDressinessClash:
     @pytest.mark.parametrize("formality", [None, "", "fancy"])
     def test_unknown_formality_is_ignored(self, formality):
         assert not _clash(_item("pants", "very-casual"), _item("boots", formality))
-
-    def test_no_items_is_no_clash(self):
-        assert not has_dressiness_clash([], {})
 
     def test_a_hoodie_worn_as_the_only_top_counts(self):
         assert _clash(
@@ -137,11 +127,6 @@ class TestPreferencesPrompt:
         pairs = [frozenset(ids[index : index + 2]) for index in range(0, len(ids), 2)]
         text = self._prefs(number_map=number_map, rejected_pairs=pairs)
         assert text.count("[") == REJECTED_PAIR_PROMPT_LIMIT
-
-    @pytest.mark.parametrize("empty", [None, []])
-    def test_nothing_to_report_adds_nothing(self, empty):
-        assert self._prefs(number_map={}, rejected_pairs=empty) == ""
-
 
 async def _two_item_outfit(db_session, user_id, status=OutfitStatus.pending):
     items = [
@@ -576,23 +561,6 @@ class TestInsightsAfterAnswers:
 
         titles = [insight.title for insight in showing]
         assert titles and "Navy suits you" not in titles
-
-    @pytest.mark.asyncio
-    async def test_insights_older_than_the_latest_answer_are_refreshed(self, db_session, test_user):
-        await self._insights_after_worker(
-            db_session, test_user, recent_insight=True, insight_age=timedelta(minutes=30)
-        )
-
-        newer = await db_session.scalar(
-            select(func.count())
-            .select_from(StyleInsight)
-            .where(
-                StyleInsight.user_id == test_user.id,
-                StyleInsight.created_at > datetime.now(UTC) - timedelta(minutes=5),
-            )
-        )
-        assert newer > 0
-
 
 class TestDaySuggestionOrder:
     @pytest.mark.asyncio

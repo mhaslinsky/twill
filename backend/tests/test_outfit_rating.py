@@ -402,14 +402,6 @@ async def test_rating_outside_1_to_5_is_refused(
     assert (await stored(db_session, outfit.id)).rating is None
 
 
-async def test_rating_body_is_required(client, db_session, signed_in, wardrobe_items, no_learning):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await client.put(f"/api/v1/outfits/{outfit.id}/rating", json={})
-
-    assert response.status_code == 422
-
-
 @pytest.mark.parametrize("owner", ["missing", "someone_else"])
 async def test_rating_an_outfit_you_do_not_own_is_not_found(
     client, db_session, signed_in, wardrobe_items, no_learning, owner

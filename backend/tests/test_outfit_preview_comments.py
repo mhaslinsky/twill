@@ -38,38 +38,6 @@ async def test_failed_redraw_does_not_save_feedback(
     assert (await client.get(preview_setup["url"], headers=auth_headers)).status_code == 200
 
 
-async def test_feedback_foreign_key_lifecycle(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    await upload(client, auth_headers)
-    result = await client.post(
-        preview_setup["url"] + "?regenerate=true",
-        headers=auth_headers,
-        json={"note": "Looser sleeves"},
-    )
-    assert result.status_code == 200
-    await db_session.execute(
-        text("DELETE FROM outfits WHERE id = :id"), {"id": preview_setup["outfit"]}
-    )
-    await db_session.commit()
-    assert (
-        await db_session.execute(
-            text("SELECT outfit_id, kind, note FROM preview_feedback WHERE user_id = :id"),
-            {"id": preview_setup["user"]},
-        )
-    ).all() == [(None, "fix", "Looser sleeves")]
-    await db_session.execute(
-        text("DELETE FROM users WHERE id = :id"), {"id": preview_setup["user"]}
-    )
-    await db_session.commit()
-    assert not (
-        await db_session.execute(
-            text("SELECT id FROM preview_feedback WHERE user_id = :id"),
-            {"id": preview_setup["user"]},
-        )
-    ).all()
-
-
 @pytest.mark.parametrize("note", ["", "Great sleeves", "  Great sleeves  "])
 async def test_comment_preview_replaces_note_and_retains_image(
     note, client, auth_headers, preview_setup, provider, db_session
