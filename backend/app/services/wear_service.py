@@ -447,8 +447,7 @@ class WearService:
         suggestion_id, swapped_suggestion_id, suggestion_occasion = await self._record_suggestions(
             user.id, keyed.id, worn_on, effective_ids, source, source_suggestion_id
         )
-        # Studio and Lookbook wears are independent of any suggestion they happen to match.
-        if caller in ("studio", "wear_today"):
+        if caller == "studio":
             suggestion_occasion = None
         baseline_ids = set(baseline_item_ids) if baseline_item_ids is not None else source_ids
         modified = baseline_ids != set(effective_ids)
