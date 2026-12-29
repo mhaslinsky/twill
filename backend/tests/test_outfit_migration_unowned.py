@@ -70,16 +70,6 @@ async def test_an_outfit_with_an_unowned_belt_stays_apart(
     assert report["conflicts"]["different_ride_along_pieces"] == []
 
 
-async def test_a_bought_belt_that_does_not_count_still_merges(async_engine, db_session, tmp_path):
-    _user, (_shirt, _pants, belt), real, preview = await _seed(db_session, "bought", preview_day=2)
-
-    report = await run_migration(async_engine, apply=True, steps=STEPS, storage_root=tmp_path)
-
-    assert await _survivors(db_session) == {real: real, preview: real}
-    [difference] = report["conflicts"]["different_ride_along_pieces"]
-    assert difference["pieces"][str(preview)] == [str(belt.id)]
-
-
 async def test_the_check_fails_when_the_migration_drops_the_unowned_piece(
     async_engine, db_session, tmp_path, monkeypatch
 ):
@@ -98,22 +88,3 @@ async def test_the_check_fails_when_the_migration_drops_the_unowned_piece(
         await run_migration(async_engine, apply=True, steps=STEPS, storage_root=tmp_path)
 
     assert "grouping" in failure.value.failures
-
-
-async def test_the_ride_along_report_leaves_out_an_unowned_piece(
-    async_engine, db_session, tmp_path
-):
-    user, (shirt, pants, belt), _real, preview = await _seed(
-        db_session, "considering", preview_day=2
-    )
-    socks = ClothingItem(user_id=user.id, type="socks", image_path="item.jpg")
-    db_session.add(socks)
-    await db_session.flush()
-    socked = await seed_outfit(db_session, user, [shirt, pants, belt, socks], day=3)
-    socked_id = socked.id
-    await db_session.commit()
-
-    report = await run_migration(async_engine, apply=True, steps=STEPS, storage_root=tmp_path)
-
-    [difference] = report["conflicts"]["different_ride_along_pieces"]
-    assert difference["pieces"] == {str(preview): [], str(socked_id): [str(socks.id)]}

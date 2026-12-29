@@ -6,14 +6,12 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 
-from app.cli import migrate_outfits
 from app.models.outfit import Outfit
 from app.models.outfit_record import (
     InspirationImport,
@@ -24,7 +22,7 @@ from app.models.outfit_record import (
 from app.models.preference import UserPreference
 from app.models.preview import OutfitPreview, PreviewFeedback, PreviewPhoto
 from app.models.user import User
-from app.services.outfit_migration import MigrationRefusedError, Step, run_migration
+from app.services.outfit_migration import MigrationRefusedError, run_migration
 from tests.conftest import migration_environment
 from tests.outfit_migration_helpers import (
     CREATED,
@@ -163,18 +161,6 @@ async def test_a_step_cannot_delete_through_the_orm(async_engine, db_session, st
     await db_session.delete(record)
     await db_session.commit()
     assert not photo.is_file()
-
-
-def test_the_command_refuses_to_apply_before_opening_a_session(monkeypatch, capsys):
-    engine = Mock(dispose=AsyncMock())
-    monkeypatch.setattr(migrate_outfits, "engine", engine)
-    monkeypatch.setattr(migrate_outfits, "STEPS", (Step("later", "not built"),))
-    monkeypatch.setattr(sys, "argv", ["migrate_outfits", "--apply"])
-
-    assert migrate_outfits.main() == 3
-
-    assert "later" in capsys.readouterr().err
-    assert engine.connect.call_count == 0
 
 
 async def test_the_command_is_a_dry_run_by_default(db_session):

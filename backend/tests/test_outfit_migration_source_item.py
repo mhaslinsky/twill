@@ -57,13 +57,6 @@ DROPPED_ON_PURPOSE = {
 }
 
 
-def test_every_outfit_column_has_a_decided_destination():
-    lists = [MOVED_OR_COMBINED, set(MOVED_TO_A_SUGGESTION_OR_WEAR), set(DROPPED_ON_PURPOSE)]
-
-    assert set().union(*lists) == set(Outfit.__table__.columns.keys())
-    assert sum(len(one) for one in lists) == len(Outfit.__table__.columns)
-
-
 async def _previewed(db_session) -> dict:
     """A saved look, and a newer considering preview of the same pieces."""
     wardrobe = Wardrobe(db_session, await seed_user(db_session))

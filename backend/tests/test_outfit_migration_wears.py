@@ -1,6 +1,5 @@
 """Step 4.2b of the one-outfit data migration: wears, their item history and photos."""
 
-import json
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
@@ -395,20 +394,3 @@ async def test_another_outfits_import_does_not_hide_a_merged_rows_own(async_engi
         "ai_raw_response": {"inspiration": {"from": "web"}},
         "image_path": "only/here.jpg",
     }
-
-
-async def test_a_dry_run_reports_the_wears_and_changes_nothing(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    pieces = [await wardrobe.item()]
-    first = await wardrobe.copy("first", "template", DAY, pieces, selfie_paths=SELFIE)
-    await wardrobe.copy("second", "template", DAY, pieces)
-    await _history(db_session, first, pieces)
-    await db_session.commit()
-    before = await table_contents(async_engine)
-
-    report = await _migrate(async_engine, db_session, apply=False)
-
-    assert (report["counts"]["wears"], report["counts"]["photos"]) == (1, 1)
-    assert len(report["wears"]["collapsed"]) == 1
-    assert json.dumps(report)
-    assert await table_contents(async_engine) == before

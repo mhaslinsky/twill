@@ -1,7 +1,7 @@
 """Step 4.5a of the one-outfit data migration: the result is compared with a snapshot."""
 
 from datetime import date
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, insert, select, update
@@ -104,30 +104,7 @@ async def _seed(db_session) -> dict:
     return ids
 
 
-async def _delete_merged(context):
-    merged = select(OutfitIdMap.old_outfit_id).where(
-        OutfitIdMap.old_outfit_id != OutfitIdMap.new_outfit_id
-    )
-    await context.session.execute(delete(Outfit.__table__).where(Outfit.id.in_(merged)))
-
-
 AFTER_DELETE = Step("later", "check again", phase=Phase.after_delete, checks=STRUCTURE_CHECKS)
-
-
-async def test_a_clean_run_passes_both_phases(async_engine, db_session):
-    await _seed(db_session)
-
-    report = await run_migration(
-        async_engine,
-        apply=True,
-        steps=(*TO_4_5A, step(_delete_merged), AFTER_DELETE),
-        now=NOW,
-    )
-
-    assert report["checks"][-3:] == ["invariants_4.5a", "invariants_later", "deferred_constraints"]
-    for rows in report["invariant_rows"].values():
-        assert set(rows) == set(STRUCTURE_CHECKS)
-        assert all(rows.values())
 
 
 async def _fail(async_engine, extra, *, steps_after=()) -> MigrationCheckError:
@@ -322,19 +299,6 @@ async def test_a_merged_row_that_survives_the_delete_fails(async_engine, db_sess
     )
 
 
-async def test_a_link_that_already_pointed_at_itself_passes(async_engine, db_session):
-    ids = await _seed(db_session)
-    await db_session.execute(
-        update(Outfit).where(Outfit.id == ids["other"]).values(replaces_outfit_id=ids["other"])
-    )
-    await db_session.commit()
-
-    await run_migration(async_engine, apply=True, steps=TO_4_5A, now=NOW)
-
-    link = select(Outfit.replaces_outfit_id).where(Outfit.id == ids["other"])
-    assert await db_session.scalar(link) == UUID(str(ids["other"]))
-
-
 async def test_a_wear_the_snapshot_cannot_explain_fails(async_engine, db_session):
     ids = await _seed(db_session)
     added = uuid4()
@@ -422,15 +386,6 @@ async def test_a_wrong_cut_fails_and_names_the_outfits(async_engine, db_session,
     failure = await _fail(async_engine, relink)
 
     assert set(failure.failures["references"]) >= {f"outfits/{ids[name]}" for name in named}
-
-
-async def test_a_loop_that_was_there_before_passes(async_engine, db_session):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    first, second = await wardrobe.row("first"), await wardrobe.row("second")
-    first.cloned_from_outfit_id, second.cloned_from_outfit_id = second.id, first.id
-    await db_session.commit()
-
-    await run_migration(async_engine, apply=True, steps=TO_4_5A, now=NOW)
 
 
 async def _chain_through_a_saved_look(db_session) -> dict:

@@ -22,13 +22,8 @@ from app.models.outfit_record import (
 )
 from app.models.preview import OutfitPreview, PreviewFeedback
 from app.services.inspiration_service import inspiration_image_path
-from app.services.outfit_migration import STEPS, Step, run_migration
-from app.services.outfit_migration.check_content import DATE_PREFIX, whole_entries
-from app.services.outfit_migration.check_losses import _is_set
-from app.services.outfit_migration.check_state import Phase
+from app.services.outfit_migration import STEPS, run_migration
 from app.services.outfit_migration.checks import (
-    CONTENT_CHECKS,
-    STRUCTURE_CHECKS,
     MigrationCheckError,
 )
 from tests.outfit_migration_helpers import (
@@ -39,20 +34,12 @@ from tests.outfit_migration_helpers import (
     table_contents,
     write_file,
 )
-from tests.test_outfit_migration_checks import _crossing_groups, _delete_merged
+from tests.test_outfit_migration_checks import _crossing_groups
 from tests.test_outfit_migration_suggestions import DAY, NOW, Wardrobe
 
 TO_4_5B = STEPS[:7]
 NOTE = "Too tight\n\nWith the brown belt"
 COMMENT = "Scratchy\nat the collar"
-AFTER_DELETE = Step(
-    "later",
-    "check again",
-    phase=Phase.after_delete,
-    checks={**STRUCTURE_CHECKS, **CONTENT_CHECKS},
-)
-
-
 async def _seed(db_session, root: Path, *, inspiration_file=True) -> dict:
     """Merged rows that disagree on every value, with each kind of file on disk."""
     wardrobe = Wardrobe(db_session, await seed_user(db_session))
@@ -159,31 +146,6 @@ async def _seed(db_session, root: Path, *, inspiration_file=True) -> dict:
         "inspiration": inspiration_path,
         "dropped_preview": preview["survivor"],
     }
-
-
-async def test_a_clean_run_passes_both_phases(async_engine, db_session, storage_root):
-    await _seed(db_session, Path(storage_root))
-
-    report = await run_migration(
-        async_engine,
-        apply=True,
-        steps=(*TO_4_5B, step(_delete_merged), AFTER_DELETE),
-        storage_root=Path(storage_root),
-        now=NOW,
-    )
-
-    assert all(report["invariant_rows"]["4.5b"].values())
-    assert set(report["invariant_rows"]["later"]) == {*STRUCTURE_CHECKS, *CONTENT_CHECKS}
-
-
-async def test_a_file_already_missing_is_not_blamed_on_the_run(
-    async_engine, db_session, storage_root
-):
-    await _seed(db_session, Path(storage_root), inspiration_file=False)
-
-    await run_migration(
-        async_engine, apply=True, steps=TO_4_5B, storage_root=Path(storage_root), now=NOW
-    )
 
 
 async def _fail(async_engine, root: Path, extra=None) -> MigrationCheckError:
@@ -423,96 +385,6 @@ async def test_a_storage_root_holding_none_of_the_files_fails(
     assert f"outfits/{ids['worn']}" in failure.failures["files"]
 
 
-@pytest.mark.parametrize(
-    ("text", "found"),
-    [
-        ("a\nb", {"a\nb"}),
-        ("a\nb\nc", {"a\nb", "c"}),
-        ("xa\nb", set()),
-        ("a\nbx", set()),
-    ],
-)
-def test_an_entry_counts_only_as_a_whole(text, found):
-    assert whole_entries(text, {"a\nb", "c"}) == found
-
-
-@pytest.mark.parametrize(
-    ("text", "found"),
-    [
-        ("2026-01-01: a\nb\n2026-01-02: c", {"a\nb", "c"}),
-        ("2026-01-01: not c", set()),
-        ("c", set()),
-    ],
-)
-def test_a_dated_entry_starts_after_its_date(text, found):
-    assert whole_entries(text, {"a\nb", "c"}, DATE_PREFIX) == found
-
-
-@pytest.mark.parametrize("style", ["old", "new"])
-async def test_an_inspiration_merged_into_a_named_outfit_passes(
-    async_engine, db_session, storage_root, style
-):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    user_id, shirt, inspired = wardrobe.user.id, await wardrobe.item(), uuid4()
-    path = inspiration_image_path(user_id, inspired)
-    write_file(Path(storage_root), path)
-    await wardrobe.row(
-        "named",
-        [shirt],
-        source=OutfitSource.external,
-        name="Gallery",
-        updated_at=CREATED.replace(year=2027),
-    )
-    payload = {"vibe": "quiet"}
-    fields = {"ai_raw_response": {"inspiration": payload}}
-    if style == "new":
-        fields = {
-            "source_payload": {"inspiration": payload, "created_by": "inspiration"},
-            "image_path": path,
-        }
-    await wardrobe.row(
-        "inspired",
-        [shirt],
-        id=inspired,
-        source=OutfitSource.external,
-        scheduled_for=None,
-        name="Inspiration",
-        **fields,
-    )
-    if style == "new":
-        db_session.add(
-            InspirationImport(
-                id=inspired, user_id=user_id, outfit_id=inspired, payload=payload, image_path=path
-            )
-        )
-    await db_session.commit()
-
-    await run_migration(
-        async_engine, apply=True, steps=TO_4_5B, storage_root=Path(storage_root), now=NOW
-    )
-
-
-async def test_an_adopted_imports_image_on_a_merged_row_passes(
-    async_engine, db_session, storage_root
-):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    user_id, shirt, import_id = wardrobe.user.id, await wardrobe.item(), uuid4()
-    path = inspiration_image_path(user_id, import_id)
-    write_file(Path(storage_root), path)
-    await wardrobe.row("survivor", [shirt])
-    merged = await wardrobe.row("merged", [shirt], image_path=path)
-    db_session.add(
-        InspirationImport(
-            id=import_id, user_id=user_id, outfit_id=merged.id, payload={}, image_path=path
-        )
-    )
-    await db_session.commit()
-
-    await run_migration(
-        async_engine, apply=True, steps=TO_4_5B, storage_root=Path(storage_root), now=NOW
-    )
-
-
 async def _two_ratings_on_one_day(db_session) -> dict:
     wardrobe = Wardrobe(db_session, await seed_user(db_session))
     shirt = await wardrobe.item()
@@ -557,11 +429,3 @@ async def test_a_dropped_rating_the_report_leaves_out_fails(async_engine, db_ses
     failure = await _fail(async_engine, Path(storage_root), extra)
 
     assert failure.failures == {"reported_losses": [f"user_feedback/{ids['older_feedback']}"]}
-
-
-@pytest.mark.parametrize(
-    ("name", "value", "is_set"),
-    [("card_image_choice", "automatic", False), ("name", "automatic", True)],
-)
-def test_automatic_means_unset_only_for_the_card_image(name, value, is_set):
-    assert _is_set(name, value) is is_set

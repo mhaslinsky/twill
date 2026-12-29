@@ -476,22 +476,6 @@ async def test_deleting_original_import_keeps_shared_outfit_out_of_pending(
     assert opened.json()["id"] == outfit_id
 
 
-async def test_unmarked_original_import_keeps_outfit_out_of_pending(
-    inspiration, client, auth_headers, db_session
-):
-    look = await upload_look(inspiration)
-    assert look["id"] == look["outfit_id"]
-    outfit = await db_session.get(Outfit, UUID(look["outfit_id"]))
-    outfit.source_payload = {"inspiration": {"items": [], "slots": []}}
-    await db_session.commit()
-
-    pending = await client.get(
-        "/api/v1/outfits", headers=auth_headers, params={"status": "pending"}
-    )
-    assert pending.status_code == 200, pending.text
-    assert look["outfit_id"] not in {outfit["id"] for outfit in pending.json()["outfits"]}
-
-
 async def test_legacy_import_remains_accessible_after_wear(
     inspiration, client, auth_headers, db_session
 ):

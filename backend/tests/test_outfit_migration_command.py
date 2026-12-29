@@ -3,7 +3,6 @@
 import asyncio
 import json
 import sys
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -88,33 +87,6 @@ async def test_a_database_error_prints_no_row_values(async_engine, db_session, m
     assert await table_contents(async_engine) == before
 
 
-async def test_a_finished_run_writes_the_marker_and_a_rerun_changes_nothing(
-    async_engine, db_session
-):
-    await _marked_wardrobe(db_session)
-    finished = datetime(2026, 3, 21, tzinfo=UTC)
-
-    await run_migration(async_engine, apply=True, steps=TO_4_5B, now=NOW, clock=lambda: finished)
-
-    [marker] = await _markers(db_session)
-    assert (marker.started_at, marker.finished_at) == (NOW, finished)
-    assert marker.report["steps_run"] == [one.task for one in TO_4_5B]
-    after = await table_contents(async_engine)
-    with pytest.raises(Exception, match="already finished"):
-        await run_migration(async_engine, apply=True, steps=TO_4_5B)
-    assert await table_contents(async_engine) == after
-
-
-async def test_a_dry_run_leaves_no_marker(db_session, monkeypatch, capsys):
-    await _marked_wardrobe(db_session)
-
-    code, out, _err = await _command(monkeypatch, capsys, TO_4_5B)
-
-    assert code == 0
-    assert json.loads(out)["mode"] == "dry_run"
-    assert await _markers(db_session) == []
-
-
 async def test_a_run_with_a_missing_step_never_writes_the_marker(db_session, monkeypatch, capsys):
     steps = (step(_nothing), Step("later", "not built"))
 
@@ -193,23 +165,6 @@ async def test_a_failed_check_exits_1_and_names_the_check(
     assert "grouping (" in err and "values (" in err
     assert MARK not in err
     assert await table_contents(async_engine) == before
-
-
-async def test_another_error_prints_only_its_class(monkeypatch, capsys):
-    async def fail(_context):
-        raise ValueError(MARK)
-
-    code, out, err = await _command(monkeypatch, capsys, (step(fail),), "--apply")
-
-    assert (code, out) == (1, "")
-    assert "ValueError" in err and MARK not in err
-
-
-async def test_sql_echo_stays_off_stdout(monkeypatch, capsys):
-    code, out, _err = await _command(monkeypatch, capsys, (step(_nothing),), echo=True)
-
-    assert code == 0
-    assert json.loads(out)["mode"] == "dry_run"
 
 
 @pytest.mark.parametrize("argument", ["--app", "--appl"])

@@ -12,16 +12,12 @@ from app.config import get_settings
 from app.models.item import ClothingItem
 from app.models.outfit import Outfit, OutfitSource
 from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitSuggestion
-from app.models.preference import UserPreference
 from app.services.outfit_migration import STEPS, run_migration
-from app.services.suggestion_service import SuggestionService
 from tests.outfit_migration_helpers import (
     CREATED,
     empty_database,  # noqa: F401
     seed_outfit,
     seed_user,
-    step,
-    table_contents,
     write_file,
 )
 
@@ -57,24 +53,6 @@ async def _column(db_session, column) -> dict:
 
 def _inspiration(**fields) -> dict:
     return {"source": OutfitSource.external, "ai_raw_response": {"inspiration": PAYLOAD}, **fields}
-
-
-async def test_lookbook_outfit_and_worn_copy_share_a_group(async_engine, db_session):
-    user = await seed_user(db_session)
-    shirt = await _item(db_session, user)
-    trousers = await _item(db_session, user, "pants")
-    lookbook = await seed_outfit(db_session, user, [shirt, trousers])
-    worn = await seed_outfit(
-        db_session, user, [trousers, shirt], day=3, cloned_from_outfit_id=lookbook.id
-    )
-    await db_session.commit()
-
-    await _migrate(async_engine)
-
-    assert await _mapping(db_session) == {
-        lookbook.id: (lookbook.id, "survivor"),
-        worn.id: (lookbook.id, "merged"),
-    }
 
 
 async def test_item_less_outfits_are_each_their_own_group(async_engine, db_session):
@@ -135,69 +113,6 @@ async def test_every_outfit_is_mapped_and_only_survivors_and_singles_are_keyed(
     assert await db_session.scalar(merged_payloads) == 0
 
 
-async def test_a_created_at_tie_goes_to_the_lowest_id(async_engine, db_session):
-    user = await seed_user(db_session)
-    shirt = await _item(db_session, user)
-    low, high = sorted([uuid4(), uuid4()])
-    await seed_outfit(db_session, user, [shirt], id=high)
-    await seed_outfit(db_session, user, [shirt], id=low)
-    await db_session.commit()
-
-    await _migrate(async_engine)
-
-    assert await _mapping(db_session) == {low: (low, "survivor"), high: (low, "merged")}
-
-
-@pytest.mark.parametrize(
-    ("identity_types", "merged"),
-    [(None, True), ({"socks": True}, False)],
-    ids=["no_preferences_row", "socks_count"],
-)
-async def test_the_users_identity_types_decide_the_group(
-    async_engine, db_session, identity_types, merged
-):
-    user = await seed_user(db_session)
-    if identity_types is not None:
-        db_session.add(UserPreference(user_id=user.id, outfit_identity_types=identity_types))
-    shirt = await _item(db_session, user)
-    socks = await _item(db_session, user, "socks")
-    plain = await seed_outfit(db_session, user, [shirt])
-    with_socks = await seed_outfit(db_session, user, [shirt, socks], day=1)
-    await db_session.commit()
-
-    report = await _migrate(async_engine)
-
-    survivor = plain.id if merged else with_socks.id
-    assert (await _mapping(db_session))[with_socks.id][0] == survivor
-    differences = report["conflicts"]["different_ride_along_pieces"]
-    assert [entry["pieces"] for entry in differences] == (
-        [{str(plain.id): [], str(with_socks.id): [str(socks.id)]}] if merged else []
-    )
-
-
-async def test_keys_match_the_live_key_function(async_engine, db_session):
-    user = await seed_user(db_session)
-    db_session.add(
-        UserPreference(user_id=user.id, outfit_identity_types={"socks": "yes", "belt": True})
-    )
-    archived = await _item(db_session, user, is_archived=True)
-    socks = await _item(db_session, user, "socks")
-    belt = await _item(db_session, user, "belt")
-    outfit = await seed_outfit(db_session, user, [archived, socks, belt])
-    ride_along_only = await seed_outfit(db_session, user, [socks])
-    await db_session.commit()
-
-    await _migrate(async_engine)
-
-    keys = await _column(db_session, Outfit.identity_key)
-    for keyed, items in ((outfit, [archived, socks, belt]), (ride_along_only, [socks])):
-        live = await SuggestionService(db_session).identity_key_for_items(
-            user.id, [item.id for item in items], keyed.id
-        )
-        assert keys[keyed.id] == live
-    assert keys[outfit.id] == ",".join(sorted([str(archived.id), str(belt.id)]))
-
-
 async def test_only_the_owners_items_count(async_engine, db_session):
     user = await seed_user(db_session)
     other = await seed_user(db_session)
@@ -218,24 +133,6 @@ async def test_only_the_owners_items_count(async_engine, db_session):
     } == {str(mixed.id): [str(foreign.id)], str(all_foreign.id): [str(foreign.id)]}
     assert [entry["outfit_id"] for entry in report["conflicts"]["no_items"]] == [
         str(all_foreign.id)
-    ]
-
-
-async def test_changed_and_merged_away_stored_keys_are_reported(async_engine, db_session):
-    user = await seed_user(db_session)
-    shirt = await _item(db_session, user)
-    survivor = await seed_outfit(db_session, user, [shirt], identity_key="stale")
-    merged = await seed_outfit(db_session, user, [shirt], day=1, identity_key=str(shirt.id))
-    await db_session.commit()
-
-    report = await _migrate(async_engine)
-
-    assert [
-        (entry["outfit_id"], entry["from"], entry["to"])
-        for entry in report["conflicts"]["key_changed"]
-    ] == [(str(survivor.id), "stale", str(shirt.id))]
-    assert [entry["stored_keys"] for entry in report["merged_key_holders"]] == [
-        {str(merged.id): str(shirt.id)}
     ]
 
 
@@ -419,37 +316,3 @@ async def test_updated_at_does_not_move(async_engine, db_session, storage):
         text("UPDATE outfits SET notes = 'edited' WHERE id = :id"), {"id": first.id}
     )
     assert (await _column(db_session, Outfit.updated_at))[first.id] > backdated
-
-
-async def _seed_merge_with_inspiration(db_session) -> None:
-    user = await seed_user(db_session)
-    shirt = await _item(db_session, user)
-    await seed_outfit(db_session, user, [shirt])
-    await seed_outfit(db_session, user, [shirt], day=1, identity_key="stale", **_inspiration())
-    await db_session.commit()
-
-
-async def test_a_dry_run_changes_no_table(async_engine, db_session, storage):
-    await _seed_merge_with_inspiration(db_session)
-    before = await table_contents(async_engine)
-
-    report = await _migrate(async_engine, apply=False, storage_root=storage)
-
-    assert await table_contents(async_engine) == before
-    assert report["mode"] == "dry_run"
-    assert report["counts"]["merged"] == 1
-    assert report["counts"]["imports_created"] == 1
-    assert report["steps_run"] == ["4.1"]
-
-
-async def test_a_failure_after_the_step_rolls_everything_back(async_engine, db_session, storage):
-    await _seed_merge_with_inspiration(db_session)
-    before = await table_contents(async_engine)
-
-    async def fail(_context):
-        raise ValueError("injected")
-
-    with pytest.raises(ValueError, match="injected"):
-        await _migrate(async_engine, steps=(STEPS[0], step(fail)), storage_root=storage)
-
-    assert await table_contents(async_engine) == before

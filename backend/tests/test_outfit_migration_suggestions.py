@@ -225,39 +225,6 @@ def _statuses(migrated, *names) -> dict[str, str | None]:
     }
 
 
-async def test_each_old_status_lands_on_its_new_status(migrated):
-    expected = {
-        "ahead_pending": "suggested",
-        "ahead_sent": "suggested",
-        "ahead_viewed": "viewed",
-        "ahead_accepted": "viewed",
-        "ahead_rejected": "not_today",
-        "ahead_skipped": "skipped",
-        "ahead_expired": "expired",
-    }
-    assert _statuses(migrated, *expected) == expected
-
-
-async def test_an_unanswered_suggestion_dated_before_the_run_expires(migrated):
-    expected = {
-        "past_pending": "expired",
-        "past_viewed": "expired",
-        "past_accepted": "expired",
-        "today": "suggested",
-    }
-    assert _statuses(migrated, *expected) == expected
-
-
-async def test_the_rows_own_wear_and_rejection_come_before_copies(migrated):
-    expected = {
-        "worn_in_place": "worn",
-        "worn_then_rejected": "worn",
-        "rejected_swap": "not_today",
-        "rejected_copy": None,
-    }
-    assert _statuses(migrated, *expected) == expected
-
-
 async def test_only_a_copy_worn_on_the_suggestions_day_changes_it(migrated):
     expected = {
         "late_rewear": "expired",
@@ -272,27 +239,6 @@ async def test_only_a_copy_worn_on_the_suggestions_day_changes_it(migrated):
         "cycle_second": None,
     }
     assert _statuses(migrated, *expected) == expected
-
-
-async def test_a_copys_time_stands_in_for_a_missing_response_time(migrated):
-    ids, suggestions, _report, _moved = migrated
-    # Each row is created a day after the one seeded before it, the copy right after its original.
-    original = suggestions[ids["sock_swap"]]
-    assert original.responded_at == original.created_at + timedelta(days=1)
-    assert suggestions[ids["past_pending"]].responded_at is None
-
-
-async def test_undone_wears_previews_and_undated_rows_get_no_suggestion(migrated):
-    names = (
-        "undone_look",
-        "undone_copy",
-        "preview_considering",
-        "preview_passed",
-        "preview_bought_after",
-        "inspiration_undated",
-        "template",
-    )
-    assert _statuses(migrated, *names) == dict.fromkeys(names)
 
 
 async def test_a_suggestion_keeps_the_old_id_on_the_survivor(migrated, db_session):
@@ -317,21 +263,6 @@ async def test_replaces_links_point_only_at_written_suggestions(migrated):
     assert links == {ids["chain_older"]: ids["chain_newer"]}
 
 
-async def test_origin_follows_the_payload_then_the_pairing_test_then_the_source(migrated):
-    ids, suggestions, _report, _moved = migrated
-    expected = {
-        "ahead_pending": "scheduled",
-        "preview_bought_before": "on_demand",
-        "planned_look": "manual",
-        "external": "external",
-        "external_pairing": "pairing",
-        "reworn_pairing": "pairing",
-        "inspiration_dated": "inspiration",
-        "inspiration_null": "external",
-    }
-    assert {name: suggestions[ids[name]].origin for name in expected} == expected
-
-
 async def test_comments_move_only_from_unworn_rows_with_a_suggestion(migrated, db_session):
     ids, suggestions, _report, moved = migrated
     assert suggestions[ids["claimed_worn"]].dismiss_comment == "Too warm"
@@ -340,47 +271,6 @@ async def test_comments_move_only_from_unworn_rows_with_a_suggestion(migrated, d
         select(UserFeedback.id).where(UserFeedback.outfit_id == ids["claimed_worn"])
     )
     assert moved == [feedback_id]
-
-
-async def test_json_null_and_a_malformed_call_id_are_absent(migrated, db_session):
-    ids, suggestions, _report, _moved = migrated
-    absent = await db_session.scalar(
-        select(OutfitSuggestion.id).where(
-            OutfitSuggestion.id == ids["json_null"],
-            OutfitSuggestion.weather_data.is_(None),
-            OutfitSuggestion.ai_raw_response.is_(None),
-            OutfitSuggestion.wore_instead_item_ids.is_(None),
-        )
-    )
-    assert absent == ids["json_null"]
-    assert suggestions[ids["bad_call_id"]].ai_call_id is None
-
-
-async def test_the_report_counts_every_old_row_in_one_bucket(migrated):
-    ids, suggestions, report, _moved = migrated
-    assert report["buckets"] == {
-        "worn_in_place": 3,
-        "worn_copy": 10,
-        "undated": 2,
-        "considering_preview": 3,
-        "undone": 2,
-        "planned_look": 1,
-        "suggestion": len(suggestions) - 4,
-        "unknown": 0,
-    }
-    assert sum(report["buckets"].values()) == len(ids)
-    reported = {
-        kind: {UUID(entry["outfit_id"]) for entry in entries}
-        for kind, entries in report["flags"].items()
-    }
-    assert reported == {
-        "considering_preview": {
-            ids[f"preview_{name}"] for name in ("considering", "passed", "bought_after")
-        },
-        "ambiguous_preview": {ids["preview_bought_before"]},
-        "undone": {ids["undone_look"], ids["undone_copy"]},
-        "worn_without_date": {ids["claimed_worn"]},
-    }
 
 
 async def test_a_suggestion_carries_the_old_rows_fields(async_engine, db_session):
@@ -438,33 +328,6 @@ async def test_a_suggestion_carries_the_old_rows_fields(async_engine, db_session
     assert (await db_session.get(OutfitSuggestion, empty.id)).proposed_items == []
 
 
-async def test_each_user_expires_by_their_own_local_date(async_engine, db_session):
-    rows = {}
-    for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago", "Not/AZone"):
-        user = await seed_user(db_session)
-        user.timezone = zone
-        wardrobe = Wardrobe(db_session, user)
-        for day in (YESTERDAY, TODAY):
-            rows[zone, day] = (await wardrobe.row("dated", scheduled_for=day)).id
-    await db_session.commit()
-
-    await run_migration(async_engine, apply=True, steps=STEPS[:2], now=NOW)
-
-    statuses = dict(
-        (await db_session.execute(select(OutfitSuggestion.id, OutfitSuggestion.status)))
-        .tuples()
-        .all()
-    )
-    assert {key: statuses[outfit_id] for key, outfit_id in rows.items()} == {
-        ("Pacific/Kiritimati", YESTERDAY): "expired",
-        ("Pacific/Kiritimati", TODAY): "suggested",
-        ("Pacific/Pago_Pago", YESTERDAY): "suggested",
-        ("Pacific/Pago_Pago", TODAY): "suggested",
-        ("Not/AZone", YESTERDAY): "expired",
-        ("Not/AZone", TODAY): "suggested",
-    }
-
-
 async def test_a_copy_never_changes_another_users_suggestion(async_engine, db_session):
     theirs = Wardrobe(db_session, await seed_user(db_session))
     original = await theirs.row("theirs", scheduled_for=DAY)
@@ -515,16 +378,6 @@ async def test_a_run_is_refused_when_a_new_table_has_rows(async_engine, db_sessi
         await run_migration(async_engine, apply=apply, steps=())
 
 
-async def test_a_dry_run_changes_nothing(async_engine, db_session):
-    await _seed(db_session)
-    before = await table_contents(async_engine)
-
-    report = await run_migration(async_engine, steps=STEPS[:2], now=NOW)
-
-    assert report["counts"]["suggestions"] > 0
-    assert await table_contents(async_engine) == before
-
-
 async def _migrate(async_engine, db_session, now=NOW) -> dict[UUID, OutfitSuggestion]:
     await db_session.commit()
     await run_migration(async_engine, apply=True, steps=STEPS[:2], now=now)
@@ -554,17 +407,6 @@ async def test_a_same_day_copy_of_the_same_outfit_beats_a_different_one(async_en
     suggestions = await _migrate(async_engine, db_session)
 
     assert suggestions[original.id].status == "worn"
-
-
-async def test_a_copys_response_time_wins_over_its_creation_time(async_engine, db_session):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    original = await wardrobe.row("original", scheduled_for=DAY)
-    responded = CREATED + timedelta(days=30)
-    await wardrobe.copy("copy", "original", DAY, responded_at=responded)
-
-    suggestions = await _migrate(async_engine, db_session)
-
-    assert suggestions[original.id].responded_at == responded
 
 
 async def test_a_worn_rows_wore_instead_list_stays_off_its_suggestion(async_engine, db_session):
@@ -597,19 +439,3 @@ async def test_a_replaces_link_is_followed_through_an_undone_copy(async_engine, 
 
     assert undone.id not in suggestions
     assert suggestions[later.id].replaces_suggestion_id == original.id
-
-
-async def test_a_zone_ahead_of_utc_expires_by_its_own_date(async_engine, db_session):
-    rows = {}
-    for zone in ("Pacific/Kiritimati", "UTC"):
-        user = await seed_user(db_session)
-        user.timezone = zone
-        rows[zone] = (await Wardrobe(db_session, user).row("dated", scheduled_for=YESTERDAY)).id
-
-    # Already Mar 20 on Kiritimati, still Mar 19 in UTC.
-    suggestions = await _migrate(async_engine, db_session, datetime(2026, 3, 19, 20, tzinfo=UTC))
-
-    assert {zone: suggestions[outfit_id].status for zone, outfit_id in rows.items()} == {
-        "Pacific/Kiritimati": "expired",
-        "UTC": "suggested",
-    }

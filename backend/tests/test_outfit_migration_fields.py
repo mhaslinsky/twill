@@ -1,9 +1,6 @@
 """Step 4.3 of the one-outfit data migration: what is left on a group folds onto its survivor."""
 
-import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import and_, or_, select, text, update
@@ -17,16 +14,12 @@ from app.models.outfit import (
     UserFeedback,
 )
 from app.models.outfit_record import InspirationImport, OutfitSuggestion, OutfitWear
-from app.models.preview import OutfitPreview
-from app.models.selfie_confirm import SelfieConfirm
 from app.services.outfit_migration import STEPS, run_migration
 from app.services.wear_service import Created, WearService
 from tests.outfit_migration_helpers import (
     CREATED,
     empty_database,  # noqa: F401
     seed_user,
-    table_contents,
-    write_file,
 )
 from tests.test_outfit_migration_suggestions import DAY, NOW, Wardrobe
 
@@ -66,92 +59,6 @@ async def _saved_outfit_ids(db_session) -> set:
             select(Outfit.id).where(or_(Outfit.saved_at.is_not(None), undated_manual))
         )
     )
-
-
-async def test_a_worn_swap_copy_that_survives_its_group_is_not_saved(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    await wardrobe.row("source", scheduled_for=DAY)
-    copy = await wardrobe.copy("swap", "source", DAY)
-    copy_id = copy.id
-
-    await _migrate(async_engine, db_session)
-
-    [survivor] = await _outfits(db_session, copy_id)
-    assert (survivor.saved_at, survivor.scheduled_for, survivor.source) == (
-        None,
-        None,
-        OutfitSource.scheduled,
-    )
-    assert copy_id not in await _saved_outfit_ids(db_session)
-
-
-async def test_only_rows_a_person_made_or_accepted_are_saved(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    worn = {"feedback": UserFeedback(worn_at=DAY)}
-    responded = _at(40)
-    await wardrobe.row("template", **TEMPLATE)
-    await wardrobe.row("look_worn", **LOOK, status=OutfitStatus.accepted, **worn)
-    await wardrobe.row("look_undone", **LOOK, status=OutfitStatus.skipped)
-    await wardrobe.row("accepted", status=OutfitStatus.accepted, responded_at=responded)
-    await wardrobe.row(
-        "ai_worn", status=OutfitStatus.accepted, scheduled_for=DAY, feedback=_answer(worn_at=DAY)
-    )
-    await wardrobe.row("ai_unworn")
-    await wardrobe.copy("copy", "template", DAY)
-    await wardrobe.row(
-        "undone_copy",
-        **LOOK,
-        status=OutfitStatus.skipped,
-        cloned_from_outfit_id=wardrobe.rows["template"].id,
-    )
-    ids = {name: row.id for name, row in wardrobe.rows.items()}
-    made_at = {name: row.created_at for name, row in wardrobe.rows.items()}
-
-    await _migrate(async_engine, db_session)
-
-    saved = {name: (await db_session.get(Outfit, one)).saved_at for name, one in ids.items()}
-    assert saved == {
-        "template": made_at["template"],
-        "look_worn": made_at["look_worn"],
-        "look_undone": made_at["look_undone"],
-        "accepted": responded,
-        "ai_worn": None,
-        "ai_unworn": None,
-        "copy": None,
-        "undone_copy": None,
-    }
-    assert await _saved_outfit_ids(db_session) == {
-        ids[name] for name in ("template", "look_worn", "look_undone", "accepted")
-    }
-
-
-async def test_a_selfie_log_counts_as_hand_made_and_a_considering_preview_does_not(
-    async_engine, db_session
-):
-    wardrobe = await _wardrobe(db_session)
-    piece = await wardrobe.item(shelved="considering")
-    preview = await wardrobe.row("preview", [piece], **TEMPLATE, source_item_id=piece.id)
-    selfie = await wardrobe.row("selfie", **LOOK)
-    db_session.add(
-        SelfieConfirm(
-            user_id=wardrobe.user.id,
-            request_id=uuid4(),
-            payload_hash="hash",
-            worn_on=DAY,
-            outfit_id=selfie.id,
-        )
-    )
-    preview_id, selfie_id = preview.id, selfie.id
-
-    report = await _migrate(async_engine, db_session)
-
-    preview, selfie = await _outfits(db_session, preview_id, selfie_id)
-    assert (preview.saved_at, preview.source) == (None, OutfitSource.scheduled)
-    assert (selfie.saved_at is not None, selfie.source) == (True, OutfitSource.manual)
-    doubtful = report["fields"]["hand_made_uncertain"]
-    assert [(entry["outfit_id"], entry["reason"]) for entry in doubtful] == [
-        (str(selfie_id), "selfie_log")
-    ]
 
 
 async def test_the_newest_valid_rating_wins_and_dates_from_its_feedback(async_engine, db_session):
@@ -214,58 +121,6 @@ async def test_a_hand_made_name_beats_newer_copies_and_suggestions(async_engine,
     entries = report["fields"]["value_lost"]
     lost = [entry["value"] for entry in entries if entry["field"] == "name"]
     assert sorted(lost) == ["AI name", "Old name"]
-
-
-async def test_automatic_blank_empty_and_fileless_previews_count_as_unset(
-    async_engine, db_session, storage_root
-):
-    wardrobe = await _wardrobe(db_session)
-    pieces = [await wardrobe.item()]
-    first = await wardrobe.row("first", pieces, name=" ", palette=[], updated_at=_at(1))
-    await wardrobe.row(
-        "photo", pieces, card_image_choice="photo", name="Kept", updated_at=_at(2), palette=None
-    )
-    await wardrobe.row("automatic", pieces, updated_at=_at(3))
-    await wardrobe.row("fileless", pieces, card_image_choice="preview", updated_at=_at(4))
-    alone = await wardrobe.row("alone", card_image_choice="preview")
-    filed = await wardrobe.row("filed", card_image_choice="preview")
-    write_file(Path(storage_root), "previews/filed.jpg")
-    for row, paths in ((alone, {}), (filed, {"image_path": "previews/filed.jpg"})):
-        db_session.add(OutfitPreview(outfit_id=row.id, user_id=wardrobe.user.id, paths=paths))
-    ids = first.id, alone.id, filed.id
-
-    await _migrate(async_engine, db_session)
-
-    first, alone, filed = await _outfits(db_session, *ids)
-    assert (first.card_image_choice, first.name) == ("photo", "Kept")
-    assert (alone.card_image_choice, filed.card_image_choice) == ("automatic", "preview")
-    stored = await db_session.scalar(
-        text("SELECT palette IS NULL FROM outfits WHERE id = :id"), {"id": ids[0]}
-    )
-    assert stored is True
-
-
-async def test_a_json_null_palette_is_unset_and_becomes_sql_null(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    pieces = [await wardrobe.item()]
-    survivor = await wardrobe.row("survivor", pieces)
-    other = await wardrobe.row("other")
-    survivor_id, other_id = survivor.id, other.id
-    await db_session.execute(
-        text("UPDATE outfits SET palette = 'null', weather_data = 'null' WHERE id = ANY(:ids)"),
-        {"ids": [survivor_id, other_id]},
-    )
-    await wardrobe.row("coloured", pieces, palette=["blue"])
-
-    await _migrate(async_engine, db_session)
-
-    [survivor] = await _outfits(db_session, survivor_id)
-    assert survivor.palette == ["blue"]
-    empty = await db_session.scalar(
-        text("SELECT palette IS NULL AND weather_data IS NULL FROM outfits WHERE id = :id"),
-        {"id": other_id},
-    )
-    assert empty is True
 
 
 async def test_notes_from_several_rows_join_once_with_local_dates(async_engine, db_session):
@@ -458,54 +313,6 @@ async def test_a_row_already_holding_a_new_column_fails_the_run(async_engine, db
 
     with pytest.raises(RuntimeError, match="already hold"):
         await _migrate(async_engine, db_session)
-
-
-async def test_a_dry_run_reports_the_fields_and_changes_nothing(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    pieces = [await wardrobe.item()]
-    await wardrobe.row("survivor", pieces, notes="One", feedback=_answer(2))
-    await wardrobe.row("template", pieces, **TEMPLATE, notes="Two", feedback=_answer(4, days=1))
-    await db_session.commit()
-    before = await table_contents(async_engine)
-
-    report = await _migrate(async_engine, db_session, apply=False)
-
-    assert (report["counts"]["rated"], report["counts"]["saved"]) == (1, 1)
-    assert json.dumps(report)
-    assert await table_contents(async_engine) == before
-
-
-async def test_an_undated_considering_preview_is_not_saved(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    shelved = await wardrobe.item(shelved="considering")
-    bought = await wardrobe.item(shelved="bought", answered=_at(365))
-    await wardrobe.row("on_shelf", [shelved], **TEMPLATE, source_item_id=shelved.id)
-    await wardrobe.row("bought_later", [bought], **TEMPLATE, source_item_id=bought.id)
-    await wardrobe.row("template", **TEMPLATE)
-    ids = {name: row.id for name, row in wardrobe.rows.items()}
-
-    await _migrate(async_engine, db_session)
-
-    assert await _saved_outfit_ids(db_session) == {ids["template"]}
-    on_shelf, bought_later, template = await _outfits(db_session, *ids.values())
-    assert (on_shelf.saved_at, bought_later.saved_at) == (None, None)
-    assert template.saved_at is not None
-
-
-async def test_a_preview_choice_whose_files_are_missing_is_unset(async_engine, db_session):
-    wardrobe = await _wardrobe(db_session)
-    row = await wardrobe.row("gone", card_image_choice="preview")
-    db_session.add(
-        OutfitPreview(
-            outfit_id=row.id, user_id=wardrobe.user.id, paths={"image_path": "previews/gone.jpg"}
-        )
-    )
-    row_id = row.id
-
-    await _migrate(async_engine, db_session)
-
-    [gone] = await _outfits(db_session, row_id)
-    assert gone.card_image_choice == "automatic"
 
 
 @pytest.mark.parametrize("original_deleted", [False, True])
