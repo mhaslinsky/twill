@@ -28,10 +28,6 @@ class FutureWearDateError(ValueError):
     pass
 
 
-class OutfitNotTemplateError(Exception):
-    pass
-
-
 @dataclass
 class Created:
     outfit: Outfit
@@ -50,12 +46,7 @@ class DayLogged:
 
 
 def map_wear_error(
-    error: DayLogged
-    | HTTPException
-    | ItemOwnershipError
-    | LookupError
-    | FutureWearDateError
-    | OutfitNotTemplateError,
+    error: DayLogged | HTTPException | ItemOwnershipError | LookupError | FutureWearDateError,
     *,
     ha: bool = False,
     worn_on: date | None = None,
@@ -95,10 +86,6 @@ def map_wear_error(
         )
     elif isinstance(error, FutureWearDateError):
         mapped = HTTPException(422, detail=str(error))
-    elif isinstance(error, OutfitNotTemplateError):
-        mapped = HTTPException(
-            400, detail={"error_code": "OUTFIT_NOT_TEMPLATE", "message": str(error)}
-        )
     else:
         mapped = error
     if ha:
@@ -125,7 +112,6 @@ def wear_http(*, ha: bool = False):
                 ItemOwnershipError,
                 LookupError,
                 FutureWearDateError,
-                OutfitNotTemplateError,
             ) as error:
                 mapped = map_wear_error(error, ha=ha)
                 if isinstance(mapped, HTTPException):
