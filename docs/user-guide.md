@@ -289,11 +289,13 @@ The outfit page also shows:
 
 A link or bookmark to an outfit that was merged into another opens the remaining outfit.
 
-**History** opens on the month. A day you wore something shows its picture: your own photo, else the outfit's AI picture, else its main pieces, without small ones such as socks and accessories (an outfit of only small pieces shows those). A day with several outfits shows the first picture and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
+**History** opens on the month. **Month** and **List** use the same picture choice. **Automatic** shows a photo from that day first, then the outfit's AI preview if available. **AI preview** shows the drawing first and uses that day's photo if the drawing is unavailable. **My photo** shows only a photo from that day. When there is no picture, you see the clothes.
+
+In **Month**, the calendar shows the main pieces when there is no picture. It leaves out small pieces such as socks and accessories unless those are all you wore. A day with several outfits shows the first outfit and how many there are. A dot marks a day with a scheduled suggestion, another a day with a suggestion you asked for.
 
 Tap a day to see its outfits (below the calendar on a phone, beside it on a computer), both worn and suggested, with their stars; tap an outfit to open it, and tap the day again to close it. A planned outfit is shown as its pieces. With no day chosen, the space shows the clothes and shoes you wore twice or more that month (swipe the row if there are more than four); socks, underwear and accessories are not counted. Change months with the buttons at the bottom of a phone screen, or the arrows at the top on a computer.
 
-Choose **List** to see logged wears, newest first, and **Month** to return. Each wear shows the garments worn. With **Automatic**, it adds a photo from that day if there is one, or the outfit's AI preview if available. **My photo** shows only a photo from that day, and **AI preview** shows only the drawing. Choose **Rate**, select the stars, write or change that day's comment if you like, then choose **Save**. Choose **Clear rating** to remove it; it is unavailable while the comment has unsaved changes.
+Choose **List** to see logged wears, newest first, and **Month** to return. Each row shows the garments you wore alongside any picture. Choose **Rate**, select the stars, write or change that day's comment if you like, then choose **Save**. Choose **Clear rating** to remove it. This button is unavailable while the comment has unsaved changes.
 
 To remove a wear, choose **Undo** on its row. If **Washed since?** appears, leave washed items checked, then choose **Confirm**.
 
