@@ -20,7 +20,6 @@ vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({
 vi.mock('@/lib/hooks/use-outfits', () => ({
   useRejectOutfit: () => ({}), useOutfit: () => ({ data: outfit }), useOutfits: () => ({}), useDeleteOutfit: () => ({}),
 }));
-vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({}) }));
 vi.mock('@/components/undo-wear-actions', () => ({ UndoWearActions: () => null }));
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }));
 vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }));

@@ -61,7 +61,6 @@ vi.mock('@/lib/hooks/use-day-outfits', async (importOriginal) => {
     useDaySuggestions: () => ({ data: records() }),
   }
 })
-vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({ mutateAsync: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-family', () => ({
   useFamily: () => ({ data: undefined }),
   useCurrentFamilyMember: () => ({ member: undefined }),

@@ -103,8 +103,8 @@ async def keyed_count(db_session, user_id):
 
 async def wear_today(client, auth_headers, outfit_id, worn_on):
     return await client.post(
-        f"/api/v1/outfits/{outfit_id}/wear-today",
-        json={"scheduled_for": str(worn_on)},
+        f"/api/v1/outfits/{outfit_id}/wore",
+        json={"date": str(worn_on)},
         headers=auth_headers,
     )
 
@@ -198,10 +198,6 @@ async def test_saving_a_dated_suggestion_to_lookbook_makes_no_copy(
     suggested_for = get_user_today(test_user) - timedelta(days=3)
     pieces = [wardrobe["t-shirt"], wardrobe["jeans"]]
     suggested = await dated_suggestion(db_session, test_user.id, pieces, suggested_for)
-    refused = await wear_today(client, auth_headers, suggested, get_user_today(test_user))
-    assert refused.status_code == 400
-    assert refused.json()["detail"]["error_code"] == "OUTFIT_NOT_TEMPLATE"
-
     saved = await client.post(
         f"/api/v1/outfits/{suggested}/clone-to-lookbook",
         json={"name": "Keeper"},

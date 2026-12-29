@@ -136,9 +136,9 @@ export function useLogDayWear() {
       suggestionId
         ? api.post<SuggestionWear>(`/suggestions/${suggestionId}/wear`, itemIds ? { item_ids: itemIds } : undefined)
         : api.post<Outfit & WearReply>(`/outfits/${outfitId}/wore`, { date, ...(itemIds ? { item_ids: itemIds } : {}) }),
-    onSuccess: (outfit, { outfitId }) => {
-      invalidateOutfitCaches(queryClient, outfitId);
-      queryClient.invalidateQueries({ queryKey: queryKeys.outfit('outfit_id' in outfit ? outfit.outfit_id : outfit.id) });
+    onSuccess: () => {
+      invalidateOutfitCaches(queryClient);
+      queryClient.invalidateQueries({ queryKey: queryKeys.everyOutfit });
       queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
       invalidateEveryItemWearCache(queryClient);
     },

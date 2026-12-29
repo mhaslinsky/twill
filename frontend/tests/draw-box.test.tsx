@@ -18,7 +18,7 @@ vi.mock('@/lib/hooks/use-outfits', () => ({ useOutfit: () => ({ data: page.outfi
 const recorded = vi.hoisted(() => ({ data: null as unknown }))
 vi.mock('@/lib/hooks/use-outfit-record', () => ({ useOutfitRecord: () => recorded }))
 vi.mock('@/lib/hooks/use-latest-rating', () => ({ useLatestRating: () => ({ rating: null, save: vi.fn() }) }))
-vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({}) }))
+vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({ ...await original<typeof import('@/lib/hooks/use-day-outfits')>(), useLogDayWear: () => ({}) }))
 vi.mock('@/lib/hooks/use-logged-wear', () => ({ useLoggedWear: () => ({ logged: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useParams: () => ({ id: 'o1' }) }))
