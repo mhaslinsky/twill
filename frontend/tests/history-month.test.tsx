@@ -114,12 +114,15 @@ it('counts clothes and shoes worn twice, without socks, underwear or accessories
 
 it('shows every outfit of a day, with a count on its picture', async () => {
   wears = [
-    worn('one', '2026-10-15', outfit('a', 'Morning look', [], { selfie_photo: { medium_url: '/own.jpg' }, card_image_url: '/ai.jpg' })),
+    worn('one', '2026-10-15', outfit('a', 'Morning look', [], {
+      selfie_photo: { image_url: '/own.jpg' }, card_image_choice: 'preview',
+      card_image_url: '/ai.jpg', card_image_drawn: true,
+    })),
     worn('two', '2026-10-15', outfit('b', 'Evening look', [], { card_image_url: '/ai-two.jpg', feedback: { rating: 4 } })),
   ];
   mount();
   await waitFor(() => expect(dayButton(15)).toHaveTextContent('152'));
-  expect(dayButton(15).querySelector('img')).toHaveAttribute('src', '/own.jpg');
+  expect(dayButton(15).querySelector('img')).toHaveAttribute('src', '/ai.jpg');
   fireEvent.click(dayButton(15));
   expect(await screen.findByRole('link', { name: /Morning look/ })).toHaveAttribute('href', '/dashboard/outfits/a');
   const second = screen.getByRole('link', { name: /Evening look/ });

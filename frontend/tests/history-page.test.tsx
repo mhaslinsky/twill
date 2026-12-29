@@ -159,7 +159,13 @@ it('changes the note of the day it was opened from', async () => {
 });
 
 it('shows the photo for the wear it belongs to', async () => {
-  outfits[0].wears[0].photos = [{ urls: { image_url: '/wear-photo.jpg' } }];
+  const photo = { image_url: '/wear-photo.jpg' };
+  Object.assign(outfits[0].wears[0], {
+    photos: [{ urls: photo }],
+    selfie_photo: photo,
+    card_image_url: photo.image_url,
+    card_image_drawn: false,
+  });
   mount();
   const rows = await screen.findAllByRole('listitem');
   expect(within(rows[0]).queryByAltText('outfitPicture')).not.toBeInTheDocument();

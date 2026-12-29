@@ -639,3 +639,40 @@ it('tells the wind and what the weather calls for, and the layer of a piece', as
   await press('Look', 'more')
   expect(sheet().getByText('mid_layer')).toBeVisible()
 })
+
+it('keeps the mood after a failed request and starts the next day empty', async () => {
+  vi.mocked(api.post).mockRejectedValueOnce(new ApiError('Down', 400, {}))
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: '  blue layers  ' } })
+  expect(screen.getByText('mood', { selector: 'label span' })).toBeVisible()
+  expect(mood).toHaveAttribute('placeholder', 'moodExample')
+  expect(mood.closest('label')).toHaveClass('w-full')
+  await click('generate')
+  expect(posts(/suggest-options/)).toEqual([['/outfits/suggest-options', {
+    date: TODAY, occasion: 'casual', include_items: [], mood: 'blue layers',
+  }]])
+  await screen.findByText('generateFailed')
+  expect(mood).toHaveValue('  blue layers  ')
+  fireEvent.click(button('next'))
+  expect(await screen.findByRole('textbox', { name: 'mood' })).toHaveValue('')
+  await click('generate')
+  expect(posts(/suggest-options/)[1][1]).toEqual({
+    date: TOMORROW, occasion: 'casual', include_items: [],
+  })
+})
+
+it('keeps the mood after success and reuses it after the last option is set aside', async () => {
+  state.rows = []
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'blue layers' } })
+  await click('generate')
+  await tile('Fresh')
+  expect(mood).toHaveValue('blue layers')
+  await press('Fresh', 'more')
+  fireEvent.click(sheet().getByRole('button', { name: 'notToday' }))
+  await act(async () => { fireEvent.click(sheet().getByRole('button', { name: 'notToday' })) })
+  await waitFor(() => expect(posts(/suggest-options/)).toHaveLength(2))
+  expect(posts(/suggest-options/)[1][1]).toMatchObject({ date: TODAY, mood: 'blue layers' })
+})

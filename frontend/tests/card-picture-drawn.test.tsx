@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { isDrawnPicture, outfitPhoto } from '@/components/look/month/month-data';
 import { OutfitCard } from '@/components/outfits/outfit-card';
+import { DayPicture } from '@/components/look/month/day-picture';
 import { OutfitStage } from '@/components/look/outfit-stage';
 import { WeekStrip } from '@/components/look/week-strip';
 import type { Outfit } from '@/lib/hooks/use-outfits';
@@ -60,4 +61,32 @@ it('shows the AI picture, not another day’s photo, in the week strip and calen
 
   expect(container.querySelector('img')).toHaveAttribute('src', '/ai.webp');
   expect(outfitPhoto(withOtherDay)).toBe('/ai.webp');
+});
+
+it.each([
+  ['preview with drawing', '/ai.webp', true, '/ai.webp', true],
+  ['preview without drawing', null, false, '/own.webp', false],
+  ['photo with drawing', '/own.webp', false, '/own.webp', false],
+  ['automatic with drawing', '/own.webp', false, '/own.webp', false],
+] as const)('Month shows the selected picture for %s', (_choice, selected, isDrawn, expected, expectedDrawn) => {
+  const outfit = {
+    ...drawn, selfie_photo: { image_url: '/own.webp' }, card_image_url: selected,
+    card_image_drawn: isDrawn,
+  };
+  const { container } = render(<DayPicture outfit={outfit} />);
+
+  const image = container.querySelector('img');
+  expect(image).toHaveAttribute('src', expected);
+  expect(isDrawnPicture(outfit)).toBe(expectedDrawn);
+});
+
+it('shows the same-day photo in the week strip when the chosen drawing is unavailable', () => {
+  const outfit: Outfit = {
+    ...drawn, card_image_choice: 'preview', card_image_url: null, card_image_drawn: false,
+    selfie_photo: { image_url: '/own.webp' }, other_day_photo_url: '/other-day.webp',
+  };
+  const wear: WearEntry = { wear_id: 'wear', local_date: '2026-12-28', outfit };
+  const { container } = render(<WeekStrip today="2026-12-28" wears={[wear]} ahead={[]} />);
+
+  expect(container.querySelector('img')).toHaveAttribute('src', '/own.webp');
 });

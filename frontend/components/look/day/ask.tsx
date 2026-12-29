@@ -14,6 +14,7 @@ import { LOCATION_ADDRESS } from '@/lib/places';
 import { displayValue, formatTemp, toCelsius, toF, type TempUnit } from '@/lib/temperature';
 import type { CurrentWeather, Item, SuggestRequest } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { MoodField, moodRequest } from './mood';
 import { PiecePicker } from './piece-picker';
 
 const CONDITIONS = { sunny: 'clear', cloudy: 'cloudy', rainy: 'rain' } as const;
@@ -22,13 +23,15 @@ type Condition = keyof typeof CONDITIONS;
 
 export interface Wish {
   occasion: string;
+  mood: string;
   piece: Item | null;
   /** In place of the forecast, in Celsius. */
   weather: { temperature: number; condition: Condition } | null;
 }
 
-export const requestFor = ({ occasion, piece, weather }: Wish): SuggestRequest => ({
+export const requestFor = ({ occasion, mood, piece, weather }: Wish): SuggestRequest => ({
   occasion,
+  ...moodRequest(mood),
   include_items: piece ? [piece.id] : [],
   ...(weather && {
     weather_override: {
@@ -118,6 +121,7 @@ export function Ask({ wish, onWish, current, children }: {
       ) : (
         <button ref={pick} type="button" className={cn(WORD, '-ml-2 block text-left')} onClick={() => setPicking(true)}>{t('baseItem.chooseItem')}</button>
       )}
+      <MoodField value={wish.mood} onChange={(mood) => onWish({ mood })} />
       <div className="flex gap-2 [&>*]:min-h-11 [&>*]:min-w-0 [&>*]:flex-1">{children}</div>
       {picking && (
         <PiecePicker

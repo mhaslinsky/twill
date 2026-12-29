@@ -12,7 +12,7 @@ import { StarRatingDisplay } from '@/components/shared/star-rating';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { garmentImageUrl } from '@/lib/garment-image';
+import { selectedOutfitPicture } from '@/lib/selected-outfit-picture';
 import {
   useUndoHistoryWear, type HistoryOutfit, type HistoryWear, type WashItem,
 } from '@/lib/hooks/use-history';
@@ -21,6 +21,7 @@ import { formatDate, parseDateString } from '@/lib/utils';
 
 export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wear: HistoryWear }) {
   const t = useTranslations('history.card');
+  const preview = useTranslations('outfits.preview');
   const day = useTranslations('outfits.day');
   const common = useTranslations('common');
   const wardrobe = useTranslations('wardrobe.ai.queue');
@@ -31,7 +32,7 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
   const [washItems, setWashItems] = useState<WashItem[]>([]);
   const [washedIds, setWashedIds] = useState<string[]>([]);
   const busy = undo.isPending;
-  const picture = garmentImageUrl(wear.photos[0]?.urls, 'card');
+  const { url: picture, drawn } = selectedOutfitPicture(wear);
 
   async function undoWear(confirmedIds?: string[]) {
     try {
@@ -61,7 +62,8 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
         </header>
         <OutfitPictureBeside
           src={picture}
-          alt={t('outfitPicture')}
+          alt={drawn ? preview('title') : t('outfitPicture')}
+          drawn={drawn}
         >
           <div className="flex flex-wrap gap-2">
             {wear.items.map((item) => (
@@ -73,7 +75,7 @@ export function OutfitHistoryCard({ outfit, wear }: { outfit: HistoryOutfit; wea
             ))}
           </div>
         </OutfitPictureBeside>
-        {picture && <OutfitPreview outfitId={outfit.id} cardImageUrl={picture} cardImageIsPreview={false} />}
+        {picture && !drawn && <OutfitPreview outfitId={outfit.id} cardImageUrl={picture} cardImageIsPreview={false} />}
         {wear.note && <p className="text-sm">{wear.note}</p>}
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={(event) =>
