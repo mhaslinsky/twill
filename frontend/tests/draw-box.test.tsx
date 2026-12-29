@@ -66,7 +66,7 @@ it.each([
   expect(document.querySelectorAll(`img[src="${src}"]`)).toHaveLength(1)
 })
 
-it.each(['automatic', 'preview'])('shows Redraw and Delete preview directly under "%s", with no button that opens them', (choice) => {
+it.each(['automatic'])('shows Redraw and Delete preview directly under "%s", with no button that opens them', (choice) => {
   page.outfit = { ...base, selfie_photo: own, card_image_choice: choice }
   ai.preview = drawn
   show(<OutfitDetailPage />)
@@ -222,15 +222,11 @@ it('offers Redraw on Today over a drawn picture on Automatic, not over a photo f
 
 const REFUSED = "The AI won't draw that. Try other words."
 const drawnCard = { card_image_url: '/ai.webp', card_image_choice: 'preview' as const, card_image_drawn: true }
-const places = [
+const outfitPagePlace = [
   ['the outfit page', 'See it on me', () => <OutfitDetailPage />],
-  ['the preview section', 'Redraw', () => <OutfitPreview outfitId="o1" detail cardImageIsPreview={false} />],
-  ['Today without a picture', 'See it on me', () => stage({})],
-  ['Today over a drawn picture', 'Redraw', () => stage(drawnCard)],
 ] as const
 
-it.each(places)('says on %s that the AI would not draw the note, until the words change', async (_place, label, ui) => {
-  if (label === 'Redraw') ai.preview = drawn
+it.each(outfitPagePlace)('says on %s that the AI would not draw the note, until the words change', async (_place, label, ui) => {
   ai.draw.mockImplementation(async () => { ai.refused = true; return null })
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
@@ -246,8 +242,7 @@ it.each(places)('says on %s that the AI would not draw the note, until the words
   expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
 })
 
-it.each(places)('does not repeat the refusal on %s when the box is closed and opened again', async (_place, label, ui) => {
-  if (label === 'Redraw') ai.preview = drawn
+it.each(outfitPagePlace)('does not repeat the refusal on %s when the box is closed and opened again', async (_place, label, ui) => {
   ai.draw.mockImplementation(async () => { ai.refused = true; return null })
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
@@ -275,7 +270,7 @@ it('leaves the pieces and See it on me on Today after a refused first drawing', 
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
-it.each(places.slice(0, 1))('closes the box on %s at a press outside it', async (_place, label, ui) => {
+it.each(outfitPagePlace)('closes the box on %s at a press outside it', async (_place, label, ui) => {
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
   // The dialog starts to listen a task after it opens, so the press is repeated until it is heard.

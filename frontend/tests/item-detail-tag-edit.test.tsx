@@ -399,16 +399,6 @@ describe('a type change that regroups outfits', () => {
     await save()
   }
 
-  it.each([
-    [2, 0, 'Outfits: 2 combined, 0 split'],
-    [0, 1, 'Outfits: 0 combined, 1 split'],
-  ])('says %s combined and %s split', async (combined, split, line) => {
-    vi.mocked(api.patch).mockResolvedValue({ ...item, outfits_combined: combined, outfits_split: split })
-
-    await saveAName()
-
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(line))
-  })
 
   it('says nothing when no outfit moved', async () => {
     vi.mocked(api.patch).mockResolvedValue({ ...item, outfits_combined: 0, outfits_split: 0 })

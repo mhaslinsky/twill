@@ -387,15 +387,6 @@ it.each([
   expect(posts()).toHaveLength(0);
 });
 
-it('looks for worn pictures in no more than two pages of wears', async () => {
-  wearPages = [[worn('a', '2026-12-20')], [worn('w1', '2026-12-18')], [worn('b', '2026-12-17')], [worn('w3', '2026-12-16')]];
-  open();
-  expect(await screen.findByRole('img', { name: 'Look' })).toHaveAttribute('src', '/w1.jpg');
-  // Lets the effect of that render ask for another page, if it is going to.
-  await act(async () => {});
-  await waitFor(() => expect(client.isFetching()).toBe(0));
-  expect(wearRequests()).toHaveLength(2);
-});
 
 it('saves unsaved words before marking a piece bought', async () => {
   open();

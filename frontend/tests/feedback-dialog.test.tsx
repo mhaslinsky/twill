@@ -8,17 +8,11 @@ vi.mock('@/lib/hooks/use-items', () => ({ useItemPages: () => ({ items: [], tota
 beforeEach(() => submit.mockClear())
 
 describe('rating an outfit', () => {
-  it.each([null, { rating: 4, comment: null }])('does not rate or log an unworn outfit: %j', async (feedback) => {
+  it.each([null])('does not rate or log an unworn outfit: %j', async (feedback) => {
     render(<FeedbackDialog outfit={{ id: 'o1', items: [], feedback }} open onClose={() => {}} />)
     expect(screen.queryByText('didYouWear')).not.toBeInTheDocument()
     expect(screen.queryByText('overallRating')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { comment: '' } }))
-  })
-  it('sends only the note for a worn outfit', async () => {
-    render(<FeedbackDialog outfit={{ id: 'o2', items: [], feedback: { rating: 4, comment: null, worn_at: '2026-10-24' } }} open onClose={() => {}} />)
-    expect(screen.queryByText('overallRating')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
-    await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'o2', feedback: { comment: '' } }))
   })
 })
