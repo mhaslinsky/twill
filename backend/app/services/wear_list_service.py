@@ -14,7 +14,7 @@ from app.models.item import ClothingItem, ItemHistory
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem
 from app.models.outfit_record import OutfitPhoto, OutfitWear
 from app.models.preview import OutfitPreview
-from app.services.outfit_photo_service import shows_preview
+from app.services.outfit_photo_service import shows_preview, wear_photo_paths
 from app.utils.timezone import resolve_timezone
 
 
@@ -125,35 +125,20 @@ class WearListService:
             .order_by(ItemHistory.created_at.desc(), ItemHistory.id.desc())
         ):
             worn[wear_id][item.id] = item
-        wear_photos: dict[UUID, dict] = {}
-        # A photo of no day stands for the day it was added, so that the one an undone
-        # wear leaves behind does not show as another day's.
-        zone = resolve_timezone(timezone)
-        dayless_photos: dict[tuple[UUID, date], dict] = {}
+        photos = list(
+            await self.db.scalars(
+                select(OutfitPhoto)
+                .where(
+                    OutfitPhoto.user_id == user_id,
+                    or_(OutfitPhoto.wear_id.in_(wear_ids), OutfitPhoto.outfit_id.in_(outfit_ids)),
+                )
+                .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
+            )
+        )
+        day_photos = wear_photo_paths(wears, photos, resolve_timezone(timezone))
         newest_photos: dict[UUID, dict] = {}
-        for outfit_id, wear_id, paths, created_at in await self.db.execute(
-            select(
-                OutfitPhoto.outfit_id,
-                OutfitPhoto.wear_id,
-                OutfitPhoto.paths,
-                OutfitPhoto.created_at,
-            )
-            .where(
-                OutfitPhoto.user_id == user_id,
-                or_(OutfitPhoto.wear_id.in_(wear_ids), OutfitPhoto.outfit_id.in_(outfit_ids)),
-            )
-            .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
-        ):
-            newest_photos.setdefault(outfit_id, paths)
-            if wear_id is None:
-                dayless_photos.setdefault((outfit_id, created_at.astimezone(zone).date()), paths)
-            else:
-                wear_photos.setdefault(wear_id, paths)
-        day_photos = {
-            wear.id: wear_photos.get(wear.id)
-            or dayless_photos.get((wear.outfit_id, wear.local_date))
-            for wear in wears
-        }
+        for photo in photos:
+            newest_photos.setdefault(photo.outfit_id, photo.paths)
         preview_ids = {
             wear.outfit_id
             for wear in wears

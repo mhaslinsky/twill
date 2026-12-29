@@ -8,6 +8,7 @@ import { picturePieces } from '@/components/look/month/month-data';
 import { isOpenPlan, type SuggestionCard } from '@/lib/hooks/use-day-outfits';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearEntry } from '@/lib/hooks/use-wears';
+import { selectedOutfitPicture } from '@/lib/selected-outfit-picture';
 import { cn } from '@/lib/utils';
 import silhouettes from './silhouettes.json';
 
@@ -31,9 +32,10 @@ function Silhouette({ className }: { className: string }) {
 
 /** The outfit's picture, else its main pieces; null when there is nothing to draw. */
 function pictureOf(outfit: Outfit) {
-  if (outfit.card_image_url) {
+  const { url } = selectedOutfitPicture(outfit);
+  if (url) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={outfit.card_image_url} alt="" className="h-[60px] w-10 object-contain" />;
+    return <img src={url} alt="" className="h-[60px] w-10 object-contain" />;
   }
   return picturePieces(outfit).length ? <DayPicture outfit={outfit} piecesOnly most={4} className="h-[60px] w-10 p-0.5" /> : null;
 }

@@ -99,6 +99,7 @@ describe('outfit picture beside the pieces', () => {
         id: 'wear', local_date: '2026-12-15', note: null,
         items: [{ id: 'shirt', name: null, type: 'shirt', thumbnail_url: null }],
         photos: photo ? [{ urls: { medium_url: photo } }] : [],
+        card_image_url: photo, card_image_drawn: false,
       }}
     />, { wrapper: LightboxProvider });
   }
