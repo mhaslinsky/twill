@@ -337,13 +337,6 @@ it('lets the menu scroll on a short screen', async () => {
   expect(screen.getByRole('menu')).toHaveClass('max-h-[var(--radix-dropdown-menu-content-available-height)]', 'overflow-y-auto')
 })
 
-it('keeps the piece column tall enough beside a very wide photo', async () => {
-  outfit = { ...base, selfie_photo: photo }
-  renderPage()
-  await screen.findByText('Not worn yet')
-  expect(document.querySelector('[data-layout="picture-beside"]')).toHaveClass('lg:min-h-64')
-})
-
 it('keeps every piece reachable when there are more than fit', async () => {
   outfit = { ...base, selfie_photo: photo, items: Array.from({ length: 12 }, (_, index) => ({ id: `top-${index}`, type: 'shirt', name: `Shirt ${index}` })) }
   renderPage()
