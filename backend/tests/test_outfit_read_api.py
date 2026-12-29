@@ -635,3 +635,73 @@ async def test_a_copy_lists_its_own_ride_along_pieces(client, db_session, test_u
     assert body["ride_along_item_ids"] == [str(other_socks["socks"].id)]
     own = await record(client, auth_headers, suggestion.outfit_id)
     assert own["ride_along_item_ids"] == [str(items["socks"].id)]
+
+
+@pytest.mark.parametrize(
+    ("photo_day", "choice", "preview", "expected", "drawn"),
+    [
+        pytest.param("wear", "automatic", "drawn", "wear", False, id="own-photo"),
+        pytest.param(None, "automatic", "drawn", "drawn", True, id="preview-only"),
+        pytest.param("other", "automatic", "drawn", "drawn", True, id="other-day-photo"),
+        pytest.param(None, "automatic", None, None, False, id="clothes"),
+        pytest.param("wear", "preview", "drawn", "drawn", True, id="prefer-preview"),
+        pytest.param(None, "photo", "drawn", None, False, id="prefer-photo"),
+        pytest.param(None, "automatic", "running", None, False, id="drawing"),
+        pytest.param("dayless", "automatic", "drawn", "wear", False, id="same-day-unlinked"),
+        pytest.param("midnight", "automatic", "drawn", "wear", False, id="local-day-unlinked"),
+    ],
+)
+async def test_record_wear_picture(
+    client, db_session, test_user, auth_headers, photo_day, choice, preview, expected, drawn
+):
+    from app.models.preview import OutfitPreview
+
+    if photo_day == "midnight":
+        test_user.timezone = "Asia/Tokyo"
+    outfit = Outfit(
+        user_id=test_user.id, identity_key=str(uuid4()), occasion="casual", card_image_choice=choice
+    )
+    db_session.add(outfit)
+    await db_session.flush()
+    now = datetime.now(UTC)
+    today = get_user_today(test_user)
+    if photo_day == "midnight":
+        now = datetime(2026, 12, 27, 23, 55, tzinfo=UTC)
+        today = now.date() + timedelta(days=1)
+    wear = OutfitWear(user_id=test_user.id, outfit_id=outfit.id, local_date=today)
+    other = OutfitWear(
+        user_id=test_user.id, outfit_id=outfit.id, local_date=today - timedelta(days=1)
+    )
+    db_session.add_all([wear, other])
+    await db_session.flush()
+    if photo_day:
+        db_session.add(
+            OutfitPhoto(
+                user_id=test_user.id,
+                outfit_id=outfit.id,
+                created_at=now,
+                wear_id={"wear": wear.id, "other": other.id}.get(photo_day),
+                paths={"image_path": "photos/wear.jpg"},
+            )
+        )
+    if preview:
+        db_session.add(
+            OutfitPreview(
+                outfit_id=outfit.id,
+                user_id=test_user.id,
+                paths={"image_path": "photos/drawn.jpg"} if preview == "drawn" else {},
+            )
+        )
+    await db_session.commit()
+
+    (listed,) = (await list_records(client, auth_headers))["outfits"]
+    selected = next(entry for entry in listed["wears"] if entry["id"] == str(wear.id))
+    assert selected["card_image_url"] == (
+        f"/photos/users/me/preview-photo/files/photos/{expected}.jpg" if expected else None
+    )
+    assert selected["card_image_drawn"] is drawn
+    if photo_day == "midnight":
+        earlier = next(entry for entry in listed["wears"] if entry["id"] == str(other.id))
+        assert selected["selfie_photo"]["image_url"].endswith("/wear.jpg")
+        assert earlier["selfie_photo"] is None
+        assert earlier["card_image_drawn"] is True

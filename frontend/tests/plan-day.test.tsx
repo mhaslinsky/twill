@@ -601,3 +601,18 @@ describe('your outfits', () => {
     expect(await tile('Idea')).toBeInTheDocument()
   })
 })
+
+it('sends the mood from Plan a day ahead', async () => {
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'relaxed and green' } })
+  const generate = await screen.findByRole('button', { name: 'generate' })
+  expect(generate.parentElement).toBe(screen.getByRole('heading', { name: 'options' }).parentElement)
+  expect(screen.getByText('mood', { selector: 'label span' })).toBeVisible()
+  expect(mood.closest('label')).toHaveClass('w-full')
+  await waitFor(() => expect(generate).toBeEnabled())
+  fireEvent.click(generate)
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith('/outfits/suggest-options', {
+    date: TOMORROW, occasion: 'office', mood: 'relaxed and green',
+  }))
+})

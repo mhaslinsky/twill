@@ -1,13 +1,16 @@
 import asyncio
 import logging
+from collections.abc import Iterable
+from datetime import date, tzinfo
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import case, or_, select
 
 from app.config import get_settings
 from app.models.outfit import Outfit
-from app.models.outfit_record import OutfitPhoto
+from app.models.outfit_record import OutfitPhoto, OutfitWear
 from app.models.preview import preview_file_paths
 from app.services.image_service import ALLOWED_EXTENSIONS
 from app.services.outfit_tries import clear_try_mark
@@ -24,10 +27,34 @@ def shows_preview(choice, photo_paths):
     return choice == "preview" or (choice != "photo" and not photo_paths)
 
 
+def wear_photo_paths(
+    wears: Iterable[OutfitWear], photos_newest_first: Iterable[OutfitPhoto], zone: tzinfo
+) -> dict[UUID, dict | None]:
+    """Find the most recent eligible photo for each wear."""
+    linked: dict[UUID, dict] = {}
+    unlinked: dict[tuple[UUID, date], dict] = {}
+    for photo in photos_newest_first:
+        if photo.wear_id is None:
+            # An undone wear can leave its photo behind, so use the day the photo was added.
+            local_day = photo.created_at.astimezone(zone).date()
+            unlinked.setdefault((photo.outfit_id, local_day), photo.paths)
+        else:
+            linked.setdefault(photo.wear_id, photo.paths)
+    return {
+        wear.id: linked.get(wear.id) or unlinked.get((wear.outfit_id, wear.local_date))
+        for wear in wears
+    }
+
+
 def photo_fields(outfit, preview_paths=None):
-    photo = urls(outfit.selfie_paths) if outfit.selfie_paths else None
-    choice = outfit.card_image_choice or "automatic"
-    drawn = bool(preview_paths) and shows_preview(choice, outfit.selfie_paths)
+    return picture_fields(outfit.selfie_paths, outfit.card_image_choice, preview_paths)
+
+
+def picture_fields(photo_paths, choice, preview_paths):
+    """Build the picture fields for the selected card image."""
+    photo = urls(photo_paths) if photo_paths else None
+    choice = choice or "automatic"
+    drawn = bool(preview_paths) and shows_preview(choice, photo_paths)
     selected = urls(preview_paths) if drawn else photo if choice != "preview" else None
     url = (selected.get("medium_url") or selected.get("image_url")) if selected else None
     return {

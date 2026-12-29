@@ -1,4 +1,6 @@
 {
+  "mood": "Lust auf",
+  "moodExample": "meine Jeansjacke",
   "aiOff": "KI nicht verfügbar. Wähle eines deiner Outfits.",
   "baseItem": {
     "all": "Alle",

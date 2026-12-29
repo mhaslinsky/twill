@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { checkPhotoDismissals } from './photo-dismissals';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { LightboxProvider } from '@/lib/lightbox-context';
 import { act, fireEvent, render as testingRender, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -54,6 +55,24 @@ function knowPoseSetting() {
   client.setQueryData(queryKeys.preferences, { preview_preferences: { lines: [], tuck: 'outfit', pose: 'casual', rev: 'one' } });
 }
 
+function missingPreview() {
+  return response({ detail: 'NO_PREVIEW' }, 404) as Response;
+}
+
+function openDrawing() {
+  fireEvent.click(screen.getByRole('button', { name: 'see' }));
+}
+
+function sendDrawing() {
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'see' }));
+}
+
+async function submitDrawing() {
+  await waitFor(() => expect(screen.getByRole('button', { name: 'see' })).toBeEnabled());
+  openDrawing();
+  sendDrawing();
+}
+
 it.each([false, true])('loads a saved preview on mount with stale=%s without drawing', async (stale) => {
   vi.mocked(fetch).mockResolvedValue(response({ ...saved, stale }) as Response);
   render(<OutfitPreview outfitId="one" />);
@@ -77,12 +96,13 @@ it.each(['NO_PREVIEW', 'NO_PREVIEW_PHOTO'])('keeps the button after a missing pr
 });
 
 it('draws only after a missing saved preview and shows loading', async () => {
+  knowPoseSetting();
   let finish!: (value: Response) => void;
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await submitDrawing();
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
   expect(screen.getByRole('status')).toHaveTextContent('drawing');
   expect(screen.getByRole('button')).toBeDisabled();
   finish(response(saved) as Response);
@@ -94,7 +114,6 @@ it('redraws stale previews and preserves the old image on failure', async () => 
   vi.mocked(fetch).mockResolvedValueOnce(response({ ...saved, stale: true }) as Response)
     .mockResolvedValueOnce(response({ detail: 'PREVIEW_FAILED' }, 502) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   fireEvent.click(await screen.findByText('redraw'));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'redraw' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('failed');
@@ -104,17 +123,17 @@ it('redraws stale previews and preserves the old image on failure', async () => 
 });
 
 it('links to Settings when the reference photo is missing', async () => {
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail: { code: 'NO_PREVIEW_PHOTO' } }, 409) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
+  await submitDrawing();
   expect(await screen.findByText('addPhoto')).toHaveAttribute('href', '/dashboard/settings/preview#preview-photo');
 });
 
 it('reports a failed saved-preview read without drawing', async () => {
   vi.mocked(fetch).mockResolvedValue(response({}, 503) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -164,69 +183,73 @@ it('reports photo load and upload failures', async () => {
 it('rejects an empty preview response', async () => {
   vi.mocked(fetch).mockResolvedValue(response({}) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
 });
 
 it('ignores an earlier outfit request after navigation', async () => {
   let finish!: (value: Response) => void;
-  vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValue(missingPreview());
   const view = render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   await waitFor(() => expect(finish).toBeTypeOf('function'));
   view.rerender(<OutfitPreview outfitId="two" />);
   const json = vi.fn(async () => saved);
   await act(async () => { finish({ ...response(saved), json } as unknown as Response); });
   await waitFor(() => expect(json).toHaveBeenCalled());
-  expect(screen.getByText('see')).toBeEnabled();
+  await waitFor(() => expect(screen.getByText('see')).toBeEnabled());
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
 });
 
 it.each([{}, { detail: 'NOT_FOUND' }, { detail: { message: 'NO_PREVIEW' } }])('does not draw for unrelated 404: %j', async (data) => {
   vi.mocked(fetch).mockResolvedValue(response(data, 404) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it.each(['NO_PREVIEW_PHOTO', { code: 'NO_PREVIEW_PHOTO' }, { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exact missing-photo code: %j', async (detail) => {
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail }, 409) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
+  await submitDrawing();
   expect(await screen.findByText('addPhoto')).toBeVisible();
 });
 
 it('ignores error-code text in unrelated fields', async () => {
   vi.mocked(fetch).mockResolvedValue(response({ detail: { message: 'NO_PREVIEW_PHOTO' } }, 409) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(screen.queryByText('addPhoto')).not.toBeInTheDocument();
 });
 
 it('sends only one draw for two synchronous clicks', async () => {
+  knowPoseSetting();
   let finish!: (value: Response) => void;
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   render(<OutfitPreview outfitId="one" />);
-  const button = screen.getByText('see');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'see' })).toBeEnabled());
+  openDrawing();
+  const button = within(screen.getByRole('dialog')).getByRole('button', { name: 'see' });
   act(() => { button.click(); button.click(); });
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
   finish(response(saved) as Response);
   expect(await screen.findByRole('img')).toBeVisible();
   expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
 });
 
 it.each([false, true])('polls an existing draw with timeout=%s', async (timeout) => {
+  knowPoseSetting();
   vi.useFakeTimers();
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail: { error_code: 'PREVIEW_IN_PROGRESS' } }, 409) as Response)
     .mockResolvedValue(response(timeout ? { detail: 'NO_PREVIEW' } : saved, timeout ? 404 : 200) as Response);
   render(<OutfitPreview outfitId="one" />);
-  await act(async () => { fireEvent.click(screen.getByText('see')); await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  openDrawing();
+  await act(async () => { sendDrawing(); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByRole('status')).toHaveTextContent('drawing');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(timeout ? 200_000 : 2000); });
@@ -314,16 +337,19 @@ it('keeps failed removal open and clears its error after a successful upload', a
 });
 
 it('stops polling on a read error', async () => {
+  knowPoseSetting();
   vi.useFakeTimers();
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response)
     .mockResolvedValue(response({}, 503) as Response);
   render(<OutfitPreview outfitId="one" />);
-  await act(async () => { fireEvent.click(screen.getByText('see')); await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  openDrawing();
+  await act(async () => { sendDrawing(); await vi.advanceTimersByTimeAsync(0); });
   await act(async () => { await vi.advanceTimersByTimeAsync(2001); });
   expect(screen.getByRole('alert')).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it('invalidates preview and photo queries after replacing the photo', async () => {
@@ -334,7 +360,6 @@ it('invalidates preview and photo queries after replacing the photo', async () =
   });
   render(<><OutfitPreview outfitId="one" /><PreviewPhotoSettings /></>);
   fireEvent.click(screen.getByRole('button', { expanded: false }));
-  fireEvent.click(screen.getByText('see'));
   expect(await screen.findByRole('img', { name: 'see' })).toBeVisible();
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   fireEvent.change(frontInput('replaceAngle'), { target: { files: [new File(['photo'], 'photo.jpg')] } });
@@ -364,7 +389,6 @@ it('waits for a new created_at when another regenerate is in progress', async ()
     .mockResolvedValueOnce(response(saved) as Response)
     .mockResolvedValue(response({ ...saved, created_at: '2026-10-25', medium_url: '/new-preview' }) as Response);
   render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(screen.getByText('see'));
   await screen.findByRole('img');
   fireEvent.click(screen.getByText('redraw'));
   vi.useFakeTimers();
@@ -382,23 +406,25 @@ it.each(['photo', 'outfit'])('handles a %s read failure without a global toast',
   client = createQueryClient();
   vi.mocked(fetch).mockResolvedValue(response({ detail: 'Unavailable' }, 503) as Response);
   render(kind === 'photo' ? <PreviewPhotoSettings /> : <OutfitPreview outfitId="one" />);
-  if (kind === 'outfit') fireEvent.click(screen.getByText('see'));
-  else fireEvent.click(screen.getByRole('button', { expanded: false }));
+  if (kind === 'photo') fireEvent.click(screen.getByRole('button', { expanded: false }));
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(toast.error).not.toHaveBeenCalled();
 });
 
 it('cancels polling on unmount before another GET', async () => {
+  knowPoseSetting();
   vi.useFakeTimers();
-  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW' }, 404) as Response)
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockResolvedValueOnce(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response)
     .mockResolvedValue(response({ detail: 'NO_PREVIEW' }, 404) as Response);
   const view = render(<OutfitPreview outfitId="one" />);
-  await act(async () => { fireEvent.click(screen.getByText('see')); await vi.advanceTimersByTimeAsync(2001); });
-  expect(fetch).toHaveBeenCalledTimes(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  openDrawing();
+  await act(async () => { sendDrawing(); await vi.advanceTimersByTimeAsync(2001); });
+  expect(fetch).toHaveBeenCalledTimes(4);
   view.unmount();
   await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it('keeps stable photo URLs without an expiry refresh', async () => {
@@ -406,7 +432,7 @@ it('keeps stable photo URLs without an expiry refresh', async () => {
   vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)
     .mockResolvedValue(response({ ...saved, medium_url: '/renewed-url' }) as Response);
   render(<OutfitPreview outfitId="one" />);
-  await act(async () => { fireEvent.click(screen.getByText('see')); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(screen.getByRole('img')).toHaveAttribute('src', saved.medium_url);
   await act(async () => { await vi.advanceTimersByTimeAsync(9 * 60_000 + 1); });
   expect(screen.getByRole('img')).toHaveAttribute('src', saved.medium_url);
@@ -711,12 +737,14 @@ it('preserves card content when a saved preview is removed', async () => {
   expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
 });
 
-it('purchase preview draws once on mount and not again on rerender', async () => {
+it('purchase preview opens the box once and sends one drawing on confirmation', async () => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => response(
     options?.method === 'POST' ? saved : { detail: 'NO_PREVIEW' },
     options?.method === 'POST' ? 200 : 404,
   ) as Response);
   const view = render(<OutfitPreview outfitId="one" autoDraw />);
+  await screen.findByRole('dialog', { name: 'see' });
+  sendDrawing();
   expect(await screen.findByRole('img')).toHaveAttribute('src', saved.medium_url);
   view.rerender(<OutfitPreview outfitId="one" autoDraw />);
   await waitFor(() => expect(client.isMutating()).toBe(0));
@@ -896,4 +924,100 @@ it('says that a redraw failed while the AI preview section is closed', async () 
     expect(await screen.findByText('failed')).toBeVisible();
     expect(screen.getByRole('button', { name: 'show' })).toHaveAttribute('aria-expanded', 'false');
   } finally { vi.useRealTimers(); }
+});
+
+it('opens the drawing box before drawing and keeps a refused note', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockImplementation(async (_url, options) => response(
+    { detail: options?.method === 'POST' ? 'PREVIEW_REFUSED' : 'NO_PREVIEW' },
+    options?.method === 'POST' ? 422 : 404,
+  ) as Response);
+  render(<OutfitPreview outfitId="one" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'see' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'see' }));
+  const box = within(await screen.findByRole('dialog'));
+  expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+  fireEvent.click(box.getByRole('button', { name: 'cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'see' }));
+  const fields = within(await screen.findByRole('dialog'));
+  fireEvent.change(fields.getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  fireEvent.change(fields.getByRole('combobox'), { target: { value: 'walking' } });
+  fireEvent.click(fields.getByRole('button', { name: 'see' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+  expect(screen.getByRole('textbox')).toHaveValue('Show the shoes');
+  const posts = vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ note: 'Show the shoes', pose: 'walking' });
+});
+
+it('auto-opens only the inner box and keeps the outfit on an outside press', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValue(response({ detail: 'NO_PREVIEW' }, 404) as Response);
+  const listeners = vi.spyOn(document, 'addEventListener');
+  render(<Dialog defaultOpen><DialogContent aria-describedby={undefined}>
+    <DialogTitle>Wishlist outfit</DialogTitle>
+    <OutfitPreview outfitId="one" autoDraw />
+  </DialogContent></Dialog>);
+  const dialog = await screen.findByRole('dialog', { name: 'see' });
+  expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+  await waitFor(() => expect(listeners.mock.calls.filter(([event]) => event === 'pointerdown').length).toBeGreaterThanOrEqual(2));
+  listeners.mockRestore();
+  const outside = dialog.previousElementSibling!;
+  fireEvent(outside, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+  fireEvent.click(outside);
+  expect(await screen.findByRole('dialog', { name: 'Wishlist outfit' })).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: 'see' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
+  expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+});
+
+it('shows a saved picture without auto-opening the box', async () => {
+  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
+  render(<OutfitPreview outfitId="one" autoDraw cardImageIsPreview={false} />);
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the note from a manual attempt after an automatic lookup fails', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(response({}, 503) as Response)
+    .mockResolvedValueOnce(missingPreview())
+    .mockResolvedValueOnce(response({ detail: 'PREVIEW_REFUSED' }, 422) as Response);
+  render(<OutfitPreview outfitId="one" autoDraw cardImageIsPreview={false} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  openDrawing();
+  const box = within(screen.getByRole('dialog', { name: 'see' }));
+  fireEvent.change(box.getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  sendDrawing();
+  expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+  expect(screen.getByRole('textbox')).toHaveValue('Show the shoes');
+});
+
+it('omits the old failure when opening a fresh box', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValue(response({}, 503) as Response);
+  render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  openDrawing();
+  expect(screen.getByRole('dialog', { name: 'see' })).toBeVisible();
+  expect(screen.queryByText('failed')).toBeNull();
+});
+
+it.each(['PREVIEW_FAILED', 'NO_PREVIEW_PHOTO'])('shows %s only in the reopened box', async (detail) => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
+    .mockResolvedValueOnce(response({ detail }, 502) as Response);
+  render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'see' })).toBeEnabled());
+  openDrawing();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  sendDrawing();
+  const reopened = within(await screen.findByRole('dialog', { name: 'see' }));
+  const message = detail === 'PREVIEW_FAILED' ? 'failed' : 'addPhoto';
+  expect(reopened.getByText(message)).toBeVisible();
+  expect(screen.getAllByText(message)).toHaveLength(1);
 });

@@ -968,3 +968,28 @@ describe('flick', () => {
     await waitFor(() => expect(document.activeElement).toBe(count === 1 ? screen.getByRole('button', { name: 'undo' }) : picture()))
   })
 })
+
+it('sends the mood from Today when asking for options', async () => {
+  state.suggestions = []
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'my denim jacket' } })
+  expect(screen.getByText('mood', { selector: 'label span' })).toBeVisible()
+  expect(mood.closest('label')).toHaveClass('w-full')
+  fireEvent.click(screen.getByRole('button', { name: 'generate' }))
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith('/outfits/suggest-options', {
+    date: '2026-12-22', occasion: 'casual', mood: 'my denim jacket',
+  }))
+})
+
+it('leaves yesterday’s mood out when Get options is tapped after midnight', async () => {
+  state.suggestions = []
+  show()
+  const mood = await screen.findByRole('textbox', { name: 'mood' })
+  fireEvent.change(mood, { target: { value: 'my denim jacket' } })
+  vi.setSystemTime(new Date('2026-12-23T06:00:00Z'))
+  fireEvent.click(screen.getByRole('button', { name: 'generate' }))
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith('/outfits/suggest-options', {
+    date: '2026-12-23', occasion: 'casual',
+  }))
+})
