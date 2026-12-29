@@ -160,6 +160,7 @@ For the skill and JSON formats, clear **Include my style preferences and sizes**
 - The large picture is your own photo of the outfit where there is one, even a photo from another day, unless you chose the AI picture under **Picture to show** on the outfit page; without a photo of yours it is the AI picture. Over an AI picture, **Redraw** stands under **Swap one**. The strip on top shows a day you planned ahead with the outfit's card photo, from whatever day it was taken. A past day or today never shows a photo from another day; it shows the AI picture instead if one is saved and **My photo** is not chosen, else the pieces.
 - An outfit without a picture shows its pieces and **See it on me**. **See it on me** and **Redraw** first open a box with a note and a **Pose**. Both are optional: tap the button in the box to draw. A picture is drawn only when you choose it, because each drawing uses your AI service. **Drawing your picture** stands over the outfit until it is ready. If a drawing fails, **Preview failed** stands there instead; over a drawn picture, select it to open the outfit and redraw. **See clothes on yourself** explains the reference photos it needs.
 - With no open suggestion, choose **Get options**.
+- Use **In the mood for** to ask for a piece, color, or style.
 - Once you have logged an outfit, **Today** shows what you are wearing, with **Undo** on the picture. Right after **Wear this**, **Undo** is with the answer buttons instead. Any other outfit logged that day is named above the picture with its own **Undo**.
 - **Get another idea** opens **Suggest Outfit**, where you can ask for new suggestions, plan tomorrow, build around a piece, pick one of your outfits or a past one, or **Replace** what you logged.
 
@@ -171,6 +172,7 @@ Select tomorrow or the day after in the strip on **Today**. The arrows beside th
 
 - **Planned** shows the outfit for that day. Select it to open it, or choose **Remove**.
 - **Suggestions** lists the open suggestions for that day. **Get options** asks for new ones, up to 7 days ahead. Once the day has all its options, **New suggestions** takes its place: it passes on the open ones, then asks for others. The planned outfit stays.
+- Use **In the mood for** to guide the new options for that day.
 - **Your outfits** starts with saved outfits that are ready to wear, then lists the rest of **Outfits**. Search by name or occasion. Outfits with a piece you do not own, or marked **Never**, are left out.
 - **Plan this** puts an outfit on the day, replacing the one planned before. A plan made from **Suggestions** keeps that card's pieces, such as its socks. A plan made from **Your outfits** takes the outfit's own pieces.
 - **Build one** opens **Build** with the day filled in. Saving adds the outfit to **Outfits**, plans it, and brings you back to the day. If it cannot be planned, a message says why and the outfit stays saved.
@@ -186,6 +188,9 @@ In **Settings > Suggestions**, under **Outfit options per day**, choose 1 to 5. 
 1. Open **Suggest Outfit**, from **Get another idea** on **Today** or from **More**. Set your location in **Settings > Account** first if weather is missing.
 2. Choose the **Occasion**. Under **Weather**, keep **Forecast** or choose another condition and temperature. To include a particular piece, choose **Build around a piece**.
 3. Select **Get options**. It fills the day to its number of options. **New suggestions** passes on the open suggestions first, then asks for others; an outfit you planned stays. Once the day is full, only **New suggestions** is offered, so choose it after you change the occasion, weather or piece.
+
+   In **In the mood for**, try a piece like “my denim jacket” or a direction like “relaxed layers in green.” You can also choose **Build around a piece**. Your words guide new options until you clear them or pick another day. Twill still follows the weather and your outfit rules.
+
 4. Each suggestion has **I wore this**, or **Plan this** for tomorrow. The plan keeps that suggestion's pieces. The button with three dots opens the reasons, the weather, the styling tip and the pieces with their layers, with **Swap a piece**, **Rate**, **Save**, **Not today** and **Never**. **Save** keeps the outfit under **Saved** on the **Outfits** page. Select the picture to open the outfit, where you can also choose **See it on me**. A new outfit from a suggestion or a schedule takes the AI's short title as its name; outfits you already have keep theirs, or stay unnamed. When outfits are combined, a name you typed is kept over the AI's title.
 5. **Not today** passes on the option for that date. **Never** also keeps that outfit out of future suggestions. It withdraws the outfit's other open suggestions for today and later, including scheduled notifications not yet sent, and trip days that held it show **No outfit**. Wearing the outfit or rating it 4 or 5 stars allows it again but does not bring those back. Both ask **What was wrong?** Add an optional note, such as "too dressy for sweatpants", then confirm. Ctrl+Enter or Cmd+Enter also sends it. Later suggestions take the note into account. If you use Home Assistant, a dismissed suggestion also leaves the today view, and its "wore today" action logs today's suggestion with the pieces you still own.
 6. The page lists only suggestions that are still open for the selected date. If a request leaves none open, it shows **No open suggestions**; if it adds none, **Nothing new this time**. If AI is off or down, you can still pick one of your outfits.
@@ -198,7 +203,7 @@ For today, the page shows the current weather with the wind and a short tip. To 
 
 Pieces marked **Indoor only** are suggested only for the **Lounge** occasion, which the web app shows only when it's your saved default. A piece you choose under **Build around a piece** is still used for any occasion.
 
-Suggestions skip shoes and bottoms worn twice in seven days, except for pieces you include and those needed to keep at least four choices per category.
+Suggestions skip shoes and bottoms worn twice in seven days, except for pieces you include and those needed to keep at least four choices per category. **In the mood for** skips this limit.
 
 New suggestions follow the [rules you set on your pieces](#find-and-correct-an-item). Two pieces with a **Never with** rule are not suggested together: one of them is replaced or left out, and an option that cannot be fixed is dropped, so you may get fewer. A **Wear with** piece is added when it can be worn that day; otherwise the outfit comes without it. Pieces you asked for always stay. Suggestions made before you set a rule do not change, and an inspiration photo is matched without rules.
 
