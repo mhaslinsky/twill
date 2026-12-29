@@ -967,3 +967,52 @@ it('auto-opens only the inner box and keeps the outfit on an outside press', asy
   expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
   expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
 });
+
+it('shows a saved picture without auto-opening the box', async () => {
+  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
+  render(<OutfitPreview outfitId="one" autoDraw cardImageIsPreview={false} />);
+  expect(await screen.findByRole('img')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the note from a manual attempt after an automatic lookup fails', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(response({}, 503) as Response)
+    .mockResolvedValueOnce(missingPreview())
+    .mockResolvedValueOnce(response({ detail: 'PREVIEW_REFUSED' }, 422) as Response);
+  render(<OutfitPreview outfitId="one" autoDraw cardImageIsPreview={false} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  openDrawing();
+  const box = within(screen.getByRole('dialog', { name: 'see' }));
+  fireEvent.change(box.getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  sendDrawing();
+  expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+  expect(screen.getByRole('textbox')).toHaveValue('Show the shoes');
+});
+
+it('omits the old failure when opening a fresh box', async () => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValue(response({}, 503) as Response);
+  render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+  openDrawing();
+  expect(screen.getByRole('dialog', { name: 'see' })).toBeVisible();
+  expect(screen.queryByText('failed')).toBeNull();
+});
+
+it.each(['PREVIEW_FAILED', 'NO_PREVIEW_PHOTO'])('shows %s only in the reopened box', async (detail) => {
+  knowPoseSetting();
+  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
+    .mockResolvedValueOnce(response({ detail }, 502) as Response);
+  render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'see' })).toBeEnabled());
+  openDrawing();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show the shoes' } });
+  sendDrawing();
+  const reopened = within(await screen.findByRole('dialog', { name: 'see' }));
+  const message = detail === 'PREVIEW_FAILED' ? 'failed' : 'addPhoto';
+  expect(reopened.getByText(message)).toBeVisible();
+  expect(screen.getAllByText(message)).toHaveLength(1);
+});

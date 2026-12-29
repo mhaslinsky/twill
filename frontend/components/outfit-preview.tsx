@@ -22,7 +22,7 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
   const { preview, drawing, pending, error, comparisonPending, comparisonError, conflict, missingPhoto, refused, draw, remove, compare } = useOutfitPreview(outfitId);
   const started = useRef(false);
   const [deleting, setDeleting] = useState(false);
-  const { open: openBox, box } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
+  const { open: openBox, box, shown: boxShown } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
   useEffect(() => {
     if (!autoDraw || started.current || preview === undefined || pending) return;
     started.current = true;
@@ -40,13 +40,13 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
     {preview && hasRealPhoto && <Button size="sm" variant="outline" disabled={pending} onClick={() => setCompareConfirm(true)}>{t('compare')}</Button>}
     {comparisonPending && <p role="status" className="text-sm text-muted-foreground">{t('comparing')}</p>}
     {comparisonError && <p role="alert" className="text-sm text-destructive">{t('comparisonFailed')}</p>}
-    {error && preview && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
+    {!boxShown && error && preview && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
     <div className="space-y-2 min-w-0" hidden={collapsed}>
-    {!preview && <Button className="min-h-11" variant="outline" disabled={pending || (preview === undefined && !error)} onClick={() => openBox()}>{t(drawing ? 'drawing' : 'see')}</Button>}
+    {!preview && <Button className="min-h-11" variant="outline" disabled={pending || (preview === undefined && !error)} onClick={() => { started.current = true; openBox(); }}>{t(drawing ? 'drawing' : 'see')}</Button>}
     {drawing && selectedPreview && <p className="text-sm text-muted-foreground">{t('drawing')}</p>}
     {!preview && drawing && <FramedPicture alt={t('see')} drawn drawing className="rounded-lg [--tall:24rem]" />}
-    {missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
-    {error && !preview && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
+    {!boxShown && missingPhoto && <Link className="block text-sm underline" href={PREVIEW_PHOTO_ADDRESS}>{t('addPhoto')}</Link>}
+    {!boxShown && error && !preview && <p role="alert" className="text-sm text-destructive">{t('failed')}</p>}
     {preview && <>
       {!selectedPreview && <FramedPicture src={preview.medium_url || preview.image_url} full={preview.image_url} alt={t('see')} drawn drawing={drawing} className="!mt-0 rounded-lg [--tall:24rem]" />}
       <StaleLines preview={preview} />
