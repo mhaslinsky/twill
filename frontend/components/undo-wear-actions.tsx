@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearReply } from '@/lib/hooks/use-logged-wear';
 import { useLogDayWear } from '@/lib/hooks/use-day-outfits';
-import { useUndoWear, type WashedItem } from '@/lib/hooks/use-undo-wear';
+import { useUndoWear, useWearUndone, type WashedItem } from '@/lib/hooks/use-undo-wear';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { ItemListResponse } from '@/lib/types';
@@ -83,7 +83,7 @@ interface WashedProps {
   items: Pick<WashedItem, 'id' | 'name'>[]; disabled: boolean; pending: boolean; onConfirm: (ids: string[]) => void; onClose: () => void;
 }
 
-/** Which of the pieces washed since the wear should lose that wash too. Each opening starts afresh. */
+/** Checked pieces keep their later wash records. */
 export function WashedQuestion(props: WashedProps) {
   return props.items.length ? <WashedDialog {...props} /> : null;
 }
@@ -113,17 +113,18 @@ export function UndoWearActions({ outfit, wearId, date, choices, choicesPending,
 }) {
   const t = useTranslations('outfits.day');
   const undo = useUndoWear();
+  const wearUndone = useWearUndone(wearId);
   const wear = useLogDayWear();
   const busy = useRef(false);
   const [pending, setPending] = useState(false);
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replacement, setReplacement] = useState<Choice>();
   const [items, setItems] = useState<WashedItem[]>([]);
-  const unavailable = disabled || pending;
+  const unavailable = disabled || pending || wearUndone;
   useEffect(() => { onReplaceOpen?.(replaceOpen); }, [replaceOpen, onReplaceOpen]);
 
   const run = async (chosen?: Choice, washedItemIds?: string[]) => {
-    if (disabled || busy.current) return;
+    if (unavailable || busy.current) return;
     busy.current = true;
     setPending(true);
     setReplacement(chosen);

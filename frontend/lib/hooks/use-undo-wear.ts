@@ -1,6 +1,6 @@
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
-import { invalidateEveryItemWearCache, invalidateOutfitCaches } from './cache-invalidation';
+import { cancelDaySuggestions, invalidateEveryItemWearCache, invalidateOutfitCaches } from './cache-invalidation';
 import { queryKeys } from './query-keys';
 import type { HistoryRow } from './use-history';
 import type { Outfit } from './use-outfits';
@@ -28,12 +28,12 @@ export function useWearUndone(wearId: string) {
   return undos.includes(true);
 }
 
-export function useUndoWear({ toastsOwnErrors = false } = {}) {
+export function useUndoWear() {
   useSetTokenIfAvailable();
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: UNDO_WEAR,
-    meta: { toastsOwnErrors },
+    meta: { toastsOwnErrors: true },
     mutationFn: async ({ wearId, washedItemIds }: { outfitId: string; wearId: string; washedItemIds?: string[] }) => {
       try {
         return await api.post<Outfit & { learning_stale: boolean }>(
@@ -46,12 +46,13 @@ export function useUndoWear({ toastsOwnErrors = false } = {}) {
         throw error;
       }
     },
-    onSuccess: (result, { outfitId, wearId }) => {
+    onSuccess: async (result, { outfitId, wearId }) => {
       if ('washedItems' in result) return;
       queryClient.setQueryData<HistoryRow[]>(
         queryKeys.outfitWearHistory,
         (rows) => rows?.filter(({ wear }) => wear.id !== wearId),
       );
+      await cancelDaySuggestions(queryClient);
       invalidateOutfitCaches(queryClient, outfitId);
       void queryClient.invalidateQueries({ queryKey: queryKeys.everyOutfit });
       queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });

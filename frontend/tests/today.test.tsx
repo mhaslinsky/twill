@@ -839,12 +839,14 @@ describe('flick', () => {
   })
   it.each([[500, 1], [409, 1], [404, 0]])('after a %s the Undo of a wear is left %s times', async (status, left) => {
     serve()
-    show()
+    vi.mocked(toast.error).mockClear()
+    show(createQueryClient())
     await heading('First')
     await wornByDrag()
     state.post.mockRejectedValueOnce(new ApiError('no', status, {}))
     undo()
     await screen.findByText(left ? 'failed' : 'undoGone')
+    expect(toast.error).not.toHaveBeenCalled()
     expect(screen.queryAllByRole('button', { name: 'undo' }).filter((button) => button.closest('[data-action-bar]'))).toHaveLength(left)
   })
   it('stops asking for a new read once both lists have been read after an answer', async () => {

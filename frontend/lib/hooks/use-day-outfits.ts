@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { api, ApiError } from '@/lib/api';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
-import { invalidateEveryItemWearCache, invalidateOutfitCaches, invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
+import { cancelDaySuggestions, invalidateEveryItemWearCache, invalidateOutfitCaches, invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
 import type { WearReply } from '@/lib/hooks/use-logged-wear';
 import { ratingSaves } from './use-history';
 import { queryKeys } from '@/lib/hooks/query-keys';
@@ -98,7 +98,7 @@ export function useUndoNotToday() {
 
 /** Reads the days again. A first read still running is dropped, as the new one would join it and show the old plan. */
 async function readDaysAgain(queryClient: QueryClient) {
-  await queryClient.cancelQueries({ queryKey: queryKeys.daySuggestions.all });
+  await cancelDaySuggestions(queryClient);
   invalidateOutfitViews(queryClient);
 }
 

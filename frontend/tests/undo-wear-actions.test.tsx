@@ -1,3 +1,4 @@
+import { useUndoWear } from '@/lib/hooks/use-undo-wear'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -25,7 +26,7 @@ function setup(choices: Outfit[] = [chosen]) {
     return <QueryClientProvider client={client}><UndoWearActions outfit={outfit} wearId="wear-1" date="2026-10-23" choices={choices} onNotice={(text) => { notice(text); setMessage(text) }} /><p role="status">{message}</p></QueryClientProvider>
   }
   render(<Harness />)
-  return { notice, invalidate }
+  return { notice, invalidate, client }
 }
 it('undoes without wash and invalidates every wear cache', async () => {
   const { notice, invalidate } = setup()
@@ -105,7 +106,7 @@ it('allows confirmation for an unnamed washed item', async () => {
   expect(await screen.findByRole('checkbox', { name: 'unnamedItem' })).toBeChecked()
 })
 
-it.each([false, true])('closes dialogs and toasts a real undo failure after wash=%s', async (washFirst) => {
+it.each([false, true])('closes dialogs and shows one notice for an undo failure after wash=%s', async (washFirst) => {
   if (washFirst) vi.mocked(api.post).mockRejectedValueOnce(washed)
   vi.mocked(api.post).mockRejectedValueOnce(new ApiError('server failed', 500, {}))
   setup()
@@ -115,7 +116,7 @@ it.each([false, true])('closes dialogs and toasts a real undo failure after wash
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('failed'))
   expect(screen.getByRole('status')).toBeVisible()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(toast.error).toHaveBeenCalledWith('server failed')
+  expect(toast.error).not.toHaveBeenCalled()
 })
 it.each([false, true])('toasts replacement failures and uses one notice when stale=%s', async (stale) => {
   vi.mocked(api.post).mockResolvedValueOnce({ learning_stale: stale }).mockRejectedValueOnce(new ApiError('wear failed', 422, {}))
@@ -140,12 +141,12 @@ it('excludes unavailable choices and translates unnamed outfit occasions', async
   expect(api.post).not.toHaveBeenCalled()
 })
 
-it.each([new ApiError('unavailable', 503, {}), new NetworkError('offline')])('preserves normal toasts for undo errors: %s', async (error) => {
+it.each([new ApiError('unavailable', 503, {}), new NetworkError('offline')])('shows only the page notice for undo errors: %s', async (error) => {
   vi.mocked(api.post).mockRejectedValueOnce(error)
   setup(); fireEvent.click(screen.getByRole('button', { name: 'undo' }))
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('failed'))
   expect(screen.getByRole('status')).toBeVisible()
-  expect(vi.mocked(toast.error).mock.calls[0][0]).toBe(error.message)
+  expect(toast.error).not.toHaveBeenCalled()
 })
 
 it('automatically loads all ready pages before offering any replacement', async () => {
@@ -171,4 +172,18 @@ it('shows an error and no choices when a later ready page fails', async () => {
   expect(screen.queryByRole('button', { name: 'Saved' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'loadMore' })).not.toBeInTheDocument()
   expect(api.post).not.toHaveBeenCalled()
+})
+
+it('disables Undo and Replace after the same wear is undone elsewhere', async () => {
+  const { client } = setup()
+  function Elsewhere() {
+    const undo = useUndoWear()
+    return <button onClick={() => undo.mutate({ outfitId: outfit.id, wearId: 'wear-1' })}>Undo elsewhere</button>
+  }
+  render(<QueryClientProvider client={client}><Elsewhere /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Undo elsewhere' }))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(api.post).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'undo' })).toBeDisabled())
+  expect(screen.getByRole('button', { name: 'replace' })).toBeDisabled()
 })
