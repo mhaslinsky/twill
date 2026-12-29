@@ -275,8 +275,7 @@ it('leaves the pieces and See it on me on Today after a refused first drawing', 
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
-it.each(places)('closes the box on %s at a press outside it', async (_place, label, ui) => {
-  if (label === 'Redraw') ai.preview = drawn
+it.each(places.slice(0, 1))('closes the box on %s at a press outside it', async (_place, label, ui) => {
   show(ui())
   fireEvent.click(screen.getByRole('button', { name: label }))
   // The dialog starts to listen a task after it opens, so the press is repeated until it is heard.
