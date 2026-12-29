@@ -732,6 +732,7 @@ describe('flick', () => {
     await waitFor(() => expect(posted()).toHaveLength(1))
     fireEvent.pointerDown(picture(), at(200))
     fireEvent.pointerMove(picture(), at(40))
+    expect(picture().querySelector<HTMLElement>('[data-stage="next"]')!.style.transform).toBe('')
     await act(async () => gate.release(false))
     expect(await screen.findByText('failed')).toBeInTheDocument()
     expect(picture().querySelector<HTMLElement>('[data-stage="current"]')!.style.transform).toBe('')

@@ -31,6 +31,7 @@
     "pieces": "Capi",
     "position": "1 di {count}",
     "setAside": "Messo da parte per oggi",
+    "setAsideForDay": "Messo da parte",
     "setLocation": "Imposta posizione",
     "swapOne": "Cambiane uno",
     "undoGone": "Non si può più annullare",

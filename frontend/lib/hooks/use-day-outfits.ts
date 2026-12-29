@@ -87,7 +87,8 @@ export function useUndoNotToday() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (suggestionId: string) => api.post<DaySuggestion>(`/suggestions/${suggestionId}/not-today/undo`),
-    onSuccess: async () => {
+    onSettled: async (_data, error) => {
+      if (error && (!(error instanceof ApiError) || ![404, 409].includes(error.status))) return;
       await readDaysAgain(queryClient);
       void queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
     },

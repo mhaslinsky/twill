@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarCheck, MoreHorizontal } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { FreshOrWash } from '@/components/look/fresh-or-wash';
@@ -96,6 +96,8 @@ export function DayScreen() {
   const [opened, setSheet] = useState<{ day: string; look: DayLook } | null>(null);
   const sheet = opened?.day === day ? opened.look : null;
   const [dismissed, setDismissed] = useState<Record<string, string[]>>({});
+  const [undoFocusDay, setUndoFocusDay] = useState<string>();
+  const undoSending = useRef(false);
   const [list, setList] = useState('yours');
   // A second tap lands before the buttons have been drawn again.
   const sending = useRef(new Set<string>());
@@ -114,6 +116,11 @@ export function DayScreen() {
   const lists = useRef<HTMLDivElement>(null);
   const optionsBox = useRef<HTMLElement>(null);
   const focusLists = () => (optionsBox.current ?? lists.current)?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (!undoFocusDay) return;
+    if (undoFocusDay === day) focusLists();
+    setUndoFocusDay(undefined);
+  }, [day, undoFocusDay]);
   useEffect(() => {
     if (!opener.current || opener.current.isConnected) return;
     opener.current = null;
@@ -177,7 +184,7 @@ export function DayScreen() {
     onSaved: ({ suggestionId, action }) => {
       if (action === 'not-today') {
         setDismissed((days) => ({ ...days, [day]: [...(days[day] ?? []), suggestionId] }));
-        say(todayWords('setAside'));
+        say(todayWords(day === today ? 'setAside' : 'setAsideForDay'));
       }
       if (askedFor.current.has(day) && shownDay.current === day && looks.every((look) => look.suggestionId === suggestionId)) void ask('more');
     },
@@ -185,16 +192,24 @@ export function DayScreen() {
 
   const lastDismissed = dismissed[day]?.at(-1);
   const undoDismissal = async () => {
-    if (!lastDismissed || undoNotToday.isPending) return;
+    if (!lastDismissed || undoSending.current || asking === 'new') return;
+    undoSending.current = true;
     const drop = () => setDismissed((days) => ({ ...days, [day]: days[day].filter((id) => id !== lastDismissed) }));
     try {
       await undoNotToday.mutateAsync(lastDismissed);
+      await suggestions.refetch({ cancelRefetch: false });
+      if (shownDay.current === day) setUndoFocusDay(day);
       drop();
-      say(words('undone'));
+      say(logged ? todayWords('backUnderWorn') : words('undone'));
     } catch (error) {
       const gone = error instanceof ApiError && (error.status === 404 || error.status === 409);
-      if (gone) drop();
+      if (gone) {
+        if (shownDay.current === day) setUndoFocusDay(day);
+        drop();
+      }
       sayFailed(gone ? todayWords('undoGone') : words('failed'));
+    } finally {
+      undoSending.current = false;
     }
   };
 
@@ -281,14 +296,13 @@ export function DayScreen() {
         )}
         {dayOptions.countFailed && !logged && <ReadAgain message={to('calendar.suggestedError')} onRetry={dayOptions.countAgain} />}
         {dayOptions.problem && !logged && <p role="alert">{dayOptions.problem}</p>}
-        <DayNotice>{line}</DayNotice>
-        {!logged && lastDismissed && (
-          <Button variant="outline" className="min-h-11" disabled={undoNotToday.isPending || aside.dialog.pending}
+        <DayNotice action={lastDismissed && (
+          <Button variant="outline" className="min-h-11 shrink-0" disabled={undoNotToday.isPending || aside.dialog.pending || asking === 'new'}
             onClick={() => void undoDismissal()}>{words('undo')}</Button>
-        )}
+        )}>{line}</DayNotice>
       </div>
 
-      <div ref={lists} tabIndex={-1} className={cn('mt-6 min-w-0 flex-1 space-y-6 outline-none lg:mt-0 lg:pb-0', line && 'pb-12')}>
+      <div ref={lists} tabIndex={-1} className={cn('mt-6 min-w-0 flex-1 space-y-6 outline-none lg:mt-0 lg:pb-0', (line || lastDismissed) && 'pb-14')}>
         {day >= today && (!logged || looks.length > 0) && (
           <section ref={optionsBox} tabIndex={-1} aria-label={words('options')} className="space-y-2 outline-none">
             <h2 className={PLAN_HEADING}>{words('options')}</h2>

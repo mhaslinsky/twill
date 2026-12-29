@@ -193,6 +193,48 @@ it('undoes Not today while automatic options are being fetched', async () => {
   expect(screen.getByText('blue')).toBeInTheDocument()
 })
 
+it.each([200, 404, 409])('returns focus to options after Undo replies %s', async (status) => {
+  const post = vi.mocked(api.post).getMockImplementation()!
+  vi.mocked(api.post).mockImplementation(async (path, body) => {
+    if (path !== '/suggestions/first/not-today/undo') return post(path, body)
+    if (status !== 200) throw new ApiError('closed', status, {})
+    open.push('blue')
+    return {}
+  })
+  await generate()
+  await dismiss('notToday')
+  const undo = await screen.findByRole('button', { name: 'undo' })
+  undo.focus()
+  const reads = vi.mocked(api.get).mock.calls.filter(([path]) => path === '/suggestions').length
+  await click('undo')
+  await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([path]) => path === '/suggestions').length).toBeGreaterThan(reads))
+  await waitFor(() => expect(screen.getByRole('region', { name: 'options' })).toHaveFocus())
+  expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
+})
+
+it('disables Undo while New suggestions hides the options', async () => {
+  await generate()
+  await dismiss('notToday')
+  const post = vi.mocked(api.post).getMockImplementation()!
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  vi.mocked(api.post).mockImplementation(async (path, body) => {
+    if (path === '/outfits/suggest-options') {
+      started.resolve()
+      await finish.promise
+    }
+    return post(path, body)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'options.generateNew' }))
+  try {
+    await started.promise
+    expect(screen.getByRole('button', { name: 'undo' })).toBeDisabled()
+  } finally {
+    await act(async () => finish.resolve())
+  }
+  await waitFor(() => expect(screen.getByRole('button', { name: 'undo' })).toBeEnabled())
+})
+
 it('Save saves the generated outfit', async () => {
   await generate()
   const sheet = await openMore()

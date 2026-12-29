@@ -117,6 +117,81 @@ it.each([['notToday', 'not-today'], ['never', 'never']])('uses the suggestion’
   expect(api.post).toHaveBeenCalledExactlyOnceWith(`/suggestions/today-row/${route}`)
 })
 
+it('keeps Undo on a logged day in the notice and restores the option', async () => {
+  byDate[today].push(suggestion('other-row', next))
+  const post = vi.mocked(api.post).getMockImplementation()!
+  vi.mocked(api.post).mockImplementation(async (path, body) => {
+    if (path.endsWith('/not-today')) {
+      byDate[today] = byDate[today].filter(({ id }) => id !== 'today-row')
+      return {}
+    }
+    if (path.endsWith('/not-today/undo')) {
+      byDate[today] = [suggestion('today-row', current)]
+      return {}
+    }
+    return post(path, body)
+  })
+  renderDay()
+  await act('Today look', 'notToday')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'notToday' }))
+  await press('Tomorrow look', 'wore')
+  await screen.findByRole('region', { name: 'worn' })
+  const notice = screen.getByText('logged', { selector: '[role="status"]' })
+  const undo = within(notice.parentElement!).getByRole('button', { name: 'undo' })
+  expect(undo).toHaveClass('min-h-11')
+  fireEvent.click(undo)
+  expect(await screen.findByText('backUnderWorn')).toBeInTheDocument()
+  expect(await tileOf('Today look')).toBeInTheDocument()
+})
+
+it('records Not today under the day that opened the question', async () => {
+  renderDay()
+  await tileOf('Today look')
+  fireEvent.click(screen.getByRole('button', { name: 'next' }))
+  await act('Tomorrow look', 'notToday')
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(screen.getByRole('button', { name: 'previous', hidden: true }))
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Today look', hidden: true })).toBeInTheDocument())
+  fireEvent.click(dialog.getByRole('button', { name: 'notToday' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'next' }))
+  expect(await screen.findByRole('button', { name: 'undo' })).toBeEnabled()
+})
+
+it('uses a date-neutral notice when setting tomorrow’s option aside', async () => {
+  renderDay()
+  fireEvent.click(screen.getByRole('button', { name: 'next' }))
+  await act('Tomorrow look', 'notToday')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'notToday' }))
+  expect(await screen.findByText('setAsideForDay')).toBeInTheDocument()
+})
+
+it('keeps the Never copy while the dialog is exiting', async () => {
+  const realStyle = window.getComputedStyle.bind(window)
+  const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const result = realStyle(element, pseudo)
+    if (element.getAttribute('role') === 'dialog') {
+      Object.defineProperty(result, 'animationName', {
+        get: () => element.getAttribute('data-state') === 'open' ? 'enter' : 'exit',
+      })
+    }
+    return result
+  })
+  try {
+    renderDay()
+    await act('Today look', 'never')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'cancel' }))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(within(dialog).getByText('neverTitle')).toBeInTheDocument()
+    expect(within(dialog).getByText('neverText')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'never' })).toBeInTheDocument()
+  } finally {
+    styles.mockRestore()
+  }
+})
+
 it('draws each card from the list reply, asking for no outfit of its own', async () => {
   byDate[today][0].outfit_rating = 4
   byDate[today].push(suggestion('other-row', next))

@@ -17,17 +17,21 @@ export function useSetOutfitAside({
   const words = useTranslations('outfits.day');
   const dismiss = useDismissDaySuggestion();
   const [question, setQuestion] = useState<Question | null>(null);
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const sending = useRef(false);
+  const saved = useRef(onSaved);
 
   const ask = (next: Question) => {
     if (sending.current) return;
     setError(undefined);
+    saved.current = onSaved;
     setQuestion(next);
+    setOpen(true);
   };
 
   const confirm = async (note: string) => {
-    if (!question || sending.current) return;
+    if (!open || !question || sending.current) return;
     sending.current = true;
     setError(undefined);
     onStart?.(question);
@@ -40,20 +44,20 @@ export function useSetOutfitAside({
     } finally {
       sending.current = false;
     }
-    setQuestion(null);
-    onSaved(question);
+    setOpen(false);
+    saved.current(question);
   };
 
   return {
     ask,
     dialog: {
-      open: !!question,
+      open,
       pending: dismiss.isPending,
       error,
       neverName: question?.action === 'never' ? question.name : undefined,
       confirmLabel: words(question?.action === 'never' ? 'never' : 'notToday'),
       onConfirm: confirm,
-      onCancel: () => { if (!sending.current) setQuestion(null); },
+      onCancel: () => { if (!sending.current) setOpen(false); },
     },
   };
 }
