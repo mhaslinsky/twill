@@ -149,14 +149,17 @@ it('shows the worn outfit on an already logged day', async () => {
   expect(screen.queryByRole('button', { name: 'wore' })).not.toBeInTheDocument()
 })
 
-it('opens the outfit returned for a counting swap', async () => {
+it('stays on Suggest Outfit and confirms a counting swap was logged', async () => {
   renderDay()
   await act('Today look', 'swap')
   const dialog = screen.getByRole('dialog')
   await within(dialog).findByRole('option', { name: 'Boots' })
   fireEvent.change(within(dialog).getByRole('combobox', { name: 'Shoes' }), { target: { value: 'boots' } })
   fireEvent.click(within(dialog).getByRole('button', { name: 'wore' }))
-  await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith('/dashboard/outfits/swapped-outfit'))
+  expect(await screen.findByText('logged')).toBeInTheDocument()
+  const wornSection = await screen.findByRole('region', { name: 'worn' })
+  expect(within(wornSection).getByRole('link', { name: 'Swapped look' })).toBeVisible()
+  expect(push).not.toHaveBeenCalled()
   expect(api.post).toHaveBeenCalledExactlyOnceWith('/suggestions/today-row/wear', { item_ids: ['boots', 'socks'] })
 })
 

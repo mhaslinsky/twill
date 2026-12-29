@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Undo2 } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { clothesClass } from '@/components/look/tile';
 import { SwapPicker } from '@/components/swap-picker';
 import { ActionBar } from '@/components/look/action-bar';
@@ -16,20 +16,20 @@ import { PHOTO_TEXT } from '@/components/look/photo-tone';
 import { PieceCaption } from '@/components/look/piece-caption';
 import type { Side } from '@/components/look/use-flick';
 import { useLookedAtAgain } from '@/components/look/use-looked-at-again';
+import { useSetOutfitAside } from '@/components/look/use-set-outfit-aside';
 import { shiftDay, WeekStrip } from '@/components/look/week-strip';
 import { OutfitCardRating } from '@/components/outfits/outfit-card-rating';
 import { UndoWearActions, WashedQuestion } from '@/components/undo-wear-actions';
+import { RejectNoteDialog } from '@/components/reject-note-dialog';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { api, ApiError } from '@/lib/api';
-import { invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
-import { loggedOutfitName, useDaySuggestions, useDismissDaySuggestion, useGenerateDayOptions, useLogDayWear, useUndoDayWear, type WashedItem } from '@/lib/hooks/use-day-outfits';
+import { loggedOutfitName, useDaySuggestions, useGenerateDayOptions, useLogDayWear, useUndoDayWear, useUndoNotToday, type WashedItem } from '@/lib/hooks/use-day-outfits';
 import { useLoggedWear } from '@/lib/hooks/use-logged-wear';
 import { useOutfitTitle } from '@/lib/hooks/use-outfit-title';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import { usePreferences } from '@/lib/hooks/use-preferences';
-import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { useTypeLabel, useWeatherConditionLabel } from '@/lib/hooks/use-translated-constants';
 import { useUserProfile, useUserToday } from '@/lib/hooks/use-user';
 import { useSuggestionCards, useWearsBetween } from '@/lib/hooks/use-wears';
@@ -51,18 +51,6 @@ type Answer = { id: string; side: Side };
 const LISTS = [queryKeys.daySuggestions.all, queryKeys.wears.range('', '').slice(0, 2)];
 
 const LINK = 'flex min-h-11 items-center font-title text-action uppercase underline underline-offset-4';
-
-function useUndoNotToday() {
-  useSetTokenIfAvailable();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (suggestionId: string) => api.post(`/suggestions/${suggestionId}/not-today/undo`),
-    onSettled: () => {
-      invalidateOutfitViews(queryClient);
-      queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
-    },
-  });
-}
 
 function Degrees() {
   const t = useTranslations('dashboard.today');
@@ -139,7 +127,6 @@ export function Today() {
   const suggestions = useDaySuggestions(today, known);
   const ahead = useSuggestionCards(shiftDay(today, 1), known, shiftDay(today, 2));
   const wear = useLogDayWear();
-  const dismiss = useDismissDaySuggestion();
   const undoNotToday = useUndoNotToday();
   const undoWear = useUndoDayWear();
   const queryClient = useQueryClient();
@@ -148,12 +135,9 @@ export function Today() {
   const { wear: loggedWear, logged } = useLoggedWear('/dashboard');
   const [steps, setSteps] = useState<Step[]>([]);
   const [flying, setFlying] = useState<Answer | null>(null);
-  // A flick at the next outfit while the one before it is still being saved.
-  const [queued, setQueued] = useState<Answer | null>(null);
   const [lean, setLean] = useState<Side | null>(null);
   // The questions keep the outfit they were opened for, whatever the list does meanwhile.
   const [swapFor, setSwapFor] = useState<Look | null>(null);
-  const [neverFor, setNeverFor] = useState<Look | null>(null);
   // Answered, and still on screen until the list has been read again.
   const [answered, setAnswered] = useState<string | null>(null);
   const sending = useRef(false);
@@ -162,6 +146,9 @@ export function Today() {
   const [washed, setWashed] = useState<WashedItem[]>([]);
   const root = useRef<HTMLDivElement>(null);
   const focusDue = useRef(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const savedAside = useRef(false);
+  const [closedQuestion, setClosedQuestion] = useState(0);
   const [settled, setSettled] = useState(0);
 
   const worn = (wears.data ?? []).filter((entry) => entry.local_date === today);
@@ -184,8 +171,25 @@ export function Today() {
   });
   // What is on screen is out of date after an answer, and Undo of a wear waits for the wears.
   const unread = (!!answeredAt && !readSince && (suggestions.isError || wears.isError)) || (step?.kind === 'wear' && wears.isError);
-  const busy = waiting || unread || wear.isPending || dismiss.isPending || undoNotToday.isPending || undoWear.isPending || generate.isPending;
-  const away = current && [flying, queued].find((answer) => answer?.id === current.suggestionId)?.side;
+  const aside = useSetOutfitAside({
+    onStart: ({ action, suggestionId }) => {
+      setNotice('');
+      if (action === 'not-today') setFlying({ id: suggestionId, side: 'no' });
+    },
+    onSaved: ({ action, suggestionId }) => {
+      savedAside.current = true;
+      focusDue.current = true;
+      setAnswered(suggestionId);
+      void answerAccepted();
+      if (action === 'not-today') {
+        setSteps((all) => [...all, { kind: 'not-today', suggestionId }]);
+        setNotice(t('setAside'));
+      }
+    },
+    onFailed: () => setFlying(null),
+  });
+  const busy = waiting || unread || wear.isPending || aside.dialog.pending || undoNotToday.isPending || undoWear.isPending || generate.isPending;
+  const away = current && flying?.id === current.suggestionId ? flying.side : undefined;
 
   // Undo of the last answer is in the bar, and of the outfit shown on its picture.
   const inBar = (entry: (typeof worn)[number]) => step?.kind === 'wear' && entry.wear_id === step.wearId;
@@ -252,23 +256,6 @@ export function Today() {
     }
   });
 
-  const setOutfitAside = (look: Look, action: 'not-today' | 'never') => once(async () => {
-    setNeverFor(null);
-    if (action === 'not-today') setFlying({ id: look.suggestionId, side: 'no' });
-    try {
-      await dismiss.mutateAsync({ suggestionId: look.suggestionId, action });
-      setAnswered(look.suggestionId);
-      void answerAccepted();
-      if (action === 'not-today') {
-        setSteps((all) => [...all, { kind: 'not-today', suggestionId: look.suggestionId }]);
-        setNotice(t('setAside'));
-      }
-    } catch {
-      setFlying(null);
-      setNotice(day('failed'));
-    }
-  });
-
   const takenBack = () => {
     dropStep();
     setWashed([]);
@@ -302,15 +289,17 @@ export function Today() {
     }
   });
 
-  const answer = (look: Look, side: Side) => (side === 'no' ? setOutfitAside(look, 'not-today') : logWear(look));
+  const askAside = (look: Look, action: 'not-today' | 'never') => {
+    savedAside.current = false;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    aside.ask({ suggestionId: look.suggestionId, action, name: titleOf(look.outfit) });
+  };
 
   // One path for the drag, the arrows and the buttons: `id` is the outfit the person saw.
   const flick = (side: Side, id: string) => {
-    if (current?.suggestionId === id) {
-      if (!busy) void answer(current, side);
-    } else if (next?.suggestionId === id && flying?.id === current?.suggestionId && flying?.side === 'no') {
-      setQueued({ id, side });
-    }
+    if (current?.suggestionId !== id || busy || aside.dialog.open || sending.current) return;
+    if (side === 'no') askAside(current, 'not-today');
+    else void logWear(current);
   };
 
   // The one place that decides where the focus goes after an answer, once the lists are read and no
@@ -331,19 +320,7 @@ export function Today() {
       ? (box.bottom >= 0 && box.top < window.innerHeight ? picture : null)
       : find('[data-action-bar] button:enabled') ?? find('[data-generate]:enabled');
     place?.focus({ preventScroll: true });
-  }, [busy, reading, settled, washed, answeredAt, readSince, notice]);
-
-  // The queued flick answers only the outfit it was made on. Every draw looks at it.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!queued) return;
-    if (unread) setQueued(null);
-    else if (current?.suggestionId === queued.id) {
-      if (busy || sending.current) return;
-      setQueued(null);
-      void answer(current, queued.side);
-    } else if (!flying) setQueued(null);
-  });
+  }, [busy, reading, settled, washed, answeredAt, readSince, notice, closedQuestion]);
 
   const retry = (read: () => unknown) => (
     <div role="alert" className="flex items-center gap-3 px-4">
@@ -409,10 +386,9 @@ export function Today() {
               )}
               current={{ id: current?.suggestionId, outfit, label: worn.length ? t('wearing') : t(!first?.isPlan ? 'position' : next ? 'plannedOf' : 'planned', { count: open.length }) }}
               next={next && { id: next.suggestionId, outfit: next.outfit, label: '' }}
-              onFlick={current ? flick : undefined}
+              onFlick={current && !aside.dialog.open ? flick : undefined}
               onLean={setLean}
               away={away}
-              queued={next && queued?.id === next.suggestionId ? queued.side : undefined}
               weather={<Degrees />}
               undo={worn[0] && !inBar(worn[0]) ? undoOf(worn[0], 'flex min-h-11 items-end text-label uppercase underline underline-offset-4') : undefined}
               onSwap={current ? () => setSwapFor(current) : undefined}
@@ -459,7 +435,7 @@ export function Today() {
             {current && (
               /* Last on a phone; on a computer it shares the row of Swap and Rate. */
               <div className="col-span-2 lg:col-span-1 lg:col-start-2 lg:row-start-2 lg:justify-self-end">
-                <Button variant="ghost" className="min-h-11 text-muted-foreground" disabled={busy} onClick={() => setNeverFor(current)}>{day('never')}</Button>
+                <Button variant="ghost" className="min-h-11 text-muted-foreground" disabled={busy} onClick={() => askAside(current, 'never')}>{day('never')}</Button>
               </div>
             )}
           </div>
@@ -475,19 +451,17 @@ export function Today() {
           {swapFor && <SwapPicker key={swapFor.outfit.id} outfit={swapFor.outfit} onConfirm={(ids) => logWear(swapFor, ids)} />}
         </DialogContent>
       </Dialog>
-      <Dialog open={!!neverFor} onOpenChange={(open) => { if (!open) setNeverFor(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('neverTitle')}</DialogTitle>
-            <DialogDescription>{t('neverText')}</DialogDescription>
-          </DialogHeader>
-          {neverFor && <p className="font-semibold">{titleOf(neverFor.outfit)}</p>}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" className="min-h-11" onClick={() => setNeverFor(null)}>{common('cancel')}</Button>
-            <Button variant="destructive" className="min-h-11" disabled={dismiss.isPending} onClick={() => neverFor && setOutfitAside(neverFor, 'never')}>{day('never')}</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <RejectNoteDialog {...aside.dialog} onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (savedAside.current) {
+          if (focusDue.current) setClosedQuestion((count) => count + 1);
+        } else if (opener.current?.isConnected && opener.current !== document.body) {
+          opener.current.focus({ preventScroll: true });
+        } else {
+          focusDue.current = true;
+          setClosedQuestion((count) => count + 1);
+        }
+      }} />
     </div>
   );
 }

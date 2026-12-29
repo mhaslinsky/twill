@@ -95,6 +95,44 @@ it('Not today answers only that suggestion record', async () => {
   expect(posted()).toEqual([['/suggestions/first/not-today']])
 })
 
+it('waits for confirmation and sends a Not today note', async () => {
+  await generate()
+  fireEvent.click((await openMore()).getByRole('button', { name: 'notToday' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(posted()).toEqual([])
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Too warm' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'notToday' }))
+  await waitFor(() => expect(posted()).toEqual([['/suggestions/first/not-today', { comment: 'Too warm' }]]))
+})
+
+it('keeps the note and Suggest Outfit option when Not today fails', async () => {
+  await generate()
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('offline'))
+  await dismiss('notToday', 'Too warm')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('failed')
+  expect(dialog.getByRole('textbox')).toHaveValue('Too warm')
+  expect(screen.getByText('blue')).toBeInTheDocument()
+  expect(posted()).toEqual([['/suggestions/first/not-today', { comment: 'Too warm' }]])
+})
+
+it.each(['cancel', 'escape', 'outside'])('keeps the Suggest Outfit option on %s', async (method) => {
+  await generate()
+  fireEvent.click((await openMore()).getByRole('button', { name: 'notToday' }))
+  const dialog = screen.getByRole('dialog')
+  if (method === 'cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'cancel' }))
+  if (method === 'escape') fireEvent.keyDown(dialog, { key: 'Escape' })
+  if (method === 'outside') await waitFor(() => {
+    const overlay = dialog.previousElementSibling!
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByText('blue')).toBeInTheDocument()
+  expect(posted()).toEqual([])
+})
+
 it('Not today never answers an inspiration look with the same date and pieces', async () => {
   const fallback = vi.mocked(api.get).getMockImplementation()!
   vi.mocked(api.get).mockImplementation(async (path, options) => {
@@ -114,6 +152,45 @@ it('Never posts to the suggestion with the typed note', async () => {
   await generate()
   await dismiss('never', 'too warm')
   expect(posted()).toEqual([['/suggestions/first/never', { comment: 'too warm' }]])
+  expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
+})
+
+it('names the Never outfit and warns before sending', async () => {
+  await generate()
+  fireEvent.click((await openMore()).getByRole('button', { name: 'never' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('blue')).toBeInTheDocument()
+  expect(dialog.getByText('neverText')).toBeInTheDocument()
+  expect(posted()).toEqual([])
+})
+
+it('undoes Not today while automatic options are being fetched', async () => {
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  vi.mocked(api.post).mockImplementation(async (path) => {
+    if (path === '/outfits/suggest-options') {
+      if (vi.mocked(api.post).mock.calls.length === 1) open = ['blue']
+      else {
+        started.resolve()
+        await finish.promise
+        open.push('red')
+      }
+    }
+    if (path === '/suggestions/first/not-today') open = []
+    if (path === '/suggestions/first/not-today/undo') open.push('blue')
+    return {}
+  })
+  await generate()
+  try {
+    await dismiss('notToday')
+    await started.promise
+    await click('undo')
+    expect(await screen.findByText('blue')).toBeInTheDocument()
+  } finally {
+    await act(async () => finish.resolve())
+  }
+  expect(await screen.findByText('red')).toBeInTheDocument()
+  expect(screen.getByText('blue')).toBeInTheDocument()
 })
 
 it('Save saves the generated outfit', async () => {
