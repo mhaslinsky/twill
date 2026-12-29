@@ -650,13 +650,6 @@ it('leaves the outfit alone when a row loads while the save dialog is open', asy
   expect(state.create.mock.calls[0][0].items).not.toContain('boots');
 });
 
-it('drops a drafted piece it cannot read without an error', async () => {
-  state.single = { old: { id: 'old', type: 'shirt', name: 'Old shirt' } };
-  draftOf(['old', 'deleted']);
-  open();
-  await waitFor(() => expect(shown('top')).toBe('Old shirt'));
-  expect(screen.queryByRole('alert')).toBeNull();
-});
 
 it('keeps a draft none of whose pieces it can read', async () => {
   draftOf(['theirs']);

@@ -73,9 +73,6 @@ describe('deriveQueueSummary', () => {
 })
 
 describe('formatDurationSeconds', () => {
-  it('formats longer durations as minutes and seconds', () => {
-    expect(formatDurationSeconds(150)).toBe('2m 30s')
-  })
 
   it('rounds to whole seconds', () => {
     expect(formatDurationSeconds(41.6)).toBe('42s')

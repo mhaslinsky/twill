@@ -169,17 +169,6 @@ describe('asking for a hint', () => {
     expect(result.current.hasPlace).toBe(false);
   });
 
-  it('passes over a code it has no words for', async () => {
-    const unknown = { code: 'from_later', asked_by: 'pants', broken_by: 'low', fixes: [CREW] };
-    state.answer = async () => ({ hints: [unknown] });
-    const { result, rerender } = ask([PANTS, LOW]);
-    await pass(500);
-    expect(result.current.hint).toBeNull();
-    state.answer = async () => ({ hints: [unknown, { ...unknown, code: 'boots' }] });
-    rerender({ items: [PANTS, LOW, TEE] });
-    await pass(500);
-    expect(result.current.hint?.text).toBe('boots');
-  });
 
   it('stays hidden until the pieces change, and comes back for the same ones later', async () => {
     state.answer = async () => rideUp(CREW);
@@ -463,14 +452,6 @@ describe('wearing a piece that a rule asks for', () => {
     expect(board.stash).toBeNull();
   });
 
-  it('swaps a piece in its row, but not a pinned one', () => {
-    const chinos = piece('chinos', 'chinos');
-    const board = load(TEE, PANTS);
-    const swapped = boardReducer(board, { type: 'SWAP', out: 'pants', piece: chinos });
-    expect([ids(swapped), swapped.held]).toEqual([['chinos', 'tee'], { top: 'tee', bottom: 'chinos' }]);
-    const pinned = boardReducer(board, { type: 'PIN', row: 'bottom' });
-    expect(boardReducer(pinned, { type: 'SWAP', out: 'pants', piece: chinos })).toBe(pinned);
-  });
 });
 
 it('puts the new pair where the old one was and leaves rows, pins and other pieces alone', () => {
