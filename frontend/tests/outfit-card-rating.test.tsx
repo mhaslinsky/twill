@@ -223,13 +223,6 @@ describe('card Rate control', () => {
 
   it('sends the note before the rating read settles', async () => {
     const releaseRead = holdWrites(true)
-    let releaseNote = () => {}
-    const firstNote = new Promise<void>((resolve) => { releaseNote = resolve })
-    const answer = requests.getMockImplementation()!
-    requests.mockImplementation(async (url, options) => {
-      if (url.endsWith('/feedback') && JSON.parse(String(options?.body)).comment === 'First') await firstNote
-      return answer(url, options)
-    })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
     fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
@@ -241,7 +234,7 @@ describe('card Rate control', () => {
     submit('First')
     try {
       await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }]), { timeout: 500 })
-    } finally { releaseRead(); releaseNote() }
+    } finally { releaseRead() }
   })
 
   it('saves the stars immediately and sends the comment separately', async () => {
