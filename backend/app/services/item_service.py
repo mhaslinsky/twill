@@ -875,7 +875,7 @@ class ItemService:
             else ClothingItem.type.not_in(FOOTWEAR_TYPES)
         )
         # A second request rechecks dirtiness after acquiring the row lock.
-        items = await self.db.scalars(
+        result = await self.db.execute(
             select(ClothingItem)
             .where(
                 owned_item(),
@@ -890,7 +890,7 @@ class ItemService:
             .execution_options(populate_existing=True)
         )
         washed = []
-        for item in items:
+        for item in result.scalars().all():
             await self.log_wash(item=item, washed_at=washed_at)
             washed.append(item.id)
         return washed
