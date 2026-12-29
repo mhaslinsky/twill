@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { Input } from '@/components/ui/input';
 
 export function useDayMood(day: string) {
   const [moods, setMoods] = useState<Record<string, string>>({});
@@ -21,13 +22,13 @@ export function MoodField({ value, onChange }: { value: string; onChange: (value
   return (
     <label className="block w-full text-left">
       <span className="mb-1 block text-label text-muted-foreground">{t('mood')}</span>
-      <input
+      <Input
         type="text"
         placeholder={t('moodExample')}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         maxLength={200}
-        className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-[16px] text-foreground"
+        className="h-11 text-[16px] text-foreground"
       />
     </label>
   );
