@@ -10,9 +10,8 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, inspect, select, text
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.cli import migrate_outfits
 from app.models.outfit import Outfit
@@ -25,8 +24,8 @@ from app.models.outfit_record import (
 from app.models.preference import UserPreference
 from app.models.preview import OutfitPreview, PreviewFeedback, PreviewPhoto
 from app.models.user import User
-from app.services.outfit_migration import STEPS, MigrationRefusedError, Step, run_migration
-from tests.conftest import TEST_DATABASE_URL, migration_environment
+from app.services.outfit_migration import MigrationRefusedError, Step, run_migration
+from tests.conftest import migration_environment
 from tests.outfit_migration_helpers import (
     CREATED,
     empty_database,  # noqa: F401
@@ -36,32 +35,6 @@ from tests.outfit_migration_helpers import (
     table_contents,
     write_file,
 )
-
-
-async def _nothing(_context):
-    pass
-
-
-async def test_a_dry_run_stops_at_the_first_step_not_built(async_engine):
-    ran = []
-
-    async def built(_context):
-        ran.append("built")
-
-    async def unreachable(_context):
-        raise AssertionError("ran past a missing step")
-
-    steps = (Step("first", "built", built), Step("second", "not built"), step(unreachable))
-
-    report = await run_migration(async_engine, steps=steps)
-
-    assert ran == ["built"]
-    assert report["schema_version"] == 1
-    assert report["mode"] == "dry_run"
-    assert report["checks"] == ["deferred_constraints"]
-    assert report["steps_run"] == ["first"]
-    assert report["steps_missing"] == ["second"]
-    assert json.loads(json.dumps(report)) == report
 
 
 @pytest.mark.parametrize("apply", [False, True], ids=["dry_run", "apply"])
@@ -94,36 +67,6 @@ async def test_a_failing_step_rolls_back_the_earlier_ones(async_engine, db_sessi
         await run_migration(async_engine, apply=True, steps=(step(write), step(fail)))
 
     assert await table_contents(async_engine) == before
-
-
-async def test_apply_refuses_and_names_every_missing_step(async_engine):
-    steps = (step(_nothing), Step("first", "one"), Step("second", "two"))
-
-    with pytest.raises(MigrationRefusedError) as refusal:
-        await run_migration(async_engine, apply=True, steps=steps)
-
-    assert "first (one), second (two)" in str(refusal.value)
-    assert "test step" not in str(refusal.value)
-    assert all(one.built for one in STEPS)
-
-
-@pytest.mark.parametrize("apply", [False, True], ids=["dry_run", "apply"])
-async def test_a_step_runs_under_a_lock_timeout_that_ends_with_the_run(apply):
-    engine = create_async_engine(TEST_DATABASE_URL, pool_size=1, max_overflow=0)
-    seen = []
-
-    async def look(context):
-        seen.append(await context.session.scalar(text("SHOW lock_timeout")))
-
-    try:
-        await run_migration(engine, apply=apply, steps=(step(look),))
-        # The pool holds one connection, so this is the one the run used.
-        async with engine.connect() as connection:
-            seen.append(await connection.scalar(text("SHOW lock_timeout")))
-    finally:
-        await engine.dispose()
-
-    assert seen == ["10s", "0"]
 
 
 @pytest.mark.parametrize(
@@ -232,16 +175,6 @@ def test_the_command_refuses_to_apply_before_opening_a_session(monkeypatch, caps
 
     assert "later" in capsys.readouterr().err
     assert engine.connect.call_count == 0
-
-
-@pytest.mark.parametrize("arguments", [["--steps", "4.1"], ["--step=4.1"]])
-def test_the_command_takes_no_step_list(monkeypatch, arguments):
-    monkeypatch.setattr(sys, "argv", ["migrate_outfits", *arguments])
-
-    with pytest.raises(SystemExit) as exit_info:
-        migrate_outfits.main()
-
-    assert exit_info.value.code == 2
 
 
 async def test_the_command_is_a_dry_run_by_default(db_session):

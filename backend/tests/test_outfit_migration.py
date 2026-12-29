@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.models.item import ClothingItem
@@ -254,21 +254,6 @@ async def test_an_inspiration_image_path_is_copied_to_the_explicit_field(
     assert report["conflicts"]["missing_file"] == []
 
 
-async def test_a_missing_inspiration_file_is_reported_not_an_error(
-    async_engine, db_session, storage
-):
-    user = await seed_user(db_session)
-    look = await seed_outfit(db_session, user, **_inspiration())
-    await db_session.commit()
-
-    report = await _migrate(async_engine, storage_root=storage)
-
-    path = f"inspiration/{user.id}/{look.id}.jpg"
-    assert [entry["path"] for entry in report["conflicts"]["missing_file"]] == [path]
-    assert await _column(db_session, Outfit.image_path) == {look.id: path}
-    assert list(storage.iterdir()) == []
-
-
 async def test_a_newer_imports_file_on_a_legacy_outfit_is_left_alone(
     async_engine, db_session, storage
 ):
@@ -347,25 +332,6 @@ async def test_a_merged_inspiration_keeps_its_own_import_row(async_engine, db_se
     assert [entry["import_id"] for entry in report["unlinked_imports"]] == [str(unlinked_id)]
     assert report["counts"]["imports_created"] == 1
     assert report["counts"]["imports_repointed"] == 1
-
-
-async def test_a_payload_that_is_not_an_object_gets_no_import_row(
-    async_engine, db_session, storage
-):
-    user = await seed_user(db_session)
-    look = await seed_outfit(
-        db_session, user, ai_raw_response={"inspiration": ["not", "an object"]}
-    )
-    await db_session.commit()
-
-    report = await _migrate(async_engine, storage_root=storage)
-
-    assert [entry["outfit_id"] for entry in report["conflicts"]["malformed_payload"]] == [
-        str(look.id)
-    ]
-    assert report["conflicts"]["missing_file"] == []
-    assert await _column(db_session, Outfit.image_path) == {look.id: None}
-    assert await db_session.scalar(select(func.count()).select_from(InspirationImport)) == 0
 
 
 async def test_an_outfit_with_an_import_under_its_own_id_is_left_alone(

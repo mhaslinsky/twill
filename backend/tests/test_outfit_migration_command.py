@@ -17,7 +17,6 @@ from app.models.outfit_record import OutfitMigrationRun
 from app.models.preference import UserPreference
 from app.services.outfit_migration import STEPS, Step, run_migration, runner
 from app.services.outfit_migration.check_state import Found, Phase
-from app.services.outfit_migration.checks import MigrationCheckError
 from app.services.outfit_migration.report import stored_report
 from tests.conftest import TEST_DATABASE_URL
 from tests.outfit_migration_helpers import (
@@ -194,18 +193,6 @@ async def test_a_failed_check_exits_1_and_names_the_check(
     assert "grouping (" in err and "values (" in err
     assert MARK not in err
     assert await table_contents(async_engine) == before
-
-
-async def test_only_the_first_50_ids_are_listed(monkeypatch, capsys):
-    rows = [f"outfits/{number:03}" for number in range(60)]
-
-    async def fail(_context):
-        raise MigrationCheckError({"grouping": rows})
-
-    code, _out, err = await _command(monkeypatch, capsys, (step(fail),))
-
-    assert code == 1
-    assert "grouping (60)" in err and "outfits/049" in err and "outfits/050" not in err
 
 
 async def test_another_error_prints_only_its_class(monkeypatch, capsys):

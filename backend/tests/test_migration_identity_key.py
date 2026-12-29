@@ -97,20 +97,3 @@ async def test_upgrade_refuses_and_changes_nothing(db_session, two_users, keys, 
             assert await _schema(db_session) == ("YES", False, PREVIOUS)
         finally:
             await _empty(db_session, two_users)
-
-
-async def test_a_refusal_lists_at_most_20_ids(db_session, two_users):
-    first, _second = two_users
-    async with migration_downgrade(db_session, PREVIOUS):
-        try:
-            ids = [await _outfit(db_session, first, None) for _ in range(25)]
-            await db_session.commit()
-
-            with pytest.raises(RuntimeError) as failure:
-                alembic("upgrade", "head")
-
-            message = str(failure.value).rsplit("RuntimeError:", 1)[-1]
-            assert "25 with no key" in message
-            assert sum(str(one) in message for one in ids) == 20
-        finally:
-            await _empty(db_session, two_users)

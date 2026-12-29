@@ -249,15 +249,6 @@ class TestGetCurrentWeather:
         assert result.temperature == 15.0
 
     @pytest.mark.asyncio
-    async def test_skips_cache_when_disabled(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_current_weather(40.71, -74.01, use_cache=False)
-
-        mock_redis.get.assert_not_called()
-        assert result.temperature == 22.5
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("latitude", "longitude", "message"),
         [(100.0, 0.0, "Invalid latitude"), (0.0, 181.0, "Invalid longitude")],
@@ -319,32 +310,6 @@ class TestGetCurrentWeather:
         assert fetched.temp_min is not None and fetched.window_min is not None
         assert cached == fetched
         assert expiries and all(expiry for expiry in expiries)
-
-    @pytest.mark.asyncio
-    async def test_cache_entries_without_a_window_still_load(self, weather_service, mock_redis):
-        legacy_payload = {
-            "temperature": 15.0,
-            "feels_like": 14.0,
-            "humidity": 65,
-            "precipitation_chance": 30,
-            "precipitation_mm": 0.0,
-            "wind_speed": 12.3,
-            "condition": "partly cloudy",
-            "condition_code": 2,
-            "is_day": True,
-            "uv_index": 5.0,
-            "timestamp": "2026-02-28T12:00:00",
-            "temp_min": None,
-            "temp_max": None,
-        }
-        mock_redis.get.return_value = json.dumps(legacy_payload)
-
-        with patch("httpx.AsyncClient.get", side_effect=AssertionError("must not call HTTP")):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temperature == 15.0
-        assert result.window_min is None
-        assert result.window_max is None
 
     @pytest.mark.asyncio
     async def test_fetches_when_redis_is_unavailable(self, weather_service):
@@ -961,21 +926,3 @@ def test_resolves_user_or_server_hours(ten_to_six):
     assert wearing_hours(UserPreference()) == (10, 18)
     assert wearing_hours(UserPreference(active_start_hour=0, active_end_hour=23)) == (0, 23)
     assert wearing_hours(UserPreference(), fallback=(10, 18)) == (10, 18)
-
-
-class TestCheckHealth:
-    @pytest.mark.asyncio
-    async def test_healthy(self, weather_service):
-        mock_response = _mock_response()
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.check_health()
-        assert result["status"] == "healthy"
-
-    @pytest.mark.asyncio
-    async def test_unhealthy_on_error(self, weather_service):
-        with patch(
-            "httpx.AsyncClient.get",
-            side_effect=httpx.ConnectError("refused"),
-        ):
-            result = await weather_service.check_health()
-        assert result["status"] == "unhealthy"

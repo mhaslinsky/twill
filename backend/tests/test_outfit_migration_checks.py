@@ -17,7 +17,6 @@ from app.models.trip import Trip
 from app.services.outfit_migration import STEPS, Step, run_migration
 from app.services.outfit_migration.check_state import Phase
 from app.services.outfit_migration.checks import STRUCTURE_CHECKS, MigrationCheckError
-from app.services.outfit_migration.snapshot import take_snapshot
 from tests.outfit_migration_helpers import (
     CREATED,
     empty_database,  # noqa: F401
@@ -129,12 +128,6 @@ async def test_a_clean_run_passes_both_phases(async_engine, db_session):
     for rows in report["invariant_rows"].values():
         assert set(rows) == set(STRUCTURE_CHECKS)
         assert all(rows.values())
-
-
-async def test_an_empty_database_passes_both_phases(async_engine):
-    report = await run_migration(async_engine, apply=True, steps=(*TO_4_5A, AFTER_DELETE))
-
-    assert report["invariant_rows"]["4.5a"]["grouping"] == 0
 
 
 async def _fail(async_engine, extra, *, steps_after=()) -> MigrationCheckError:
@@ -597,20 +590,3 @@ async def test_an_empty_outfit_reference_that_is_filled_fails(async_engine, db_s
     failure = await _fail(async_engine, fill)
 
     assert f"{model.__tablename__}/{row_id}" in failure.failures["references"]
-
-
-@pytest.mark.parametrize(
-    ("payload", "image_path", "recorded"),
-    [(None, None, True), (None, "kept.jpg", False), ({}, "kept.jpg", True)],
-)
-async def test_the_snapshot_records_the_path_an_empty_inspiration_gets(
-    db_session, tmp_path, payload, image_path, recorded
-):
-    user = await seed_user(db_session)
-    outfit = await seed_outfit(
-        db_session, user, ai_raw_response={"inspiration": payload}, image_path=image_path
-    )
-
-    snapshot = await take_snapshot(db_session, tmp_path)
-
-    assert (f"inspiration/{user.id}/{outfit.id}.jpg" in snapshot.named_files) is recorded

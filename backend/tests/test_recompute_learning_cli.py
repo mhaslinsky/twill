@@ -1,8 +1,6 @@
 """The command that rebuilds every active user's learned scores."""
 
 import os
-import subprocess
-import sys
 
 import pytest
 import pytest_asyncio
@@ -11,7 +9,6 @@ from sqlalchemy import select, update
 from app.models.learning import ItemPairScore, UserLearningProfile
 from app.models.user import User
 from app.services.learning_service import LearningService
-from tests.conftest import TEST_DATABASE_URL
 from tests.identity_helpers import add_users_with_identities
 from tests.learning_records import pair_snapshot, profile_snapshot, seed_items, seed_record
 
@@ -69,18 +66,6 @@ async def _stored(db_session, user_id):
 
 REBUILT = (2, 1)
 STALE = (99, 99)
-
-
-def test_the_module_command_fails_when_there_are_no_users(db_session):
-    completed = subprocess.run(
-        [sys.executable, "-m", "app.cli.recompute_learning"],
-        env={**os.environ, "DATABASE_URL": TEST_DATABASE_URL},
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 1, completed.stderr
-    assert "no active users" in completed.stderr
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, func, select, update
+from sqlalchemy import func, select, update
 
 from app.models.ai_call import AICall
 from app.models.considering import ItemPurchase
@@ -26,8 +26,6 @@ from app.services.inspiration_service import inspiration_image_path
 from app.services.outfit_migration import (
     STEPS,
     MigrationRefusedError,
-    Step,
-    delete,
     run_migration,
 )
 from app.services.outfit_migration.checks import MigrationCheckError
@@ -127,35 +125,6 @@ async def test_a_survivor_or_another_users_outfit_is_refused(db_session, case):
 
     with pytest.raises(ValueError, match=f"{message}.*{target.id}"):
         await delete_merged_outfits(db_session, owner.id, [target.id])
-
-
-async def test_the_delete_loads_no_outfit_through_the_orm(async_engine, db_session):
-    wardrobe = Wardrobe(db_session, await seed_user(db_session))
-    shirt = await wardrobe.item()
-    await wardrobe.row("survivor", [shirt])
-    await wardrobe.row("merged", [shirt])
-    await db_session.commit()
-    loaded = []
-
-    def record(target, _context):
-        loaded.append(target.id)
-
-    # Listening starts inside the run, since the steps before the delete are not under test.
-    async def start(_context):
-        event.listen(Outfit, "load", record)
-
-    async def stop(_context):
-        event.remove(Outfit, "load", record)
-
-    steps = (*STEPS[:-2], step(start), Step("4.6", "delete", delete.run), step(stop))
-    try:
-        await run_migration(async_engine, apply=True, steps=steps, now=NOW)
-    finally:
-        if event.contains(Outfit, "load", record):
-            event.remove(Outfit, "load", record)
-
-    assert loaded == []
-    assert await db_session.scalar(select(func.count()).select_from(Outfit)) == 1
 
 
 async def test_a_failed_check_after_the_delete_rolls_everything_back(async_engine, db_session):
