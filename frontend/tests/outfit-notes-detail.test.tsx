@@ -71,9 +71,11 @@ function choose(name: string) {
   fireEvent.click(screen.getByRole('menuitem', { name }))
 }
 
-function outfitView(element: React.ReactElement) {
+function outfitView(element: React.ReactElement, scope = 'outfit') {
   const en = Object.fromEntries(['outfits', 'common', 'history', 'constants', 'suggest', 'wardrobe'].map(namespace => [namespace, messages('en', namespace)]))
-  return <NextIntlClientProvider locale="en" messages={en}><RatingProvider scope="outfit">{element}</RatingProvider></NextIntlClientProvider>
+  return <NextIntlClientProvider locale="en" messages={en}>
+    <QueryClientProvider client={new QueryClient()}><RatingProvider scope={scope}>{element}</RatingProvider></QueryClientProvider>
+  </NextIntlClientProvider>
 }
 
 function renderOutfit(element = <OutfitDetailPage />) {
@@ -229,7 +231,7 @@ it('shows a rating failure and keeps the words through an outfit refresh', () =>
   expect(toast.error).toHaveBeenCalledWith('Could not save rating')
   outfit.feedback = wornOutfit('o1', '2026-10-05', 5).feedback
   view.rerender(outfitView(<OutfitDetailPage />))
-  expect(why().getByRole('textbox')).toHaveValue('Easy to layer')
+  expect(within(screen.getByRole('dialog', { name: 'Rate' })).getByRole('textbox')).toHaveValue('Easy to layer')
 })
 
 it('keeps the card prompt open after its card is removed and focuses the page on close', async () => {
@@ -261,4 +263,48 @@ it('edits just the named History wear note after saving the stars', async () => 
   typeReason('New reason')
   fireEvent.click(why().getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(submitFeedback).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { wear_id: 'wear-1', comment: 'New reason' } }))
+})
+
+it.each(['Escape', 'navigation', 'failed note after Escape'])('honors Save when dismissal precedes the rating response: %s', async (dismissal) => {
+  let settle = () => {}
+  saveRating.mockReturnValue(new Promise((resolve) => { settle = resolve }))
+  const fails = dismissal === 'failed note after Escape'
+  if (fails) submitFeedback.mockRejectedValueOnce(new Error('Note failed'))
+  const view = renderOutfit()
+  tapStar(4)
+  typeReason('Worth saving')
+  fireEvent.click(why().getByRole('button', { name: 'Save' }))
+  if (dismissal === 'navigation') view.rerender(outfitView(<main>Next page</main>, 'next'))
+  else fireEvent.keyDown(why().getByRole('textbox'), { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(submitFeedback).not.toHaveBeenCalled()
+  await act(async () => settle())
+  expect(submitFeedback).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { comment: 'Worth saving' } })
+  if (fails) expect(toast.error).toHaveBeenCalled()
+})
+
+it('sends an empty comment to remove the saved History wear note', async () => {
+  const wear = { id: 'wear-1', local_date: '2026-10-05', items: [], photos: [], note: 'Old reason' }
+  renderOutfit(<QueryClientProvider client={new QueryClient()}>
+    <OutfitHistoryCard outfit={{ id: 'o1', name: 'Look', rating: 4, wears: [wear] }} wear={wear} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Rate' }))
+  typeReason('  ')
+  const submit = why().getByRole('button', { name: 'Save' })
+  expect(submit).toBeEnabled()
+  fireEvent.click(submit)
+  await waitFor(() => expect(submitFeedback).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { wear_id: 'wear-1', comment: '' } }))
+})
+
+it('restores the last saved stars when a rating fails and keeps the draft', () => {
+  renderOutfit(<QueryClientProvider client={new QueryClient()}>
+    <OutfitCard outfit={wornOutfit('o1', '2026-10-05', 2)} showRating />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
+  tapStar(3)
+  typeReason('A draft to keep')
+  act(() => ratingError.current())
+  expect(why().getByRole('heading')).toHaveTextContent('Why 2 stars?')
+  expect(why().getByRole('button', { name: 'Rate 2 stars' })).toHaveAttribute('aria-pressed', 'true')
+  expect(why().getByRole('textbox')).toHaveValue('A draft to keep')
 })

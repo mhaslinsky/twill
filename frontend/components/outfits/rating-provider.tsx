@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { StarRatingInput } from '@/components/shared/star-rating';
@@ -9,8 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useVisualViewport } from '@/components/look/build/use-visual-viewport';
 import { useLatestRating } from '@/lib/hooks/use-latest-rating';
-import { outfitRatingSave } from '@/lib/hooks/use-history';
-import { useSubmitFeedback } from '@/lib/hooks/use-outfits';
+import { outfitRatingSave, ratingKey } from '@/lib/hooks/use-history';
+import { queryKeys } from '@/lib/hooks/query-keys';
+import type { OutfitRecordDetail } from '@/lib/hooks/use-outfit-record';
+import { useSubmitFeedback, type Outfit } from '@/lib/hooks/use-outfits';
 
 type RatingTarget = {
   outfitId: string;
@@ -42,12 +45,34 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
   const feedback = useTranslations('suggest.feedback');
   const common = useTranslations('common');
   const cards = useTranslations('outfits.cards');
+  const client = useQueryClient();
+  const latestMutation = () => client.getMutationCache().findAll({
+    mutationKey: ratingKey(target.outfitId), exact: true,
+  }).at(-1);
+  const [initialMutation] = useState(() => target.saving ? latestMutation() : undefined);
+  const [initialSaved] = useState(() => {
+    if (!target.saving) return target.rating;
+    const record = client.getQueryData<OutfitRecordDetail | null>(queryKeys.outfitRecord(target.outfitId));
+    return record ? record.rating : client.getQueryData<Outfit>(queryKeys.outfit(target.outfitId))?.feedback?.rating ?? null;
+  });
+  const savedRating = useRef(initialSaved);
   const [stars, setStars] = useState(target.rating);
-  const { save } = useLatestRating(target.outfitId, target.rating, () => toast.error(cards('ratingError')));
+  const { save } = useLatestRating(target.outfitId, target.rating, () => {
+    setStars(savedRating.current);
+    toast.error(cards('ratingError'));
+  });
   const savedNote = target.wear?.note ?? '';
   const [note, setNote] = useState(savedNote);
   const [submitting, setSubmitting] = useState(false);
   const pending = useRef(target.saving);
+  useEffect(() => {
+    void target.saving?.then(() => {
+      if (initialMutation?.state.data === true) savedRating.current = target.rating;
+      if (initialMutation?.state.status === 'error' && pending.current === target.saving) {
+        setStars(savedRating.current);
+      }
+    });
+  }, [initialMutation, target.rating, target.saving]);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -62,7 +87,6 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
     try {
       await pending.current;
       await outfitRatingSave(target.outfitId);
-      if (!active.current) return;
       await submit.mutateAsync({
         outfitId: target.outfitId,
         feedback: { ...(target.wear ? { wear_id: target.wear.id } : {}), comment: words },
@@ -104,7 +128,12 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
           <StarRatingInput value={stars ?? 0} onChange={(next) => {
             if (next === stars) return;
             setStars(next);
-            pending.current = save(next);
+            const saving = save(next);
+            pending.current = saving;
+            const mutation = latestMutation();
+            void saving.then(() => {
+              if (mutation?.state.data === true) savedRating.current = next;
+            });
           }} />
         </div>
         <Textarea className="text-base" aria-label={feedback('commentsOptional')} placeholder={feedback('commentsPlaceholder')}
@@ -113,7 +142,7 @@ function RatingDialog({ target, onClose }: { target: RatingTarget; onClose: () =
           {target.clearable && stars !== null && <Button variant="ghost" disabled={words !== savedNote.trim()}
             onClick={() => { void save(null); onClose(); }}>{cards('clearRating')}</Button>}
           <Button variant="outline" onClick={onClose}>{common('skip')}</Button>
-          <Button onClick={() => void saveNote()} disabled={!words || words === savedNote.trim()}>
+          <Button onClick={() => void saveNote()} disabled={words === savedNote.trim()}>
             {submitting ? feedback('submitting') : common('save')}
           </Button>
         </div>

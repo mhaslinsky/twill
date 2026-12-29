@@ -3,7 +3,7 @@ import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
@@ -109,6 +109,26 @@ it('saves a tapped star on the page and shows the new rating', async () => {
     expect.objectContaining({ method: 'PUT', body: JSON.stringify({ rating: 4 }) }),
   )
   vi.unstubAllGlobals()
+})
+
+it('restores the saved score in the prompt when the page tap fails', async () => {
+  record = { ...emptyRecord, rating: 2 }
+  let answer = (_response: { ok: boolean }) => {}
+  vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve })))
+  try {
+    renderPage()
+    await screen.findByText('Not worn yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 3 stars' }))
+    const prompt = within(screen.getByRole('dialog', { name: 'Why 3 stars?' }))
+    fireEvent.change(prompt.getByRole('textbox'), { target: { value: 'Keep this' } })
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    await act(async () => answer({ ok: false }))
+    const restored = within(await screen.findByRole('dialog', { name: 'Why 2 stars?' }))
+    expect(restored.getByRole('button', { name: 'Rate 2 stars' })).toHaveAttribute('aria-pressed', 'true')
+    expect(restored.getByRole('textbox')).toHaveValue('Keep this')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('links a shoe-swap outfit as similar and marks the ride-along piece', async () => {
