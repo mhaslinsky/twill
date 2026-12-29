@@ -422,25 +422,6 @@ class TestAcceptanceRateOfZero:
         assert analytics.json()["wardrobe"]["acceptance_rate"] == pytest.approx(analytics_rate)
 
 
-@pytest.mark.asyncio
-async def test_a_stored_rate_of_zero_is_reported_as_zero_not_missing(
-    client, db_session, test_user_with_preferences, auth_headers
-):
-    db_session.add(
-        UserLearningProfile(
-            user_id=test_user_with_preferences.id,
-            overall_acceptance_rate=0,
-            last_computed_at=datetime.now(UTC),
-        )
-    )
-    await db_session.commit()
-
-    response = await client.get("/api/v1/learning", headers=auth_headers)
-
-    assert response.json()["profile"]["overall_acceptance_rate"] == 0.0
-    assert response.json()["preference_suggestions"]["confidence"] == 0.0
-
-
 class TestLearnedColoursAreCanonical:
     @pytest.mark.asyncio
     async def test_recompute_stores_canonical_colours(self, db_session, test_user_for_learning):

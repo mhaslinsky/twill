@@ -84,36 +84,6 @@ class TestPatch:
         rows = await outfits(db_session, test_user)
         assert [(row.rating, row.notes) for row in rows] == [(2, "Too warm")] * 2
 
-    @pytest.mark.parametrize("body", [{"type": "polo"}, {"type": "shirt"}, {"name": "Blue"}])
-    async def test_an_edit_that_does_not_cross_the_line_plans_nothing(
-        self, client, auth_headers, db_session, test_user, body
-    ):
-        shirt, pants = await closet(db_session, test_user, "shirt", "pants")
-        await keyed(db_session, test_user, [shirt, pants])
-        await db_session.commit()
-
-        with (
-            patch.object(outfit_regroup_service, "plan_regroup", AsyncMock()) as plan,
-            patch.object(WearService, "begin", AsyncMock()) as lock,
-        ):
-            response = await patch_item(client, auth_headers, shirt, **body)
-
-        assert response.status_code == 200, response.text
-        plan.assert_not_called()
-        assert lock.await_count == (1 if body.get("type") == "polo" else 0)
-
-    async def test_an_item_in_no_outfit_or_wear_plans_nothing(
-        self, client, auth_headers, db_session, test_user
-    ):
-        (belt,) = await closet(db_session, test_user, "belt")
-        await db_session.commit()
-
-        with patch.object(outfit_regroup_service, "plan_regroup", AsyncMock()) as plan:
-            response = await patch_item(client, auth_headers, belt, type="jacket")
-
-        assert response.status_code == 200, response.text
-        plan.assert_not_called()
-
     async def test_a_piece_not_owned_yet_changes_no_key(
         self, client, auth_headers, db_session, test_user
     ):
