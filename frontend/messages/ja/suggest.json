@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "実際に着たアイテムを選択してください。好みの学習に役立ちます。",
     "yesWoreIt": "はい、着ました",
     "addNote": "メモを追加",
+    "whyRating": "星{count}の理由は？",
     "noteHint": "メモは今後の提案に反映されます。"
   },
   "generating": "コーデを作成中...",

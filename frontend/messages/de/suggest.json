@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "Wähle die Stücke aus, die du tatsächlich getragen hast. Das hilft uns, deine Vorlieben zu lernen.",
     "yesWoreIt": "Ja, ich habe es getragen",
     "addNote": "Notiz hinzufügen",
+    "whyRating": "Warum {count, plural, one {# Stern} other {# Sterne}}?",
     "noteHint": "Notizen helfen bei zukünftigen Vorschlägen."
   },
   "generating": "Dein Look wird erstellt...",

@@ -15,10 +15,10 @@ describe('rating an outfit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { comment: '' } }))
   })
-  it('sends a rating for a worn outfit without wear fields', async () => {
+  it('sends only the note for a worn outfit', async () => {
     render(<FeedbackDialog outfit={{ id: 'o2', items: [], feedback: { rating: 4, comment: null, worn_at: '2026-10-24' } }} open onClose={() => {}} />)
-    expect(screen.getByText('overallRating')).toBeVisible()
+    expect(screen.queryByText('overallRating')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
-    await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'o2', feedback: { rating: 4, comment: '' } }))
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ outfitId: 'o2', feedback: { comment: '' } }))
   })
 })

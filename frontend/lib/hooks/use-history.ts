@@ -141,6 +141,10 @@ function createSaver(outfitId: string) {
 
 const savers = new Map<string, ReturnType<typeof createSaver>>();
 
+export function outfitRatingSave(outfitId: string) {
+  return savers.get(outfitId)?.ended;
+}
+
 /** When every rating save now running has ended, saved or not; nothing when none is running. */
 export function ratingSaves() {
   return savers.size ? Promise.all(Array.from(savers.values(), (save) => save.ended)) : null;

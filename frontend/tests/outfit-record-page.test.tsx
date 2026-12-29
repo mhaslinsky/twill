@@ -1,4 +1,5 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
+import { RatingProvider } from '@/components/outfits/rating-provider';
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -59,7 +60,7 @@ function renderPage(client = new QueryClient({ defaultOptions: { queries: { retr
   const tree = () => (
     <NextIntlClientProvider locale="en" messages={messages}>
       <QueryClientProvider client={client}>
-        <LightboxProvider><OutfitDetailPage /></LightboxProvider>
+        <LightboxProvider><RatingProvider scope="record"><OutfitDetailPage /></RatingProvider></LightboxProvider>
       </QueryClientProvider>
     </NextIntlClientProvider>
   )

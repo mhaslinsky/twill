@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "실제로 입은 아이템을 선택해 주세요. 취향 파악에 도움이 돼요.",
     "yesWoreIt": "네, 입었어요",
     "addNote": "메모 추가",
+    "whyRating": "왜 별 {count}개인가요?",
     "noteHint": "메모가 다음 추천에 반영됩니다."
   },
   "generating": "코디를 만들고 있어요...",

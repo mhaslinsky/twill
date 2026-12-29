@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "選擇你實際穿的單品，幫助我們學習你的偏好。",
     "yesWoreIt": "是的，我穿了",
     "addNote": "新增備註",
+    "whyRating": "為什麼給 {count} 星？",
     "noteHint": "備註將用於今後的推薦。"
   },
   "generating": "正在為你打造穿搭...",

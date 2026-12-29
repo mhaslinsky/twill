@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "Select the items you actually wore. This helps us learn your preferences.",
     "yesWoreIt": "Yes, I wore it",
     "addNote": "Add note",
+    "whyRating": "Why {count, plural, one {# star} other {# stars}}?",
     "noteHint": "Notes guide future suggestions."
   },
   "generating": "Creating your look...",

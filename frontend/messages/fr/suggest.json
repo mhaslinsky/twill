@@ -33,6 +33,7 @@
     "whatDidYouWearDesc": "Sélectionnez les articles que vous avez réellement portés. Cela nous aide à apprendre vos préférences.",
     "yesWoreIt": "Oui, je l'ai portée",
     "addNote": "Ajouter une note",
+    "whyRating": "Pourquoi {count, plural, one {# étoile} other {# étoiles}} ?",
     "noteHint": "Les notes guident les prochaines suggestions."
   },
   "generating": "Création de votre look...",

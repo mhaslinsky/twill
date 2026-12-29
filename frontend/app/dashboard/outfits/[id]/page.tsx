@@ -10,6 +10,7 @@ import { OutfitPicture } from '@/components/look/outfit/picture';
 import { FramedPicture } from '@/components/look/outfit/picture-frame';
 import { OutfitPieces } from '@/components/look/outfit/pieces';
 import { OutfitStars } from '@/components/look/outfit/rating';
+import { useRateOutfit } from '@/components/outfits/rating-provider';
 import { DeleteOutfitDialog } from '@/components/look/outfit/delete-dialog';
 import { useLatestRating } from '@/lib/hooks/use-latest-rating';
 
@@ -73,6 +74,7 @@ export default function OutfitDetailPage() {
 
   const saved = record ? record.rating : outfit?.feedback?.rating ?? null;
   const { rating, save: saveRating } = useLatestRating(outfitId ?? '', saved, () => toast.error(t('cards.ratingError')));
+  const openRating = useRateOutfit();
 
   const [wearDate, setWearDate] = useState('');
   const [wearOpen, setWearOpen] = useState(false);
@@ -224,7 +226,8 @@ export default function OutfitDetailPage() {
                 )}
                 {record && !lastWorn && <p className="text-text text-muted-foreground">{t('detail.notWornYet')}</p>}
               </div>
-              <OutfitStars rating={rating} onRate={(next) => void saveRating(next)} />
+              <OutfitStars rating={rating} onRate={(next, opener) =>
+                openRating({ outfitId: outfit.id, rating: next, opener, saving: saveRating(next) })} />
             </div>
             {notes && <p className="whitespace-pre-line break-words text-text">{notes}</p>}
           </div>
@@ -291,7 +294,7 @@ export default function OutfitDetailPage() {
         </DialogContent>
       </Dialog>
       {/* This note joins the outfit's notes, so its field starts empty. */}
-      {feedbackOpen && <FeedbackDialog outfit={{ id: outfit.id, items: outfit.items, feedback: null }} open noteOnly onClose={() => setFeedbackOpen(false)} />}
+      {feedbackOpen && <FeedbackDialog outfit={{ id: outfit.id, items: outfit.items, feedback: null }} open onClose={() => setFeedbackOpen(false)} />}
 
       <DeleteOutfitDialog
         outfitId={outfit.id}

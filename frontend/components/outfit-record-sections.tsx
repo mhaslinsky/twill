@@ -153,7 +153,7 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
         </Section>
       )}
 
-      {noted && <FeedbackDialog outfit={{ id: outfitId, items: [], feedback: noted.feedback }} wearId={noted.id} open noteOnly onClose={() => setNoted(undefined)} />}
+      {noted && <FeedbackDialog outfit={{ id: outfitId, items: [], feedback: noted.feedback }} wearId={noted.id} open onClose={() => setNoted(undefined)} />}
 
       {record.suggested_dates.length > 0 && (
         <Section title={t('suggested')}>

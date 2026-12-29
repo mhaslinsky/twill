@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { PhoneNav } from '@/components/phone-nav';
@@ -10,6 +10,7 @@ import { OfflineIndicator } from '@/components/offline-indicator';
 import { UploadQueueIndicator } from '@/components/upload-queue-indicator';
 import { ImageLightbox } from '@/components/image-lightbox';
 import { LightboxProvider } from '@/lib/lightbox-context';
+import { RatingProvider } from '@/components/outfits/rating-provider';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { useDropHandedOnWear } from '@/lib/hooks/use-logged-wear';
 
@@ -19,6 +20,7 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const t = useTranslations('dashboard');
 
   useDropHandedOnWear();
@@ -58,7 +60,7 @@ export default function DashboardLayout({
       <div className="min-h-screen bg-background">
         <TopNav />
         <main className="overflow-x-clip px-4 pb-[calc(var(--dock)+1.5rem)] pt-[calc(1.5rem+env(safe-area-inset-top))] sm:px-6 lg:px-6 lg:pt-6 xl:px-10">
-          {children}
+          <RatingProvider scope={JSON.stringify([user?.id, pathname])}>{children}</RatingProvider>
         </main>
         <PhoneNav />
         <OfflineIndicator />

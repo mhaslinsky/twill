@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutfitCard } from '@/components/outfits/outfit-card'
+import { RatingProvider } from '@/components/outfits/rating-provider'
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import type { Outfit } from '@/lib/hooks/use-outfits'
@@ -53,12 +54,13 @@ function mount() {
   const en = { outfits: messages('en', 'outfits'), common: messages('en', 'common'), suggest: messages('en', 'suggest') }
   return render(
     <NextIntlClientProvider locale="en" messages={en}>
-      <QueryClientProvider client={client}><ListedCard /></QueryClientProvider>
+      <QueryClientProvider client={client}><RatingProvider scope="list"><ListedCard /></RatingProvider></QueryClientProvider>
     </NextIntlClientProvider>,
   )
 }
 
 beforeEach(() => {
+  vi.mocked(toast.error).mockClear()
   record = unwornRecord(null)
   requests = vi.fn(async (url: string, options: RequestInit = {}) => {
     if (url === '/api/v1/outfit-records/outfit-one') return Response.json(record)
@@ -88,7 +90,7 @@ describe('card Rate control', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 4 stars' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(requests).toHaveBeenCalledWith('/api/v1/outfits/outfit-one/rating', expect.objectContaining({
       method: 'PUT', body: JSON.stringify({ rating: 4 }),
@@ -100,13 +102,13 @@ describe('card Rate control', () => {
   const sent = (path: string) => requests.mock.calls.filter(([url, options]) => url.endsWith(path) && options?.method)
     .map(([, options]) => JSON.parse(String(options.body)))
 
-  it('saves the stars and a comment together', async () => {
+  it('saves the stars immediately and sends the comment separately', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
     fireEvent.click(dialog.getByRole('button', { name: 'Rate 4 stars' }))
-    expect(sent('/rating')).toEqual([])
+    await waitFor(() => expect(sent('/rating')).toEqual([{ rating: 4 }]))
     fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' Felt great ' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -126,7 +128,7 @@ describe('card Rate control', () => {
     expect(sent('/rating')).toEqual([])
   })
 
-  it('keeps the comment and sends no rating when the comment fails, then saves both', async () => {
+  it('keeps the comment when it fails and retries it without resending the rating', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
     const dialog = within(screen.getByRole('dialog'))
@@ -138,7 +140,7 @@ describe('card Rate control', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(dialog.getByRole('textbox')).toHaveValue('Felt great')
-    expect(sent('/rating')).toEqual([])
+    expect(sent('/rating')).toEqual([{ rating: 4 }])
     requests.mockImplementation(answer)
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -161,7 +163,7 @@ describe('card Rate control', () => {
     expect(await screen.findByRole('img', { name: 'Rated 2 stars out of 5' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 5 stars' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip' }))
     expect(await screen.findByRole('img', { name: 'Rated 5 stars out of 5' })).toBeInTheDocument()
   })
 
@@ -187,7 +189,6 @@ describe('card Rate control', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 4 stars' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save rating'))
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 4 stars' })).toBeEnabled()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -225,11 +226,11 @@ describe('card Rate control', () => {
     expect(screen.queryByRole('button', { name: /Rate|Change rating/ })).toBeNull()
   })
 
-  it('titles the dialog Change rating when the outfit has a rating', async () => {
+  it('asks why when the outfit already has a rating', async () => {
     record = unwornRecord(2)
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Change rating' }))
-    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 'Change rating' })).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 'Why 2 stars?' })).toBeInTheDocument()
   })
 })
 
