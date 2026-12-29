@@ -98,11 +98,16 @@ it('leaves the pose to the server when the setting could not be read', async () 
   await waitFor(() => expect(draws).toEqual([{ note: '' }]));
 });
 
-it('leaves the pose of a first picture to the saved setting', async () => {
+it('starts a first picture on the saved pose and waits for confirmation', async () => {
   hasPicture = false;
   render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />, { wrapper });
-  fireEvent.click(await screen.findByRole('button', { name: 'See it on me' }));
-  await waitFor(() => expect(draws).toEqual([undefined]));
+  const see = await screen.findByRole('button', { name: 'See it on me' });
+  await waitFor(() => expect(see).toBeEnabled());
+  fireEvent.click(see);
+  await waitFor(async () => expect(await poseField()).toHaveDisplayValue('Walking'));
+  expect(draws).toEqual([]);
+  fireEvent.click(redrawDialog().getByRole('button', { name: 'See it on me' }));
+  await waitFor(() => expect(draws).toEqual([{ note: '', pose: 'walking' }]));
 });
 
 it('saves the pose setting with the other preferences', async () => {
