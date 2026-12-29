@@ -1,11 +1,7 @@
 import { clothesClass } from '@/components/look/tile';
-import { readFileSync } from 'node:fs';
-import postcss from 'postcss';
-import tailwindcss from 'tailwindcss';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { expect, it } from 'vitest';
 import { ActionBar } from '@/components/look/action-bar';
-import { PieceCaption } from '@/components/look/piece-caption';
 import { ScreenTitle } from '@/components/look/screen-title';
 import { cn } from '@/lib/utils';
 

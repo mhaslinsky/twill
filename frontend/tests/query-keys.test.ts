@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import { queryKeys } from '@/lib/hooks/query-keys'
-import { sourceFiles } from './source-files'
-
-const FACTORY = 'lib/hooks/query-keys.ts'
 
 describe('queryKeys equal the literal keys they replaced', () => {
 

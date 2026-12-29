@@ -71,7 +71,6 @@ it.each(['draw', 'remove'] as const)('refreshes outfit cards after preview %s', 
   expect(client.getQueryState(queryKeys.outfits.all)?.isInvalidated).toBe(true);
 });
 
-import { useOutfit } from '@/lib/hooks/use-outfits';
 
 
 

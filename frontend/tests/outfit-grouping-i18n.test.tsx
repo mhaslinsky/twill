@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { NextIntlClientProvider, createTranslator } from 'next-intl'
+import { NextIntlClientProvider } from 'next-intl'
 import { describe, expect, it, vi } from 'vitest'
 import { OutfitCard } from '@/components/outfits/outfit-card'
 import type { Outfit } from '@/lib/hooks/use-outfits'

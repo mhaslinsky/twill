@@ -221,7 +221,6 @@ it('offers Redraw on Today over a drawn picture on Automatic, not over a photo f
 })
 
 const REFUSED = "The AI won't draw that. Try other words."
-const drawnCard = { card_image_url: '/ai.webp', card_image_choice: 'preview' as const, card_image_drawn: true }
 const outfitPagePlace = [
   ['the outfit page', 'See it on me', () => <OutfitDetailPage />],
 ] as const

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { judge, measureWords, type Measurement, type Word } from '@/components/look/photo-tone'
+import { judge, measureWords, type Word } from '@/components/look/photo-tone'
 
 type Rgb = [number, number, number]
 const LIGHT: Rgb = [230, 230, 230]

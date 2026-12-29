@@ -11,7 +11,6 @@ import { api, ApiError } from '@/lib/api'
 import { emptyApiGet } from './api-mocks'
 import { itemAction } from './item-menu'
 import { queryKeys } from '@/lib/hooks/query-keys'
-import { processingPollInterval } from '@/lib/hooks/query-timing'
 import { useItem, useRemoveBackground } from '@/lib/hooks/use-items'
 import type { Item, ItemListResponse } from '@/lib/types'
 

@@ -13,7 +13,6 @@ import WashingPage from '@/app/dashboard/settings/washing/page';
 import { forgetAutosaves } from '@/lib/hooks/use-autosave-fields';
 import type { UserProfile } from '@/lib/hooks/use-user';
 import { LOCATION_ADDRESS, PREVIEW_PHOTO_ADDRESS, settingsPlaces } from '@/lib/places';
-import { PREFERENCE_PAGES } from '@/lib/settings-fields';
 import type { Preferences } from '@/lib/types';
 import { sourceFiles } from './source-files';
 
