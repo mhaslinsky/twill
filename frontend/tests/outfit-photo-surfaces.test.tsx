@@ -1,8 +1,10 @@
 import { LightboxProvider } from '@/lib/lightbox-context';
-import { fireEvent, render as testingRender, screen } from '@testing-library/react';
+import { fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OutfitHistoryCard } from '@/components/outfit-history-card';
 import OutfitDetailPage from '@/app/dashboard/outfits/[id]/page';
+
+const previewRead = vi.hoisted(() => vi.fn());
 
 const render = (ui: Parameters<typeof testingRender>[0]) => testingRender(ui, { wrapper: LightboxProvider });
 
@@ -29,7 +31,7 @@ vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({ mutateAsync: v
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-28' }));
 vi.mock('@/lib/hooks/use-outfit-preview', async () => {
   const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');
-  return { useOutfitPreview: () => outfitPreviewNetworkFake };
+  return { useOutfitPreview: (outfitId: string) => { previewRead(outfitId); return outfitPreviewNetworkFake; } };
 });
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }));
 vi.mock('@/components/shared/clone-to-lookbook-dialog', () => ({ CloneToLookbookDialog: () => null }));
@@ -65,6 +67,7 @@ it('detail shows the own photo beside the pieces with the preview below', () => 
 });
 
 it('history frames the selected drawing once and gives it an AI preview label', async () => {
+  previewRead.mockClear();
   const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');
   const picture = outfitPreviewNetworkFake.preview!.medium_url!;
   const wear = {
@@ -76,11 +79,13 @@ it('history frames the selected drawing once and gives it an AI preview label', 
     wear={wear}
   />);
 
+  expect(previewRead).not.toHaveBeenCalled();
   const image = screen.getByRole('img', { name: 'title' });
   expect(image).toHaveAttribute('src', picture);
   expect(image.parentElement?.style.getPropertyValue('--ratio')).toBe(String(2 / 3));
   expect(screen.queryByAltText('outfitPicture')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'show' }));
+  await waitFor(() => expect(previewRead).toHaveBeenCalledWith(fixture.id));
   expect(screen.getByRole('button', { name: 'redraw' })).toBeVisible();
   expect(Array.from(container.querySelectorAll('img')).filter(
     (entry) => entry.getAttribute('src') === picture,
