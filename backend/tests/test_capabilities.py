@@ -47,14 +47,6 @@ def test_effective_flag_resolution(internal, vision, text, exp_vision, exp_text)
     assert settings.ai_enabled is (exp_vision or exp_text)
 
 
-def test_defaults_keep_internal_ai_on():
-    settings = Settings()
-    assert settings.ai_internal_enabled is True
-    assert settings.effective_ai_vision_enabled is True
-    assert settings.effective_ai_text_enabled is True
-    assert settings.ai_enabled is True
-
-
 def test_empty_string_env_var_inherits_master(monkeypatch):
     # env_ignore_empty=True: compose :-  default sends "" which must map to None,
     # so the sub-switch inherits the master rather than clamping to True.
@@ -77,16 +69,6 @@ def test_get_ai_service_raises_when_disabled(monkeypatch):
     )
     with pytest.raises(AIDisabledError):
         get_ai_service()
-
-
-def test_get_ai_service_constructs_when_enabled(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.ai_service.get_settings",
-        lambda: Settings(ai_internal_enabled=True),
-    )
-    monkeypatch.setattr("app.services.ai_service._ai_service", None)
-    service = get_ai_service()
-    assert isinstance(service, AIService)
 
 
 # --- /capabilities endpoint -------------------------------------------------

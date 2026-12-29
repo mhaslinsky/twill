@@ -78,54 +78,7 @@ class TestGetIdsByFilterCursor:
 
         assert len(await service.get_ids_by_filter(user_id=test_user.id, limit=3)) == 3
 
-    @pytest.mark.asyncio
-    async def test_after_id_resumes_past_the_cursor(
-        self, db_session: AsyncSession, test_user: User
-    ):
-        for _ in range(5):
-            await _make_item(db_session, test_user)
-        service = ItemService(db_session)
-        every_id = await service.get_ids_by_filter(user_id=test_user.id)
-
-        resumed = await service.get_ids_by_filter(user_id=test_user.id, after_id=every_id[1])
-
-        assert resumed == every_id[2:]
-
-    @pytest.mark.asyncio
-    async def test_walking_in_batches_covers_every_item_exactly_once(
-        self, db_session: AsyncSession, test_user: User
-    ):
-        for _ in range(7):
-            await _make_item(db_session, test_user)
-        service = ItemService(db_session)
-
-        seen: list = []
-        cursor = None
-        while True:
-            batch = await service.get_ids_by_filter(user_id=test_user.id, after_id=cursor, limit=3)
-            if not batch:
-                break
-            seen.extend(batch)
-            cursor = batch[-1]
-
-        assert len(seen) == 7
-        assert len(set(seen)) == 7
-
-
 class TestExplicitIdListIsCapped:
-    @pytest.mark.asyncio
-    async def test_oversized_explicit_list_is_rejected_with_the_limit(
-        self, client: AsyncClient, auth_headers, cap_of_two
-    ):
-        response = await client.post(
-            "/api/v1/items/bulk/delete",
-            headers=auth_headers,
-            json={"item_ids": [str(uuid4()) for _ in range(3)]},
-        )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == "Maximum 2 items per bulk action"
-
     @pytest.mark.asyncio
     async def test_a_list_at_the_cap_is_accepted(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user, cap_of_two

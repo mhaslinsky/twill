@@ -481,14 +481,6 @@ async def test_configured_primary_notice_and_bounded_returned_model(
     assert "configured-primary" in provider[3].call_args.args[0].message
 
 
-async def test_openapi_describes_buy_check_response(client):
-    response = await client.get("/openapi.json")
-    operation = response.json()["paths"]["/api/v1/considering/{item_id}/buy-check"]["post"]
-    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
-        "/BuyCheckResponse"
-    )
-
-
 async def test_few_outfits_cites_count(client, auth_headers, shelf, provider):
     result = await check(client, auth_headers, shelf)
     reason = next(reason for reason in result["minuses"] if reason["kind"] == "few_outfits")

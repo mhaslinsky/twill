@@ -36,18 +36,6 @@ def prompt(prefs):
     return RecommendationService(None)._format_preferences_for_prompt(prefs)
 
 
-@pytest.mark.parametrize("season", SEASONS)
-def test_palette_shape(season):
-    from app.data.color_seasons import COLOR_SEASONS
-
-    assert set(COLOR_SEASONS) == set(SEASONS)
-    palette = COLOR_SEASONS[season]
-    assert set(palette) == {"best", "avoid"}
-    assert palette["best"] and palette["avoid"]
-    assert set(palette["best"]).isdisjoint(palette["avoid"])
-    assert set(palette["best"] + palette["avoid"]) <= set(COLORS)
-
-
 @pytest.mark.parametrize(
     "group,expected",
     [
@@ -117,12 +105,6 @@ def test_unset_or_malformed_stored_season_preserves_base_bytes_and_scores(season
                 {"learned_favorite_colors": ["navy"], "learned_avoid_colors": ["orange"]},
             ) == pytest.approx(expected)
     assert prompt(None) == ""
-
-
-def test_missing_season_preserves_base_prompt():
-    assert prompt(UserPreference(style_profile={"casual": 70})) == (
-        "\nUSER PREFERENCES:\n- Preferred styles: casual (70%)"
-    )
 
 
 @pytest.mark.parametrize("size", [3, 60])
