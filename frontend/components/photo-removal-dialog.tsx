@@ -5,9 +5,11 @@ import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
-export function PhotoRemovalDialog({ trigger, src, onRemove, description, words }: {
+export function PhotoRemovalDialog({ trigger, src, alt, onStart, onRemove, description, words }: {
   trigger: ReactElement;
   src?: string;
+  alt?: string;
+  onStart?: () => void;
   onRemove: () => Promise<boolean | void>;
   description?: string;
   words?: { title: string; confirm: string; failed: string };
@@ -24,8 +26,10 @@ export function PhotoRemovalDialog({ trigger, src, onRemove, description, words 
   const [failed, setFailed] = useState(false);
 
   const changeOpen = (next: boolean) => {
-    if (running.current) return;
+    if (!next && running.current) return;
     if (next) {
+      running.current = false;
+      onStart?.();
       opener.current = target.current?.querySelector('button') ?? null;
       heading.current = target.current?.closest('section, fieldset, [role="dialog"]')
         ?.querySelector<HTMLElement>('h2, legend, [data-photo-heading]') ?? null;
@@ -39,14 +43,17 @@ export function PhotoRemovalDialog({ trigger, src, onRemove, description, words 
     setPending(true);
     setFailed(false);
     try {
-      if (await onRemove() === false) setFailed(true);
-      else setOpen(false);
+      if (await onRemove() !== false) {
+        setOpen(false);
+        return;
+      }
     } catch {
-      setFailed(true);
+      // The photo stays available for another attempt.
     } finally {
-      running.current = false;
       setPending(false);
     }
+    running.current = false;
+    setFailed(true);
   };
 
   return <Dialog open={open} onOpenChange={changeOpen}>
@@ -55,7 +62,10 @@ export function PhotoRemovalDialog({ trigger, src, onRemove, description, words 
       onCloseAutoFocus={(event) => {
         event.preventDefault();
         const focus = opener.current?.isConnected ? opener.current : heading.current;
-        if (focus?.isConnected) focus.focus();
+        if (focus?.isConnected) {
+          if (focus !== opener.current && !focus.hasAttribute('tabindex')) focus.tabIndex = -1;
+          focus.focus();
+        }
         else {
           const pageHeading = document.querySelector<HTMLElement>('main h1, h1');
           if (pageHeading) {
@@ -68,7 +78,7 @@ export function PhotoRemovalDialog({ trigger, src, onRemove, description, words 
       {description && <DialogDescription>{description}</DialogDescription>}
       {src && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={photo('photo')} className="mx-auto max-h-[45dvh] max-w-full rounded-lg object-contain" />
+        <img src={src} alt={alt ?? photo('photo')} className="mx-auto max-h-[45dvh] max-w-full rounded-lg object-contain" />
       )}
       {failed && <p role="alert" className="text-sm text-destructive">{words?.failed ?? photo('failed')}</p>}
       <div className="flex flex-wrap justify-end gap-2">

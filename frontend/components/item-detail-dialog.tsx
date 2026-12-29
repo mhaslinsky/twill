@@ -251,6 +251,9 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const addImage = useAddItemImage();
   const deleteImage = useDeleteItemImage();
   const setPrimary = useSetPrimaryImage();
+  const [primaryChange, setPrimaryChange] = useState<{itemId: string; imageUrl: string | undefined}>();
+  const changingPrimary = primaryChange?.itemId === item?.id && primaryChange?.imageUrl === item?.image_url;
+  const deletedPhoto = useRef<{id: string; index: number} | null>(null);
   const queryClient = useQueryClient();
   const removalStartedFor = useRef<{ id: string; running: boolean } | null>(null);
   const itemId = item?.id;
@@ -292,6 +295,13 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const comparisonCount = item?.photo_choices?.original && item?.photo_choices?.redrawn
     ? (item.photo_redraw?.selected === 'original' || item.photo_redraw?.selected === 'redrawn' ? 1 : 2) : 0;
   useEffect(() => { setActiveImageIndex(0); }, [comparisonCount]);
+
+  useEffect(() => {
+    const deleted = deletedPhoto.current;
+    if (!deleted || !item || item.additional_images?.some((photo) => photo.id === deleted.id)) return;
+    deletedPhoto.current = null;
+    setActiveImageIndex((index) => index > deleted.index ? index - 1 : index);
+  }, [item]);
 
   if (!item) return null;
   const normalizedItemType = (item.type ?? '').trim().toLowerCase();
@@ -782,27 +792,37 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                       >
                         <Image src={img.thumbnail_url || img.image_url} alt="" fill className="object-cover" sizes="48px" />
                       </button>
-                      {isEditing && (
+                      {isEditing && !changingPrimary && (
                         <div className="absolute -top-1 -right-1 flex gap-0.5">
                           <button
                             className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
-                            onClick={() => {
-                              setPrimary.mutate({ itemId: item.id, imageId: img.id });
-                              setActiveImageIndex(0);
+                            onClick={async () => {
+                              setPrimaryChange({ itemId: item.id, imageUrl: item.image_url });
+                              try {
+                                await setPrimary.mutateAsync({ itemId: item.id, imageId: img.id });
+                                setActiveImageIndex(0);
+                              } catch {
+                                setPrimaryChange(undefined);
+                              }
                             }}
                           >
                             <Star className="h-2.5 w-2.5" />
                           </button>
-                          <PhotoRemovalDialog src={img.image_url}
+                          <PhotoRemovalDialog src={img.image_url} alt={item.name || typeLabel(item.type)}
                             trigger={<button type="button"
                               className="bg-destructive text-destructive-foreground rounded-full p-0.5 hover:bg-destructive/90"
                               title={t('titles.deleteImage')}>
                               <X className="h-2.5 w-2.5" />
                             </button>}
                             onRemove={async () => {
-                              await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id });
-                              setActiveImageIndex((currentIndex) => currentIndex > idx + comparisonImages.length ? currentIndex - 1 : currentIndex);
+                              deletedPhoto.current = { id: img.id, index: idx + comparisonImages.length };
+                              try {
+                                await deleteImage.mutateAsync({ itemId: item.id, imageId: img.id });
+                              } catch (error) {
+                                deletedPhoto.current = null;
+                                throw error;
+                              }
                             }} />
                         </div>
                       )}

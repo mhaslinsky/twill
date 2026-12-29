@@ -54,7 +54,7 @@ it('attaches, chooses, deletes and reports failures', async () => {
   confirm();
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(deletes()).toHaveLength(2);
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo'), expect.objectContaining({ method: 'DELETE' })));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/look/photo?shown=me.jpg'), expect.objectContaining({ method: 'DELETE' })));
   await waitFor(() => expect(screen.getByLabelText('choice')).toBeEnabled());
   vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, json: async () => ({}) } as Response);
   fireEvent.change(screen.getByLabelText('choice'), { target: { value: 'photo' } });
@@ -96,4 +96,24 @@ it('keeps the selfie URL without a background expiry refresh', async () => {
     client.clear();
     vi.useRealTimers();
   }
+});
+
+
+it('closes a stale photo question and refreshes the outfit', async () => {
+  vi.mocked(fetch).mockReset().mockResolvedValue({
+    ok: false, status: 409, json: async () => ({ detail: { error_code: 'PHOTO_CHANGED' } }),
+  } as Response);
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.outfit('look'), {});
+  render(<QueryClientProvider client={client}><LightboxProvider>
+    <OutfitPhoto outfit={{ ...outfit(1), selfie_photo: { image_url: '/older.jpg?size=original' } }} />
+  </LightboxProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+  const question = within(screen.getByRole('dialog'));
+  expect(question.getByRole('img', { name: 'title' })).toHaveAttribute('src', '/older.jpg?size=original');
+  fireEvent.click(question.getByRole('button', { name: 'remove' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('changed');
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/outfits/look/photo?shown=older.jpg', expect.objectContaining({ method: 'DELETE' }));
+  expect(client.getQueryState(queryKeys.outfit('look'))?.isInvalidated).toBe(true);
 });

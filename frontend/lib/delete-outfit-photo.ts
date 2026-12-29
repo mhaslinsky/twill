@@ -1,6 +1,6 @@
 import { api } from '@/lib/api';
 
-export function deleteOutfitPhoto(outfitId: string, photoId?: string) {
-  const query = photoId === undefined ? '' : `?photo_id=${encodeURIComponent(photoId)}`;
-  return api.delete(`/outfits/${outfitId}/photo${query}`);
+export function deleteOutfitPhoto(outfitId: string, photo: { photoId: string } | { shown: string }) {
+  const query = new URLSearchParams('photoId' in photo ? { photo_id: photo.photoId } : { shown: photo.shown });
+  return api.delete(`/outfits/${outfitId}/photo?${query}`);
 }

@@ -28,7 +28,7 @@ vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: {} }) }
 vi.mock('@/lib/hooks/use-items', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/hooks/use-items')>();
   return Object.fromEntries(Object.keys(original).map((key) => [key,
-    () => ({ data: undefined, isPending: false, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
+    () => ({ data: undefined, isPending: false, mutateAsync: key === 'useDeleteItemImage' ? mutations.deleteImage : key === 'useSetPrimaryImage' ? mutations.setPrimary : vi.fn(), mutate: key === 'useDeleteItemImage' ? mutations.deleteImage : mutations.setPrimary }),
   ]));
 });
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); preferenceState.data = undefined; });
@@ -156,9 +156,11 @@ it('shows both stored versions after a custom primary photo', async () => {
 });
 
 it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo actions correct with comparison slides: %s', async (action) => {
-  render(<QueryClientProvider client={new QueryClient()}>
-    <ItemDetailDialog item={customItem} open onOpenChange={vi.fn()} />
-  </QueryClientProvider>);
+  const client = new QueryClient();
+  const view = (value: Item) => <QueryClientProvider client={client}>
+    <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>;
+  const { rerender } = render(view(customItem));
   await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
   const extra = document.querySelector('button img[src="/extra.webp"]')!;
   await interact(() => { fireEvent.click(extra.closest('button')!); });
@@ -168,6 +170,10 @@ it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo action
   }
   const mutation = action === 'titles.deleteImage' ? mutations.deleteImage : mutations.setPrimary;
   expect(mutation).toHaveBeenCalledWith({ itemId: 'shirt', imageId: 'extra' });
+  if (action === 'titles.deleteImage') {
+    expect(screen.getByLabelText('open', { exact: true }).querySelector('img')).toHaveAttribute('src', '/extra.webp');
+    await interact(() => { rerender(view({ ...customItem, additional_images: [] })); });
+  }
   await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
   const source = action === 'titles.deleteImage' ? '/redrawn.jpg' : item.image_url;
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', source);
@@ -226,7 +232,7 @@ it('asks before deleting an extra photo and keeps the active comparison', async 
   }
   await interact(() => { fireEvent.click(trigger); });
   expect(mutations.deleteImage).not.toHaveBeenCalled();
-  expect(within(question()).getByRole('img')).toHaveAttribute('src', '/extra.webp');
+  expect(within(question()).getByRole('img', { name: 'Shirt' })).toHaveAttribute('src', '/extra.webp');
   const confirm = () => interact(() => { fireEvent.click(within(question()).getByRole('button', { name: 'remove' })); });
   mutations.deleteImage.mockRejectedValueOnce(new Error('Refused'));
   await confirm();
@@ -316,4 +322,23 @@ it('uses the same question and confirm words for every own photo', async () => {
     translation.mockRestore();
     client.clear();
   }
+});
+
+
+it('hides the gallery actions while switching the primary photo', async () => {
+  let finish!: () => void;
+  mutations.setPrimary.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const client = new QueryClient();
+  const view = (value: Item) => <QueryClientProvider client={client}>
+    <ItemDetailDialog item={value} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>;
+  const { rerender } = render(view(item));
+  await interact(() => { fireEvent.click(screen.getByTitle('actions.editItem')); });
+  await interact(() => { fireEvent.click(screen.getByTitle('titles.setAsPrimary')); });
+  expect(screen.queryByTitle('titles.setAsPrimary')).not.toBeInTheDocument();
+  expect(screen.queryByTitle('titles.deleteImage')).not.toBeInTheDocument();
+  await interact(finish);
+  expect(screen.queryByTitle('titles.deleteImage')).not.toBeInTheDocument();
+  await interact(() => { rerender(view({ ...item, image_url: '/extra.webp' })); });
+  expect(screen.getByTitle('titles.deleteImage')).toBeInTheDocument();
 });

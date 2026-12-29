@@ -2245,12 +2245,19 @@ async def delete_outfit_photo(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
     photo_id: UUID | None = None,
+    shown: str | None = None,
 ):
     from app.services.outfit_photo_service import OutfitPhotoService
 
     service = OutfitPhotoService(db)
     outfit = await service.owned(outfit_id, current_user.id)
+    if (photo_id is None) == (shown is None):
+        raise HTTPException(422, "Provide exactly one of photo_id or shown")
     had_card = outfit.selfie_paths is not None
+    if shown is not None:
+        image_path = (outfit.selfie_paths or {}).get("image_path")
+        if not image_path or image_path.rsplit("/", 1)[-1] != shown:
+            raise HTTPException(409, detail={"error_code": "PHOTO_CHANGED"})
     if photo_id is None:
         await service.clear(outfit)
     else:

@@ -75,6 +75,10 @@ async def test_attach_choice_reset_and_delete(client, auth_headers, preview_setu
     assert (await client.get(backend_url(image_url), headers=auth_headers)).status_code == 404
     detail = (await client.get(url.removesuffix("/photo"), headers=auth_headers)).json()
     assert detail["selfie_photo"] is None and detail["card_image_url"] is None
+    repeated = await client.delete(url, params={"shown": image_url.rsplit("/", 1)[-1]}, headers=auth_headers)
+    assert repeated.status_code == 409
+    assert repeated.json()["detail"]["error_code"] == "PHOTO_CHANGED"
+
 
 
 async def test_preview_choice_and_unchanged_default(

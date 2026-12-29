@@ -667,12 +667,13 @@ export function useDeleteItemImage() {
   const { data: session } = useSession();
 
   return useMutation({
+    meta: { toastsOwnErrors: true },
     mutationFn: async ({ itemId, imageId }: { itemId: string; imageId: string }) => {
       applySessionToken(session);
       return api.delete(`/items/${itemId}/images/${imageId}`);
     },
     onSuccess: (_, variables) => {
-      invalidatePrimaryImageQueries(queryClient, variables.itemId);
+      return invalidatePrimaryImageQueries(queryClient, variables.itemId);
     },
   });
 }
@@ -687,7 +688,7 @@ export function useSetPrimaryImage() {
       return api.post<Item>(`/items/${itemId}/images/${imageId}/set-primary`);
     },
     onSuccess: (_, variables) => {
-      invalidatePrimaryImageQueries(queryClient, variables.itemId);
+      return invalidatePrimaryImageQueries(queryClient, variables.itemId);
     },
   });
 }

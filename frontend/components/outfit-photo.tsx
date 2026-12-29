@@ -8,9 +8,10 @@ import { Button } from '@/components/ui/button';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
 import { deleteOutfitPhoto } from '@/lib/delete-outfit-photo';
 import { PhotoButton } from '@/components/photo-button';
-import { api, API_BASE_PATH, getAccessToken } from '@/lib/api';
+import { api, ApiError, API_BASE_PATH, getAccessToken } from '@/lib/api';
 import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
+import { queryKeys } from '@/lib/hooks/query-keys';
 import type { Outfit } from '@/lib/types';
 
 function usePhotoUpdate(outfit: Outfit) {
@@ -36,7 +37,7 @@ function usePhotoUpdate(outfit: Outfit) {
     } catch { setFailed(true); }
     finally { setPending(false); }
   };
-  return { update, pending, failed };
+  return { update, pending, failed, setFailed };
 }
 
 /** Which of the two pictures stands large, on the outfit page and on its card. */
@@ -62,7 +63,8 @@ export function OutfitPhoto({ outfit, large }: {
   large?: boolean;
 }) {
   const translate = useTranslations('outfits.photo');
-  const { update, pending, failed } = usePhotoUpdate(outfit);
+  const { update, pending, failed, setFailed } = usePhotoUpdate(outfit);
+  const [changed, setChanged] = useState(false);
   const client = useQueryClient();
   const photo = outfit.selfie_photo;
   return <section className="min-w-0 space-y-3">
@@ -78,12 +80,21 @@ export function OutfitPhoto({ outfit, large }: {
         if (file) void update('upload', file);
       }} />
     </label>
-    {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url}
+    {photo && <PhotoRemovalDialog key={photo.image_url} src={photo.medium_url || photo.image_url} alt={translate('title')}
+      onStart={() => { setFailed(false); setChanged(false); }}
       trigger={<Button className="min-h-11" variant="outline" disabled={pending}>{translate('remove')}</Button>}
       onRemove={async () => {
-        await deleteOutfitPhoto(outfit.id);
-        invalidateOutfitCaches(client, outfit.id);
+        const shown = photo.image_url.split('?')[0].split('/').at(-1)!;
+        try {
+          await deleteOutfitPhoto(outfit.id, { shown });
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          setChanged(true);
+        }
+        invalidateOutfitCaches(client);
+        await client.invalidateQueries({ queryKey: queryKeys.outfit(outfit.id) });
       }} />}
     {failed && <p role="alert" className="text-sm text-destructive">{translate('failed')}</p>}
+    {changed && <p role="alert" className="text-sm text-destructive">{translate('changed')}</p>}
   </section>;
 }

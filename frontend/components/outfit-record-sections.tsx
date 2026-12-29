@@ -45,7 +45,7 @@ function Photos({ photos, alt, onRemove }: {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={photo.urls.medium_url || photo.urls.image_url} alt={alt} className="max-h-48 rounded-lg bg-muted object-contain" />
           </PhotoButton>
-          <PhotoRemovalDialog src={photo.urls.medium_url || photo.urls.image_url}
+          <PhotoRemovalDialog src={photo.urls.medium_url || photo.urls.image_url} alt={alt}
             trigger={<Button className="min-h-11" variant="ghost" size="sm">{t('remove')}</Button>}
             onRemove={() => onRemove(photo.id)} />
         </div>
@@ -97,10 +97,10 @@ export function OutfitRecordSections({ record, outfitId, shownPhotoUrl }: {
   // The dialog resets its text when this object changes, so it is made once per opening.
   const [noted, setNoted] = useState<{ id: string; feedback: { rating: null; comment: string | null } }>();
   const removePhoto = async (photoId: string) => {
-    await deleteOutfitPhoto(record.id, photoId);
-    invalidateOutfitCaches(client, outfitId);
+    await deleteOutfitPhoto(record.id, { photoId });
+    invalidateOutfitCaches(client);
     // The photo can also sit on a copy's page or its record's.
-    client.invalidateQueries({ queryKey: queryKeys.everyOutfit });
+    await client.invalidateQueries({ queryKey: queryKeys.everyOutfit });
   };
   const day = (value: string) =>
     formatDate(value, locale, { month: 'short', day: 'numeric', year: 'numeric' });

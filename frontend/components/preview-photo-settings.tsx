@@ -84,7 +84,7 @@ export function PreviewPhotoSettings() {
                   if (file) void save(file, angle);
                 }} />
             </label>
-            {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url}
+            {photo && <PhotoRemovalDialog src={photo.medium_url || photo.image_url} alt={t(angle)}
               description={angle === 'front' ? t('confirm') : undefined}
               trigger={<button type="button" className={`${WORD_BUTTON} text-destructive`} disabled={pending}>{common('remove')}</button>}
               onRemove={() => save(undefined, angle)} />}
