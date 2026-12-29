@@ -57,7 +57,7 @@ it('waits for a running drawing instead of asking for another', async () => {
   answer = () => none(true);
   const { result } = screenOf();
   await wait();
-  let outcome!: Promise<boolean>;
+  let outcome!: Promise<boolean | null>;
   await act(async () => { outcome = result.current.draw(); await vi.advanceTimersByTimeAsync(1); });
   answer = () => response(saved);
   await wait(2001);
