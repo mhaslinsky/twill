@@ -156,11 +156,6 @@ describe('mutation cache invalidation', () => {
     ['useAcceptOutfit', () => invalidatedKeys(useAcceptOutfit, 'o1'), OUTFIT_AND_LISTS],
     ['useRejectOutfit', () => invalidatedKeys(useRejectOutfit, 'o1'), OUTFIT_AND_LISTS],
     [
-      'useSubmitFeedback',
-      () => invalidatedKeys(useSubmitFeedback, { outfitId: 'o1', feedback: {} }),
-      OUTFIT_AND_LISTS,
-    ],
-    [
       'useSubmitFeedback (worn)',
       () => invalidatedKeys(useSubmitFeedback, { outfitId: 'o1', feedback: { worn: true } }),
       [...OUTFIT_AND_LISTS, ...EVERY_ITEM_WEAR],

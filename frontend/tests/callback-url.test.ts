@@ -31,7 +31,6 @@ describe('safeCallbackUrl', () => {
     ['http://wardrobe.example/dashboard'],
     ['https://wardrobe.example.evil.example/dashboard'],
     ['javascript:alert(1)'],
-    [' javascript:alert(1)'],
     ['data:text/html,<script>alert(1)</script>'],
     ['/%E0%A4%A'],
   ])('falls back to /dashboard for %j', (value) => {

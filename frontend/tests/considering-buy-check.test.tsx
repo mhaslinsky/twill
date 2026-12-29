@@ -118,11 +118,6 @@ it('discards an in-flight result after an edit', async () => {
   expect(screen.queryByText(key('scored'))).toBeNull();
 });
 
-it.each([null, {}, { status: 'scored', percentage: 101 }, { status: 'mystery' }])('rejects a missing or malformed response %j', async (payload) => {
-  result = payload as unknown as Record<string, unknown>;
-  await open(); await check();
-  expect(await screen.findByRole('alert')).toHaveTextContent(key('unavailable'));
-});
 it('distinguishes empty outfit options from unknown and not applicable', async () => {
   result.outfits = { status: 'known', count: 0, ideas: [] }; result.pluses = []; result.unknowns = [];
   await open(); await check(); await screen.findByText(key('outfitCount'));

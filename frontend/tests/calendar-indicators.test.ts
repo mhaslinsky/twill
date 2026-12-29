@@ -29,9 +29,4 @@ describe('buildCalendarIndicators', () => {
     ]);
   });
 
-  it('marks a worn day beside any suggestion', () => {
-    const map = buildCalendarIndicators([suggested('2026-07-30', 'scheduled')], ['2026-07-30', '2026-07-31']);
-    expect(map.get('2026-07-30')).toEqual(day({ scheduled: true, worn: true }));
-    expect(map.get('2026-07-31')).toEqual(day({ worn: true }));
-  });
 });

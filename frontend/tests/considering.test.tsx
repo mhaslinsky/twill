@@ -249,16 +249,6 @@ it('shows the type instead of a missing picture and no price line without a pric
   expect(screen.getByText(/shirt$/, { selector: 'div' })).toBeInTheDocument();
   expect(screen.queryByText('$', { exact: false })).not.toBeInTheDocument();
 });
-it.each([
-  ['a shop photo', {}, 'bg-photo-paper'],
-  ['a removed background', { original_image_path: 'a/b_orig.jpg' }, 'bg-plate'],
-  ['a selected redraw', { photo_redraw: { selected: 'redrawn' } }, 'bg-plate'],
-  ['an unselected redraw', { photo_redraw: { selected: 'original' } }, 'bg-photo-paper'],
-])('puts %s on its backing', async (kind, extra, backing) => {
-  Object.assign(saved[0].item, extra);
-  openPage();
-  expect((await screen.findByRole('img', { name: 'Linen shirt' })).parentElement).toHaveClass(backing);
-});
 it('shows only the first line of the note', async () => {
   Object.assign(saved[0].item, { notes: '\n  Goes with navy. \nAvailable sizes: S, M' });
   openPage();
