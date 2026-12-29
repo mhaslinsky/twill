@@ -25,37 +25,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
       - name: Classify changed files
         id: diff
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
           BEFORE: ${{ github.event.before }}
-        run: |
-          docs_only=false
-          docker=false
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
-            if [[ -s "$RUNNER_TEMP/changed-paths" ]]; then docs_only=true; fi
-          elif [[ "$REF_NAME" == deploy/home ]]; then
-            docker=true
-            touch "$RUNNER_TEMP/changed-paths"
-          else
-            if [[ "$BEFORE" =~ ^0+$ ]]; then
-              BEFORE=$(git hash-object -w -t tree /dev/null)
-            fi
-            git diff --no-renames --name-only -z "$BEFORE" HEAD > "$RUNNER_TEMP/changed-paths"
-          fi
-          while IFS= read -r -d '' changed_path; do
-            case "$changed_path" in
-              *.md|docs/*) ;;
-              *) docs_only=false ;;
-            esac
-            case "${changed_path##*/}" in
-              Dockerfile|Dockerfile.*|requirements*.txt|package.json|package-lock.json) docker=true ;;
-            esac
-          done < "$RUNNER_TEMP/changed-paths"
-          printf 'docs-only=%s\ndocker=%s\n' "$docs_only" "$docker" >> "$GITHUB_OUTPUT"
+        run: node scripts/ci-route.mts
 
   actionlint:
     needs: route
@@ -104,6 +81,10 @@ jobs:
         run: |
           cd backend
           ruff format --check .
+
+      - name: Test backend sharding
+        working-directory: backend
+        run: python -m pytest test_ci_shard.py
 
       - name: Check migration heads
         run: python backend/scripts/check_migration_heads.py
