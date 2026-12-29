@@ -1,5 +1,4 @@
 import json
-from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -181,24 +180,6 @@ SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS = {
         "uv_index_max": [6.5, 7.0],
     },
 }
-
-
-def _make_weather_data(**overrides) -> WeatherData:
-    defaults = {
-        "temperature": 22.5,
-        "feels_like": 21.0,
-        "humidity": 65,
-        "precipitation_chance": 30,
-        "precipitation_mm": 0.0,
-        "wind_speed": 12.3,
-        "condition": "partly cloudy",
-        "condition_code": 2,
-        "is_day": True,
-        "uv_index": 5.0,
-        "timestamp": datetime(2026, 2, 28, 12, 0, 0),
-    }
-    defaults.update(overrides)
-    return WeatherData(**defaults)
 
 
 @pytest.fixture
