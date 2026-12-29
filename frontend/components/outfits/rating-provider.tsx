@@ -31,12 +31,12 @@ export function useRateOutfit() {
 
 export function RatingProvider({ children, scope }: { children: ReactNode; scope: string }) {
   const [request, setRequest] = useState<{ scope: string; target: RatingTarget } | null>(null);
-  useEffect(() => { setRequest((current) => current?.scope === scope ? current : null); }, [scope]);
   useEffect(() => {
+    setRequest((current) => current?.scope === scope ? current : null);
     const close = () => setRequest(null);
     window.addEventListener('popstate', close);
     return () => window.removeEventListener('popstate', close);
-  }, []);
+  }, [scope]);
   return <RatingContext.Provider value={(target) => setRequest({ scope, target })}>
     {children}
     {request?.scope === scope && <RatingDialog target={request.target} onClose={() => setRequest(null)} />}

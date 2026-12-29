@@ -66,7 +66,6 @@ const mutations: [string, () => any, unknown][] = [
   ['studio create', () => studio.useCreateStudioOutfit(), { items: ['one'], occasion: 'casual' }],
   ['wore instead', () => studio.useCreateWoreInstead('one'), { items: ['one'] }],
   ['save to lookbook', () => studio.useCloneToLookbook('one'), { name: 'Look' }],
-  ['wear today', () => studio.useWearToday('one'), {}],
   ['patch outfit', () => studio.usePatchOutfit(), { id: 'one', payload: { name: 'Look' } }],
   ['update preferences', () => useUpdatePreferences(), {}],
   ['reset preferences', () => useResetPreferences(), 'rev'],

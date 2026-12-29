@@ -10,7 +10,7 @@ import { LightboxProvider } from '@/lib/lightbox-context'
 import type { Outfit } from '@/lib/hooks/use-outfits'
 
 vi.unmock('next-intl')
-const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, refused: false, drawingFailed: false, draw: vi.fn(), compare: vi.fn() }))
+const ai = vi.hoisted(() => ({ preview: null as null | Record<string, unknown>, drawing: false, pending: false, error: false, refused: false, conflict: false, drawingFailed: false, draw: vi.fn(), compare: vi.fn() }))
 const page = vi.hoisted(() => ({ outfit: {} as Record<string, unknown> }))
 vi.mock('@/lib/hooks/use-outfit-preview', () => ({ useOutfitPreview: () => ai }))
 vi.mock('@/lib/hooks/use-preferences', () => ({ usePreferences: () => ({ data: { preview_preferences: { pose: 'casual' } } }) }))
@@ -18,7 +18,7 @@ vi.mock('@/lib/hooks/use-outfits', () => ({ useOutfit: () => ({ data: page.outfi
 const recorded = vi.hoisted(() => ({ data: null as unknown }))
 vi.mock('@/lib/hooks/use-outfit-record', () => ({ useOutfitRecord: () => recorded }))
 vi.mock('@/lib/hooks/use-latest-rating', () => ({ useLatestRating: () => ({ rating: null, save: vi.fn() }) }))
-vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({}) }))
+vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({ ...await original<typeof import('@/lib/hooks/use-day-outfits')>(), useLogDayWear: () => ({}) }))
 vi.mock('@/lib/hooks/use-logged-wear', () => ({ useLoggedWear: () => ({ logged: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useParams: () => ({ id: 'o1' }) }))
@@ -46,6 +46,8 @@ beforeEach(() => {
   page.outfit = { ...base }
   ai.preview = null
   ai.refused = false
+  ai.error = false
+  ai.conflict = false
   recorded.data = null
   ai.draw.mockReset().mockResolvedValue(true)
 })
@@ -118,6 +120,28 @@ it('opens the box again with the note after a failed drawing', async () => {
 const stage = (fields: Partial<Outfit>, onFlick = vi.fn()) => (
   <OutfitStage onFlick={onFlick} onSwap={vi.fn()} current={{ id: 's1', label: 'label', outfit: { ...base, ...fields } as unknown as Outfit }} />
 )
+
+it('keeps the Today failure visible after opening and canceling a fresh redraw', async () => {
+  ai.preview = drawn
+  ai.error = true
+  ai.draw.mockResolvedValue(false)
+  show(stage({}))
+  fireEvent.click(screen.getByRole('button', { name: 'Redraw' }))
+  fireEvent.click(box().getByRole('button', { name: 'Redraw' }))
+  expect(await screen.findByText('Preview failed')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Redraw' }))
+  expect(box().queryByRole('alert')).toBeNull()
+  fireEvent.click(box().getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByText('Preview failed')).toBeVisible()
+})
+
+it('omits a previous redraw conflict when opening a fresh box', () => {
+  ai.preview = drawn
+  ai.conflict = true
+  show(<OutfitPreview outfitId="o1" cardImageIsPreview={false} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Redraw' }))
+  expect(box().queryByRole('alert')).toBeNull()
+})
 
 it('opens the box from See it on me on Today, and nothing done in it answers the outfit', async () => {
   const onFlick = vi.fn()

@@ -132,7 +132,7 @@ function previewDeadline(signal: AbortSignal) {
 }
 
 /** `itemIds` are the pieces the caller means to see; the server refuses a record that holds others. */
-export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
+export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawingSent?: () => void) {
   useSetTokenIfAvailable();
   const client = useQueryClient();
   const active = useRef<AbortController | null>(null);
@@ -203,6 +203,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
       }
       if (signal.aborted) throw new Error('Preview cancelled');
       const request = previewDeadline(signal);
+      onDrawingSent?.();
       try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, regenerate || note?.trim() || pose ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent, { signal: request.signal })); }
       catch (error) {
         if (signal.aborted) throw error;
@@ -274,11 +275,14 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[]) {
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
   };
   const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
-  const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || (!!query.data?.drawing && !isFinal(query.error));
-  return { preview: query.data?.preview, drawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
+  const serverDrawing = !!query.data?.drawing && !isFinal(query.error);
+  const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || serverDrawing;
+  return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError || removal.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,
     refused,
+    resetDraw: mutation.reset,
+    refreshPreview: query.refetch,
     conflict: mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
     missingPhoto: previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
     piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, compare };

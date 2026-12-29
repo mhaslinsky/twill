@@ -40,7 +40,6 @@ interface OutfitCardProps {
   hideWashWarnings?: boolean;
   onClick?: () => void;
   selectMode?: boolean;
-  // Only surfaces that refetch after a rating save show Rate, so the card never shows a stale rating.
   selected?: boolean;
   onSelect?: (id: string, checked: boolean) => void;
 }

@@ -1,4 +1,4 @@
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { QueryClientProvider, useQuery, type QueryClient } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import { useLoggedWear, type LoggedWear } from '@/lib/hooks/use-logged-wear'
 import { LightboxProvider } from '@/lib/lightbox-context'
 import { createQueryClient } from '@/lib/query-client'
 import { sessionMock } from './setup'
+import { toast } from 'sonner'
 
 const TODAY = '2026-12-22'
 const PAST = '2026-12-10'
@@ -100,7 +101,7 @@ beforeEach(() => {
     }
     if (path === '/suggestions') {
       return server.open && options?.params?.date === TODAY
-        ? [{ id: 's-1', status: 'suggested', origin: 'on_demand', outfit_id: 'look', outfit: look(), outfit_rating: null, proposed_items: closet().map(({ id }) => ({ item_id: id })) }] : []
+        ? [{ id: 's-1', status: 'suggested', origin: 'on_demand', suggested_for: TODAY, outfit_id: 'look', outfit: look(), outfit_rating: null, proposed_items: closet().map(({ id }) => ({ item_id: id })) }] : []
     }
     if (path === '/outfit-records') return { outfits: [{ ...look(), pieces: closet(), rating: null, wears: [] }], total: 1, page: 1, has_more: false }
     if (path === '/outfits') return { outfits: server.saved, total: server.saved.length, has_more: false }
@@ -115,7 +116,6 @@ beforeEach(() => {
     const { ApiError } = await import('@/lib/api')
     if (path === '/suggestions/s-1/wear') { logs(TODAY); return { outfit_id: server.landsOn, wear_id: 'wear-1', already_logged: false } }
     if (path.endsWith('/wore')) return logs(body!.date!)
-    if (path.endsWith('/wear-today')) return { ...logs(body!.scheduled_for!), already_logged: false }
     if (path === '/outfits/studio') return body!.mark_worn ? logs(body!.scheduled_for!) : look()
     if (path === '/outfits/suggest-name') return { name: null, source: 'plain' }
     if (path === '/wears/wear-1/undo') { server.wears = []; server.undone = true; return { ...look(), learning_stale: false } }
@@ -211,6 +211,67 @@ describe('where a wear is logged', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name })[0]).toBeEnabled())
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name })[0]) })
   }
+
+  const wearButtons = [
+    ['Wear this', Today, 'wear', '/suggestions/s-1/wear'],
+    ['I wore this', SuggestPage, 'wore', '/suggestions/s-1/wear'],
+    ['Wear today', OutfitPage, 'detail.wearToday', '/outfits/look/wore'],
+  ] as const
+
+  async function wearButton(Page: typeof Today | typeof SuggestPage | typeof OutfitPage, name: string) {
+    const scope = Page === SuggestPage
+      ? within(await screen.findByRole('region', { name: 'options' }))
+      : screen
+    const button = await scope.findByRole('button', { name })
+    await waitFor(() => expect(button).toBeEnabled())
+    return button
+  }
+
+  it.each(wearButtons)('%s logs once, closes the suggestion and refreshes Learning and other outfits', async (_label, Page, name, endpoint) => {
+    const readLearning = vi.fn(async () => null)
+    const readOtherOutfit = vi.fn(async () => null)
+    function OpenQueries() {
+      useQuery({ queryKey: queryKeys.learning.all, queryFn: readLearning })
+      useQuery({ queryKey: queryKeys.outfit('another'), queryFn: readOtherOutfit })
+      return <Page />
+    }
+    render(<OpenQueries />, { wrapper })
+    const button = await wearButton(Page, name)
+    await settled()
+    const send = server.post.getMockImplementation()!
+    let release = () => {}
+    const pending = new Promise<void>(resolve => { release = resolve })
+    server.post.mockImplementationOnce(async (...args) => {
+      await pending
+      return send(...args)
+    })
+    act(() => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    await waitFor(() => expect(server.post).toHaveBeenCalled())
+    await act(async () => release())
+    await settled()
+    expect(server.post.mock.calls.map(([path]) => path)).toEqual([endpoint])
+    expect(wears()).toHaveLength(1)
+    expect(wears()[0].local_date).toBe(TODAY)
+    expect(server.open).toBe(false)
+    expect(readLearning).toHaveBeenCalledTimes(2)
+    expect(readOtherOutfit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(wearButtons)('%s reports a failed request without logging a wear', async (_label, Page, name, endpoint) => {
+    vi.mocked(toast.error).mockClear()
+    server.post.mockRejectedValueOnce(new Error('offline'))
+    render(<Page />, { wrapper })
+    fireEvent.click(await wearButton(Page, name))
+    await settled()
+    expect(server.post.mock.calls.map(([path]) => path)).toEqual([endpoint])
+    if (Page === OutfitPage) expect(toast.error).toHaveBeenCalled()
+    else expect((await screen.findAllByText('failed')).length).toBeGreaterThan(0)
+    expect(wears()).toEqual([])
+    expect(server.open).toBe(true)
+  })
 
   it('asks on Today until the wear is undone, and keeps a piece in the wash', async () => {
     render(<Today />, { wrapper })

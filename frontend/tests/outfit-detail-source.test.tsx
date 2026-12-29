@@ -40,8 +40,7 @@ vi.mock('@/lib/hooks/use-outfits', () => ({
   useDeleteOutfit: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 const wearRequest = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'worn' }))
-vi.mock('@/lib/hooks/use-studio', () => ({
-  useWearToday: () => ({ mutateAsync: wearRequest, isPending: false }),
+vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({ ...await original<typeof import('@/lib/hooks/use-day-outfits')>(), useLogDayWear: () => ({ mutateAsync: wearRequest, isPending: false }),
 }))
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-05' }))
 vi.mock('@/components/shared/lineage-card', () => ({ LineageCard: () => null }))

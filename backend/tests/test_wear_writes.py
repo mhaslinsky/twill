@@ -89,9 +89,7 @@ async def test_logging_and_repeating_a_wear_with_the_key_required(
     assert await outfit_ids(db_session, test_user.id) == {outfit_id}
 
 
-@pytest.mark.parametrize(
-    "route", ["feedback", "wore", "wear-today", "wore-instead", "studio", "selfie"]
-)
+@pytest.mark.parametrize("route", ["feedback", "wore", "wore-instead", "studio", "selfie"])
 async def test_no_route_writes_a_copy_or_worn_at(
     client, db_session, test_user, auth_headers, keyed_outfit, route
 ):
@@ -102,7 +100,6 @@ async def test_no_route_writes_a_copy_or_worn_at(
     url, body = {
         "feedback": (f"{path}/feedback", {"worn": True}),
         "wore": (f"{path}/wore", {"date": str(today)}),
-        "wear-today": (f"{path}/wear-today", {}),
         "wore-instead": (f"{path}/wore-instead", {"items": pieces}),
         "studio": (
             "/api/v1/outfits/studio",
@@ -306,7 +303,6 @@ async def test_every_wear_and_undo_route_runs_with_the_key_required(
     routes = [
         (f"{path}/feedback", {"worn": True}),
         (f"{path}/wore", {"date": str(today)}),
-        (f"{path}/wear-today", {}),
         (f"{path}/wore-instead", {"items": pieces}),
         ("/api/v1/outfits/studio", {"items": pieces, "occasion": "casual", "mark_worn": True}),
         ("/api/v1/selfie/confirm", {"request_id": str(uuid4()), "item_ids": pieces}),

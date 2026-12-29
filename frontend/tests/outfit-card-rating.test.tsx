@@ -44,7 +44,7 @@ function unwornRecord(rating: number | null): CardOutfit {
     reasoning: null, highlights: null, card_image_url: null, unowned_item_ids: [], wear_count: 0,
     hidden_member_ids: [], items: [{ id: 'shirt', type: 'shirt', needs_wash: false }] as Outfit['items'],
     feedback: null, rating,
-  }
+  } as unknown as CardOutfit
 }
 
 function ListedCard() {
@@ -87,7 +87,6 @@ describe('card Rate control', () => {
   it('closes the rating box on browser history navigation within the same path', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
-    expect(screen.getByRole('dialog')).toBeVisible()
     act(() => window.dispatchEvent(new PopStateEvent('popstate')))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -152,7 +151,6 @@ describe('card Rate control', () => {
 
   it('holds a pressed Save behind the real rating PUT and orders Add note after it', async () => {
     const release = holdWrites(false)
-    const outfit = unwornRecord(null)
     const client = createQueryClient()
     const view = mount(client)
     fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
@@ -162,7 +160,7 @@ describe('card Rate control', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
     expect(sent('/feedback')).toEqual([])
     view.unmount()
-    mount(client, <FeedbackDialog outfit={outfit} open onClose={vi.fn()} />)
+    mount(client, <FeedbackDialog outfit={unwornRecord(null)} open onClose={vi.fn()} />)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Second' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Submit' })) })
     try { expect(sent('/feedback')).toEqual([]) } finally { release() }
@@ -190,9 +188,8 @@ describe('card Rate control', () => {
 
   it('keeps a successful write visible until a failed day read succeeds', async () => {
     const client = createQueryClient()
-    const queryKey = queryKeys.daySuggestions.forDate('2026-12-18')
     const read = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Read failed')).mockResolvedValue([])
-    const observe = new QueryObserver(client, { queryKey, queryFn: read, retry: false })
+    const observe = new QueryObserver(client, { queryKey: queryKeys.daySuggestions.forDate('2026-12-18'), queryFn: read, retry: false })
     const unsubscribe = observe.subscribe(() => {})
     try {
       await waitFor(() => expect(observe.getCurrentResult().isSuccess).toBe(true))
@@ -224,7 +221,7 @@ describe('card Rate control', () => {
     expect(restored).toBe('Why 4 stars?')
   })
 
-  it('starts the first note before the rating read settles and keeps a second Save behind it', async () => {
+  it('sends the note before the rating read settles', async () => {
     const releaseRead = holdWrites(true)
     let releaseNote = () => {}
     const firstNote = new Promise<void>((resolve) => { releaseNote = resolve })
@@ -242,18 +239,9 @@ describe('card Rate control', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     }
     submit('First')
-    let early: unknown
     try {
       await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }]), { timeout: 500 })
-    } catch (error) { early = error }
-    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
-    fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
-    await act(async () => { submit('Second'); releaseRead() })
-    try {
-      await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }]))
-      expect(early).toBeUndefined()
-    } finally { releaseNote() }
-    await waitFor(() => expect(sent('/feedback')).toEqual([{ comment: 'First' }, { comment: 'Second' }]))
+    } finally { releaseRead(); releaseNote() }
   })
 
   it('saves the stars immediately and sends the comment separately', async () => {

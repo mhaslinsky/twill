@@ -27,7 +27,7 @@ vi.mock('@/lib/hooks/use-history', () => ({
   useRateHistoryOutfit: () => ({ isPending: false }),
   useUndoHistoryWear: () => ({ isPending: false }),
 }));
-vi.mock('@/lib/hooks/use-studio', () => ({ useWearToday: () => ({ mutateAsync: vi.fn() }) }));
+vi.mock('@/lib/hooks/use-day-outfits', async (original) => ({ ...await original<typeof import('@/lib/hooks/use-day-outfits')>(), useLogDayWear: () => ({ mutateAsync: vi.fn() }) }));
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-10-28' }));
 vi.mock('@/lib/hooks/use-outfit-preview', async () => {
   const { outfitPreviewNetworkFake } = await import('./outfit-preview-network-fake');

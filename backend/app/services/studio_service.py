@@ -22,9 +22,7 @@ from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_tries import clear_try_mark, lock_user_and_outfit, only_try
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import (
-    AlreadyThis,
     ItemOwnershipError,
-    OutfitNotTemplateError,
     WearService,
     require_wear,
 )
@@ -348,25 +346,3 @@ class StudioService:
         self._mark_saved(record, {"name": name})
         await self.db.flush()
         return await self._reload_outfit(record.id)
-
-    async def wear_today(self, user: User, template_id: UUID, scheduled_for: date | None) -> Outfit:
-        wear, _already_logged = await self.wear_on(user, template_id, scheduled_for)
-        return wear
-
-    async def wear_on(
-        self, user: User, template_id: UUID, scheduled_for: date | None
-    ) -> tuple[Outfit, bool]:
-        """Return the wear and whether it was already logged for this template and date."""
-        await WearService(self.db).begin(user, scheduled_for)
-        target_date = scheduled_for if scheduled_for is not None else get_user_today(user)
-        template = await WearService(self.db)._load(user.id, template_id)
-        if template.scheduled_for is not None and template.saved_at is None:
-            raise OutfitNotTemplateError(
-                "wear_today requires a lookbook template or a saved outfit"
-            )
-        result = await WearService(self.db).log_worn(
-            user, template, target_date, caller="wear_today"
-        )
-        outfit = require_wear(result)
-        self.wear_id = result.wear_id
-        return outfit, isinstance(result, AlreadyThis)
