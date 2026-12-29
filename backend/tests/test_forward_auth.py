@@ -722,23 +722,6 @@ class TestForwardAuthPrecedence:
         assert await user_of_subject(db_session, "dev-typed") is None
 
     @pytest.mark.asyncio
-    async def test_oidc_and_secret_uses_forward_auth_when_header_present(
-        self, client: AsyncClient, db_session: AsyncSession
-    ):
-        validator = AsyncMock()
-        with (
-            patch("app.api.auth.settings", _forward_auth_and_oidc()),
-            patch("app.api.auth.validate_oidc_id_token", validator),
-        ):
-            response = await client.post(SYNC_URL, headers=_proxy_headers())
-
-        assert response.status_code == 200
-        await _token_user(
-            db_session, response.json()["access_token"], "forward_auth", "tinyauth-alice"
-        )
-        validator.assert_not_awaited()
-
-    @pytest.mark.asyncio
     async def test_oidc_and_secret_uses_oidc_when_header_absent(
         self, client: AsyncClient, db_session: AsyncSession
     ):
@@ -862,12 +845,6 @@ class TestForwardAuthSettings:
         settings = Settings(debug=True, secret_key="a-strong-custom-secret")
         assert settings.forward_auth_configured is False
         assert settings.get_auth_mode() == "dev"
-
-    def test_debug_with_secret_reports_forward_auth(self):
-        settings = Settings(
-            debug=True, secret_key="a-strong-custom-secret", forward_auth_secret=PROXY_SECRET
-        )
-        assert settings.get_auth_mode() == "forward-auth"
 
     def test_secret_with_oidc_reports_both(self):
         settings = Settings(

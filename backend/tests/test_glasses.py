@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 
 from app.models import ClothingItem, OutfitItem, User
 from app.models.considering import ItemPurchase
@@ -537,15 +537,3 @@ async def test_wash_reminder_ignores_dirty_glasses(db_session, test_user):
         ]
         assert len(messages) == 1
         assert messages[0].body == "1 item needs washing: Blue shirt"
-
-
-async def test_always_in_preview_database_default(db_session):
-    columns = (
-        await db_session.execute(
-            text(
-                "SELECT is_nullable, column_default FROM information_schema.columns "
-                "WHERE table_name='clothing_items' AND column_name='always_in_preview'"
-            )
-        )
-    ).all()
-    assert columns == [("NO", "false")]

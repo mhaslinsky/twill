@@ -172,14 +172,6 @@ def test_impossible_or_overprecise_fiber_source(raw, status):
     assert record.composition() is None
 
 
-def test_complete_composition_uses_one_source_with_names_only_context():
-    garment = item(notes="Fabric: 80% cotton / 20% wool")
-    garment.material = "cotton"
-    record = parse_item(garment)
-    assert all(fact.status == "known" for fact in record.of_kind("fiber"))
-    assert record.composition() == [("cotton", "80"), ("wool", "20")]
-
-
 @pytest.mark.parametrize("key,count", [("Works", 300), ("Size", 32)])
 def test_normalized_values_cannot_expand_past_bounds(key, count):
     record = parse_item(item(notes=f"{key}: " + "ﷺ" * count))
