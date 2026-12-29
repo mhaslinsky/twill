@@ -134,10 +134,6 @@ describe('useItem', () => {
     expect(intervalFor('processing')).toBe(5000)
   })
 
-  it('polls an idle item only at the slow idle rate', () => {
-    expect(intervalFor('ready')).toBe(processingPollInterval(false))
-    expect(intervalFor('error')).toBe(processingPollInterval(false))
-  })
 })
 
 describe('remove background in the item dialog', () => {

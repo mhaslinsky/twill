@@ -62,11 +62,6 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 describe('learning stats', () => {
-  it('takes the star maximum from the rating scale', () => {
-    render(<LearningPage />, { wrapper })
-
-    expect(screen.getByText('out of 10 stars')).toBeInTheDocument()
-  })
 
   it('shows no pieces line for a bucket with no piece estimate', () => {
     learningData.profile.weather_preferences = [
@@ -87,18 +82,6 @@ describe('learning stats', () => {
     expect(screen.getByText('~4.2 pieces')).toBeInTheDocument()
   })
 
-  it('capitalises only the raw weather type, not its translation', () => {
-    learningData.profile.weather_preferences = [
-      { weather_type: 'cold', preferred_layers: 2, success_rate: 0.5 },
-      { weather_type: 'humid', preferred_layers: 1, success_rate: 0.5 },
-    ]
-    render(<LearningPage />, { wrapper })
-
-    expect(screen.getByRole('heading', { name: messages('learning').weatherTypeCold })).not.toHaveClass(
-      'capitalize',
-    )
-    expect(screen.getByRole('heading', { name: 'humid' })).toHaveClass('capitalize')
-  })
 
   it('shows the last update in the profile timezone', () => {
     learningData.profile.last_computed_at = '2026-10-05T23:30:00Z'

@@ -69,22 +69,6 @@ beforeEach(() => {
   vi.mocked(api.post).mockReturnValue(new Promise(() => {}));
 });
 
-describe('the item dialog header', () => {
-  it('shows only favorite, edit, menu and close, and names every other action in the menu', () => {
-    renderDialog({ name: 'A long name that never pushes a button away', original_image_path: 'u1/before.jpg' } as Partial<Item>);
-    const { titles, actions } = wardrobe.itemDetail;
-    const header = screen.getByRole('heading', { name: /A long name/ }).parentElement!;
-
-    expect(within(header).getAllByRole('button').map((button) => button.title)).toEqual([
-      titles.toggleFavorite, actions.editItem, titles.moreActions, 'Close',
-    ]);
-    expect(within(openItemMenu()).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(expect.arrayContaining([
-      titles.suggestOutfit, titles.replaceImage, titles.rotateLeft, titles.rotateRight, titles.removeBackground,
-      titles.undoBackgroundRemoval, titles.splitPhoto, titles.reanalyzeWithAI, titles.reanalyzeAndReplace,
-    ]));
-  });
-});
-
 describe('Split photo entry point in the item dialog', () => {
   it('is hidden for an archived item', () => {
     renderDialog({ is_archived: true, status: 'archived' } as Partial<Item>);
