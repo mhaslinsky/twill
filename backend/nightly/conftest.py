@@ -184,6 +184,17 @@ class AIHandler(BaseHTTPRequestHandler):
                     ]
                 }
             )
+        elif {"ha tee", "ha shirt", "ha jeans", "ha boots", "ha sneakers"} <= {
+            name for _, name in entries
+        }:
+            number_for = {name: int(number) for number, name in entries}
+            if "- Occasion: work" in prompt:
+                labels = ("ha shirt", "ha jeans", "ha boots")
+            elif "- Occasion: casual" in prompt:
+                labels = ("ha tee", "ha jeans", "ha boots")
+            else:
+                labels = ("ha tee", "ha jeans", "ha sneakers")
+            content = json.dumps({"items": [number_for[label] for label in labels]})
         elif mood in ("Dressiness check", "Only clash"):
             number_for = {name: int(number) for number, name in entries}
             groups = (

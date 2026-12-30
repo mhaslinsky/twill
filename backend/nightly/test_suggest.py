@@ -1,8 +1,11 @@
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
+from threading import Event
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
-from test_journeys import add_piece, make_outfit, request
+from test_journeys import add_piece, make_outfit, new_account, request
 
 pytest_plugins = ("test_journeys",)
 
@@ -595,6 +598,103 @@ def test_choose_between_casual_and_dressy_outfits(account):
         outfit["suggestion_id"] for outfit in authored
     }
     assert ordered[-1]["suggestion_id"] == authored[0]["suggestion_id"]
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
+def test_scheduled_suggestions_appear_in_home_assistant(server, ha_headers):
+    with new_account(server, "suggestion_wear_swap_and_undo") as account:
+        now = datetime.now(UTC)
+        timezone = "Pacific/Kiritimati" if now.hour in (0, 1, 22, 23) else "UTC"
+        request(
+            account,
+            "PATCH",
+            "/users/me",
+            json={"timezone": timezone, "location_lat": 40.71, "location_lon": -74.01},
+        )
+        for label, kind in (
+            ("tee", "t-shirt"),
+            ("shirt", "shirt"),
+            ("jeans", "jeans"),
+            ("boots", "boots"),
+            ("sneakers", "sneakers"),
+        ):
+            item = add_piece(account, kind, label=label)
+            request(account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly ha {label}"})
+        request(account, "PATCH", "/users/me/preferences", json={"options_per_day": 1})
+        on_demand = request(
+            account,
+            "POST",
+            "/outfits/suggest",
+            json={
+                "occasion": "weekend",
+                "weather_override": {"temperature": 20, "condition": "clear"},
+            },
+        )
+        local_now = datetime.now(ZoneInfo(timezone))
+        day = local_now.date().isoformat()
+        assert request(account, "GET", "/ha/today", headers=ha_headers) == {
+            "ok": True,
+            "date": day,
+            "outfit_id": None,
+            "items": [],
+        }
+        scheduled_for = local_now + timedelta(minutes=1)
+        schedules = []
+        try:
+            for occasion in ("casual", "work"):
+                schedules.append(
+                    request(
+                        account,
+                        "POST",
+                        "/notifications/schedules",
+                        expected=201,
+                        json={
+                            "day_of_week": scheduled_for.weekday(),
+                            "notification_time": scheduled_for.strftime("%H:%M"),
+                            "occasion": occasion,
+                            "notify": False,
+                            "notify_day_before": False,
+                        },
+                    )["id"]
+                )
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                cards = request(
+                    account, "GET", "/suggestions", params={"date_from": day, "date_to": day}
+                )
+                if len(cards) >= 3:
+                    break
+                Event().wait(0.2)
+            else:
+                pytest.fail("Scheduled suggestions did not appear")
+            assert [card["origin"] for card in cards].count("scheduled") == 2
+            assert (
+                next(card for card in cards if card["id"] == on_demand["suggestion_id"])["origin"]
+                == "on_demand"
+            )
+            scheduled = [card for card in cards if card["origin"] == "scheduled"]
+            selected = scheduled[-1]
+            today = request(account, "GET", "/ha/today", headers=ha_headers)
+            assert today["outfit_id"] == selected["outfit_id"]
+            assert len(today["items"]) == 3
+            assert [item["id"] for item in today["items"]] == [
+                item["item_id"]
+                for item in sorted(selected["proposed_items"], key=lambda item: item["position"])
+            ]
+            assert all(item["has_photo"] for item in today["items"])
+            after = request(
+                account, "GET", "/suggestions", params={"date_from": day, "date_to": day}
+            )
+            statuses = {card["id"]: card["status"] for card in after}
+            assert statuses[selected["id"]] == "viewed"
+            assert statuses[scheduled[0]["id"]] == "suggested"
+            assert statuses[on_demand["suggestion_id"]] == "suggested"
+            listed = request(account, "GET", "/suggestions", params={"date": day})
+            assert {card["origin"] for card in listed} == {"scheduled", "on_demand"}
+        finally:
+            for schedule_id in schedules:
+                request(account, "DELETE", f"/notifications/schedules/{schedule_id}")
 
 
 @pytest.mark.requires_ai
