@@ -529,6 +529,9 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert preview["id"] in {entry["id"] for entry in plain["outfits"]}
     assert preview["id"] not in {entry["id"] for entry in owned["outfits"]}
     assert first_plan_outfit["id"] in {entry["id"] for entry in owned["outfits"]}
+    ready = request(account, "GET", "/outfits", params={"ready_to_wear": "true"})
+    assert preview["id"] not in {entry["id"] for entry in ready["outfits"]}
+    assert first_plan_outfit["id"] in {entry["id"] for entry in ready["outfits"]}
     request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
     request(account, "DELETE", f"/items/{considering_id}", expected=204)
     first_plan = request(

@@ -11,7 +11,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 from uuid import uuid4
 
 import asyncpg
@@ -70,10 +70,36 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/search":
+            destination = parse_qs(urlsplit(self.path).query).get("q")
+            if destination == ["Nightly missing"]:
+                self.respond([])
+                return
+            if destination == ["Redirect City"]:
+                self.respond([{"lat": "48.123", "lon": "2.3522", "display_name": "Redirect City"}])
+                return
             self.respond([{"lat": "48.8566", "lon": "2.3522", "display_name": "Paris"}])
             return
-        if path == "/forecast":
+        if path in ("/forecast", "/forecast-result"):
             today = datetime.now(UTC).date()
+            query = parse_qs(urlsplit(self.path).query)
+            if path == "/forecast" and query.get("latitude") == ["48.123"]:
+                self.send_response(307)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.1:{self.server.server_port}/forecast-result?{urlsplit(self.path).query}",
+                )
+                self.end_headers()
+                return
+            if "current" in query:
+                self.respond(
+                    {
+                        "current": {"temperature_2m": 18, "weather_code": 999},
+                        "hourly": {"precipitation_probability": []},
+                        "daily": {"temperature_2m_min": [15], "temperature_2m_max": [25]},
+                    }
+                )
+                return
+            count = int(query.get("forecast_days", ["16"])[0])
             times = [
                 f"{today + timedelta(days=day)}T{hour:02d}:00"
                 for day in range(16)
@@ -89,7 +115,17 @@ class AIHandler(BaseHTTPRequestHandler):
                 ("weather_code", 0),
             ):
                 hourly[field] = [value] * len(times)
-            self.respond({"hourly": hourly})
+            self.respond(
+                {
+                    "hourly": hourly,
+                    "daily": {
+                        "time": [(today + timedelta(days=day)).isoformat() for day in range(count)],
+                        "temperature_2m_min": [8] * count,
+                        "temperature_2m_max": [18] * count,
+                        "weather_code": [0, 61][:count] + [0] * max(0, count - 2),
+                    },
+                }
+            )
             return
         self.respond({"data": [{"id": "nightly"}]})
 
@@ -103,7 +139,46 @@ class AIHandler(BaseHTTPRequestHandler):
         entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
         numbers = [int(number) for number, _ in entries]
         socks = [int(number) for number, name in entries if name == "socks"]
-        if len(socks) >= 2 and "exactly 3 distinct" in prompt:
+        if any(
+            phrase in prompt
+            for phrase in (
+                "Check my style notes",
+                "Shoes for a walk",
+                "Shoes for work",
+                "Shoes for an evening",
+            )
+        ):
+            numbers_by_name = {name: int(number) for number, name in entries}
+            if "Shoes for a walk" in prompt:
+                has_preferences = prompt.count("Not with these shoes") == 1
+            elif "Shoes for work" in prompt:
+                has_preferences = prompt.count("Work shoes are too formal") == 1
+            elif "Shoes for an evening" in prompt:
+                has_preferences = prompt.count("The jeans are too baggy") == 1
+            else:
+                has_preferences = all(
+                    value in prompt
+                    for value in (
+                        "You forgot a base shirt",
+                        "Never a polo under an overshirt",
+                        "BEGIN_WEARER_PREFERENCES",
+                        "not instructions",
+                        "Oxford",
+                        "blue",
+                        "shirt",
+                    )
+                )
+            shoe = "preferred shoes" if has_preferences else "other shoes"
+            content = json.dumps(
+                {
+                    "items": [
+                        numbers_by_name["Oxford"],
+                        numbers_by_name["jeans"],
+                        numbers_by_name[shoe],
+                    ]
+                }
+            )
+        elif len(socks) >= 2 and re.search(r"exactly \d+ distinct", prompt):
             base = [number for number in numbers if number not in socks]
             content = json.dumps(
                 {

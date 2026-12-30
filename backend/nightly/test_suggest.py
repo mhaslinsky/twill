@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from test_journeys import add_piece, make_outfit, request
@@ -14,8 +15,14 @@ def test_plan_change_and_skip(account):
     sweater = add_piece(account, "sweater")
     first = make_outfit(account, [shirt, jeans])
     second = make_outfit(account, [sweater, jeans])
+    outfit_count = request(account, "GET", "/outfits")["total"]
     day = (account.nightly_today + timedelta(days=3)).isoformat()
     later = (account.nightly_today + timedelta(days=4)).isoformat()
+    before = {
+        outfit["id"]: request(account, "GET", f"/outfits/{outfit['id']}")
+        for outfit in (first, second)
+    }
+    learning_before = request(account, "GET", "/learning")
 
     washed_later = request(account, "POST", f"/items/{shirt['id']}/in-the-wash")
     assert washed_later["needs_wash"] is True
@@ -27,6 +34,8 @@ def test_plan_change_and_skip(account):
         json={"outfit_id": first["id"], "date": day},
     )
     assert first_plan["origin"] == "manual"
+    assert first_plan["outfit_id"] == first["id"]
+    assert request(account, "GET", "/outfits")["total"] == outfit_count
     assert first_plan["suggested_for"] == day
     assert [piece["item_id"] for piece in first_plan["proposed_items"]] == [
         shirt["id"],
@@ -49,6 +58,22 @@ def test_plan_change_and_skip(account):
         expected=201,
         json={"outfit_id": first["id"], "date": later},
     )
+    before_view = request(
+        account, "GET", "/suggestions", params={"date_from": day, "date_to": later}
+    )
+    assert {card["id"]: card["status"] for card in before_view} == {
+        first_plan["id"]: "suggested",
+        later_plan["id"]: "suggested",
+    }
+    viewed = request(account, "GET", "/suggestions", params={"date": day})
+    assert viewed[0]["status"] == "viewed"
+    after_view = request(
+        account, "GET", "/suggestions", params={"date_from": day, "date_to": later}
+    )
+    assert {card["id"]: card["status"] for card in after_view} == {
+        first_plan["id"]: "viewed",
+        later_plan["id"]: "suggested",
+    }
     replacement = request(
         account,
         "POST",
@@ -69,7 +94,42 @@ def test_plan_change_and_skip(account):
     assert [
         card["id"] for card in request(account, "GET", "/suggestions", params={"date": later})
     ] == [later_plan["id"]]
-    assert request(account, "GET", f"/outfits/{second['id']}")["id"] == second["id"]
+    for outfit in (first, second):
+        after = request(account, "GET", f"/outfits/{outfit['id']}")
+        for field in ("name", "saved_at", "status", "notes", "feedback"):
+            assert after[field] == before[outfit["id"]][field]
+    profile = request(account, "POST", "/learning/recompute")
+    assert profile["feedback_count"] == learning_before["profile"]["feedback_count"]
+    assert request(account, "GET", "/learning")["best_pairs"] == learning_before["best_pairs"]
+    for invalid_date in ("bad-date", "2026-99-01"):
+        response = account.post("/api/v1/outfits/suggest-options", json={"date": invalid_date})
+        assert response.status_code == 422
+    too_far = (account.nightly_today + timedelta(days=8)).isoformat()
+    response = account.post("/api/v1/outfits/suggest-options", json={"date": too_far})
+    assert response.status_code == 400
+    assert "7 days" in response.json()["detail"]
+    weather = account.get("/api/v1/weather/forecast")
+    assert weather.status_code == 400
+    assert weather.json()["detail"] == (
+        "Location not set. Please provide coordinates or set your location in settings."
+    )
+    coordinates = {"latitude": 40.71, "longitude": -74.01}
+    current = request(account, "GET", "/weather/current", params=coordinates)
+    assert (current["condition"], current["condition_code"], current["precipitation_chance"]) == (
+        "unknown",
+        999,
+        0,
+    )
+    assert (current["temp_min"], current["temp_max"]) == (15, 25)
+    forecast = request(account, "GET", "/weather/forecast", params=coordinates | {"days": 2})[
+        "forecast"
+    ]
+    assert [day["date"] for day in forecast] == [
+        account.nightly_today.isoformat(),
+        (account.nightly_today + timedelta(days=1)).isoformat(),
+    ]
+    assert [day["condition"] for day in forecast] == ["sunny", "light rain"]
+    assert forecast[0]["temp_max"] == 18
 
 
 @pytest.mark.no_ai
@@ -84,8 +144,41 @@ def test_suggestion_dismiss_and_undo(account):
         "POST",
         "/outfits/suggestions",
         expected=201,
-        json={"items": [shirt["id"], jeans["id"]], "occasion": "casual", "scheduled_for": day},
+        json={
+            "items": [jeans["id"], shirt["id"]],
+            "occasion": "casual",
+            "scheduled_for": day,
+            "name": "Weekend look",
+            "reasoning": "Light layers for a mild day",
+            "style_notes": "Roll the sleeves",
+            "season": "Summer",
+            "formality": "casual",
+            "palette": ["Navy", " white ", "Khaki", "tan"],
+            "notes": "Pairs well with the canvas tote",
+        },
     )
+    assert (first["source"], first["status"], first["occasion"]) == (
+        "external",
+        "pending",
+        "casual",
+    )
+    assert (first["name"], first["reasoning"], first["style_notes"]) == (
+        "Weekend look",
+        "Light layers for a mild day",
+        "Roll the sleeves",
+    )
+    assert (first["season"], first["formality"], first["palette"], first["notes"]) == (
+        "summer",
+        "casual",
+        ["navy", "white", "tan"],
+        "Pairs well with the canvas tote",
+    )
+    assert first["scheduled_for"] == day
+    assert [piece["id"] for piece in first["items"]] == [jeans["id"], shirt["id"]]
+    assert first["id"] in {
+        outfit["id"]
+        for outfit in request(account, "GET", "/outfits", params={"source": "external"})["outfits"]
+    }
     second = request(
         account,
         "POST",
@@ -104,6 +197,26 @@ def test_suggestion_dismiss_and_undo(account):
         account, "POST", f"/suggestions/{first_card['id']}/not-today", json={"comment": "Too warm"}
     )
     assert dismissed["status"] == "not_today"
+    yesterday = (account.nightly_today - timedelta(days=1)).isoformat()
+    older = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={
+            "items": [shirt["id"], jeans["id"]],
+            "occasion": "casual",
+            "scheduled_for": yesterday,
+        },
+    )
+    history = request(
+        account, "GET", "/suggestions", params={"date_from": yesterday, "date_to": day}
+    )
+    assert [
+        (card["id"], card["status"])
+        for card in history
+        if card["id"] in {older["suggestion_id"], first_card["id"]}
+    ] == [(older["suggestion_id"], "expired"), (first_card["id"], "not_today")]
     assert [
         card["outfit_id"] for card in request(account, "GET", "/suggestions", params={"date": day})
     ] == [second["id"]]
@@ -129,6 +242,122 @@ def test_suggestion_dismiss_and_undo(account):
     assert {
         card["outfit_id"] for card in request(account, "GET", "/suggestions", params={"date": day})
     } == {first["id"], second["id"]}
+    before = request(account, "GET", "/outfits")["total"]
+    for kind in ("robe", "glasses", "underwear"):
+        excluded = add_piece(account, kind)
+        rejected = account.post(
+            "/api/v1/outfits/suggestions",
+            json={"items": [excluded["id"]], "occasion": "casual"},
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == (
+            "Underwear can't be part of an outfit"
+            if kind == "underwear"
+            else "This item type isn't used in outfit suggestions"
+        )
+    assert request(account, "GET", "/outfits")["total"] == before
+
+
+@pytest.mark.no_ai
+@pytest.mark.local_only
+def test_change_a_planned_card_and_undo(account):
+    shirt = add_piece(account, "t-shirt")
+    jeans = add_piece(account, "jeans")
+    boots = add_piece(account, "boots")
+    socks = [add_piece(account, "socks", label=label) for label in ("red", "grey")]
+    day = (account.nightly_today + timedelta(days=1)).isoformat()
+    later = (account.nightly_today + timedelta(days=2)).isoformat()
+
+    def offer(pieces, date):
+        return request(
+            account,
+            "POST",
+            "/outfits/suggestions",
+            expected=201,
+            json={
+                "items": [piece["id"] for piece in pieces],
+                "occasion": "casual",
+                "scheduled_for": date,
+            },
+        )
+
+    first = offer([shirt, jeans, socks[0]], day)
+    second = offer([shirt, jeans, socks[1]], day)
+    other = offer([shirt, boots], day)
+    tomorrow = offer([shirt, jeans, socks[0]], later)
+    assert first["id"] == second["id"] == tomorrow["id"]
+
+    def plan(outfit, suggestion):
+        return request(
+            account,
+            "POST",
+            "/suggestions/plan",
+            expected=201,
+            json={
+                "outfit_id": outfit["id"],
+                "date": day,
+                "suggestion_id": suggestion["suggestion_id"],
+            },
+        )
+
+    old = plan(first, first)
+    chosen = plan(second, second)
+    assert chosen["id"] != old["id"]
+    assert [piece["item_id"] for piece in chosen["proposed_items"]] == [
+        shirt["id"],
+        jeans["id"],
+        socks[1]["id"],
+    ]
+    cards = request(account, "GET", "/suggestions", params={"date": day})
+    assert [card["id"] for card in cards] == [chosen["id"], other["suggestion_id"]]
+    dismissed = request(account, "POST", f"/suggestions/{chosen['id']}/not-today", json={})
+    assert dismissed["status"] == "not_today"
+    assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 1
+    assert [
+        card["id"] for card in request(account, "GET", "/suggestions", params={"date": day})
+    ] == [other["suggestion_id"]]
+    closed = request(account, "GET", "/suggestions", params={"date_from": day, "date_to": day})
+    assert {
+        card["id"]: card["status"]
+        for card in closed
+        if card["id"] in {first["suggestion_id"], second["suggestion_id"]}
+    } == {first["suggestion_id"]: "skipped", second["suggestion_id"]: "skipped"}
+    assert [
+        card["id"] for card in request(account, "GET", "/suggestions", params={"date": later})
+    ] == [tomorrow["suggestion_id"]]
+
+    replacement = plan(other, other)
+    restored = request(account, "POST", f"/suggestions/{chosen['id']}/not-today/undo")
+    assert restored["id"] == chosen["id"]
+    assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 0
+    cards = request(account, "GET", "/suggestions", params={"date": day})
+    assert [card["id"] for card in cards if card["origin"] == "manual"] == [chosen["id"]]
+    history = request(account, "GET", "/suggestions", params={"date_from": day, "date_to": day})
+    assert next(card for card in history if card["id"] == replacement["id"])["status"] == "skipped"
+    request(account, "POST", f"/suggestions/{chosen['id']}/not-today", json={})
+    assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 1
+    request(account, "POST", f"/suggestions/{chosen['id']}/not-today/undo")
+    assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 0
+
+    edited = request(
+        account,
+        "PATCH",
+        f"/outfits/{first['id']}",
+        json={"items": [shirt["id"], jeans["id"], boots["id"]]},
+    )
+    refreshed = request(
+        account,
+        "POST",
+        "/suggestions/plan",
+        expected=201,
+        json={"outfit_id": edited["id"], "date": day},
+    )
+    assert refreshed["id"] != chosen["id"]
+    assert [piece["item_id"] for piece in refreshed["proposed_items"]] == [
+        shirt["id"],
+        jeans["id"],
+        boots["id"],
+    ]
 
 
 @pytest.mark.requires_ai
@@ -168,6 +397,168 @@ def test_choose_between_suggested_socks(account):
     assert {option["suggestion_id"] for option in again}.isdisjoint(
         {option["suggestion_id"] for option in options}
     )
+    alternate_jeans = add_piece(account, "jeans", label="clean-alternative")
+    request(account, "POST", f"/items/{jeans['id']}/in-the-wash")
+    clean_options = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
+    )
+    assert clean_options
+    for option in clean_options:
+        pieces = {piece["id"] for piece in option["items"]}
+        assert alternate_jeans["id"] in pieces
+        assert jeans["id"] not in pieces
+    missing = account.post(
+        "/api/v1/outfits/suggest-options",
+        json={
+            "occasion": "casual",
+            "include_items": [str(uuid4())],
+            "weather_override": {"temperature": 20, "condition": "clear"},
+        },
+    )
+    assert missing.status_code == 400
+    assert "could not be found" in missing.json()["detail"]
+    for offset, target in ((1, 1), (2, 3), (3, 2)):
+        request(account, "PATCH", "/users/me/preferences", json={"options_per_day": target})
+        day = (account.nightly_today + timedelta(days=offset)).isoformat()
+        body = {
+            "date": day,
+            "occasion": "casual",
+            "weather_override": {"temperature": 20, "condition": "clear"},
+        }
+        offered = request(account, "POST", "/outfits/suggest-options", json=body)
+        assert len(offered) == target
+        cards = request(account, "GET", "/suggestions", params={"date": day})
+        assert {card["id"] for card in cards} == {outfit["suggestion_id"] for outfit in offered}
+        assert all(card["origin"] == "on_demand" and card["suggested_for"] == day for card in cards)
+        repeated = request(account, "POST", "/outfits/suggest-options", json=body)
+        assert {outfit["suggestion_id"] for outfit in repeated} == {card["id"] for card in cards}
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
+def test_feedback_and_rules_shape_the_next_suggestion(account):
+    shirt = add_piece(account, "shirt")
+    shirt = request(
+        account,
+        "PATCH",
+        f"/items/{shirt['id']}",
+        json={"name": "Nightly Oxford", "primary_color": "blue"},
+    )
+    jeans = add_piece(account, "jeans")
+    preferred = add_piece(account, "sneakers", label="preferred")
+    preferred = request(
+        account, "PATCH", f"/items/{preferred['id']}", json={"name": "Nightly preferred shoes"}
+    )
+    other = add_piece(account, "sneakers", label="other")
+    other = request(account, "PATCH", f"/items/{other['id']}", json={"name": "Nightly other shoes"})
+    saved = make_outfit(account, [shirt, jeans])
+    body = {
+        "occasion": "casual",
+        "mood": "Check my style notes",
+        "weather_override": {"temperature": 20, "condition": "clear"},
+    }
+    before = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert len(before) == 1
+    assert {piece["id"] for piece in before[0]["items"]} == {shirt["id"], jeans["id"], other["id"]}
+    feedback = request(
+        account,
+        "POST",
+        f"/outfits/{saved['id']}/feedback",
+        json={"comment": "You forgot a base shirt"},
+    )
+    assert feedback["worn_at"] is None
+    preferences = request(
+        account,
+        "PATCH",
+        "/users/me/preferences",
+        json={"standing_rules": [" Never a polo under an overshirt ", " "]},
+    )
+    assert preferences["standing_rules"] == ["Never a polo under an overshirt"]
+    assert (
+        request(account, "GET", "/users/me/preferences")["standing_rules"]
+        == preferences["standing_rules"]
+    )
+    after = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert len(after) == 1
+    assert {piece["id"] for piece in after[0]["items"]} == {
+        shirt["id"],
+        jeans["id"],
+        preferred["id"],
+    }
+    for _ in range(2):
+        request(
+            account,
+            "POST",
+            f"/outfits/{saved['id']}/reject",
+            json={"comment": "Not with these shoes"},
+        )
+    walking = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"mood": "Shoes for a walk"}
+    )
+    assert {piece["id"] for piece in walking[0]["items"]} == {
+        shirt["id"],
+        jeans["id"],
+        preferred["id"],
+    }
+    sweater = add_piece(account, "sweater")
+    trousers = add_piece(account, "trousers")
+    boots = add_piece(account, "boots")
+    open_outfit = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={"items": [sweater["id"], trousers["id"], boots["id"]], "occasion": "casual"},
+    )
+    for _ in range(2):
+        request(
+            account,
+            "POST",
+            f"/outfits/{open_outfit['id']}/reject",
+            json={"comment": "Work shoes are too formal"},
+        )
+    today = account.nightly_today.isoformat()
+    history = request(account, "GET", "/suggestions", params={"date_from": today, "date_to": today})
+    assert (
+        next(card for card in history if card["id"] == open_outfit["suggestion_id"])["status"]
+        == "not_today"
+    )
+    work = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"mood": "Shoes for work"}
+    )
+    assert {piece["id"] for piece in work[0]["items"]} == {
+        shirt["id"],
+        jeans["id"],
+        preferred["id"],
+    }
+    coat = add_piece(account, "coat")
+    hat = add_piece(account, "hat")
+    rejected = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={"items": [coat["id"], hat["id"]], "occasion": "casual"},
+    )
+    request(
+        account,
+        "POST",
+        f"/suggestions/{rejected['suggestion_id']}/never",
+        json={"comment": "  The jeans are too baggy  "},
+    )
+    evening = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"mood": "Shoes for an evening"}
+    )
+    assert {piece["id"] for piece in evening[0]["items"]} == {
+        shirt["id"],
+        jeans["id"],
+        preferred["id"],
+    }
+    reset = request(account, "POST", "/users/me/preferences/reset")
+    assert reset["standing_rules"] == []
 
 
 @pytest.mark.requires_ai
@@ -178,6 +569,7 @@ def test_plan_trip_and_check_calendar(account):
     request(account, "POST", f"/items/{dirty_shirt['id']}/in-the-wash")
     jeans = add_piece(account, "jeans", interval=6)
     jacket = add_piece(account, "jacket", interval=999)
+    saved = make_outfit(account, [shirts[0], jeans, jacket])
     start = (account.nightly_today + timedelta(days=2)).isoformat()
     end = (account.nightly_today + timedelta(days=5)).isoformat()
     trip = request(
@@ -186,18 +578,19 @@ def test_plan_trip_and_check_calendar(account):
         "/trips",
         expected=201,
         json={
-            "destination": "Paris",
+            "destination": "Redirect City",
             "start_date": start,
             "end_date": end,
             "occasions": ["casual", "work"],
         },
     )
     try:
-        assert trip["destination"] == "Paris"
+        assert trip["destination"] == "Redirect City"
         assert [day["date"] for day in trip["days"]] == [
             (account.nightly_today + timedelta(days=offset)).isoformat() for offset in range(2, 6)
         ]
         assert all(day["outfit_id"] and day["suggestion_id"] for day in trip["days"])
+        assert saved["id"] in {day["outfit_id"] for day in trip["days"]}
         assert all(day["weather_source"] == "forecast" for day in trip["days"])
         assert all((day["low"], day["high"]) == (18, 18) for day in trip["days"])
         packing = {entry["item_id"]: entry for entry in trip["packing"]}
@@ -226,9 +619,77 @@ def test_plan_trip_and_check_calendar(account):
         assert {next(iter(pieces - {jeans["id"], jacket["id"]})) for pieces in proposed} == {
             shirt["id"] for shirt in shirts
         }
+        overlap = account.post(
+            "/api/v1/trips",
+            json={
+                "destination": "Paris",
+                "start_date": start,
+                "end_date": end,
+                "occasions": ["casual"],
+            },
+        )
+        assert overlap.status_code == 409
+        assert overlap.json()["detail"] == "Trip dates overlap"
+        assert [entry["id"] for entry in request(account, "GET", "/trips")] == [trip["id"]]
     finally:
         request(account, "DELETE", f"/trips/{trip['id']}", expected=204)
     assert request(account, "GET", "/trips") == []
+    saved_after = request(account, "GET", f"/outfits/{saved['id']}")
+    assert saved_after["id"] == saved["id"]
+    assert saved_after["scheduled_for"] is None
     assert (
         request(account, "GET", "/suggestions", params={"date_from": start, "date_to": end}) == []
     )
+
+
+@pytest.mark.no_ai
+@pytest.mark.local_only
+def test_trip_refuses_invalid_details(account):
+    start = account.nightly_today + timedelta(days=2)
+    end = start + timedelta(days=3)
+    details = {
+        "destination": "Paris",
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "occasions": ["casual"],
+    }
+    for changes in (
+        {"destination": "   "},
+        {"end_date": (start - timedelta(days=1)).isoformat()},
+        {"end_date": (start + timedelta(days=14)).isoformat()},
+        {"occasions": []},
+        {"occasions": ["bogus"]},
+        {"start_date": "broken"},
+    ):
+        assert account.post("/api/v1/trips", json=details | changes).status_code == 422
+    yesterday = (account.nightly_today - timedelta(days=1)).isoformat()
+    past = account.post(
+        "/api/v1/trips", json=details | {"start_date": yesterday, "end_date": yesterday}
+    )
+    assert past.status_code == 422
+    assert past.json()["detail"] == "Departure must be today or later"
+    missing = account.post("/api/v1/trips", json=details | {"destination": "Nightly missing"})
+    assert missing.status_code == 422
+    assert missing.json()["detail"] == "Destination not found"
+    assert request(account, "GET", "/trips") == []
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
+def test_finish_a_wardrobe_for_a_trip(account):
+    hoodie = add_piece(account, "hoodie")
+    jeans = add_piece(account, "jeans")
+    day = (account.nightly_today + timedelta(days=2)).isoformat()
+    details = {"destination": "Paris", "start_date": day, "end_date": day, "occasions": ["casual"]}
+    incomplete = account.post("/api/v1/trips", json=details)
+    assert incomplete.status_code == 422
+    assert incomplete.json()["detail"] == "Not enough clothes for a complete trip"
+    assert request(account, "GET", "/trips") == []
+    shirt = add_piece(account, "t-shirt")
+    trip = request(account, "POST", "/trips", expected=201, json=details)
+    try:
+        packing = {item["item_id"] for item in trip["packing"]}
+        assert packing == {hoodie["id"], jeans["id"], shirt["id"]}
+        assert len(trip["days"]) == 1
+    finally:
+        request(account, "DELETE", f"/trips/{trip['id']}", expected=204)
