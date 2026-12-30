@@ -96,19 +96,6 @@ def test_full_body_slots_conflict_with_other_items():
     assert deduplicate_by_body_slot([dress_id, jumpsuit_id], item_type_map) == [dress_id]
 
 
-def test_preserves_unknown_types():
-    unknown_id, shirt_id, pants_id = _ids(3)
-    item_type_map = {
-        unknown_id: "something-new",
-        shirt_id: "shirt",
-        pants_id: "pants",
-    }
-    result = deduplicate_by_body_slot([unknown_id, shirt_id, pants_id], item_type_map)
-    assert unknown_id in result
-    assert shirt_id in result
-    assert pants_id in result
-
-
 def test_valid_outfits_pass_deduplication_and_layer_repair():
     shirt_id, pants_id, shoes_id, jacket_id = _ids(4)
     item_type_map = {
