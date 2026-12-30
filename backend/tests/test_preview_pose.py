@@ -88,6 +88,7 @@ async def test_the_pose_is_an_instruction_in_the_base_drawing_only(
         outfit.id, preview_setup["user"], bool(note), note=note
     )
     prompts = [request_prompt(body) for body in layer_transport.requests]
+    assert len(prompts) == (2 if layered else 1)
     base = prompts[0]
     drawn_pose = "walking" if pose == "walking" else "casual"
     assert drawn(base) == [drawn_pose]
