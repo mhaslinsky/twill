@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copySignInMaps, createSecrets, devDirectory, devSettings, scrubSql, signInTemplate } from "./dev-site.mts";
-import { run, type RunOptions, type Runner } from "./run.mts";
+import { lockHeld, run, type RunOptions, type Runner } from "./run.mts";
 
 const usage = "Usage: deploy.mts dev [--if-changed] [--refresh-data] | live --tag <vYYYY.MM.DD[.n]> [--allow-migration]; both take [--full-build] [--dry-run]";
 const host = "wardrobe-ct";
@@ -48,9 +48,6 @@ export function parseArgs([mode, ...args]: string[]): Options {
   if (!/^v20\d{2}\.\d{2}\.\d{2}(\.\d+)?$/.test(tag ?? "")) throw new Error("live requires --tag vYYYY.MM.DD[.n].");
   return { mode, ...common, tag: tag!, allowMigration: flags.has("--allow-migration") };
 }
-
-/** The exit code when another deploy holds the lock, so that a caller can wait instead of reporting a failure. */
-export const lockHeld = 75;
 
 // Thrown only when the command on the host is known to have ended.
 class StepFailed extends Error {
@@ -436,11 +433,15 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
   if (done) log(`${options.mode} ${options.dryRun ? "dry run for" : "deployed"} ${commit}`);
 }
 
+export function exitCode(error: unknown): number {
+  return error instanceof StepFailed && error.status === lockHeld ? lockHeld : 1;
+}
+
 if (import.meta.main) {
   try {
     deploy(process.argv.slice(2), { devUrl: process.env.WARDROWBE_DEV_URL });
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Deploy failed.");
-    process.exitCode = error instanceof StepFailed && error.status === lockHeld ? lockHeld : 1;
+    process.exitCode = exitCode(error);
   }
 }

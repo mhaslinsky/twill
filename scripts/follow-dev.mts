@@ -3,8 +3,8 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFile
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { lockHeld } from "./deploy.mts";
-import { run, type Runner } from "./run.mts";
+// Nothing else from the checkout: it moves with every commit, and a broken deploy.mts must not stop this script.
+import { lockHeld, run, type Runner } from "./run.mts";
 
 const triesBeforeAlert = 3;
 
@@ -14,7 +14,7 @@ type State = { look: Count; deploy: Count & { commit: string }; locked?: Count }
 export type Parts = {
   runner: Runner;
   deploy: () => number;
-  alert: (commit: string) => void;
+  alert: (commit: string, locked?: boolean) => void;
   read: () => State | undefined;
   write: (state: State) => void;
   log: (line: string) => void;
@@ -39,7 +39,7 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
   function alertOnce(kind: "look" | "deploy" | "locked") {
     const count = state[kind] ??= clean();
     if (count.alerted) return;
-    alert(kind === "look" ? "" : state.deploy.commit);
+    alert(kind === "look" ? "" : state.deploy.commit, kind === "locked");
     count.alerted = true;
     write(state);
     log("alert sent");
@@ -53,6 +53,7 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
     // Read without the deploy lock, so a check never gets in the way of a release.
     current = call("ssh", ["wardrobe-ct", "cat /opt/wardrowbe-deploy/dev-sha 2>/dev/null || true"]);
   } catch (error) {
+    delete state.locked;
     failed("look", error);
     if (state.look.failures >= triesBeforeAlert) alertOnce("look");
     return 1;
@@ -89,6 +90,7 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
         return 0;
       }
     } catch (error) {
+      delete state.locked;
       failed("deploy", error);
     }
   }
@@ -129,8 +131,9 @@ if (import.meta.main) {
           closeSync(output);
         }
       },
-      alert: commit => {
-        const problem = commit ? `The update of the wardrobe dev site to ${commit.slice(0, 8)} ended with an error.` : "The dev site's server or GitHub could not be reached.";
+      alert: (commit, locked) => {
+        const problem = locked ? "The wardrobe dev site is not updated: another deploy has held its lock for three checks."
+          : commit ? `The update of the wardrobe dev site to ${commit.slice(0, 8)} ended with an error.` : "The dev site's server or GitHub could not be reached.";
         writeFileSync(alertFile, `${problem} The log says why, and whether the main site was touched.\n\nLog: ${logFile}\n`);
         const sent = run("cmd", ["/d", "/c", "cairn.cmd", "ask", "post", "--crew", "wardrobe-orch",
           "--title", "Wardrobe dev site: update problem", "--body-file", alertFile]);

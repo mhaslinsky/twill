@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lockHeld } from "./deploy.mts";
 import { follow, type Parts } from "./follow-dev.mts";
+import { lockHeld } from "./run.mts";
 
 const tip = "a".repeat(40);
 const next = "b".repeat(40);
@@ -121,6 +121,10 @@ test("a lock held by another deploy is waited for, and alerted once when it stay
   Object.assign(host, { dev: next });
   assert.deepEqual([check(), check(), check(), check()], [0, 0, 1, 1]);
   assert.deepEqual(seen.alerts, [tip]);
+  host.reachable = false;
+  check();
+  host.reachable = true;
+  assert.deepEqual([check(), check()], [0, 0]);
   host.deployStatus = 0;
   assert.equal(check(), 0);
 });
