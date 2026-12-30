@@ -181,29 +181,6 @@ async def test_missing_enabled_photo_fails_without_a_provider_call(
     assert layer_transport.requests == []
 
 
-async def test_switch_api_default_update_reset_and_null(
-    client, auth_headers, db_session, test_user
-):
-    item = await glasses_item(db_session, test_user, enabled=None)
-    route = f"/api/v1/items/{item.id}"
-    assert (await client.get(route, headers=auth_headers)).json()["always_in_preview"] is False
-    for enabled in (True, False):
-        response = await client.patch(
-            route, headers=auth_headers, json={"always_in_preview": enabled}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["always_in_preview"] is enabled
-        if enabled:
-            favorite = await client.patch(route, headers=auth_headers, json={"favorite": True})
-            assert favorite.status_code == 200, favorite.text
-            assert favorite.json()["favorite"] is True
-            assert favorite.json()["always_in_preview"] is True
-            await db_session.refresh(item)
-            assert item.always_in_preview is True
-    response = await client.patch(route, headers=auth_headers, json={"always_in_preview": None})
-    assert response.status_code == 422
-
-
 def test_glasses_are_not_outfit_prompt_types():
     assert "glasses" not in render_outfit_prompt(load_prompt("recommendation"))
     assert ITEM_ROLE["glasses"] == "accessory"

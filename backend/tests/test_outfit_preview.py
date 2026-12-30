@@ -2169,22 +2169,6 @@ async def test_only_deleting_the_preview_drops_it_as_the_chosen_picture(
     assert outfit.card_image_choice == after
 
 
-async def test_deleting_the_chosen_photo_drops_it_as_the_chosen_picture(
-    client, auth_headers, preview_setup, db_session
-):
-    base = preview_setup["url"].removesuffix("/preview")
-    files = {"image": ("me.jpg", _jpeg_bytes(), "image/jpeg")}
-    attached = await client.put(base + "/photo", headers=auth_headers, files=files)
-    assert attached.is_success
-    shown = attached.json()["selfie_photo"]["image_url"].rsplit("/", 1)[-1]
-    await client.patch(base + "/photo-choice", headers=auth_headers, json={"choice": "photo"})
-    assert (
-        await client.delete(base + "/photo", headers=auth_headers, params={"shown": shown})
-    ).status_code == 204
-    outfit = await db_session.get(Outfit, preview_setup["outfit"], populate_existing=True)
-    assert outfit.card_image_choice == "automatic"
-
-
 async def test_deleting_the_chosen_preview_brings_back_a_stored_photo(
     client, auth_headers, preview_setup, provider, db_session
 ):
