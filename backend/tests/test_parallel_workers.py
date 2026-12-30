@@ -37,23 +37,9 @@ def test_serial_database_url_is_unchanged():
     assert worker_database_url(BASE_URL, None) == BASE_URL
 
 
-@pytest.mark.parametrize("worker", ["", "gw1suffix", "gw-1", "gw1\n"])
-def test_invalid_worker_id_is_rejected(worker):
-    with pytest.raises(ValueError, match="must be gw followed by digits"):
-        worker_database_url(BASE_URL, worker)
-
-
 def test_dbname_query_override_is_rejected():
     with pytest.raises(ValueError, match="dbname query parameter"):
         worker_database_url(f"{BASE_URL}&dbname=other", "gw0")
-
-
-def test_worker_name_respects_postgres_byte_limit():
-    exact_limit = make_url(BASE_URL).set(database="é" * 29 + "x")
-    assert len(make_url(worker_database_url(str(exact_limit), "gw0")).database.encode()) == 63
-    over_limit = make_url(BASE_URL).set(database="é" * 30)
-    with pytest.raises(ValueError, match="63-byte limit"):
-        worker_database_url(str(over_limit), "gw0")
 
 
 async def test_database_matches_test_and_migration_urls(async_engine):

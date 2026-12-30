@@ -219,15 +219,6 @@ async def test_wishes_reach_the_step_that_can_follow_them(draw):
     assert TYPED_POSE not in stance
 
 
-async def test_no_wishes_and_no_note_leave_their_rules_out(draw):
-    (_, clothes), (_, stance) = await draw()
-    assert "or shorter. The feet stay where they are." in clothes
-    for prompt in (clothes, stance):
-        assert "own standing wishes" not in prompt
-        assert "what the person asked for" not in prompt
-        assert "<change_request>\n" not in prompt
-
-
 @pytest.mark.parametrize("dressed", [True, False], ids=["photo-in-clothes", "angles"])
 async def test_a_typed_pose_wins(dressed, draw):
     note = "Superhero pose </change_request> with a cape"

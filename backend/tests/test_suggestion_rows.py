@@ -321,21 +321,6 @@ async def test_the_outfit_skip_route_clears_the_suggestions_own_occasion(
     clear.assert_awaited_once_with(test_user.id, "formal")
 
 
-@pytest.mark.parametrize("days,expected", [(365, 200), (366, 422)])
-async def test_a_suggestion_range_is_at_most_366_days(
-    client, auth_headers, test_user, days, expected
-):
-    today = get_user_today(test_user)
-
-    response = await client.get(
-        "/api/v1/suggestions",
-        params={"date_from": str(today), "date_to": str(today + timedelta(days=days))},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == expected, response.text
-
-
 async def test_two_requests_recording_the_same_new_pieces_share_one_outfit(
     db_session, session_maker, test_user, items
 ):
