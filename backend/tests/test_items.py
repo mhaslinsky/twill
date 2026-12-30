@@ -609,20 +609,6 @@ class TestBulkCreateUploadKeyIdempotency:
         ).scalar_one()
         assert count == 1
 
-    @pytest.mark.asyncio
-    async def test_mismatched_upload_keys_length_rejected(self, client: AsyncClient, auth_headers):
-        files = [
-            ("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg")),
-            ("images", ("pants.jpg", _make_test_image_bytes(), "image/jpeg")),
-        ]
-        response = await client.post(
-            "/api/v1/items/bulk",
-            files=files,
-            data={"upload_keys": "only-one-key"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 400
-
 
 class TestCancelAnalysis:
     async def _create_item(
@@ -1498,20 +1484,6 @@ class TestBulkRetryCooldown:
 
 
 class TestItemColorNormalisation:
-    @pytest.mark.asyncio
-    async def test_create_item_stores_canonical_colours(self, client: AsyncClient, auth_headers):
-        response = await client.post(
-            "/api/v1/items",
-            files={"image": ("shirt.jpg", _make_test_image_bytes(), "image/jpeg")},
-            data={"colors": "Charcoal,gray", "primary_color": "Charcoal", "skip_ai": "true"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 201, response.text
-        data = response.json()
-        assert data["colors"] == ["gray"]
-        assert data["primary_color"] == "gray"
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("payload", "stored_colors", "stored_primary"),

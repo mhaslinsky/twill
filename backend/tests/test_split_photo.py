@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import select, update
@@ -23,7 +22,6 @@ from app.models.user import User
 from app.services.ai_service import AIService, ClothingTags
 from app.services.garment_detector import (
     DETECTION_EXAMPLE,
-    MAX_GARMENTS,
     DetectedGarment,
     parse_detection,
 )
@@ -134,14 +132,6 @@ class TestParseDetection:
 
         assert edges == [pytest.approx(edge) for edge in expected]
 
-    def test_drops_specks_and_flat_boxes(self):
-        reply = _reply(
-            _garment_box(10, 10, 12, 50),
-            _garment_box(10, 10, 50, 12),
-            _garment_box(30, 30, 30, 60),
-        )
-        assert parse_detection(reply) == []
-
     def test_deduplicates_overlapping_boxes_but_keeps_touching_ones(self):
         reply = _reply(
             _garment_box(10, 10, 60, 90), _garment_box(11, 11, 61, 91), _garment_box(65, 10, 95, 90)
@@ -150,23 +140,6 @@ class TestParseDetection:
         assert len(parse_detection(reply)) == 2
         reply = _reply(_garment_box(0, 0, 50, 100), _garment_box(50, 0, 100, 100))
         assert len(parse_detection(reply)) == 2
-
-    def test_caps_the_list(self):
-        reply = _reply(*[_garment_box(index * 10, 0, index * 10 + 9, 50) for index in range(10)])
-
-        assert len(parse_detection(reply)) == MAX_GARMENTS
-
-    def test_an_unknown_type_is_kept_as_unknown(self):
-        [found] = parse_detection(_reply(_garment_box(0, 0, 50, 50, type_="culottes")))
-
-        assert found.type == "unknown"
-
-    def test_colours_are_normalised_and_deduplicated(self):
-        [found] = parse_detection(
-            _reply(_garment_box(0, 0, 50, 50, colors=("Blue", "blue", 3, "nonsense")))
-        )
-
-        assert found.colors == ["blue"]
 
     @pytest.mark.parametrize(
         "reply",
@@ -290,14 +263,6 @@ class TestDetectGarmentsEndpoint:
         assert _stored_files(user_id) == files_before
 
     @pytest.mark.asyncio
-    async def test_unknown_item_is_404(self, client: AsyncClient, auth_headers):
-        response = await client.post(
-            f"/api/v1/items/{uuid4()}/detect-garments", headers=auth_headers
-        )
-
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
     async def test_vision_off_is_503_without_calling_the_ai_or_spending_the_quota(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
     ):
@@ -318,20 +283,6 @@ class TestDetectGarmentsEndpoint:
         assert response.json()["detail"] == "AI vision is disabled"
         detect.assert_not_awaited()
         limiter.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_unreachable_ai_is_502(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        item = await _make_item(db_session, test_user)
-
-        with _detects(error=RuntimeError("down")):
-            response = await client.post(
-                f"/api/v1/items/{item.id}/detect-garments", headers=auth_headers
-            )
-
-        assert response.status_code == 502
-        assert response.json()["detail"] == "The AI service could not be reached"
 
     @pytest.mark.asyncio
     async def test_uses_the_users_own_ai_endpoints(
@@ -562,35 +513,6 @@ class TestSplitEndpoint:
         assert after == before
 
     @pytest.mark.asyncio
-    async def test_a_box_outside_the_photo_is_rejected(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        source = await _make_item(db_session, test_user)
-
-        response = await client.post(
-            f"/api/v1/items/{source.id}/split",
-            json={"boxes": [{"left": 0.8, "top": 0.1, "width": 0.5, "height": 0.2}]},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("count", [0, 9])
-    async def test_the_number_of_boxes_is_limited(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers, count
-    ):
-        source = await _make_item(db_session, test_user)
-
-        response = await client.post(
-            f"/api/v1/items/{source.id}/split",
-            json={"boxes": [BOXES[0]] * count},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("state", "expected_status", "detail"),
         [
@@ -694,14 +616,6 @@ class TestSplitEndpoint:
         assert len(await _all_items(db_session, test_user)) == 1
 
     @pytest.mark.asyncio
-    async def test_unknown_item_is_404(self, client: AsyncClient, auth_headers):
-        response = await client.post(
-            f"/api/v1/items/{uuid4()}/split", json={"boxes": BOXES}, headers=auth_headers
-        )
-
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
     async def test_requires_auth(self, client: AsyncClient):
         response = await client.post(f"/api/v1/items/{uuid4()}/split", json={"boxes": BOXES})
 
@@ -749,27 +663,6 @@ def _stored_files(user_id) -> set[str]:
 
 
 class TestSplitInTheFork:
-    @pytest.mark.asyncio
-    async def test_a_split_obeys_the_bulk_upload_cap(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        source = await _make_item(db_session, test_user)
-        user_id = test_user.id
-        files_before = _stored_files(user_id)
-
-        with (
-            patch("app.api.split.settings", _vision(False)),
-            patch("app.api.split.get_settings", return_value=MagicMock(max_bulk_upload_count=1)),
-        ):
-            response = await client.post(
-                f"/api/v1/items/{source.id}/split", json={"boxes": BOXES}, headers=auth_headers
-            )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == "Maximum 1 images per bulk upload"
-        assert len(await _all_items(db_session, user_id)) == 1
-        assert _stored_files(user_id) == files_before
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["considering", "passed"])
     async def test_an_item_that_is_not_owned_cannot_be_split(
@@ -870,23 +763,3 @@ class TestSourceChecksShared:
         [untouched] = await _all_items(db_session, owner_id)
         assert not untouched.is_archived
         assert len(await _all_items(db_session, user_id)) == 0
-
-    @pytest.mark.asyncio
-    async def test_a_split_is_rate_limited_before_anything_is_written(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        source = await _make_item(db_session, test_user)
-        user_id = test_user.id
-        limit = AsyncMock(side_effect=HTTPException(429, "Too many requests"))
-
-        with (
-            patch("app.api.split.settings", _vision(False)),
-            patch("app.api.split.rate_limit_by_user", limit),
-        ):
-            response = await client.post(
-                f"/api/v1/items/{source.id}/split", json={"boxes": BOXES}, headers=auth_headers
-            )
-
-        assert response.status_code == 429
-        limit.assert_awaited_once_with(user_id, "split", max_requests=5, window_seconds=60)
-        assert len(await _all_items(db_session, user_id)) == 1

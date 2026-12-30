@@ -494,6 +494,33 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         set_ai_replies(local_ai, [{"content": '{"type":"shirt"}'}, {"content": "A shirt"}])
         assert request(account, "POST", f"/items/{failed['id']}/analyze")["status"] == "queued"
         assert wait_for_ready(account, f"/items/{failed['id']}")["type"] == "shirt"
+    for color, failures in (
+        ("maroon", [{"status": 503}, {"status": 503}]),
+        ("olive", [{"content": "", "finish_reason": "length"}, {"status": 503}]),
+    ):
+        set_ai_replies(
+            local_ai,
+            [*failures, {"content": '{"type":"shirt"}'}, {"content": "A shirt"}],
+        )
+        retrying = request(
+            account,
+            "POST",
+            "/items",
+            expected=201,
+            files={"image": ("retry.jpg", photo(color), "image/jpeg")},
+        )
+        wait_for_progress(
+            account,
+            lambda progress: (
+                progress["queued"] == 1
+                and len(httpx.get(local_ai, timeout=5, trust_env=False).json()["prompts"]) >= 2
+            ),
+        )
+        pending_retry = request(account, "GET", f"/items/{retrying['id']}")
+        assert pending_retry["status"] == "processing"
+        assert pending_retry["ai_started_at"] is None
+        assert wait_for_ready(account, f"/items/{retrying['id']}")["type"] == "shirt"
+        request(account, "DELETE", f"/items/{retrying['id']}", expected=204)
     assert request(account, "PATCH", "/users/me", json={"locale": "de"})["locale"] == "de"
     tags = {
         "type": "pants",
@@ -524,6 +551,19 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     assert analyzed["ai_description"] == "Gray pants"
     assert analyzed["tagging_status"] == "tagged"
     assert analyzed["tagged_by"] == "auto" and analyzed["tagged_at"] is not None
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        calls = [
+            call
+            for call in request(account, "GET", "/ai-calls", params={"limit": 100})["items"]
+            if call["resource_id"] == single["id"]
+        ]
+        if {call["feature"] for call in calls} == {"item_tagging", "item_description"}:
+            break
+        Event().wait(0.1)
+    else:
+        pytest.fail(f"Analysis calls did not appear: {calls}")
+    assert len(calls) == 2
     prompts = httpx.get(local_ai, timeout=5, trust_env=False)
     prompts.raise_for_status()
     assert "German" not in prompts.json()["prompts"][0]
@@ -718,6 +758,15 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     outfit = request(account, "GET", f"/outfits/{look['outfit_id']}")
     assert outfit["saved_at"] is not None
     assert [item["id"] for item in outfit["items"]] == [shirt["id"]]
+    today = account.nightly_today.isoformat()
+    suggestions = request(
+        account, "GET", "/suggestions", params={"date_from": today, "date_to": today}
+    )
+    suggestion = next(entry for entry in suggestions if entry["outfit_id"] == look["outfit_id"])
+    assert suggestion["origin"] == "inspiration"
+    assert suggestion["proposed_items"] == [
+        {"item_id": shirt["id"], "position": 0, "layer_type": None}
+    ]
     pending = request(account, "GET", "/outfits", params={"status": "pending"})
     assert look["outfit_id"] not in {entry["id"] for entry in pending["outfits"]}
 

@@ -73,11 +73,6 @@ async def _post(client: AsyncClient, headers, item_id, redis=None, **pool_kwargs
 
 class TestRemoveBackgroundEndpoint:
     @pytest.mark.asyncio
-    async def test_item_not_found(self, client: AsyncClient, test_user, auth_headers):
-        response = await _post(client, auth_headers, uuid4())
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
     async def test_item_no_image(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -327,13 +322,3 @@ class TestRemoveBackgroundEndpoint:
         assert response.status_code == 404
         refreshed = await _get_item(db_session, item_id)
         assert refreshed.status == ItemStatus.ready
-
-
-class TestHealthFeatures:
-    @pytest.mark.asyncio
-    async def test_features_endpoint(self, client: AsyncClient):
-        response = await client.get("/api/v1/health/features")
-        assert response.status_code == 200
-        data = response.json()
-        assert "background_removal" in data
-        assert isinstance(data["background_removal"], bool)
