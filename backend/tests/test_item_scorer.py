@@ -431,16 +431,12 @@ class TestPairBonus:
 
 
 class TestScoreItems:
-    def test_sorts_descending(self):
-        items = [
-            _item(type="shorts"),
-            _item(type="coat"),
-        ]
-        filler = [_item() for _ in range(MIN_ITEMS_FOR_SCORING - 2)]
-        all_items = items + filler
+    def test_cold_weather_sorts_and_penalizes_shorts(self):
+        items = [_item(type="shorts") for _ in range(MIN_ITEMS_FOR_SCORING - 1)]
+        items.append(_item(type="coat"))
 
         result = score_items(
-            items=all_items,
+            items=items,
             weather=_weather(temp=5),
             occasion="casual",
             preferences=None,
@@ -454,6 +450,7 @@ class TestScoreItems:
         coat_pos = next(i for i, s in enumerate(result) if s.item.type == "coat")
         shorts_pos = next(i for i, s in enumerate(result) if s.item.type == "shorts")
         assert coat_pos < shorts_pos
+        assert all(entry.score < 0.1 for entry in result if entry.item.type == "shorts")
 
     def test_prioritizes_mandatory_items_into_top_n(self):
         items = [_item(type="shirt") for _ in range(100)]
@@ -491,21 +488,6 @@ class TestScoreItems:
         )
         assert len(result) == 10
         assert all(s.score == 1.0 for s in result)
-
-    def test_bad_weather_tanks_score(self):
-        items = [_item(type="shorts") for _ in range(MIN_ITEMS_FOR_SCORING)]
-        result = score_items(
-            items=items,
-            weather=_weather(temp=5),
-            occasion="casual",
-            preferences=None,
-            user_today=date(2026, 3, 8),
-            current_season="spring",
-            learned_prefs=None,
-            good_pairs={},
-            recently_worn_dates={},
-        )
-        assert all(s.score < 0.1 for s in result)
 
     @pytest.mark.parametrize(
         ("weather", "shirt_first"),

@@ -251,17 +251,6 @@ def test_nested_select_options_are_processed_once(monkeypatch):
     assert capture["selected_size"] == "L" and visited < 200000
 
 
-@pytest.mark.parametrize(
-    "html",
-    [
-        '<main><h1>Generic heading</h1><meta itemprop="name" content="Actual product"><img itemprop="image" src="/image.png"></main>',
-        '<head><meta itemprop="name" content="Actual product"></head><main><h1>Generic heading</h1><img itemprop="image" src="/image.png"></main>',
-    ],
-)
-def test_meta_itemprop_name_reads_content_before_h1(html):
-    assert parser.extract_product(html, URL)["name"] == "Actual product"
-
-
 def test_element_count_stops_the_reported_large_page(monkeypatch):
     calls = 0
     original = parser.ProductHTML.handle_starttag
@@ -335,17 +324,16 @@ def test_amazon_fixture_prefers_product_title_over_accessibility_heading():
 
 
 @pytest.mark.parametrize(
-    "specific",
+    "html",
     [
-        '<span itemprop="name">Product title</span>',
-        '<meta property="og:title" content="Product title">',
+        '<h1>Accessibility summary</h1><span itemprop="name">Product title</span><img itemprop="image" src="/shirt.png">',
+        '<h1>Accessibility summary</h1><meta property="og:title" content="Product title"><img itemprop="image" src="/shirt.png">',
+        '<main><h1>Generic heading</h1><meta itemprop="name" content="Product title"><img itemprop="image" src="/image.png"></main>',
+        '<head><meta itemprop="name" content="Product title"></head><main><h1>Generic heading</h1><img itemprop="image" src="/image.png"></main>',
     ],
 )
-def test_specific_titles_precede_generic_h1(specific):
-    capture = parser.extract_product(
-        "<h1>Accessibility summary</h1>" + specific + '<img itemprop="image" src="/shirt.png">', URL
-    )
-    assert capture["name"] == "Product title"
+def test_specific_titles_precede_generic_h1(html):
+    assert parser.extract_product(html, URL)["name"] == "Product title"
 
 
 def test_selected_variant_inherits_parent_images():

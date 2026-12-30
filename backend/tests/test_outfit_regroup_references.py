@@ -256,52 +256,37 @@ async def held_row(client, auth_headers, db, engine, table, row_id, types):
     return response
 
 
-async def test_apply_waits_for_a_rating_being_written_on_any_of_the_outfits(
-    client, auth_headers, db_session, async_engine, test_user
+@pytest.mark.parametrize("table", ["outfits", "family_outfit_ratings"])
+async def test_apply_waits_for_a_rating_row_being_written(
+    client, auth_headers, db_session, async_engine, test_user, table
 ):
     user_id = test_user.id
     await set_types(db_session, test_user, {})
     await belt_history(db_session, test_user)
     (shirt,) = await closet(db_session, test_user, "shirt")
-    elsewhere = await keyed(db_session, test_user, [shirt])
+    if table == "family_outfit_ratings":
+        relative = await seed_user(db_session)
+        elsewhere = await outfit(db_session, test_user, [shirt])
+        rating = FamilyOutfitRating(outfit_id=elsewhere, user_id=relative.id, rating=3)
+        db_session.add(rating)
+        await db_session.flush()
+        row_id = rating.id
+    else:
+        row_id = await keyed(db_session, test_user, [shirt])
     await db_session.commit()
     before = await state(db_session, user_id)
 
     response = await held_row(
-        client, auth_headers, db_session, async_engine, "outfits", elsewhere, {"belt": True}
+        client, auth_headers, db_session, async_engine, table, row_id, {"belt": True}
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == {
-        "error_code": "REGROUP_BUSY",
-        "message": "Try again in a moment",
-    }
-    assert await state(db_session, user_id) == before
-
-
-async def test_apply_waits_for_a_family_rating_being_edited(
-    client, auth_headers, db_session, async_engine, test_user
-):
-    relative = await seed_user(db_session)
-    await set_types(db_session, test_user, {})
-    await belt_history(db_session, test_user)
-    (shirt,) = await closet(db_session, test_user, "shirt")
-    elsewhere = await outfit(db_session, test_user, [shirt])
-    rating = FamilyOutfitRating(outfit_id=elsewhere, user_id=relative.id, rating=3)
-    db_session.add(rating)
-    await db_session.commit()
-
-    response = await held_row(
-        client,
-        auth_headers,
-        db_session,
-        async_engine,
-        "family_outfit_ratings",
-        rating.id,
-        {"belt": True},
-    )
-
-    assert response.status_code == 409, response.text
+    if table == "outfits":
+        assert response.json()["detail"] == {
+            "error_code": "REGROUP_BUSY",
+            "message": "Try again in a moment",
+        }
+        assert await state(db_session, user_id) == before
 
 
 async def until_one_waits(connection):
