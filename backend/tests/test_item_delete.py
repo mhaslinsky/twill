@@ -57,18 +57,6 @@ async def refused(client, auth_headers, db, user, item_id, reasons):
     assert await snapshot(db, user_id) == before
 
 
-async def test_deleting_an_item_that_is_in_a_wear_is_refused_and_changes_nothing(
-    client, auth_headers, db_session, test_user
-):
-    shirt, pants = await closet(db_session, test_user)
-    outfit_id = await keyed(db_session, test_user, [shirt, pants])
-    await wear(db_session, test_user, outfit_id, [shirt, pants])
-    shirt_id = shirt.id
-    await db_session.commit()
-
-    await refused(client, auth_headers, db_session, test_user, shirt_id, ["worn"])
-
-
 async def test_an_item_worn_only_as_a_logged_item_is_refused(
     client, auth_headers, db_session, test_user
 ):
@@ -316,16 +304,17 @@ async def test_files_stay_when_the_transaction_fails_and_go_when_it_commits(
     assert _exists(shared)
 
 
-async def test_a_piece_left_out_of_a_worn_outfits_wear_is_refused(
-    client, auth_headers, db_session, test_user
+@pytest.mark.parametrize("included", [False, True], ids=["left-out", "worn"])
+async def test_deleting_a_piece_of_a_worn_outfit_is_refused(
+    client, auth_headers, db_session, test_user, included
 ):
-    shirt, socks = await closet(db_session, test_user, "shirt", "socks")
-    outfit_id = await keyed(db_session, test_user, [shirt, socks])
-    await wear(db_session, test_user, outfit_id, [shirt])
-    socks_id = socks.id
+    shirt, second = await closet(db_session, test_user, "shirt", "pants" if included else "socks")
+    outfit_id = await keyed(db_session, test_user, [shirt, second])
+    await wear(db_session, test_user, outfit_id, [shirt, second] if included else [shirt])
+    item_id = shirt.id if included else second.id
     await db_session.commit()
 
-    await refused(client, auth_headers, db_session, test_user, socks_id, ["worn"])
+    await refused(client, auth_headers, db_session, test_user, item_id, ["worn"])
 
 
 @pytest.mark.parametrize(("gone", "marked"), [("socks", True), ("sneakers", False)])

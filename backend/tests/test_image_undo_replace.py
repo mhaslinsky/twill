@@ -115,7 +115,7 @@ class TestRemoveBackgroundBackup:
         assert backup_full.read_bytes() == original_bytes
 
     @pytest.mark.asyncio
-    async def test_restore_original(self, item_with_image: ClothingItem):
+    async def test_restore_original_and_missing_backup(self, item_with_image: ClothingItem):
         svc = ImageService()
         with patch("app.services.background_removal.get_provider", return_value=_mock_provider()):
             result = svc.remove_background(item_with_image.image_path)
@@ -127,10 +127,6 @@ class TestRemoveBackgroundBackup:
         assert _close(_pixel(svc.get_image_path(restored["medium_path"])), GREEN)
         assert _close(_pixel(svc.get_image_path(restored["thumbnail_path"])), GREEN)
         assert svc.get_image_path(result["original_backup_path"]).exists()
-
-    @pytest.mark.asyncio
-    async def test_restore_missing_backup_raises(self, item_with_image: ClothingItem):
-        svc = ImageService()
         with pytest.raises(ValueError, match="Backup not found"):
             svc.restore_original(
                 item_with_image.image_path, f"{item_with_image.user_id}/missing_orig.jpg"
