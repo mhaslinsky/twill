@@ -23,12 +23,9 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 describe('useOccasionOptions', () => {
-  it('lists only the featured occasions when every kept value is featured', () => {
-    const { result } = renderHook(() => useOccasionOptions(['casual', null, undefined]), { wrapper })
-    expect(result.current.map((o) => o.value)).toEqual(FEATURED_OCCASIONS.map((o) => o.value))
-  })
-
-  it('appends a stored non-featured occasion once, with its label', () => {
+  it('lists featured occasions and appends a stored non-featured one once', () => {
+    const featured = renderHook(() => useOccasionOptions(['casual', null, undefined]), { wrapper })
+    expect(featured.result.current.map((option) => option.value)).toEqual(FEATURED_OCCASIONS.map((option) => option.value))
     const { result } = renderHook(() => useOccasionOptions(['wedding', 'wedding']), { wrapper })
     const extra = result.current.slice(FEATURED_OCCASIONS.length)
     expect(extra).toEqual([{ value: 'wedding', label: constants.occasions.wedding }])
@@ -36,13 +33,11 @@ describe('useOccasionOptions', () => {
 })
 
 describe('OccasionChips', () => {
-  it('shows a selected non-featured occasion as a selected chip', () => {
-    render(<OccasionChips selected="wedding" onSelect={() => {}} />, { wrapper })
+  it('keeps a non-featured occasion and marks its selected state', () => {
+    const view = render(<OccasionChips selected="wedding" onSelect={() => {}} />, { wrapper })
     const chip = screen.getByRole('button', { name: constants.occasions.wedding })
     expect(chip).toHaveAttribute('data-selected', 'true')
-  })
-
-  it('keeps the stored occasion after another chip is picked', () => {
+    view.unmount()
     render(<OccasionChips selected="casual" extraOccasions={['wedding']} onSelect={() => {}} />, {
       wrapper,
     })

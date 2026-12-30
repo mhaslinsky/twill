@@ -98,9 +98,12 @@ it.each([[413, 'photoTooLarge'], [415, 'invalidPhoto'], [422, 'checkPhotoAndLoca
 
 it.each([
   [new File(['text'], 'look.txt', { type: 'text/plain' }), 'invalidPhoto'],
+  [new File(['photo'], 'look.heic', { type: 'image/heic' }), 'invalidPhoto'],
   [new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'look.jpg', { type: 'image/jpeg' }), 'photoTooLarge'],
 ])('rejects invalid files before uploading', async (file, key) => {
-  await openPage(); choose(file as File);
+  await openPage();
+  expect(screen.getByLabelText('inspiration.photo')).toHaveAttribute('accept', '.jpg,.jpeg,.png,.webp');
+  choose(file as File);
   expect(screen.getByRole('alert')).toHaveTextContent(`inspiration.${key}`);
   submit();
   expect(uploads()).toHaveLength(0);
@@ -162,15 +165,6 @@ it('keeps deletion disabled and blocks a second upload while a POST is pending',
   await act(async () => { resolveUpload(new Response(JSON.stringify(savedLook), { status: 201 })); });
   expect(await screen.findByText('inspiration.saved')).toBeVisible();
   expect(screen.getByRole('button', { name: 'common.delete' })).toBeEnabled();
-});
-
-it('offers only endpoint-supported image formats in the picker', async () => {
-  await openPage();
-  expect(screen.getByLabelText('inspiration.photo')).toHaveAttribute('accept', '.jpg,.jpeg,.png,.webp');
-  choose(new File(['photo'], 'look.heic', { type: 'image/heic' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('inspiration.invalidPhoto');
-  submit();
-  expect(uploads()).toHaveLength(0);
 });
 
 it('keeps the photo input disabled until an active deletion settles', async () => {

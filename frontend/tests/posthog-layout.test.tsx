@@ -55,12 +55,9 @@ it('renders yes for a signed-in account outside the list', async () => {
   expect(readSession).toHaveBeenCalledTimes(1);
 });
 
-it('renders no when signed out', async () => {
+it('disables replay when signed out or the Wardrowbe id is unresolved', async () => {
   readSession.mockResolvedValue(null);
   expect(await renderPage()).toContain('data-replay-allowed="false"');
-});
-
-it('renders no when the Wardrowbe id is unresolved', async () => {
   signedIn();
   expect(await renderPage()).toContain('data-replay-allowed="false"');
 });

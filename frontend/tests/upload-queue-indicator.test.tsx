@@ -67,6 +67,7 @@ describe('UploadQueueIndicator failures', () => {
   it('names each failed file with a translated reason instead of the server text', async () => {
     renderWith([
       failure({ filename: 'big.jpg', size: 30 * MB, errorCode: 'too_large', retryable: false }),
+      failure({ filename: 'mid.jpg', size: 5 * MB, errorCode: 'too_large', retryable: false }),
       failure({ filename: 'doc.pdf', errorCode: 'unsupported_format', retryable: false }),
       failure({ filename: 'twin.jpg', errorCode: 'duplicate', retryable: false }),
       failure({ filename: 'flaky.jpg', errorCode: 'processing_failed' }),
@@ -75,21 +76,12 @@ describe('UploadQueueIndicator failures', () => {
     expect(
       await screen.findByText('failure.tooLarge {"name":"big.jpg","limit":20}')
     ).toBeInTheDocument()
+    expect(screen.getByText('failure.tooLargeForServer {"name":"mid.jpg"}')).toBeInTheDocument()
     expect(screen.getByText('failure.unsupportedFormat {"name":"doc.pdf"}')).toBeInTheDocument()
     expect(screen.getByText('failure.duplicate {"name":"twin.jpg"}')).toBeInTheDocument()
     expect(screen.getByText('failure.generic {"name":"flaky.jpg"}')).toBeInTheDocument()
     expect(screen.queryByText('server english')).not.toBeInTheDocument()
     expect(document.querySelector('[title="server english"]')).toBeNull()
-  })
-
-  it('does not quote the app limit for a file the proxy rejected below it', async () => {
-    renderWith([
-      failure({ filename: 'mid.jpg', size: 5 * MB, errorCode: 'too_large', retryable: false }),
-    ])
-
-    expect(
-      await screen.findByText('failure.tooLargeForServer {"name":"mid.jpg"}')
-    ).toBeInTheDocument()
   })
 
   it('hides every retry action when all failures are permanent but keeps dismiss', async () => {
