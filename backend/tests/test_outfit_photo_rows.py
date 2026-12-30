@@ -129,7 +129,11 @@ async def test_deleting_a_photo_removes_its_row_and_file(
     (row,) = await photo_rows(db_session, preview_setup["user"])
     paths = dict(row.paths)
     assert on_disk(paths)
-    assert (await client.delete(url, headers=auth_headers, params={"shown": paths["image_path"].rsplit("/", 1)[-1]})).status_code == 204
+    assert (
+        await client.delete(
+            url, headers=auth_headers, params={"shown": paths["image_path"].rsplit("/", 1)[-1]}
+        )
+    ).status_code == 204
     assert await photo_rows(db_session, preview_setup["user"]) == []
     assert not on_disk(paths)
 
@@ -145,7 +149,9 @@ async def test_deleting_the_card_photo_keeps_other_photos(
     assert (await client.put(url, headers=auth_headers, files=photo())).status_code == 200
     current = (await client.get(url.removesuffix("/photo"), headers=auth_headers)).json()
     shown = current["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]
-    assert (await client.delete(url, headers=auth_headers, params={"shown": shown})).status_code == 204
+    assert (
+        await client.delete(url, headers=auth_headers, params={"shown": shown})
+    ).status_code == 204
     (row,) = await photo_rows(db_session, user_id)
     assert row.paths == kept and on_disk(kept)
 

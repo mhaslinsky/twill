@@ -895,6 +895,29 @@ class ItemService:
             washed.append(item.id)
         return washed
 
+    async def get_wash_target(self, item_id: UUID, user_id: UUID) -> ClothingItem:
+        item = await self.db.scalar(
+            select(ClothingItem)
+            .where(ClothingItem.id == item_id, ClothingItem.user_id == user_id, owned_item())
+            .options(selectinload(ClothingItem.additional_images))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if item is None:
+            raise HTTPException(404, "Item not found")
+        if never_washed(item):
+            raise HTTPException(422, "Glasses do not need washing")
+        return item
+
+    async def mark_still_clean(self, item_id: UUID, user_id: UUID) -> ClothingItem:
+        item = await self.get_wash_target(item_id, user_id)
+        item.manually_needs_wash = False
+        item.needs_wash = False
+        item.clean_count = item.quantity
+        await self.db.flush()
+        await self.db.refresh(item)
+        return item
+
     async def log_wash(
         self,
         item: ClothingItem,

@@ -90,12 +90,11 @@ def test_real_app_route_inventory(monkeypatch):
     development_app = runpy.run_path(main.__file__)["app"]
     _assert_inventory(development_app, PUBLIC_ROUTES, DOCS_ROUTES)
     routes = list(_effective_routes(development_app.routes))
-    assert any(
-        route.path == "/api/v1/items/laundry-done"
-        and "POST" in route.methods
-        and _signed_in(route.dependant)
-        for route in routes
-    )
+    for path in ("/api/v1/items/laundry-done", "/api/v1/items/{item_id}/still-clean"):
+        assert any(
+            route.path == path and "POST" in route.methods and _signed_in(route.dependant)
+            for route in routes
+        ), path
     print(f"Inventory covers {len(routes)} routes including development docs")
 
 

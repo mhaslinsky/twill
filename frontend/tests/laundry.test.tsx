@@ -18,7 +18,7 @@ vi.mock('next-intl', async (importOriginal) => ({
     { has: () => true },
   ),
 }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/api')>(),
   api: peer,
@@ -57,6 +57,31 @@ function show(component = <Laundry />) {
 
 const tick = (name: string) => screen.getByRole('checkbox', { name });
 const mark = (count: number) => screen.getByRole('button', { name: `markWashed:${count}` });
+
+it.each([false, true])('clears a dirty copy without washing it (offline: %s)', async (offline) => {
+  wash = [piece('Socks', 'socks', { quantity: 2, clean_count: 1 })];
+  vi.mocked(toast.success).mockClear();
+  peer.post.mockImplementationOnce(async () => {
+    if (offline) throw new NetworkError('offline');
+    const clean = { ...wash[0], clean_count: 2 };
+    wash = [];
+    worn = [clean];
+    return clean;
+  });
+  show();
+  const button = await screen.findByRole('button', { name: 'itemDetail.actions.stillClean: Socks' });
+  fireEvent.click(button);
+  await waitFor(() => expect(offline ? toast.error : toast.success).toHaveBeenCalledTimes(1));
+  expect(peer.post.mock.calls).toEqual([['/items/Socks/still-clean']]);
+  if (offline) {
+    expect(tick('Socks')).toBeChecked();
+    expect(screen.getByText('noneWorn')).toBeInTheDocument();
+  } else {
+    await screen.findByRole('button', { name: 'itemDetail.actions.putInWash: Socks' });
+    expect(screen.queryByRole('checkbox', { name: 'Socks' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'itemDetail.actions.stillClean: Socks' })).toBeNull();
+  }
+});
 
 it('starts with footwear unticked and sends only the checked pieces', async () => {
   show();
