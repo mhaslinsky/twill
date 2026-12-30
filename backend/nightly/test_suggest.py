@@ -490,6 +490,42 @@ def test_choose_between_suggested_socks(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_not_today_and_reject_shape_next_suggestion(account):
+    original = [add_piece(account, kind) for kind in ("t-shirt", "jeans", "sneakers")]
+    body = {
+        "occasion": "casual",
+        "weather_override": {"temperature": 20, "condition": "clear"},
+    }
+    first = request(account, "POST", "/outfits/suggest", json=body)
+    assert {piece["id"] for piece in first["items"]} == {piece["id"] for piece in original}
+    request(account, "POST", f"/suggestions/{first['suggestion_id']}/not-today")
+    repeated = request(account, "POST", "/outfits/suggest", json=body)
+    assert {piece["id"] for piece in repeated["items"]} == {piece["id"] for piece in original}
+    for kind, name in (
+        ("t-shirt", "replacement tee"),
+        ("jeans", "replacement jeans"),
+        ("sneakers", "replacement shoes"),
+    ):
+        item = add_piece(account, kind, label=name)
+        request(account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly {name}"})
+    request(account, "POST", f"/outfits/{repeated['id']}/reject")
+    replacement = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={
+            "occasion": "casual",
+            "mood": "After rejection",
+            "weather_override": {"temperature": 20, "condition": "clear"},
+        },
+    )
+    assert {piece["id"] for piece in original}.isdisjoint(
+        {piece["id"] for piece in replacement["items"]}
+    )
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_choose_socks_for_cropped_trousers(account):
     pieces = {}
     for label, kind in (

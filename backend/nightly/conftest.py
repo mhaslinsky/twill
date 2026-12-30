@@ -318,6 +318,17 @@ class AIHandler(BaseHTTPRequestHandler):
                 {"items": [number_for[f"dress {name}"] for name in group]} for group in groups
             ]
             content = json.dumps(outfits[0] if mood == "Only clash" else {"outfits": outfits})
+        elif mood == "After rejection":
+            number_for = {name: int(number) for number, name in entries}
+            labels = [
+                original if original in number_for else alternate
+                for original, alternate in (
+                    ("t-shirt", "replacement tee"),
+                    ("jeans", "replacement jeans"),
+                    ("sneakers", "replacement shoes"),
+                )
+            ]
+            content = json.dumps({"items": [number_for[label] for label in labels]})
         elif mood == "Sock advice":
             number_for = {name: int(number) for number, name in entries}
             content = json.dumps(
