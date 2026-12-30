@@ -307,7 +307,7 @@ it('draws nothing by itself when the drawing had failed by the return', async ()
   await open();
   await waitFor(() => expect(button('seeOnMe')).toBeEnabled());
   expect(draws()).toHaveLength(1);
-  expect(window.sessionStorage.getItem('try_on_waiting_v1')).toBe('[]');
+  await waitFor(() => expect(window.sessionStorage.getItem('try_on_waiting_v1')).toBe('[]'));
 });
 
 it('shows a picture that exists without drawing, and redraws an old one only on Redraw', async () => {
