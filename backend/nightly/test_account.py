@@ -151,6 +151,38 @@ def test_review_closet_statistics(server, notification_stub):
         else:
             pytest.fail("Clothing analysis did not finish")
 
+    with new_account(server, "account_dismissed_weather") as client:
+        for kind in ("t-shirt", "jeans", "sneakers"):
+            add_piece(client, kind)
+        httpx.post(
+            f"{notification_stub}/reply",
+            json={"content": json.dumps({"outfits": [{"items": [1, 2, 3]}]}), "failures": 0},
+            timeout=30,
+            trust_env=False,
+        ).raise_for_status()
+        try:
+            outfit = request(
+                client,
+                "POST",
+                "/outfits/suggest",
+                json={"occasion": "casual", "weather_override": {"temperature": 2}},
+            )
+            cards = request(client, "GET", "/suggestions")
+            card = next(row for row in cards if row["outfit_id"] == outfit["id"])
+            request(client, "POST", f"/suggestions/{card['id']}/not-today", json={})
+            request(client, "POST", "/learning/recompute")
+            learning = request(client, "GET", "/learning")
+            assert learning["profile"]["weather_preferences"] == [
+                {"weather_type": "cold", "preferred_layers": None, "success_rate": 0.0}
+            ]
+        finally:
+            httpx.post(
+                f"{notification_stub}/reply",
+                json={"content": "{}", "failures": 0},
+                timeout=30,
+                trust_env=False,
+            ).raise_for_status()
+
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
