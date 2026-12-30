@@ -239,24 +239,13 @@ class TestAuthSync:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_sync_null_email_dev_mode_returns_400(self, client: AsyncClient):
+    @pytest.mark.parametrize("email_field", [{"email": None}, {}], ids=["null", "omitted"])
+    async def test_sync_missing_email_dev_mode_returns_400(self, client: AsyncClient, email_field):
         response = await client.post(
             "/api/v1/auth/sync",
             json={
                 "external_id": "test-123",
-                "email": None,
-                "display_name": "Test User",
-            },
-        )
-        assert response.status_code == 400
-        assert "email" in response.json()["detail"].lower()
-
-    @pytest.mark.asyncio
-    async def test_sync_omitted_email_dev_mode_returns_400(self, client: AsyncClient):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={
-                "external_id": "test-123",
+                **email_field,
                 "display_name": "Test User",
             },
         )
@@ -306,7 +295,9 @@ class TestAuthSync:
 
 class TestMobileCallback:
     @pytest.mark.asyncio
-    async def test_mobile_callback_redirects_with_params(self, client: AsyncClient):
+    async def test_mobile_callback_redirects_with_success_error_or_no_params(
+        self, client: AsyncClient
+    ):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             params={"code": "test-auth-code", "state": "test-state"},
@@ -317,18 +308,12 @@ class TestMobileCallback:
         assert location.startswith("wardrowbe://auth/callback?")
         assert "code=test-auth-code" in location
         assert "state=test-state" in location
-
-    @pytest.mark.asyncio
-    async def test_mobile_callback_redirects_without_params(self, client: AsyncClient):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             follow_redirects=False,
         )
         assert response.status_code == 302
         assert response.headers["location"] == "wardrowbe://auth/callback"
-
-    @pytest.mark.asyncio
-    async def test_mobile_callback_preserves_error_params(self, client: AsyncClient):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             params={"error": "access_denied", "error_description": "User cancelled"},

@@ -139,17 +139,13 @@ def test_scorer_ranks_palette_tops_without_changing_bottom_scores(size):
         }
 
 
-def test_prompt_limits_palette_to_near_face_and_preserves_explicit_priority():
+def test_prompt_limits_palette_and_preserves_explicit_priority():
     rendered = prompt(preferences("cool-winter", ["orange"], ["navy"]))
     assert "- Color season: cool-winter" in rendered
     assert "near-face" in rendered
     assert "bottoms and shoes" in rendered
     assert "Explicit favorite and avoid colors take priority" in rendered
     assert "Learned color adjustments combine" in rendered
-
-
-def test_prompt_filters_explicit_colors_out_of_actual_palette_lists():
-    rendered = prompt(preferences("cool-winter", ["orange"], ["navy"]))
     assert "Favor: black, white, blue, purple, silver;" in rendered
     assert "avoid: brown, tan, gold, cream." in rendered
 

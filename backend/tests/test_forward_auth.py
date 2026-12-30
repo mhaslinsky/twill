@@ -876,7 +876,7 @@ class TestForwardAuthSettings:
 
 class TestForwardAuthConfigAndStatus:
     @pytest.mark.asyncio
-    async def test_config_reports_forward_auth_and_mobile_needs_oidc(self, client: AsyncClient):
+    async def test_config_reports_auth_modes_and_mobile_notice(self, client: AsyncClient):
         with patch("app.api.auth.settings", _forward_auth_only()):
             response = await client.get("/api/v1/auth/config")
 
@@ -888,8 +888,6 @@ class TestForwardAuthConfigAndStatus:
         assert "OIDC" in data["mobile_notice"]
         assert PROXY_SECRET not in response.text
 
-    @pytest.mark.asyncio
-    async def test_config_with_oidc_has_no_mobile_notice(self, client: AsyncClient):
         with patch("app.api.auth.settings", _forward_auth_and_oidc()):
             response = await client.get("/api/v1/auth/config")
 
@@ -898,8 +896,6 @@ class TestForwardAuthConfigAndStatus:
         assert data["oidc"]["enabled"] is True
         assert data["mobile_notice"] is None
 
-    @pytest.mark.asyncio
-    async def test_config_without_secret_reports_no_forward_auth(self, client: AsyncClient):
         response = await client.get("/api/v1/auth/config")
 
         data = response.json()

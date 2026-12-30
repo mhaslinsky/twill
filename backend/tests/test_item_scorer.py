@@ -369,54 +369,31 @@ class TestWeatherScoreRealItemTypes:
 
 
 class TestFormalityScore:
-    def test_exact_match(self):
+    def test_formality_matches_and_defaults(self):
         item = _item(formality="casual")
         assert _formality_score(item, "casual") == 1.0
-
-    def test_one_off(self):
-        item = _item(formality="business-casual")
-        assert _formality_score(item, "casual") == 0.5
-
-    def test_two_off(self):
-        item = _item(formality="formal")
-        assert _formality_score(item, "casual") == 0.15
-
-    def test_unknown_occasion_defaults(self):
-        item = _item(formality="casual")
         assert _formality_score(item, "picnic") == 1.0
+        assert _formality_score(_item(formality="business-casual"), "casual") == 0.5
+        assert _formality_score(_item(formality="formal"), "casual") == 0.15
 
 
 class TestSeasonScore:
-    def test_match(self):
+    def test_season_matches_and_untagged_items(self):
         item = _item(season=["summer"])
         assert _season_score(item, "summer") == 1.0
-
-    def test_adjacent(self):
-        item = _item(season=["summer"])
         assert _season_score(item, "spring") == 0.6
-
-    def test_opposite(self):
-        item = _item(season=["summer"])
         assert _season_score(item, "winter") == 0.2
-
-    def test_no_tags(self):
-        item = _item(season=[])
-        assert _season_score(item, "winter") == 1.0
-
-    def test_all_season(self):
+        assert _season_score(_item(season=[]), "winter") == 1.0
         item = _item(season=["all-season"])
         assert _season_score(item, "winter") == 1.0
         assert _season_score(item, "summer") == 1.0
         assert _season_score(item, "spring") == 1.0
         assert _season_score(item, "fall") == 1.0
 
-    def test_summer_item_in_fall_with_hot_weather(self):
+    def test_summer_item_in_fall_tracks_weather(self):
         item = _item(season=["summer"])
         hot_weather = _weather(temp=28)
         assert _season_score(item, "fall", hot_weather) == 1.0
-
-    def test_summer_item_in_fall_with_cool_weather(self):
-        item = _item(season=["summer"])
         cool_weather = _weather(temp=18)
         assert _season_score(item, "fall", cool_weather) == 0.6
 
@@ -427,78 +404,56 @@ class TestSeasonScore:
 
 
 class TestGetSeason:
-    def test_northern_hemisphere(self):
+    def test_seasons_by_latitude(self):
         assert get_season(1, 40.0) == "winter"
         assert get_season(7, 40.0) == "summer"
-
-    def test_southern_hemisphere(self):
         assert get_season(1, -33.0) == "summer"
         assert get_season(7, -33.0) == "winter"
-
-    def test_equator_defaults_north(self):
         assert get_season(1, 0.0) == "winter"
-
-    def test_none_latitude_defaults_north(self):
         assert get_season(7, None) == "summer"
 
 
 class TestRecencyScore:
-    def test_never_worn(self):
-        item = _item()
-        assert _recency_score(item, date(2026, 3, 8), 7, {}) == 1.0
-
-    def test_worn_today(self):
+    def test_recency_by_wear_date(self):
         item = _item()
         today = date(2026, 3, 8)
         assert _recency_score(item, today, 7, {item.id: today}) == 0.1
-
-    def test_beyond_avoid_days(self):
-        item = _item()
-        today = date(2026, 3, 8)
+        assert _recency_score(item, today, 7, {}) == 1.0
         worn = date(2026, 2, 20)
         assert _recency_score(item, today, 7, {item.id: worn}) == 1.0
 
 
 class TestPreferenceScore:
-    def test_fav_color_boost(self):
-        item = _item(primary_color="blue")
-        prefs = _prefs(color_favorites=["blue"])
-        assert _preference_score(item, prefs, None) == 1.1
-
-    def test_avoid_color_penalty(self):
-        item = _item(primary_color="orange")
-        prefs = _prefs(color_avoid=["orange"])
-        assert _preference_score(item, prefs, None) == 0.7
-
-    def test_learned_fav_boost(self):
-        item = _item(primary_color="blue")
-        learned = {"learned_favorite_colors": ["blue"]}
-        assert _preference_score(item, None, learned) == 1.05
-
-    def test_secondary_color_counts_as_a_favourite(self):
+    def test_favourite_colors_include_primary_and_secondary(self):
         item = _item(primary_color="white", colors=["white", "navy"])
         prefs = _prefs(color_favorites=["navy"])
         assert _preference_score(item, prefs, None) == 1.1
+        assert (
+            _preference_score(_item(primary_color="blue"), _prefs(color_favorites=["blue"]), None)
+            == 1.1
+        )
+        item = _item(primary_color="navy", colors=["navy", "blue"])
+        assert _preference_score(item, _prefs(color_favorites=["navy", "blue"]), None) == 1.1
 
-    def test_secondary_color_counts_as_an_avoided_colour(self):
+    def test_avoided_colors_include_primary_and_secondary(self):
         item = _item(primary_color="navy", colors=["navy", "orange"])
         prefs = _prefs(color_avoid=["orange"])
         assert _preference_score(item, prefs, None) == 0.7
+        assert _preference_score(_item(primary_color="orange"), prefs, None) == 0.7
+        item = _item(primary_color="Navy", colors=["White"])
+        prefs = _prefs(color_favorites=["navy"], color_avoid=["WHITE"])
+        assert _preference_score(item, prefs, None) == pytest.approx(0.8)
 
     def test_learned_preferences_look_at_every_colour(self):
         item = _item(primary_color="white", colors=["white", "navy"])
         assert _preference_score(item, None, {"learned_favorite_colors": ["navy"]}) == 1.05
         assert _preference_score(item, None, {"learned_avoid_colors": ["navy"]}) == 0.85
-
-    def test_several_matching_colours_count_once(self):
-        item = _item(primary_color="navy", colors=["navy", "blue"])
-        prefs = _prefs(color_favorites=["navy", "blue"])
-        assert _preference_score(item, prefs, None) == 1.1
-
-    def test_colour_names_match_regardless_of_case(self):
-        item = _item(primary_color="Navy", colors=["White"])
-        prefs = _prefs(color_favorites=["navy"], color_avoid=["WHITE"])
-        assert _preference_score(item, prefs, None) == pytest.approx(0.8)
+        assert (
+            _preference_score(
+                _item(primary_color="blue"), None, {"learned_favorite_colors": ["blue"]}
+            )
+            == 1.05
+        )
 
     def test_learned_style_match(self):
         item = _item(style=["casual", "minimal"])
@@ -508,20 +463,14 @@ class TestPreferenceScore:
 
 
 class TestPairBonus:
-    def test_good_pairs(self):
-        items = [_item() for _ in range(3)]
+    def test_good_pairs_bonus_is_capped(self):
+        items = [_item() for _ in range(5)]
         pairs = {items[0].id: [items[1].id, items[2].id]}
         bonus = _pair_bonus(items[0], items, pairs)
         assert bonus == 0.1
-
-    def test_capped_at_015(self):
-        items = [_item() for _ in range(5)]
-        pairs = {items[0].id: [i.id for i in items[1:]]}
+        pairs = {items[0].id: [item.id for item in items[1:]]}
         bonus = _pair_bonus(items[0], items, pairs)
         assert bonus == 0.15
-
-    def test_no_pairs(self):
-        items = [_item() for _ in range(3)]
         assert _pair_bonus(items[0], items, {}) == 0.0
 
 
