@@ -221,7 +221,7 @@ class TestTempRangeText:
         text = format_temp_range_text(weather)
         assert "large swing" in text
         assert "adaptable layers" in text
-        assert "Â°" not in text
+        assert "°" not in text
         assert not any(character.isdigit() for character in text)
 
 
