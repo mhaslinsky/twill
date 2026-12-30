@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 
-import { canonicalItemOrder } from '@/lib/studio/canonical-order';
 import { mergeAiAssist } from '@/lib/studio/ai-assist-merge';
 import { computeWarnings } from '@/lib/studio/warnings';
 import type { StudioItem } from '@/lib/studio/editor-state';
@@ -10,14 +9,6 @@ function makeItem(id: string, type: string): StudioItem {
 }
 
 const t = (key: string) => key;
-
-describe('suit role', () => {
-
-  it('sorts after mid layers and before footwear', () => {
-    const items = [makeItem('1', 'sneakers'), makeItem('2', 'suit'), makeItem('3', 'shirt')];
-    expect(canonicalItemOrder(items).map((i) => i.type)).toEqual(['shirt', 'suit', 'sneakers']);
-  });
-});
 
 describe('mergeAiAssist with multi-slot items', () => {
   it('keeps a shirt under a suit already on the canvas', () => {
@@ -55,21 +46,12 @@ describe('computeWarnings', () => {
     expect(warnings).not.toContain('warnings.multipleBottoms');
   });
 
-  it('warns when a suit is combined with trousers', () => {
-    const warnings = computeWarnings([makeItem('1', 'suit'), makeItem('2', 'pants')], t);
+  it.each([['suit', 'pants'], ['dress', 'jeans']])('warns when %s is combined with %s', (fullBody, bottoms) => {
+    const warnings = computeWarnings([makeItem('1', fullBody), makeItem('2', bottoms)], t);
     expect(warnings).toContain('warnings.multipleBottoms');
   });
 
-  it('warns when a dress is combined with trousers', () => {
-    const warnings = computeWarnings([makeItem('1', 'dress'), makeItem('2', 'jeans')], t);
-    expect(warnings).toContain('warnings.multipleBottoms');
-  });
-
-  it('still asks for bottoms when only a shirt is present', () => {
-    expect(computeWarnings([makeItem('1', 'shirt')], t)).toContain('warnings.noBottoms');
-  });
-
-  it('still asks for a top when only trousers are present', () => {
-    expect(computeWarnings([makeItem('1', 'jeans')], t)).toContain('warnings.noTop');
+  it.each([['shirt', 'warnings.noBottoms'], ['jeans', 'warnings.noTop']])('warns when %s lacks its other half', (type, warning) => {
+    expect(computeWarnings([makeItem('1', type)], t)).toContain(warning);
   });
 });

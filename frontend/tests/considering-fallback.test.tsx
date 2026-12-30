@@ -67,11 +67,6 @@ it('rejects malformed image bytes without creating a preview or item', async () 
   expect(await screen.findByRole('alert')).toHaveTextContent('imageFailed');
   expect(URL.createObjectURL).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
 });
-it('shows a recovery error for malformed stored drafts', async () => {
-  sessionStorage.setItem('considering-import:user', '{broken');
-  render(<ImportPage />); expect(await screen.findByRole('alert')).toHaveTextContent('recoveryFailed');
-});
-
 it('clears a file preview before opening a link in a new account', async () => {
   const view = render(<ImportPage />);
   fireEvent.change(screen.getByLabelText('imageDrop'), { target: { files: [new File(['png'], 'shirt.png', { type: 'image/png' })] } });
@@ -108,7 +103,7 @@ it('refuses a file draft with no File and no pending or partial save on reload',
 });
 it('does not bypass a recovery error by submitting the link form directly', async () => {
   sessionStorage.setItem('considering-import:user', '{broken');
-  render(<ImportPage />); await screen.findByText('recoveryFailed');
+  render(<ImportPage />); expect(await screen.findByRole('alert')).toHaveTextContent('recoveryFailed');
   fireEvent.change(screen.getByLabelText('link'), { target: { value: product.source_url } });
   fireEvent.submit(screen.getByLabelText('link').closest('form')!);
   expect(api.post).not.toHaveBeenCalled();
@@ -134,12 +129,9 @@ it('returns to image entry after a rejected file save and page reload', async ()
   expect(sessionStorage.length).toBe(0);
 });
 
-it('disables file selection while the profile is loading', () => {
-  user = undefined; render(<ImportPage />);
-  expect(screen.getByLabelText('imageDrop')).toBeDisabled();
-});
 it('ignores a valid drop while the profile is loading without an image error', async () => {
   user = undefined; render(<ImportPage />);
+  expect(screen.getByLabelText('imageDrop')).toBeDisabled();
   const target = screen.getByLabelText('imageDrop').parentElement!;
   await act(async () => fireEvent.drop(target, { dataTransfer: { files: [new File(['png'], 'shirt.png', { type: 'image/png' })] } }));
   expect(createImageBitmap).not.toHaveBeenCalled();

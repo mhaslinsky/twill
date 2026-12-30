@@ -16,20 +16,18 @@ function makeItem(id: string, type: string): StudioItem {
 }
 
 describe('canonicalItemOrder', () => {
-  it('sorts items by role hierarchy', () => {
+  it('sorts known roles before unknown types', () => {
     const items = [
       makeItem('1', 'sneakers'),
       makeItem('2', 'jeans'),
       makeItem('3', 't-shirt'),
+      makeItem('4', 'dress'),
+      makeItem('5', 'suit'),
+      makeItem('6', 'unknown-thing'),
+      makeItem('7', 'shirt'),
     ];
     const sorted = canonicalItemOrder(items);
-    expect(sorted.map((i) => i.type)).toEqual(['t-shirt', 'jeans', 'sneakers']);
-  });
-
-  it('puts full_body before base_top', () => {
-    const items = [makeItem('1', 'shirt'), makeItem('2', 'dress')];
-    const sorted = canonicalItemOrder(items);
-    expect(sorted[0].type).toBe('dress');
+    expect(sorted.map((item) => item.type)).toEqual(['dress', 't-shirt', 'shirt', 'suit', 'jeans', 'sneakers', 'unknown-thing']);
   });
 
   it('preserves original order within the same role', () => {
@@ -37,14 +35,6 @@ describe('canonicalItemOrder', () => {
     const sorted = canonicalItemOrder(items);
     expect(sorted.map((i) => i.id)).toEqual(['a', 'b', 'c']);
   });
-
-  it('puts unknown types at the end', () => {
-    const items = [makeItem('1', 'unknown-thing'), makeItem('2', 'shirt')];
-    const sorted = canonicalItemOrder(items);
-    expect(sorted[0].type).toBe('shirt');
-    expect(sorted[1].type).toBe('unknown-thing');
-  });
-
 
   it('gives tights a separate slot from a skirt, dress, and socks', () => {
     expect(ITEM_ROLE.tights).toBe('legwear');
@@ -163,17 +153,14 @@ describe('draft-storage', () => {
     Object.defineProperty(window, 'localStorage', { value: mockStorage, writable: true });
   });
 
-  it('saves and loads a draft', () => {
+  it('loads a draft after saving it', () => {
+    expect(loadDraft('me')).toBeNull();
     saveDraft('me', { items: ['a', 'b'], name: 'My draft', occasion: 'casual' });
     const loaded = loadDraft('me');
     expect(loaded).not.toBeNull();
     expect(loaded!.items).toEqual(['a', 'b']);
     expect(loaded!.name).toBe('My draft');
     expect(loaded!.occasion).toBe('casual');
-  });
-
-  it('returns null when no draft saved', () => {
-    expect(loadDraft('me')).toBeNull();
   });
 
   it('keeps each account its own draft', () => {

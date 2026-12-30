@@ -63,10 +63,12 @@ const mutations: [string, () => any, unknown][] = [
   ['confirm selfie', () => useConfirmSelfie(), { request_id: 'one', item_ids: ['one'], image: new File([], 'a.jpg') }],
 ]
 
-it.each(mutations)('refreshes the wears after %s', async (_name, useHook, input) => {
+it.each(mutations)('refreshes the wears after %s', async (name, useHook, input) => {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } })
   const wears = queryKeys.wears.range('2026-10-01', '2026-10-31')
   client.setQueryData(wears, [])
+  const outfitCaches = [queryKeys.outfits.all, queryKeys.outfitWearHistory]
+  for (const key of outfitCaches) client.setQueryData(key, [])
   const { result } = renderHook(useHook, {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
@@ -78,6 +80,9 @@ it.each(mutations)('refreshes the wears after %s', async (_name, useHook, input)
     } catch {}
   })
   expect(client.getQueryState(wears)?.isInvalidated).toBe(true)
+  if (['update item wash state', 'log item wear', 'mark washed'].includes(name)) {
+    for (const key of outfitCaches) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+  }
 })
 
 it('refreshes trips after Never', async () => {

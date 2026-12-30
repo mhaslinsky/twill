@@ -93,18 +93,20 @@ it('history frames the selected drawing without preview controls or a preview re
   )).toEqual([image]);
 });
 
-it('history shows the clothes alone when no picture was selected', () => {
+it('history gives the clothes full width when no picture was selected', () => {
   const wear = {
     id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items,
     photos: [{ urls: { medium_url: fixture.card_image_url! } }],
     card_image_url: null, card_image_drawn: false,
   };
-  render(<OutfitHistoryCard
+  const { container } = render(<OutfitHistoryCard
     outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
     wear={wear}
   />);
   expect(screen.getByRole('img', { name: 'Blue shirt' })).toBeVisible();
   expect(screen.getAllByRole('img')).toHaveLength(1);
+  expect(screen.queryByAltText('outfitPicture')).not.toBeInTheDocument();
+  expect(container.querySelector('[data-layout="picture-beside"]')).toBeNull();
 });
 
 it.each([
