@@ -674,7 +674,7 @@ def test_not_today_and_reject_shape_next_suggestion(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
-def test_choose_socks_for_cropped_trousers(account):
+def test_choose_socks_for_cropped_trousers(account, notification_stub):
     pieces = {}
     for label, kind in (
         ("tee", "t-shirt"),
@@ -724,6 +724,20 @@ def test_choose_socks_for_cropped_trousers(account):
         pieces[label] for label in ("tee", "chinos", "shoes", "low")
     }
     assert no_alternative["reasoning"] == "Striped socks steal it"
+    reply = httpx.post(
+        f"{notification_stub}/reply",
+        json={"content": "Cropped navy layers", "failures": 0},
+        timeout=30,
+        trust_env=False,
+    )
+    reply.raise_for_status()
+    name = request(
+        account,
+        "POST",
+        "/outfits/suggest-name",
+        json={"items": [pieces[label] for label in ("tee", "chinos", "shoes")]},
+    )
+    assert name == {"name": "Cropped navy layers", "source": "ai"}
 
 
 @pytest.mark.requires_ai
