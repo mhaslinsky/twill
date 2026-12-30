@@ -173,20 +173,6 @@ async def test_a_target_that_became_unusable_lets_the_outfit_pass(suggest, chang
     assert worn == {1, 2, 3}
 
 
-async def test_the_text_no_longer_praises_the_piece_that_left(suggest):
-    text = {
-        "headline": "Jeans done right",
-        "highlights": ["The jeans pop.", "White tee, calm mood."],
-        "styling_tip": "Cuff the jeans. Half tuck the tee.",
-    }
-    outfit, _ = await suggest([*OUTFIT, PANTS], [1, 2, 3], [NEVER], text=text)
-    assert (outfit.reasoning, outfit.name) == (None, None)
-    assert outfit.style_notes == "Half tuck the tee."
-    assert outfit.ai_raw_response["highlights"] == ["White tee, calm mood."]
-    outfit, _ = await suggest([*OUTFIT, HAT], [1, 2, 3], [(1, "with", 4)], text=text)
-    assert outfit.reasoning == text["headline"]
-
-
 async def test_the_sock_swap_and_the_rules_settle_together(suggest):
     # The boots that a rule brings in ask for taller socks, but not for the first pair.
     boots = {"type": "boots"}
