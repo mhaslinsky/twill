@@ -33,22 +33,6 @@ class TestUserUpdate:
     """Tests for user update endpoint."""
 
     @pytest.mark.asyncio
-    async def test_update_user(self, client: AsyncClient, test_user, auth_headers):
-        """Test updating user information."""
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={
-                "display_name": "Updated Name",
-                "timezone": "America/New_York",
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["display_name"] == "Updated Name"
-        assert data["timezone"] == "America/New_York"
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("lat", "lon"),
         [

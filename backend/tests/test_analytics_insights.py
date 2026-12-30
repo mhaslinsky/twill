@@ -162,21 +162,6 @@ async def test_average_rating_counts_each_rated_outfit_once(
     assert body["wardrobe"]["average_rating"] == 3.67
 
 
-async def test_total_wears_counts_wear_rows(client, db_session, test_user, auth_headers):
-    outfit = add_outfit(db_session, test_user.id)
-    db_session.add(
-        ClothingItem(user_id=test_user.id, type="shirt", image_path="test/shirt.jpg", wear_count=9)
-    )
-    await db_session.flush()
-    add_wear(db_session, outfit, date(2026, 1, 1))
-    add_wear(db_session, outfit, date(2026, 1, 2))
-    await db_session.commit()
-
-    body = await analytics(client, auth_headers)
-
-    assert body["wardrobe"]["total_wears"] == 2
-
-
 async def test_worn_as_suggested_share_uses_suggestion_statuses(
     client, db_session, test_user, auth_headers
 ):

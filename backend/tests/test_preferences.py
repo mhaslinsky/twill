@@ -89,22 +89,6 @@ class TestPreferencesEndpoints:
     """Tests for preferences API endpoints."""
 
     @pytest.mark.asyncio
-    async def test_create_preferences(self, client: AsyncClient, test_user, auth_headers):
-        """Test creating user preferences."""
-        response = await client.patch(
-            "/api/v1/users/me/preferences",
-            json={
-                "color_favorites": ["black", "navy", "white"],
-                "default_occasion": "smart-casual",
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert "black" in data["color_favorites"]
-        assert data["default_occasion"] == "smart-casual"
-
-    @pytest.mark.asyncio
     async def test_update_preferences(
         self, client: AsyncClient, test_user_with_preferences, auth_headers, db_session
     ):

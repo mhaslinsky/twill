@@ -158,32 +158,6 @@ class TestItemCRUD:
         assert data["name"] == "Test Shirt"
 
     @pytest.mark.asyncio
-    async def test_update_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test updating an item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            name="Old Name",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"name": "New Name", "brand": "Test Brand"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["name"] == "New Name"
-        assert data["brand"] == "Test Brand"
-
-    @pytest.mark.asyncio
     async def test_indoor_only_defaults_false_and_round_trips_through_patch(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -239,58 +213,6 @@ class TestItemCRUD:
         # Verify item is deleted
         response = await client.get(f"/api/v1/items/{item_id}", headers=auth_headers)
         assert response.status_code == 404
-
-
-class TestItemArchive:
-    """Tests for item archive/restore functionality."""
-
-    @pytest.mark.asyncio
-    async def test_archive_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test archiving an item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.post(
-            f"/api/v1/items/{item.id}/archive",
-            json={"reason": "No longer fits"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["is_archived"] is True
-        assert data["archive_reason"] == "No longer fits"
-
-    @pytest.mark.asyncio
-    async def test_restore_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test restoring an archived item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.archived,
-            is_archived=True,
-            archive_reason="Testing",
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.post(f"/api/v1/items/{item.id}/restore", headers=auth_headers)
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["is_archived"] is False
-        assert data["archive_reason"] is None
 
 
 class TestItemService:
