@@ -95,17 +95,7 @@ describe('wash interval editing', () => {
     expect(await save()).not.toHaveProperty('wash_interval')
   })
 
-  it('clears an override and restores the default placeholder after reload', async () => {
-    const { input } = await openEditor({ ...baseItem, wash_interval: 8, effective_wash_interval: 8 })
-    fireEvent.change(input, { target: { value: '' } })
-    expect((await save()).wash_interval).toBeNull()
-    cleanup()
-    const { input: reloaded } = await openEditor(baseItem)
-    expect(reloaded).toHaveValue(null)
-    expect(reloaded).toHaveAttribute('placeholder', 'Default: 2')
-  })
-
-  it('sets, clears, and sets an interval again', async () => {
+  it('sets, clears, reloads, and sets an interval again', async () => {
     const { input, rerender } = await openEditor(baseItem)
     const show = (item: Item) => rerender(<ItemDetailDialog item={item} open onOpenChange={() => {}} />)
     fireEvent.change(input, { target: { value: '7' } })
@@ -113,8 +103,11 @@ describe('wash interval editing', () => {
     show({ ...baseItem, wash_interval: 7, effective_wash_interval: 7 })
     fireEvent.change(startEditing(), { target: { value: '' } })
     expect((await save()).wash_interval).toBeNull()
-    show(baseItem)
-    fireEvent.change(startEditing(), { target: { value: '5' } })
+    cleanup()
+    const { input: reloaded } = await openEditor(baseItem)
+    expect(reloaded).toHaveValue(null)
+    expect(reloaded).toHaveAttribute('placeholder', 'Default: 2')
+    fireEvent.change(reloaded, { target: { value: '5' } })
     expect((await save()).wash_interval).toBe(5)
   })
 

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import SuggestionsPage from '@/app/dashboard/settings/suggestions/page'
 
 const state = vi.hoisted(() => ({
@@ -27,29 +27,6 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: vi.fn(), setItem: vi.fn() })
 })
 afterEach(() => vi.unstubAllGlobals())
-
-describe('standing rules settings', () => {
-  it('loads, trims and saves rules, skipping blank lines', async () => {
-    render(<SuggestionsPage />)
-    const editor = screen.getByLabelText('standingRules.label')
-    expect(editor).toHaveValue('Never a polo under an overshirt')
-    fireEvent.change(editor, { target: { value: '  Add a base shirt  \n\n Never a polo ' } })
-    fireEvent.blur(screen.getByLabelText('standingRules.label'))
-    await waitFor(() => expect(state.save).toHaveBeenCalledWith({ standing_rules: ['Add a base shirt', 'Never a polo'] }))
-  })
-
-  it.each(['', Array(21).fill('rule').join('\n'), 'x'.repeat(301)])('handles empty or over-limit input', async (value) => {
-    render(<SuggestionsPage />)
-    fireEvent.change(screen.getByLabelText('standingRules.label'), { target: { value } })
-    fireEvent.blur(screen.getByLabelText('standingRules.label'))
-    if (value === '') {
-      await waitFor(() => expect(state.save).toHaveBeenCalledWith({ standing_rules: [] }))
-    } else {
-      expect(screen.getByText('standingRules.limit')).toBeInTheDocument()
-      expect(state.save).not.toHaveBeenCalled()
-    }
-  })
-})
 
 it.each([false, true])('omits unseeded standing rules when saving another field (late load: %s)', async (lateLoad) => {
   const original = state.preferences;

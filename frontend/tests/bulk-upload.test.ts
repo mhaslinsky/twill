@@ -63,24 +63,11 @@ describe('mergeBulkUploadResponses', () => {
     expect(merged.successful).toBe(2)
     expect(merged.failed).toBe(1)
     expect(merged.results).toEqual([...chunkA.results, ...chunkB.results])
-  })
-
-  it('should preserve per-file results when every chunk fully fails', () => {
-    const chunk: BulkUploadResponse = {
-      total: 2,
-      successful: 0,
-      failed: 2,
-      results: [
-        { filename: 'a.jpg', success: false, error: 'Network error' },
-        { filename: 'b.jpg', success: false, error: 'Network error' },
-      ],
-    }
-
-    const merged = mergeBulkUploadResponses([chunk])
-
-    expect(merged.successful).toBe(0)
-    expect(merged.failed).toBe(2)
-    expect(merged.results).toHaveLength(2)
+    const failedChunk = { ...chunkB, total: 2, failed: 2, results: [chunkB.results[0], { ...chunkB.results[0], filename: 'd.jpg' }] }
+    const failed = mergeBulkUploadResponses([failedChunk])
+    expect(failed.successful).toBe(0)
+    expect(failed.failed).toBe(2)
+    expect(failed.results).toHaveLength(2)
   })
 })
 

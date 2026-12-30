@@ -15,54 +15,24 @@ const mockT = vi.fn((key: string, params?: Record<string, unknown>) =>
 )
 
 describe('formatWornAgo', () => {
-  const dateStrInTimezone = (timezone: string, offsetDays = 0) => {
-    const d = new Date();
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    const date = new Date(d);
-    date.setDate(date.getDate() + offsetDays);
-    return formatter.format(date);
-  };
-
-  it('should return "wornAgo.today" when days is 0', () => {
-    const dateStr = dateStrInTimezone('UTC');
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.today')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.today')
-  })
-
-  it('should return "wornAgo.yesterday" when days is 1', () => {
-    const dateStr = dateStrInTimezone('UTC', -1);
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.yesterday')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.yesterday')
-  })
-
-  it('should return "wornAgo.daysAgo" with days param when days > 1', () => {
-    const dateStr = dateStrInTimezone('UTC', -5);
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.daysAgo:{"days":5}')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
-  })
-
-
-  it('counts whole days across a daylight-saving change in the browser zone', () => {
+  it('labels whole days across a daylight-saving change in the browser zone', () => {
     const originalTz = process.env.TZ
     process.env.TZ = 'Australia/Sydney'
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-05T03:00:00Z'))
     try {
+      mockT.mockClear()
+      expect(formatWornAgo('2026-10-05', 'Australia/Sydney', mockT)).toBe('wornAgo.today')
       expect(formatWornAgo('2026-10-04', 'Australia/Sydney', mockT)).toBe('wornAgo.yesterday')
       expect(formatWornAgo('2026-09-30', 'Australia/Sydney', mockT)).toBe(
         'wornAgo.daysAgo:{"days":5}'
       )
+      expect(formatWornAgo('2026-10-05', 'UTC', mockT)).toBe('wornAgo.today')
+      expect(formatWornAgo('2026-10-04', 'UTC', mockT)).toBe('wornAgo.yesterday')
+      expect(formatWornAgo('2026-09-30', 'UTC', mockT)).toBe('wornAgo.daysAgo:{"days":5}')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.today')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.yesterday')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
     } finally {
       vi.useRealTimers()
       process.env.TZ = originalTz
@@ -71,22 +41,7 @@ describe('formatWornAgo', () => {
 })
 
 describe('chunkArray utility', () => {
-  it('should split items evenly across chunks', () => {
-    const result = chunkArray([1, 2, 3, 4], 2)
-    expect(result).toEqual([[1, 2], [3, 4]])
-  })
-
-  it('should return a single chunk when items fit within size', () => {
-    const result = chunkArray([1, 2, 3], 20)
-    expect(result).toEqual([[1, 2, 3]])
-  })
-
-  it('should return an empty array for empty input', () => {
-    const result = chunkArray([], 20)
-    expect(result).toEqual([])
-  })
-
-  it('should not lose or duplicate items across many chunks', () => {
+  it('splits items into chunks without losing or duplicating them', () => {
     const items = Array.from({ length: 45 }, (_, i) => i)
     const result = chunkArray(items, 20)
     expect(result).toEqual([
@@ -95,6 +50,9 @@ describe('chunkArray utility', () => {
       items.slice(40, 45),
     ])
     expect(result.flat()).toEqual(items)
+    expect(chunkArray([1, 2, 3, 4], 2)).toEqual([[1, 2], [3, 4]])
+    expect(chunkArray([1, 2, 3], 20)).toEqual([[1, 2, 3]])
+    expect(chunkArray([], 20)).toEqual([])
   })
 })
 
@@ -127,34 +85,22 @@ describe('date helpers', () => {
       vi.useFakeTimers()
     })
 
-    it('keeps the local day just before midnight west of UTC', () => {
+    it('formats the local day on either side of UTC with zero padding', () => {
       inTimezone('America/New_York')
       vi.setSystemTime(new Date('2026-03-15T03:30:00Z'))
       expect(formatDateKey(new Date())).toBe('2026-03-14')
-    })
-
-    it('keeps the local day just after midnight east of UTC', () => {
       inTimezone('Asia/Kathmandu')
       vi.setSystemTime(new Date('2026-03-14T20:00:00Z'))
       expect(formatDateKey(new Date())).toBe('2026-03-15')
-    })
-
-    it('zero-pads month and day', () => {
       expect(formatDateKey(new Date(2026, 0, 5))).toBe('2026-01-05')
     })
   })
 
   describe('formatShortDate', () => {
-    it('formats a date key as the same local calendar day west of UTC', () => {
+    it('formats date keys and Date objects in the given locale', () => {
       inTimezone('America/Los_Angeles')
       expect(formatShortDate('2026-10-05', 'en')).toBe('Mon, Oct 5')
-    })
-
-    it('uses the given locale rather than the runtime default', () => {
       expect(formatShortDate('2026-10-05', 'de')).toBe('Mo., 5. Okt.')
-    })
-
-    it('accepts a Date', () => {
       expect(formatShortDate(new Date(2026, 9, 5), 'en')).toBe('Mon, Oct 5')
     })
   })

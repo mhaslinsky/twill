@@ -173,6 +173,7 @@ it('reverts a failed save to the last successful value and reports failure', asy
 it('saves text only on blur, preserving a draft across a preferences refresh', async () => {
   const { rerender } = render(<SuggestionsPage />);
   const editor = screen.getByLabelText('standingRules.label');
+  expect(editor).toHaveValue('Original');
   fireEvent.change(editor, { target: { value: '  New rule  \n\n Another rule' } });
   state.preferences = { ...state.preferences, variety_level: 'high' };
   rerender(<SuggestionsPage />);

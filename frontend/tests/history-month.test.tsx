@@ -94,11 +94,13 @@ function mount(page = <HistoryPage />) {
 const dayButton = (date: number) => screen.getByRole('button', { name: new RegExp(`October ${date}(,|$)`) });
 const space = () => document.querySelector('[data-month-space]') as HTMLElement;
 
-it('shows an empty month with every day and no worn pieces', async () => {
+it('shows an empty month and says nothing was logged on a selected day', async () => {
   mount();
   expect(await screen.findByText('month.empty')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /October \d+/ })).toHaveLength(31);
   expect(screen.queryByText('mostWorn')).not.toBeInTheDocument();
+  fireEvent.click(dayButton(3));
+  expect(await screen.findByText('month.nothing')).toBeInTheDocument();
 });
 
 it('counts clothes and shoes worn twice, without socks, underwear or accessories', async () => {
@@ -146,13 +148,6 @@ it('opens a day on a tap, closes it on the second, and keeps the space below the
   expect(address.search).toBe('month=2026-10');
 });
 
-it('says nothing was logged on a bare day', async () => {
-  mount();
-  await screen.findByText('month.empty');
-  fireEvent.click(dayButton(3));
-  expect(await screen.findByText('month.nothing')).toBeInTheDocument();
-});
-
 it('moves between months by button and asks only for the month shown', async () => {
   mount();
   await screen.findByText('month.empty');
@@ -181,18 +176,24 @@ it('keeps a late evening wear on its own day and month', async () => {
   expect(dayButton(30).querySelector('img')).toBeNull();
 });
 
-it('marks a planned day and lists each suggestion with its own pieces', async () => {
+it('lists a wear and each planned suggestion with its own pieces', async () => {
+  wears = [worn('one', '2026-10-15', outfit('a', 'Worn look'))];
   suggestions = [suggested('one', '2026-10-15'), suggested('two', '2026-10-15')];
   cards = [
-    { ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('red')]) },
-    { ...suggested('two', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('blue')]) },
+    { ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('red'), piece('coat', 'coat'), piece('tee'), piece('jeans', 'jeans'), piece('boots', 'boots'), piece('knit', 'sweater'), piece('socks', 'socks')], { card_image_choice: 'automatic', card_image_url: '/stored.jpg', selfie_photo: { medium_url: '/own.jpg' } }) },
+    { ...suggested('two', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('blue')], { card_image_choice: 'preview', card_image_url: '/stored.jpg', selfie_photo: { medium_url: '/own.jpg' } }) },
   ];
   mount();
   await waitFor(() => expect(dayButton(15).querySelector('[data-mark="scheduled"]')).not.toBeNull());
   fireEvent.click(dayButton(15));
   const links = await screen.findAllByRole('link', { name: /Planned look/ });
-  expect(links.map((link) => link.querySelector('img')?.getAttribute('src'))).toEqual(['/photos/red.jpg', '/photos/blue.jpg']);
+  expect(Array.from(links[0].querySelectorAll('img'), (image) => image.getAttribute('src')).sort())
+    .toEqual(['/photos/boots.jpg', '/photos/coat.jpg', '/photos/jeans.jpg', '/photos/knit.jpg', '/photos/red.jpg', '/photos/tee.jpg']);
+  expect(links[1].querySelector('img')).toHaveAttribute('src', '/photos/blue.jpg');
   expect(links[0]).toHaveTextContent('legendScheduled');
+  expect(within(space()).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    '/dashboard/outfits/a', '/dashboard/outfits/p', '/dashboard/outfits/p',
+  ]);
 });
 
 it('keeps the wears when suggestions fail and never says nothing was logged', async () => {
@@ -224,19 +225,6 @@ it('titles an outfit without a name the way the outfit cards do', async () => {
   expect(await screen.findByRole('link', { name: /Warm layers for rain/ })).toBeInTheDocument();
 });
 
-it.each(['automatic', 'preview'])('shows a planned day as its pieces, not the outfit’s stored %s picture', async (choice) => {
-  suggestions = [suggested('one', '2026-10-15')];
-  const look = outfit('p', 'Planned look', [piece('red')], {
-    card_image_choice: choice, card_image_url: '/stored.jpg', selfie_photo: { medium_url: '/own.jpg' },
-  });
-  cards = [{ ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: look }];
-  mount();
-  await screen.findByText('month.empty');
-  fireEvent.click(dayButton(15));
-  const link = await screen.findByRole('link', { name: /Planned look/ });
-  expect(Array.from(link.querySelectorAll('img'), (image) => image.getAttribute('src'))).toEqual(['/photos/red.jpg']);
-});
-
 it('keeps head and feet of a drawn picture in the small tiles', async () => {
   wears = [worn('one', '2026-10-15', outfit('a', 'Drawn look', [], { card_image_choice: 'preview', card_image_url: '/ai.jpg', card_image_drawn: true }))];
   mount();
@@ -263,18 +251,6 @@ it('keeps the day’s wears when only its cards fail', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent('suggestedError');
 });
 
-it('lists a wear and then a suggestion still planned for the same day', async () => {
-  wears = [worn('one', '2026-10-15', outfit('a', 'Worn look'))];
-  cards = [{ ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look') }];
-  mount();
-  await waitFor(() => expect(dayButton(15).querySelector('img')).not.toBeNull());
-  fireEvent.click(dayButton(15));
-  await screen.findByRole('link', { name: /Planned look/ });
-  expect(within(space()).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-    '/dashboard/outfits/a', '/dashboard/outfits/p',
-  ]);
-});
-
 it('lists the same outfit twice when it was worn twice that day', async () => {
   const look = outfit('a', 'Twice look');
   wears = [worn('one', '2026-10-15', look), worn('two', '2026-10-15', look)];
@@ -282,16 +258,4 @@ it('lists the same outfit twice when it was worn twice that day', async () => {
   await waitFor(() => expect(dayButton(15)).toHaveTextContent('152'));
   fireEvent.click(dayButton(15));
   expect(await screen.findAllByRole('link', { name: /Twice look/ })).toHaveLength(2);
-});
-
-it('shows every main piece of a planned day, and leaves the small ones out', async () => {
-  const items = [piece('coat', 'coat'), piece('tee'), piece('jeans', 'jeans'), piece('boots', 'boots'), piece('knit', 'sweater'), piece('socks', 'socks')];
-  cards = [{ ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', items) }];
-  suggestions = [suggested('one', '2026-10-15')];
-  mount();
-  await screen.findByText('month.empty');
-  fireEvent.click(dayButton(15));
-  const link = await screen.findByRole('link', { name: /Planned look/ });
-  expect(Array.from(link.querySelectorAll('img'), (image) => image.getAttribute('src')).sort())
-    .toEqual(['/photos/boots.jpg', '/photos/coat.jpg', '/photos/jeans.jpg', '/photos/knit.jpg', '/photos/tee.jpg']);
 });
