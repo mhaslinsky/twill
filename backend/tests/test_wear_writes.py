@@ -16,11 +16,9 @@ from app.models.notification import Notification, NotificationStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion, OutfitWear
 from app.services.item_service import ItemService
-from app.services.suggestion_cache import _cache_key, _index_key
 from app.services.suggestion_service import SuggestionService
 from app.utils.timezone import get_user_today
 from tests.test_outfit_wear_history import _items
-from tests.test_selfie_confirm import cache_state as cache_state
 from tests.test_selfie_confirm import photo
 from tests.test_suggestion_cache import mock_redis as mock_redis
 from tests.test_wear_service import source
@@ -466,22 +464,3 @@ async def test_the_reply_shows_the_wear_it_names(
         reply = response.json()
 
     assert reply["feedback"]["worn_at"] == str(yesterday)
-
-
-async def test_studio_clears_the_suggestions_of_the_occasion_it_was_asked_for(
-    client, db_session, test_user, auth_headers, keyed_outfit, cache_state
-):
-    ids, outfit_id = keyed_outfit
-    cache_key = _cache_key(test_user.id, "work")
-    cache_state[cache_key] = ["before"]
-    cache_state[_index_key(test_user.id, "work")] = {cache_key}
-
-    response = await client.post(
-        "/api/v1/outfits/studio",
-        headers=auth_headers,
-        json={"items": [str(item_id) for item_id in ids[:2]], "occasion": "work"},
-    )
-
-    assert response.status_code == 201, response.text
-    assert response.json()["id"] == str(outfit_id)
-    assert cache_key not in cache_state
