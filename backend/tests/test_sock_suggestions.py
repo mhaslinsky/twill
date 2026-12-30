@@ -222,6 +222,8 @@ class TestSuggestionSwap:
         assert outfit.style_notes == "Half tuck the tee. keep the laces loose."
         assert outfit.ai_raw_response["highlights"] == ["Navy chinos keep it calm."]
         assert outfit.name is None
+        answer = {"items": [1], "headline": "Calm navy", "styling_tip": "Half tuck."}
+        assert without_sock_text(answer, ["Red"]) == answer
 
     @pytest.mark.parametrize(("sock_ids", "expected"), [([5, 6], 5), ([6, 5], 6), (None, 5)])
     async def test_a_cached_option_is_swapped_in_its_saved_order(
@@ -262,11 +264,6 @@ class TestSuggestionSwap:
             [1, 2, 3, 4],
         )
         assert worn == {1, 2, 3, 5}
-
-
-def test_text_without_socks_is_left_alone():
-    answer = {"items": [1], "headline": "Calm navy", "styling_tip": "Half tuck."}
-    assert without_sock_text(answer, ["Red"]) == answer
 
 
 class TestItemResponses:
