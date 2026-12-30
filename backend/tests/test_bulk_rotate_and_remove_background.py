@@ -122,27 +122,6 @@ class TestBulkRotate:
             mock_redis.enqueue_job.return_value.job_id = "rotate-job-id"
             mock_create_pool.return_value = mock_redis
 
-            await client.post(
-                "/api/v1/items/bulk/rotate",
-                headers=auth_headers,
-                json={"item_ids": [str(item_id)]},
-            )
-
-        db_session.expire_all()
-        assert (await _get_item(db_session, item_id)).ai_started_at is None
-
-    @pytest.mark.asyncio
-    async def test_defaults_to_clockwise(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        item = await _make_item(db_session, test_user)
-        item_id = item.id
-
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "rotate-job-id"
-            mock_create_pool.return_value = mock_redis
-
             response = await client.post(
                 "/api/v1/items/bulk/rotate",
                 headers=auth_headers,
@@ -152,71 +131,38 @@ class TestBulkRotate:
         assert response.status_code == 200
         assert response.json()["queued"] == 1
         assert mock_redis.enqueue_job.call_args.args[2] == "cw"
+        db_session.expire_all()
+        assert (await _get_item(db_session, item_id)).ai_started_at is None
 
+    @pytest.mark.parametrize("missing", [True, False], ids=["missing-item", "missing-image"])
     @pytest.mark.asyncio
-    async def test_missing_item_counts_as_failed(
-        self, client: AsyncClient, auth_headers, test_user
+    async def test_missing_item_or_image_counts_as_failed(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user, missing
     ):
+        item_id = uuid4()
+        if not missing:
+            item = ClothingItem(
+                user_id=test_user.id, type="shirt", image_path="", status=ItemStatus.ready
+            )
+            db_session.add(item)
+            await db_session.commit()
+            await db_session.refresh(item)
+            item_id = item.id
         with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
             mock_create_pool.return_value = AsyncMock()
 
             response = await client.post(
                 "/api/v1/items/bulk/rotate",
                 headers=auth_headers,
-                json={"item_ids": [str(uuid4())], "direction": "cw"},
+                json={"item_ids": [str(item_id)], "direction": "cw"},
             )
 
         assert response.status_code == 200
         body = response.json()
         assert body["queued"] == 0
         assert body["failed"] == 1
-        assert len(body["errors"]) == 1
-
-    @pytest.mark.asyncio
-    async def test_item_without_image_counts_as_failed(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        item = ClothingItem(
-            user_id=test_user.id, type="shirt", image_path="", status=ItemStatus.ready
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_create_pool.return_value = AsyncMock()
-
-            response = await client.post(
-                "/api/v1/items/bulk/rotate",
-                headers=auth_headers,
-                json={"item_ids": [str(item.id)], "direction": "cw"},
-            )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["queued"] == 0
-        assert body["failed"] == 1
-
-    @pytest.mark.asyncio
-    async def test_select_all_queues_every_item(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        await _make_item(db_session, test_user)
-        await _make_item(db_session, test_user)
-
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "rotate-job-id"
-            mock_create_pool.return_value = mock_redis
-
-            response = await client.post(
-                "/api/v1/items/bulk/rotate",
-                headers=auth_headers,
-                json={"select_all": True, "direction": "ccw"},
-            )
-
-        assert response.status_code == 200
-        assert response.json()["queued"] == 2
+        if missing:
+            assert len(body["errors"]) == 1
 
     @pytest.mark.asyncio
     async def test_skips_items_currently_processing(

@@ -87,6 +87,8 @@ class TestExplicitIdListIsCapped:
 
         assert response.status_code == 200
         assert response.json()["deleted"] == 2
+        assert response.json()["has_more"] is False
+        assert response.json()["next_cursor"] is None
 
     @pytest.mark.parametrize(
         "path,payload",
@@ -150,6 +152,7 @@ class TestSelectAllIsWalkedInBatches:
             body = response.json()
             deleted += body["deleted"]
             if not body["has_more"]:
+                assert body["next_cursor"] is None
                 break
             cursor = body["next_cursor"]
 
@@ -159,22 +162,9 @@ class TestSelectAllIsWalkedInBatches:
         )
         assert remaining.scalars().all() == []
 
-    @pytest.mark.asyncio
-    async def test_last_batch_reports_no_cursor(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user, cap_of_two
-    ):
-        await _make_item(db_session, test_user)
-
-        response = await client.post(
-            "/api/v1/items/bulk/delete",
-            headers=auth_headers,
-            json={"select_all": True},
-        )
-
-        body = response.json()
-        assert body["has_more"] is False
-        assert body["next_cursor"] is None
-
+    @pytest.mark.parametrize(
+        ("count", "direction", "has_more"), [(5, "cw", True), (2, "ccw", False)]
+    )
     @pytest.mark.asyncio
     async def test_rotate_select_all_only_queues_up_to_the_cap(
         self,
@@ -184,19 +174,23 @@ class TestSelectAllIsWalkedInBatches:
         test_user,
         cap_of_two,
         fake_redis,
+        count,
+        direction,
+        has_more,
     ):
-        for _ in range(5):
+        for _ in range(count):
             await _make_item(db_session, test_user)
 
         response = await client.post(
             "/api/v1/items/bulk/rotate",
             headers=auth_headers,
-            json={"select_all": True, "direction": "cw"},
+            json={"select_all": True, "direction": direction},
         )
 
         body = response.json()
+        assert response.status_code == 200
         assert body["queued"] == 2
-        assert body["has_more"] is True
+        assert body["has_more"] is has_more
         assert fake_redis.enqueue_job.await_count == 2
 
     @pytest.mark.asyncio
@@ -222,22 +216,6 @@ class TestSelectAllIsWalkedInBatches:
         assert body["queued"] == 2
         assert body["has_more"] is True
         assert fake_redis.enqueue_job.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_explicit_ids_never_report_a_cursor(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user, cap_of_two
-    ):
-        item = await _make_item(db_session, test_user)
-
-        response = await client.post(
-            "/api/v1/items/bulk/delete",
-            headers=auth_headers,
-            json={"item_ids": [str(item.id)]},
-        )
-
-        body = response.json()
-        assert body["has_more"] is False
-        assert body["next_cursor"] is None
 
     @pytest.mark.asyncio
     async def test_cursor_walk_respects_excluded_ids(

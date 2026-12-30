@@ -51,48 +51,6 @@ async def family_viewer(db, member: User, *, name: str, own_family: bool = False
     return viewer
 
 
-async def test_family_feed_lists_one_entry_per_wear(
-    client, db_session, studio_user, wardrobe_items
-):
-    today = get_user_today(studio_user)
-    pieces = [item.id for item in wardrobe_items[:2]]
-    third = wardrobe_items[2].id
-    earlier = await logged_wear(db_session, studio_user, pieces, today - timedelta(days=1))
-    latest = await logged_wear(db_session, studio_user, pieces, today)
-    earlier_id, latest_id, outfit_id = earlier.id, latest.id, latest.outfit_id
-    assert earlier.outfit_id == outfit_id
-    unworn = await source(db_session, studio_user, [third], day=today)
-    db_session.add(
-        OutfitSuggestion(
-            user_id=studio_user.id,
-            outfit_id=unworn.id,
-            suggested_for=today,
-            origin="on_demand",
-            proposed_items=[],
-        )
-    )
-    viewer = await family_viewer(db_session, studio_user, name="Viewer")
-    legacy_copies = await db_session.scalar(
-        select(func.count()).select_from(Outfit).where(Outfit.user_id == studio_user.id)
-    )
-    assert legacy_copies > 2
-    app.dependency_overrides[get_current_user] = lambda: viewer
-
-    response = await client.get(f"/api/v1/families/members/{studio_user.id}/wears")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["total"] == 2
-    assert [entry["wear_id"] for entry in body["entries"]] == [str(latest_id), str(earlier_id)]
-    assert {entry["outfit_id"] for entry in body["entries"]} == {str(outfit_id)}
-    assert [entry["local_date"] for entry in body["entries"]] == [
-        str(today),
-        str(today - timedelta(days=1)),
-    ]
-    for entry in body["entries"]:
-        assert {item["id"] for item in entry["items"]} == {str(item_id) for item_id in pieces}
-
-
 @pytest.mark.parametrize("case", ["no_family", "other_family"])
 async def test_family_feed_is_refused_outside_the_family(
     client, db_session, studio_user, wardrobe_items, case
@@ -199,16 +157,40 @@ async def test_family_feed_shows_each_wears_own_occasion(
 ):
     today = get_user_today(studio_user)
     pieces = [item.id for item in wardrobe_items[:2]]
-    await logged_wear(db_session, studio_user, pieces, today - timedelta(days=1), "work")
-    await logged_wear(db_session, studio_user, pieces, today, "date")
+    earlier = await logged_wear(db_session, studio_user, pieces, today - timedelta(days=1), "work")
+    latest = await logged_wear(db_session, studio_user, pieces, today, "date")
+    earlier_id, latest_id, outfit_id = earlier.id, latest.id, latest.outfit_id
+    assert earlier.outfit_id == outfit_id
+    unworn = await source(db_session, studio_user, [wardrobe_items[2].id], day=today)
+    db_session.add(
+        OutfitSuggestion(
+            user_id=studio_user.id,
+            outfit_id=unworn.id,
+            suggested_for=today,
+            origin="on_demand",
+            proposed_items=[],
+        )
+    )
     viewer = await family_viewer(db_session, studio_user, name="Viewer")
+    legacy_copies = await db_session.scalar(
+        select(func.count()).select_from(Outfit).where(Outfit.user_id == studio_user.id)
+    )
+    assert legacy_copies > 2
     app.dependency_overrides[get_current_user] = lambda: viewer
 
     response = await client.get(f"/api/v1/families/members/{studio_user.id}/wears")
 
     assert response.status_code == 200, response.text
+    assert response.json()["total"] == 2
     entries = response.json()["entries"]
-    assert len({entry["outfit_id"] for entry in entries}) == 1
+    assert [entry["wear_id"] for entry in entries] == [str(latest_id), str(earlier_id)]
+    assert {entry["outfit_id"] for entry in entries} == {str(outfit_id)}
+    assert [entry["local_date"] for entry in entries] == [
+        str(today),
+        str(today - timedelta(days=1)),
+    ]
+    for entry in entries:
+        assert {item["id"] for item in entry["items"]} == {str(item_id) for item_id in pieces}
     assert [entry["occasion"] for entry in entries] == ["date", "work"]
 
 
@@ -354,8 +336,8 @@ async def test_removing_a_family_rating_deletes_only_your_own(
     }
 
 
-@pytest.mark.parametrize("case", ["outsider", "other_family", "missing_outfit"])
-async def test_removing_a_family_rating_is_refused_outside_the_family(
+@pytest.mark.parametrize("case", ["outsider", "other_family", "missing_outfit", "missing_rating"])
+async def test_removing_a_family_rating_requires_access_and_a_rating(
     client, db_session, studio_user, wardrobe_items, case
 ):
     wear = await logged_wear(
@@ -368,7 +350,8 @@ async def test_removing_a_family_rating_is_refused_outside_the_family(
         db_session, studio_user, name="Viewer", own_family=case == "other_family"
     )
     outfit_id = wear.outfit_id
-    db_session.add(FamilyOutfitRating(outfit_id=outfit_id, user_id=viewer.id, rating=4))
+    rating_owner = studio_user.id if case == "missing_rating" else viewer.id
+    db_session.add(FamilyOutfitRating(outfit_id=outfit_id, user_id=rating_owner, rating=4))
     if case == "outsider":
         viewer.family_id = None
     await db_session.commit()
@@ -377,28 +360,10 @@ async def test_removing_a_family_rating_is_refused_outside_the_family(
 
     response = await client.delete(f"/api/v1/families/outfits/{target}/rating")
 
-    expected = {"outsider": 403, "other_family": 403, "missing_outfit": 404}
+    expected = {"outsider": 403, "other_family": 403, "missing_outfit": 404, "missing_rating": 404}
     assert response.status_code == expected[case]
     kept = select(func.count()).where(FamilyOutfitRating.outfit_id == outfit_id)
     assert await db_session.scalar(kept) == 1
-
-
-async def test_removing_a_family_rating_that_does_not_exist_returns_404(
-    client, db_session, studio_user, wardrobe_items
-):
-    wear = await logged_wear(
-        db_session,
-        studio_user,
-        [item.id for item in wardrobe_items[:2]],
-        get_user_today(studio_user),
-    )
-    outfit_id = wear.outfit_id
-    viewer = await family_viewer(db_session, studio_user, name="Viewer")
-    app.dependency_overrides[get_current_user] = lambda: viewer
-
-    response = await client.delete(f"/api/v1/families/outfits/{outfit_id}/rating")
-
-    assert response.status_code == 404
 
 
 async def outfit_occasion(db, outfit_id: UUID, occasion: str) -> None:

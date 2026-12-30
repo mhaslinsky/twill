@@ -46,36 +46,28 @@ def tiny_pixel_ceiling(monkeypatch):
 
 class TestPixelCeiling:
     @pytest.mark.asyncio
-    async def test_oversized_image_is_rejected(self, test_user: User, tiny_pixel_ceiling):
+    @pytest.mark.parametrize("size", [(300, 300), (800, 800)], ids=["within-limit", "oversized"])
+    async def test_pixel_ceiling_on_upload_and_hash(
+        self, test_user: User, tiny_pixel_ceiling, size
+    ):
         svc = ImageService()
-
+        data = _png(size)
+        if size == (300, 300):
+            paths = await svc.process_and_store(
+                user_id=test_user.id,
+                image_data=data,
+                original_filename="ok.png",
+            )
+            assert Image.open(svc.get_image_path(paths["image_path"])).size == size
+            return
         with pytest.raises(ImageTooLargeError) as excinfo:
             await svc.process_and_store(
-                user_id=test_user.id,
-                image_data=_png((800, 800)),
-                original_filename="huge.png",
+                user_id=test_user.id, image_data=data, original_filename="huge.png"
             )
-
         assert "0.6" in str(excinfo.value)
         assert "0.1" in str(excinfo.value)
-
-    @pytest.mark.asyncio
-    async def test_image_at_the_ceiling_is_accepted(self, test_user: User, tiny_pixel_ceiling):
-        svc = ImageService()
-
-        paths = await svc.process_and_store(
-            user_id=test_user.id,
-            image_data=_png((300, 300)),
-            original_filename="ok.png",
-        )
-
-        assert Image.open(svc.get_image_path(paths["image_path"])).size == (300, 300)
-
-    def test_phash_rejects_oversized_image(self, tiny_pixel_ceiling):
-        svc = ImageService()
-
         with pytest.raises(ImageTooLargeError):
-            svc.compute_phash(_png((800, 800)), "huge.png")
+            svc.compute_phash(data, "huge.png")
 
     @pytest.mark.asyncio
     async def test_ceiling_applies_after_draft_so_large_jpegs_still_load(
@@ -96,54 +88,33 @@ class TestPixelCeiling:
 
 
 class TestDraftDecode:
-    def test_jpeg_is_drafted_down_before_decode(self, monkeypatch):
+    @pytest.mark.parametrize("size", [(1000, 700), (1200, 1200)])
+    def test_draft_never_undershoots_the_target_size(self, monkeypatch, size):
         monkeypatch.setattr(
             image_service_module, "ORIGINAL", replace(image_service_module.ORIGINAL, max_px=300)
         )
         svc = ImageService()
 
-        image = svc._open_bounded(_jpeg((1200, 1200)), ".jpg")
-
-        assert image.size == (300, 300)
-
-    def test_draft_never_undershoots_the_target_size(self, monkeypatch):
-        monkeypatch.setattr(
-            image_service_module, "ORIGINAL", replace(image_service_module.ORIGINAL, max_px=300)
-        )
-        svc = ImageService()
-
-        image = svc._open_bounded(_jpeg((1000, 700)), ".jpg")
+        image = svc._open_bounded(_jpeg(size), ".jpg")
 
         assert image.size[0] >= 300
         assert image.size[1] >= 300
+        if size == (1200, 1200):
+            assert image.size == (300, 300)
 
-    def test_hash_is_unchanged_for_sources_the_draft_does_not_reduce(self):
-        # Duplicate detection compares new uploads against hashes stored before
-        # the draft decode existed. Draft only reduces once both dimensions are
-        # at least twice SIZES["original"], so for every ordinary camera photo
-        # the stored hash must stay bit-identical.
-        data = _photo_like_jpeg((4032, 3024))
+    @pytest.mark.parametrize(("size", "reduced"), [((4032, 3024), False), ((9600, 7200), True)])
+    def test_draft_hash_remains_compatible_with_original(self, size, reduced):
+        data = _photo_like_jpeg(size)
         full_res = Image.open(BytesIO(data)).convert("RGB")
-
         drafted = ImageService()._open_bounded(data, ".jpg")
-
-        assert drafted.size == full_res.size
-        assert ImageService()._phash_of(drafted) == str(imagehash.phash(full_res))
-
-    def test_hash_survives_a_draft_that_does_reduce(self):
-        # Above the draft threshold the hash is computed from a DCT-scaled
-        # decode rather than the native buffer. That is lossy for synthetic
-        # high-frequency patterns, but photographic content stays inside
-        # is_duplicate's threshold, which is what the heuristic needs.
-        data = _photo_like_jpeg((9600, 7200))
-        full_res = Image.open(BytesIO(data)).convert("RGB")
-
-        drafted = ImageService()._open_bounded(data, ".jpg")
-
-        assert drafted.size == (4800, 3600)
-        assert ImageService.is_duplicate(
-            str(imagehash.phash(full_res)), ImageService()._phash_of(drafted)
-        )
+        if reduced:
+            assert drafted.size == (4800, 3600)
+            assert ImageService.is_duplicate(
+                str(imagehash.phash(full_res)), ImageService()._phash_of(drafted)
+            )
+        else:
+            assert drafted.size == full_res.size
+            assert ImageService()._phash_of(drafted) == str(imagehash.phash(full_res))
 
     @pytest.mark.asyncio
     async def test_drafted_upload_still_stores_correct_dimensions(self, test_user: User):

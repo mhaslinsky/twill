@@ -97,17 +97,15 @@ async def test_buying_the_belt_leaves_one_outfit_with_both_stories_and_the_belt(
     )
     assert redirect == "item_bought"
     assert await state(db_session, belt_id) == "bought"
-
-
-async def test_the_name_edited_latest_wins(client, auth_headers, db_session, test_user):
-    user_id = test_user.id
-    real, _preview, _worn, belt = await belt_pair(db_session, test_user)
-    belt_id = belt.id
-    await db_session.commit()
-
-    assert (await buy(client, auth_headers, belt_id)).status_code == 200
-
-    assert (await outfits(db_session, user_id))[real].name == "With belt"
+    if not preview_first:
+        assert row.name == "With belt"
+    rating = await client.put(
+        f"/api/v1/outfits/{real}/rating", json={"rating": 2}, headers=auth_headers
+    )
+    old = await client.get(f"/api/v1/outfit-records/{preview}", headers=auth_headers)
+    assert rating.status_code == 200, rating.text
+    assert (await outfits(db_session, user_id))[real].rating == 2
+    assert old.status_code == 200 and old.json()["id"] == str(real)
 
 
 async def test_a_lone_preview_only_changes_its_key(client, auth_headers, db_session, test_user):
@@ -345,25 +343,6 @@ async def test_a_failure_in_the_merge_buys_nothing(client, auth_headers, db_sess
     # What the request's session does on any error.
     await db_session.rollback()
     await unchanged_after_failure(db_session, user_id, belt_id, before)
-
-
-async def test_rating_after_buying_lands_on_the_one_that_is_left(
-    client, auth_headers, db_session, test_user
-):
-    user_id = test_user.id
-    real, preview, _worn, belt = await belt_pair(db_session, test_user)
-    belt_id = belt.id
-    await db_session.commit()
-    assert (await buy(client, auth_headers, belt_id)).status_code == 200
-
-    response = await client.put(
-        f"/api/v1/outfits/{real}/rating", json={"rating": 2}, headers=auth_headers
-    )
-    old = await client.get(f"/api/v1/outfit-records/{preview}", headers=auth_headers)
-
-    assert response.status_code == 200, response.text
-    assert (await outfits(db_session, user_id))[real].rating == 2
-    assert old.status_code == 200 and old.json()["id"] == str(real)
 
 
 async def test_a_preview_takes_the_wear_lock_before_the_purchase_row(

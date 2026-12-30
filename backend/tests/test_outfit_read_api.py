@@ -64,8 +64,9 @@ async def list_records(client, headers, **params):
     return response.json()
 
 
-async def test_unanswered_suggestion_only_appears_under_to_rate(
-    client, db_session, test_user, auth_headers
+@pytest.mark.parametrize("action", ["not-today", "never"])
+async def test_to_rate_includes_unanswered_and_excludes_answered_suggestions(
+    client, db_session, test_user, auth_headers, action
 ):
     items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
     suggestion = await suggest(
@@ -79,9 +80,22 @@ async def test_unanswered_suggestion_only_appears_under_to_rate(
     to_rate = await list_records(client, auth_headers, view="to-rate", page_size=1)
     assert [record["id"] for record in to_rate["outfits"]] == [str(suggestion.outfit_id)]
     assert (to_rate["total"], to_rate["has_more"]) == (1, False)
+    if action == "never":
+        earlier = await suggest(
+            db_session,
+            test_user,
+            list(items.values()),
+            get_user_today(test_user) - timedelta(days=1),
+        )
+        assert earlier.outfit_id == suggestion.outfit_id
+    response = await client.post(
+        f"/api/v1/suggestions/{suggestion.id}/{action}", headers=auth_headers
+    )
+    assert response.status_code == 200, response.text
+    assert (await list_records(client, auth_headers, view="to-rate"))["outfits"] == []
 
 
-async def test_rated_unworn_outfit_appears_in_default_list(
+async def test_rated_or_saved_unworn_outfit_appears_in_default_list(
     client, db_session, test_user, auth_headers
 ):
     items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
@@ -105,16 +119,6 @@ async def test_rated_unworn_outfit_appears_in_default_list(
     await db_session.commit()
     assert (await list_records(client, auth_headers))["total"] == 0
     assert (await list_records(client, auth_headers, view="to-rate"))["total"] == 1
-
-
-async def test_saved_unrated_outfit_appears_in_default_list(
-    client, db_session, test_user, auth_headers
-):
-    items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
-    suggestion = await suggest(
-        db_session, test_user, list(items.values()), get_user_today(test_user)
-    )
-    outfit = await db_session.get(Outfit, suggestion.outfit_id)
     outfit.saved_at = datetime.now(UTC)
     await db_session.commit()
 
@@ -144,26 +148,6 @@ async def test_to_rate_skips_worn_outfit_even_with_an_unanswered_suggestion(
         for entry in result["suggested_dates"]
     )
     assert (await list_records(client, auth_headers, view="to-rate"))["total"] == 0
-
-
-@pytest.mark.parametrize("action", ["not-today", "never"])
-async def test_to_rate_skips_answered_suggestions(
-    client, db_session, test_user, auth_headers, action
-):
-    items = await wardrobe(db_session, test_user.id, "t-shirt")
-    today = get_user_today(test_user)
-    suggestion = await suggest(db_session, test_user, list(items.values()), today)
-    if action == "never":
-        earlier = await suggest(
-            db_session, test_user, list(items.values()), today - timedelta(days=1)
-        )
-        assert earlier.outfit_id == suggestion.outfit_id
-    assert (await list_records(client, auth_headers, view="to-rate"))["total"] == 1
-    response = await client.post(
-        f"/api/v1/suggestions/{suggestion.id}/{action}", headers=auth_headers
-    )
-    assert response.status_code == 200, response.text
-    assert (await list_records(client, auth_headers, view="to-rate"))["outfits"] == []
 
 
 async def test_to_rate_includes_suggestion_auto_skipped_by_another_wear(
