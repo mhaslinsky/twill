@@ -22,8 +22,9 @@ export function routeChanges(env: NodeJS.ProcessEnv, cwd = process.cwd()) {
   return {
     'docs-only': event === 'pull_request' && paths.length > 0 &&
       paths.every(path => path.endsWith('.md') || path.startsWith('docs/')),
-    docker: paths.some(path => /^(Dockerfile(?:\..+)?|requirements.*\.txt|package(?:-lock)?\.json)$/u
-      .test(path.split('/').at(-1) ?? '')),
+    docker: paths.some(path => path.startsWith('frontend/patches/') ||
+      /^(Dockerfile(?:\..+)?|\.dockerignore|docker-entrypoint\.sh|check_rembg_image\.sh|requirements.*\.txt|package(?:-lock)?\.json)$/u
+        .test(path.split('/').at(-1) ?? '')),
   }
 }
 
