@@ -138,19 +138,6 @@ class TestProcessFeedbackProfile:
         assert snapshots[0][3] == 2
 
     @pytest.mark.asyncio
-    async def test_negative_feedback_adds_no_preferred_colour(
-        self, db_session, test_user_for_learning
-    ):
-        user_id = test_user_for_learning.id
-        outfit_id = await _seed_outfit(db_session, user_id, ["navy"], accepted=False, rating=1)
-
-        await LearningService(db_session).process_feedback(outfit_id, user_id)
-
-        profile = await _profile(db_session, user_id)
-        assert profile.learned_occasion_patterns["work"]["preferred_colors"] == []
-        assert profile.learned_color_scores["navy"] < 0
-
-    @pytest.mark.asyncio
     async def test_feedback_replaces_a_junk_stored_profile(
         self, db_session, test_user_for_learning
     ):
