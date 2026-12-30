@@ -140,6 +140,9 @@ describe('leg length and sock height', () => {
     ['chinos', 'leg_length'],
     ['Shorts', 'leg_length'],
     ['socks', 'sock_height'],
+    ['skirt', null],
+    ['shirt', null],
+    ['', null],
   ])('knows which length %s has', (type, key) => {
     expect(lengthKeyOf(type)).toBe(key)
   })

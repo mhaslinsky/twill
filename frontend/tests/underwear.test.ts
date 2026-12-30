@@ -4,9 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { ITEM_ROLE, ROLE_VALUES } from '@/lib/generated/garment-vocabulary';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/locales';
 import { canonicalItemOrder, slotsForType } from '@/lib/studio/canonical-order';
-import { CLOTHING_SUBTYPES } from '@/lib/types';
+import { CLOTHING_TYPES, CLOTHING_SUBTYPES } from '@/lib/types';
 
 describe('underwear', () => {
+  it('is available in the picker with all six subtypes', () => {
+    expect(CLOTHING_TYPES.map((type) => type.value)).toContain('underwear');
+    expect(CLOTHING_SUBTYPES.underwear).toEqual([
+      'boxer-briefs', 'briefs', 'boxers', 'trunks', 'compression', 'long-underwear',
+    ]);
+  });
 
   it.each(SUPPORTED_LOCALES)('labels underwear in %s', (locale) => {
     const labels = JSON.parse(readFileSync(

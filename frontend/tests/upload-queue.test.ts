@@ -4,9 +4,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   enqueueFiles,
   getPendingUploads,
+  markDone,
   markRetryable,
   markTerminal,
   markPendingForRetry,
+  dismiss,
   purgeAbandoned,
   requestPersistedStorage,
   getStoragePersisted,
@@ -71,6 +73,12 @@ describe('enqueueFiles', () => {
 })
 
 describe('status transitions', () => {
+  it('markDone deletes the record entirely (blob not kept around)', async () => {
+    const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
+    await markDone(staged[0])
+    expect(await getPendingUploads()).toHaveLength(0)
+  })
+
   it('markRetryable increments attempts and returns the record to pending', async () => {
     const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
     await markRetryable(staged[0], 'network error')
@@ -81,6 +89,16 @@ describe('status transitions', () => {
     expect(record.terminal).toBe(false)
     expect(record.attempts).toBe(2)
     expect(record.lastError).toBe('network error again')
+  })
+
+  it('markTerminal marks failed and terminal, keeps the record visible', async () => {
+    const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
+    await markTerminal(staged[0], 'invalid image format')
+
+    const [record] = await getPendingUploads()
+    expect(record.status).toBe('failed')
+    expect(record.terminal).toBe(true)
+    expect(record.lastError).toBe('invalid image format')
   })
 
   it('markPendingForRetry resets attempts, unlike the automatic-retry path', async () => {
@@ -96,6 +114,12 @@ describe('status transitions', () => {
     expect(record.lastError).toBeNull()
   })
 
+  it('dismiss removes a pending or failed record', async () => {
+    const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
+    await markTerminal(staged[0], 'bad file')
+    await dismiss(staged[0])
+    expect(await getPendingUploads()).toHaveLength(0)
+  })
 })
 
 describe('purgeAbandoned', () => {

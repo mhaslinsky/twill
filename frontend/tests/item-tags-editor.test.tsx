@@ -79,6 +79,12 @@ describe('ItemTagsEditor', () => {
     expect(screen.getByLabelText('Secondary color')).toHaveTextContent('White')
   })
 
+  it('changes a single-value tag', () => {
+    const { last } = renderEditor()
+    pick('Pattern', 'Plaid')
+    expect(last().pattern).toBe('plaid')
+    expect(screen.getByLabelText('Pattern')).toHaveTextContent('Plaid')
+  })
 
   it('clears a tag with None', () => {
     const { last } = renderEditor()

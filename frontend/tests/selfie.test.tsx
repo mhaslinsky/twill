@@ -99,6 +99,12 @@ describe('selfie analysis', () => {
     view.unmount();
     expect(revoke).toHaveBeenCalledWith('blob:selfie');
   });
+  it('cancelling selection clears the preview without uploading', async () => {
+    mount();
+    fireEvent.change(screen.getByLabelText('choosePhoto'), { target: { files: [] } });
+    expect(requestMock).not.toHaveBeenCalled();
+    expect(screen.queryByAltText('photoAlt')).not.toBeInTheDocument();
+  });
 });
 
 

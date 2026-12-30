@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { StarRatingDisplay, StarRatingInput } from '@/components/shared/star-rating'
 import { RATING_MAX } from '@/lib/generated/scales'
+import { sourceFiles } from './source-files'
 
 vi.unmock('next-intl')
 
@@ -44,5 +45,15 @@ describe('StarRatingDisplay', () => {
   it('reads as one image with the rating out of the maximum', () => {
     render(<StarRatingDisplay value={4} />, { wrapper })
     expect(screen.getByRole('img', { name: `Rated 4 stars out of ${RATING_MAX}` })).toBeInTheDocument()
+  })
+})
+
+describe('star rows', () => {
+  it('are all rendered through the shared star rating component', () => {
+    const offenders = sourceFiles()
+      .filter((f) => f.path !== 'components/shared/star-rating.tsx' && f.path !== 'lib/rating.ts')
+      .filter((f) => f.text.includes('RATING_STARS'))
+      .map((f) => f.path)
+    expect(offenders).toEqual([])
   })
 })

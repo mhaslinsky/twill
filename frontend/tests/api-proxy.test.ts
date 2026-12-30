@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import { GET, POST, PUT, PATCH, DELETE } from '@/app/api/v1/[...path]/route'
+import { GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS } from '@/app/api/v1/[...path]/route'
 
 function mockBackend(response: Response) {
   const spy = vi.fn().mockResolvedValue(response)
@@ -31,6 +31,15 @@ describe('/api/v1 catch-all proxy', () => {
   })
 
   describe('backend resolution', () => {
+    it('routes to BACKEND_URL at request time', async () => {
+      process.env.BACKEND_URL = 'http://renamed-backend:8000'
+      const spy = mockBackend(new Response('{}', { status: 200 }))
+
+      await GET(new NextRequest('http://localhost:3000/api/v1/users/me'))
+
+      expect(targetOf(spy)).toBe('http://renamed-backend:8000/api/v1/users/me')
+    })
+
     it('honors a BACKEND_URL change without re-importing the module', async () => {
       process.env.BACKEND_URL = 'http://first-host:8000'
       const first = mockBackend(new Response('{}', { status: 200 }))
@@ -76,6 +85,11 @@ describe('/api/v1 catch-all proxy', () => {
       )
     })
 
+    it('does not re-encode already-encoded path segments', async () => {
+      const spy = mockBackend(new Response('{}', { status: 200 }))
+      await GET(new NextRequest('http://localhost:3000/api/v1/items/a%2Fb'))
+      expect(targetOf(spy)).toBe('http://backend:8000/api/v1/items/a%2Fb')
+    })
   })
 
   describe('gzip handling', () => {
@@ -145,6 +159,12 @@ describe('/api/v1 catch-all proxy', () => {
   })
 
   describe('methods and bodies', () => {
+    it('sends no body on GET', async () => {
+      const spy = mockBackend(new Response('{}', { status: 200 }))
+      await GET(new NextRequest('http://localhost:3000/api/v1/items'))
+      expect(initOf(spy).body).toBeUndefined()
+      expect(initOf(spy).duplex).toBeUndefined()
+    })
 
     it('streams the body with duplex half on POST', async () => {
       const spy = mockBackend(new Response('{}', { status: 201 }))
@@ -170,6 +190,15 @@ describe('/api/v1 catch-all proxy', () => {
       expect(initOf(spy).method).toBe(method)
     })
 
+    it('forwards HEAD and OPTIONS without a body', async () => {
+      const headSpy = mockBackend(new Response(null, { status: 200 }))
+      await HEAD(new NextRequest('http://localhost:3000/api/v1/items', { method: 'HEAD' }))
+      expect(initOf(headSpy).body).toBeUndefined()
+
+      const optSpy = mockBackend(new Response(null, { status: 204 }))
+      await OPTIONS(new NextRequest('http://localhost:3000/api/v1/items', { method: 'OPTIONS' }))
+      expect(initOf(optSpy).method).toBe('OPTIONS')
+    })
   })
 
   describe('status and error handling', () => {

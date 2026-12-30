@@ -5,6 +5,7 @@ const ORIGIN = 'https://wardrobe.example'
 
 describe('safeCallbackUrl', () => {
   it.each([
+    ['/dashboard/outfits', '/dashboard/outfits'],
     ['/dashboard/outfits?page=2#top', '/dashboard/outfits?page=2#top'],
     [`${ORIGIN}/dashboard/wardrobe?x=1`, '/dashboard/wardrobe?x=1'],
     ['dashboard/history', '/dashboard/history'],
@@ -31,6 +32,7 @@ describe('safeCallbackUrl', () => {
     ['http://wardrobe.example/dashboard'],
     ['https://wardrobe.example.evil.example/dashboard'],
     ['javascript:alert(1)'],
+    [' javascript:alert(1)'],
     ['data:text/html,<script>alert(1)</script>'],
     ['/%E0%A4%A'],
   ])('falls back to /dashboard for %j', (value) => {

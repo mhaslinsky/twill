@@ -126,3 +126,11 @@ it('reads the analyzing label over a white photo', () => {
   const mixed = ink.map((value, index) => value * shade + paper[index] * (1 - shade));
   expect(ratio(luminance(resolve(values, '--photo-paper')), relativeLuminance(mixed))).toBeGreaterThanOrEqual(4.5);
 });
+
+it('keeps raw colors out of the purpose tokens', () => {
+  const purpose = rules(sheet).filter((rule) => rule.selector === ':root,\n  .dark');
+  expect(purpose).toHaveLength(1);
+  purpose[0].walkDecls(/^--/, (declaration) => {
+    expect(declaration.value, declaration.prop).toMatch(/^var\(--palette-[\w-]+\)$/);
+  });
+});

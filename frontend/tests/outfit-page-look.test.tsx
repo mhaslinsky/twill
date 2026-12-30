@@ -166,6 +166,17 @@ it('dates an outfit worn several times by its last wear and names the others onc
   expect(screen.queryByText('Not worn yet')).not.toBeInTheDocument()
 })
 
+it('keeps every action of the page within reach', async () => {
+  renderPage()
+  await screen.findByText('Not worn yet')
+  expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/dashboard/history')
+  expect(screen.getByRole('group', { name: 'Your rating' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Wear today' })).toBeEnabled()
+  fireEvent.keyDown(screen.getByRole('button', { name: 'More actions' }), { key: 'Enter' })
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(
+    ['Wear on…', 'Edit', 'New outfit from this', 'Add note', 'Save to Outfits', 'Back to Outfits', 'Delete'],
+  )
+})
 
 it('clears a rating from the menu and shows the occasion without inner labels', async () => {
   record = { ...emptyRecord, rating: 2 }
@@ -183,6 +194,11 @@ it('clears a rating from the menu and shows the occasion without inner labels', 
   vi.unstubAllGlobals()
 })
 
+it('calls a watch strap a band', async () => {
+  outfit = { ...base, items: [{ id: 'strap', type: 'accessories', subtype: 'watch', name: 'Navy strap' }] }
+  renderPage()
+  expect(await screen.findByText('Band')).toBeInTheDocument()
+})
 
 it('logs today from Wear today', async () => {
   post.mockResolvedValue({ id: 'o1' })
@@ -204,6 +220,13 @@ it('offers a new outfit from this one, unless a piece is not bought', async () =
   expect(screen.getByRole('menuitem', { name: 'New outfit from this' })).toHaveAttribute('aria-disabled', 'true')
 })
 
+it('puts small pieces together after the main ones', async () => {
+  outfit = { ...base, items: [{ id: 'belt', type: 'belt', name: 'Belt' }, { id: 'jeans', type: 'jeans', name: 'Jeans' }, ...base.items] }
+  renderPage()
+  await screen.findByText('Not worn yet')
+  const links = screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/dashboard/wardrobe'))
+  expect(links.map((link) => link.getAttribute('href')!.split('=')[1])).toEqual(['jeans', 'belt', 'socks'])
+})
 
 // Each save stays open until the test answers it.
 function heldRatingSaves() {
@@ -312,6 +335,13 @@ it('lets the menu scroll on a short screen', async () => {
   await screen.findByText('Not worn yet')
   fireEvent.keyDown(screen.getByRole('button', { name: 'More actions' }), { key: 'Enter' })
   expect(screen.getByRole('menu')).toHaveClass('max-h-[var(--radix-dropdown-menu-content-available-height)]', 'overflow-y-auto')
+})
+
+it('keeps the piece column tall enough beside a very wide photo', async () => {
+  outfit = { ...base, selfie_photo: photo }
+  renderPage()
+  await screen.findByText('Not worn yet')
+  expect(document.querySelector('[data-layout="picture-beside"]')).toHaveClass('lg:min-h-64')
 })
 
 it('keeps every piece reachable when there are more than fit', async () => {

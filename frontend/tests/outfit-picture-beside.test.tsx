@@ -28,8 +28,17 @@ const outfit = (count: number, cardImageUrl: string | null) => ({
 }) as Outfit;
 
 describe('outfit picture beside the pieces', () => {
+  it('puts the pieces in the left column and the picture in the right one', () => {
+    const { container } = render(<OutfitPictureBeside src={picture} alt="Look"><p>Pieces</p></OutfitPictureBeside>);
+    const layout = container.querySelector('[data-layout="picture-beside"]')!;
+    expect(layout).toHaveClass('grid-cols-2');
+    expect(layout.children).toHaveLength(2);
+    expect(layout.children[0]).toContainElement(screen.getByText('Pieces'));
+    expect(layout.children[1]).toContainElement(screen.getByAltText('Look'));
+    expect(screen.getByAltText('Look')).toHaveAttribute('src', picture);
+  });
 
-  it.each([null, undefined])('gives the pieces the full width when the picture is %j', (source) => {
+  it.each([null, undefined, ''])('gives the pieces the full width when the picture is %j', (source) => {
     const { container } = render(<OutfitPictureBeside src={source} alt="Look"><p>Pieces</p></OutfitPictureBeside>);
     expect(container.querySelector('[data-layout="picture-beside"]')).toBeNull();
     expect(container.firstElementChild).toBe(screen.getByText('Pieces'));
@@ -74,6 +83,15 @@ describe('outfit picture beside the pieces', () => {
     expect(tile).toHaveTextContent('wash');
   });
 
+  it('keeps card pieces four across with no picture', () => {
+    const { container } = render(<OutfitCard outfit={outfit(5, null)} />);
+    expect(container.querySelector('[data-layout="picture-beside"]')).toBeNull();
+    const grid = container.querySelector<HTMLElement>('.grid')!;
+    expect(grid.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))');
+    expect(grid.style.gridTemplateRows).toBe('repeat(2, minmax(0, 1fr))');
+    expect(grid.children[0]).not.toHaveClass('aspect-square');
+    expect(screen.queryByAltText('Look')).not.toBeInTheDocument();
+  });
 
   function renderWear(photo: string | null) {
     return render(<OutfitHistoryCard
@@ -87,6 +105,13 @@ describe('outfit picture beside the pieces', () => {
     />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}><LightboxProvider>{children}</LightboxProvider></QueryClientProvider> });
   }
 
+  it('puts the history picture beside the pieces and keeps the preview control below', () => {
+    const { container } = renderWear(picture);
+    const layout = container.querySelector('[data-layout="picture-beside"]')!;
+    expect(layout.children[0]).toContainElement(screen.getAllByText('shirt')[0]);
+    expect(layout.children[1]).toContainElement(screen.getByAltText('outfitPicture'));
+    expect(layout).not.toContainElement(screen.getByRole('button', { name: 'show' }));
+  });
 
   it('gives history pieces the full width with no picture', () => {
     const { container } = renderWear(null);

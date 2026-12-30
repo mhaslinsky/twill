@@ -47,6 +47,23 @@ describe('garment vocabulary', () => {
     );
   });
 
+  it.each(SUPPORTED_LOCALES)('never offers a type as an example in the %s subtype field', (locale) => {
+    const typeNames = new Set<string>([
+      ...CLOTHING_TYPES.map((type) => type.value),
+      ...Object.values(constantLabels(locale, 'types')).map((label) => label.toLowerCase()),
+    ]);
+    const placeholder: string = JSON.parse(
+      readFileSync(resolve(MESSAGES_PATH, locale, 'wardrobe.json'), 'utf8'),
+    ).itemDetail.placeholders.subtype;
+    // Drops the leading "e.g." in whatever form the locale writes it ("z. B.", "例：", "예:").
+    const examples = placeholder
+      .replace(/^(e\.g\.|z\. B\.|ex\.|es\.|[^:：]*[:：])\s*/, '')
+      .split(/[,、，]/)
+      .map((word) => word.trim().toLowerCase());
+
+    expect(examples.length).toBeGreaterThan(1);
+    expect(examples.filter((word) => typeNames.has(word))).toEqual([]);
+  });
 
   it('gives every stored colour a six-digit hex swatch', () => {
     expect(CLOTHING_COLORS.filter((c) => !/^#[0-9A-Fa-f]{6}$/.test(c.hex))).toEqual([]);

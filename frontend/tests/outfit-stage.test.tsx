@@ -39,7 +39,42 @@ it.each([
   expect(screen.queryAllByRole('status').map((line) => line.textContent)).toEqual(said ? ['drawingdrawingTime'] : [])
 })
 
+it('puts the inks and the shade on the page', async () => {
+  render(stage('/one.webp'))
+  fireEvent.load(screen.getByRole('img'))
+  const section = screen.getByRole('region')
+  await waitFor(() => expect(section).toHaveAttribute('data-tl', 'light'))
+  expect(section).toHaveAttribute('data-bl', 'dark')
+  expect(section.querySelector('[data-shade="top"]')).toHaveStyle({ height: '113px' })
+  expect(section.querySelector('[data-shade="bottom"]')).toBeNull()
+})
+it('measures a new picture of the same outfit', async () => {
+  const { rerender } = render(stage('/one.webp'))
+  fireEvent.load(screen.getByRole('img'))
+  await waitFor(() => expect(measure).toHaveBeenCalled())
+  rerender(stage('/two.webp'))
+  measure.mockClear()
+  fireEvent.load(screen.getByRole('img'))
+  await waitFor(() => expect(measure.mock.calls.some((call) => call[1].getAttribute('src') === '/two.webp')).toBe(true))
+})
 
+it('puts the words on the plate in its own ink and leaves a picture to be measured', async () => {
+  const items = [{ id: 'shirt', type: 'shirt', name: 'Shirt', image_url: '/shirt.webp' }]
+  const look = (picture: string | null) => (
+    <OutfitStage current={{ label: 'label', outfit: { id: 'a', name: 'Look', occasion: 'casual', items, card_image_url: picture } as unknown as Outfit }} />
+  )
+  const { rerender } = render(look(null))
+  const section = screen.getByRole('region')
+  for (const corner of ['tl', 'tr', 'bl', 'br']) expect(section).toHaveAttribute(`data-${corner}`, 'plate')
+  expect(screen.getByText('label').parentElement).toHaveClass('group-data-[bl=plate]/stage:text-plate-foreground')
+  expect(screen.getByRole('img', { name: 'Shirt' })).toHaveClass('clothes-picture')
+
+  rerender(look('/person.webp'))
+  const photo = screen.getByRole('img')
+  expect(photo).not.toHaveClass('clothes-picture')
+  fireEvent.load(photo)
+  await waitFor(() => expect(section).toHaveAttribute('data-tl', 'light'))
+})
 
 it('does not measure when the fonts arrive for a picture that was swiped away', async () => {
   let fontsLoaded = () => {}
@@ -90,9 +125,31 @@ it('keeps quiet about a failed drawing of the next picture behind', () => {
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
+it('measures again when dark mode is switched', async () => {
+  render(stage('/one.webp'))
+  fireEvent.load(screen.getByRole('img'))
+  await waitFor(() => expect(measure).toHaveBeenCalled())
+  measure.mockClear()
+  document.documentElement.classList.add('dark')
+  try { await waitFor(() => expect(measure).toHaveBeenCalled()) }
+  finally { document.documentElement.classList.remove('dark') }
+})
 
 it('does not call an unread picture a failed drawing', () => {
   drawn.unread = true
   render(pictured({ card_image_url: '/ai.webp', card_image_choice: 'preview' }))
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('shows the whole picture in a box of its shape, and gives pieces all the room', () => {
+  const { rerender } = render(pictured({ card_image_url: '/square.webp' }))
+  const section = screen.getByRole('region')
+  const picture = screen.getByRole('img')
+  expect(picture).toHaveClass('object-contain')
+  expect(Number(section.style.getPropertyValue('--picture'))).toBeCloseTo(2 / 3)
+  Object.defineProperties(picture, { naturalWidth: { value: 900 }, naturalHeight: { value: 900 } })
+  fireEvent.load(picture)
+  expect(section.style.getPropertyValue('--picture')).toBe('1')
+  rerender(pictured({}))
+  expect(section.style.getPropertyValue('--picture')).toBe('')
 })

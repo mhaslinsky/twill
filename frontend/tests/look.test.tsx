@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -132,6 +133,12 @@ it('keeps the chosen color on browser bar tags that are rendered again', async (
   replacement.content = LOOK_BACKGROUNDS.light;
   await waitFor(() => expect(replacement.content).toBe(LOOK_BACKGROUNDS.dark));
   replacement.remove();
+});
+
+it('sets titles and actions in the title font', async () => {
+  const config = { ...require('../tailwind.config.js'), content: [{ raw: 'h1 button' }] };
+  const output = await postcss([tailwindcss(config)]).process(readFileSync('app/globals.css', 'utf8'), { from: undefined });
+  expect(output.css).toMatch(/h1, h2, h3, button:not\(\[role\]\) \{\s*font-family: Archivo,/);
 });
 
 it('puts the new color classes in Tailwind output', async () => {

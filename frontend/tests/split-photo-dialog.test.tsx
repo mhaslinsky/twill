@@ -61,6 +61,7 @@ beforeEach(() => {
 
 describe('SplitPhotoDialog', () => {
   it.each([
+    { name: 'plain', strict: false, drawn: 0, total: 2 },
     { name: 'strict mode', strict: true, drawn: 0, total: 2 },
     { name: 'a box drawn while detecting', strict: true, drawn: 1, total: 3 },
     { name: 'boxes drawn up to the limit while detecting', strict: true, drawn: MAX_BOXES - 1, total: MAX_BOXES },
@@ -210,6 +211,7 @@ describe('SplitPhotoDialog', () => {
     { name: 'too many boxes for the upload limit', error: served(400, 'Maximum 2 images per bulk upload'), text: 'errors.tooManyBoxes' },
     { name: 'an unknown item', error: new ApiError('Item not found', 404, { detail: 'Item not found' }), text: 'createFailed' },
     { name: 'no connection', error: new NetworkError(), text: 'createFailed' },
+    { name: 'an unexpected error', error: new Error('boom'), text: 'createFailed' },
     { name: 'a signed-out session', error: new ApiError('Not authenticated', 401, {}), text: null },
   ])('keeps the dialog open and shows one translated toast when creating fails ($name)', async ({ error, text }) => {
     vi.mocked(api.post)

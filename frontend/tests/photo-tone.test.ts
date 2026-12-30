@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { judge, measureWords, type Word } from '@/components/look/photo-tone'
+import { judge, measureWords, type Measurement, type Word } from '@/components/look/photo-tone'
 
 type Rgb = [number, number, number]
 const LIGHT: Rgb = [230, 230, 230]
@@ -65,6 +65,11 @@ describe('measuring the words', () => {
     return { stage, image, read, box, draw, fill }
   }
 
+  it('reads no more than 64 by 16 samples of a line', () => {
+    const { stage, image, read } = page()
+    measureWords(stage, image, SHADE, {})
+    expect(read.mock.calls.map((call) => call.slice(2))).toEqual([[64, 16]])
+  })
   it('reads the picture where it stands beside empty room, over the color of that room', () => {
     // The picture is 400 wide in a box of 500, so it starts 50 from the edge.
     const { stage, image, draw, fill } = page(500)
@@ -73,5 +78,15 @@ describe('measuring the words', () => {
     expect(draw.mock.calls[0].slice(1, 5)).toEqual([-80, 20, 600, 80])
     expect(fill).toHaveReturnedWith('rgb(244, 244, 241)')
     expect(fill.mock.invocationCallOrder[0]).toBeLessThan(draw.mock.invocationCallOrder[0])
+  })
+  it('reads again only when something it depends on has moved', () => {
+    const { stage, image, read, box } = page()
+    const last: { current?: Measurement } = {}
+    const first = measureWords(stage, image, SHADE, last)
+    expect(measureWords(stage, image, SHADE, last)).toBe(first)
+    expect(read).toHaveBeenCalledTimes(1)
+    Object.assign(box, { top: 200, bottom: 240 })
+    measureWords(stage, image, SHADE, last)
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })

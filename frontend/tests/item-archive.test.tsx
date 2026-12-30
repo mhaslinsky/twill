@@ -605,6 +605,17 @@ describe('what the archive screens say and offer', () => {
     expect(await refuse()).toBeDisabled()
   })
 
+  it('closes, not cancels, the refusal of an archived item', async () => {
+    vi.mocked(api.delete).mockRejectedValue(refusal('worn'))
+    render(wrap(<ItemDetailDialog item={stored[3]} open onOpenChange={() => {}} />))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete item' }))
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await screen.findByText('It has history, so it stays archived.')
+
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+  })
 
   it('offers no Export in the Archived view', async () => {
     render(wrap(<WardrobePage />))

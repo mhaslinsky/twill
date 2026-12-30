@@ -49,6 +49,21 @@ function bodyOf(call: unknown[]) {
 }
 
 describe('drainBulkAction with an explicit id list', () => {
+  it('sends the list as one request when the server accepts it', async () => {
+    const drain = await freshDrain()
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ queued: 3, failed: 0, errors: [], has_more: false, next_cursor: null })
+    )
+
+    const result = await drain<RotateResponse>(
+      '/items/bulk/rotate',
+      { item_ids: ['a', 'b', 'c'] },
+      SUM_KEYS
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.queued).toBe(3)
+  })
 
   it('learns the server limit from a rejection and re-sends in chunks', async () => {
     const drain = await freshDrain()

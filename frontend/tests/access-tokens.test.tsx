@@ -49,8 +49,13 @@ it('reports a failed create without displaying a secret', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('failed');
   expect(screen.queryByLabelText('token')).not.toBeInTheDocument();
 });
+it('reports malformed token lists', async () => {
+  state.get.mockResolvedValue({ wrong: true });
+  render(<AccessTokenSettings />, { wrapper });
+  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
+});
 
-it.each([null])('shows the created secret without a session email (%s)', async (email) => {
+it.each([null, undefined])('shows the created secret without a session email (%s)', async (email) => {
   state.email = email;
   state.post.mockResolvedValue({ ...token, token: 'wbt_test-secret' });
   render(<AccessTokenSettings />, { wrapper });

@@ -69,6 +69,9 @@ describe('CloneToLookbookDialog default name', () => {
     expect(renderDialog('en', 'business-casual', '  ').input().value).toBe('Business casual · Oct 5')
   })
 
+  it('falls back to a humanised occasion the catalog does not know', () => {
+    expect(renderDialog('en', 'garden-party').input().value).toBe('Garden party · Oct 5')
+  })
 
   it('recomputes the default name each time it opens', () => {
     const dialog = renderDialog('en', 'business-casual')
