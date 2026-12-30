@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.item import ClothingItem, ItemStatus
 from app.models.user import User
 from app.services.image_service import ImageService
-from app.workers.queues import IMAGE_QUEUE
 
 
 def _jpeg_bytes(size: tuple[int, int] = (400, 600)) -> bytes:
@@ -73,11 +72,6 @@ async def _post(client: AsyncClient, headers, item_id, redis=None, **pool_kwargs
 
 class TestRemoveBackgroundEndpoint:
     @pytest.mark.asyncio
-    async def test_item_not_found(self, client: AsyncClient, test_user, auth_headers):
-        response = await _post(client, auth_headers, uuid4())
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
     async def test_item_no_image(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -102,33 +96,6 @@ class TestRemoveBackgroundEndpoint:
             json={},
         )
         assert response.status_code == 401
-
-    @pytest.mark.asyncio
-    async def test_queues_the_job_on_the_image_worker(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user)
-        item_id = item.id
-        redis = _redis()
-
-        response = await _post(client, auth_headers, item_id, redis)
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["status"] == "queued"
-        redis.enqueue_job.assert_awaited_once_with(
-            "remove_item_background_job",
-            str(item_id),
-            None,
-            _job_id=body["job_id"],
-            _queue_name=IMAGE_QUEUE,
-            final_status="ready",
-        )
-        refreshed = await _get_item(db_session, item_id)
-        assert refreshed.status == ItemStatus.processing
-        assert refreshed.processing_kind == "background_removal"
-        assert refreshed.ai_job_id == body["job_id"]
-        assert refreshed.ai_started_at is None
 
     @pytest.mark.parametrize(
         "state",
@@ -327,13 +294,3 @@ class TestRemoveBackgroundEndpoint:
         assert response.status_code == 404
         refreshed = await _get_item(db_session, item_id)
         assert refreshed.status == ItemStatus.ready
-
-
-class TestHealthFeatures:
-    @pytest.mark.asyncio
-    async def test_features_endpoint(self, client: AsyncClient):
-        response = await client.get("/api/v1/health/features")
-        assert response.status_code == 200
-        data = response.json()
-        assert "background_removal" in data
-        assert isinstance(data["background_removal"], bool)

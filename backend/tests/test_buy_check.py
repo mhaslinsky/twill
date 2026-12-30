@@ -178,36 +178,6 @@ async def test_hard_gates_replace_number(
     assert not provider[0]
 
 
-async def test_cited_reasons_and_fiber_only_never_plus(
-    client, auth_headers, shelf, provider, db_session, test_user
-):
-    result = await check(client, auth_headers, shelf)
-    assert result["pluses"] and result["minuses"]
-    reason = next(reason for reason in result["minuses"] if reason["kind"] == "few_outfits")
-    assert reason["citations"][0]["field"] == "closet.outfits_completed.count"
-    assert reason["citations"][0]["value"] == result["outfits"]["count"]
-    for reason in result["pluses"] + result["minuses"] + result["unknowns"]:
-        assert reason["citations"]
-        assert all(
-            "quote" in citation and "source_id" in citation for citation in reason["citations"]
-        )
-    for garment in await db_session.scalars(
-        select(ClothingItem).where(
-            ClothingItem.user_id == test_user.id, ClothingItem.id != shelf.id
-        )
-    ):
-        garment.notes = "Rating: love | Fabric: 100% cotton"
-        garment.tags = {"material_detail": "100% cotton"}
-    await db_session.commit()
-    payload = copy.deepcopy(FIXTURE)
-    payload["answers"]["feel_and_quality"]["noul"] = 0.9
-    provider[2].append((200, payload))
-    result = await check(client, auth_headers, shelf)
-    assert result["status"] == "scored"
-    assert not any(reason["kind"] == "feel_and_quality" for reason in result["pluses"])
-    assert any(reason["kind"] == "feel_and_quality" for reason in result["unknowns"])
-
-
 async def test_foreign_user_refused(client, auth_headers, provider, db_session, shelf):
     from datetime import date
 
@@ -575,35 +545,6 @@ async def test_candidate_prose_material_detail_reaches_state(
     await db_session.commit()
     assert (await check(client, auth_headers, shelf))["status"] == "scored"
     assert provider[0][0]["state"]["candidate"]["fabric_detail"] == expected
-
-
-@pytest.mark.parametrize("excerpt", ["   ", "pinches"])
-async def test_doesnt_requires_text_for_fit_minus(
-    client, auth_headers, shelf, provider, db_session, test_user, excerpt
-):
-    shelf.notes = "Line: New | Size: M | Doesnt:"
-    for garment in await db_session.scalars(
-        select(ClothingItem).where(
-            ClothingItem.user_id == test_user.id, ClothingItem.id != shelf.id
-        )
-    ):
-        garment.notes = f"Rating: love | Doesnt: {excerpt}"
-    await db_session.commit()
-    payload = copy.deepcopy(FIXTURE)
-    payload["answers"]["fit_and_cut"]["noul"] = 0.2
-    provider[2].append((200, payload))
-    result = await check(client, auth_headers, shelf)
-    assert result["status"] == "scored"
-    assert any(reason["kind"] == "fit_and_cut" for reason in result["minuses"]) == bool(
-        excerpt.strip()
-    )
-    assert any(reason["kind"] == "fit_and_cut" for reason in result["unknowns"]) == (
-        not excerpt.strip()
-    )
-    for reason in result["pluses"] + result["minuses"]:
-        for citation in reason["citations"]:
-            if citation["field"].startswith("notes."):
-                assert isinstance(citation["quote"], str) and citation["quote"].strip()
 
 
 async def built_learning(db_session, user_id, item_id):

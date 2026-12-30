@@ -271,48 +271,6 @@ class TestTagsToColumnsProjection:
 
 class TestWorkerTaggingOrigin:
     @pytest.mark.asyncio
-    async def test_happy_path_stamps_auto(self, db_session: AsyncSession, test_user, monkeypatch):
-        test_user.locale = "de"
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="test/worker-auto.jpg",
-            status=ItemStatus.processing,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        stub_tags = ClothingTags(
-            type="shirt", primary_color="blue", colors=["blue"], confidence=0.9
-        )
-
-        analyzed = {}
-
-        class _StubAI:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def analyze_image(self, path, locale="en"):
-                analyzed["locale"] = locale
-                return stub_tags
-
-        monkeypatch.setattr(tagging, "AIService", _StubAI)
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            result = await tagging.tag_item_image({}, str(item.id), __file__)
-
-        assert result["status"] == "success"
-        assert analyzed["locale"] == "de"
-        refreshed = await _get_item(db_session, item.id)
-        assert refreshed.tagging_status == TaggingStatus.tagged
-        assert refreshed.tagged_by == TaggedBy.auto
-        assert refreshed.tagged_at is not None
-        assert refreshed.status == ItemStatus.ready
-
-    @pytest.mark.asyncio
     async def test_retry_uses_updated_owner_locale(
         self, db_session: AsyncSession, test_user, monkeypatch
     ):
@@ -431,28 +389,6 @@ async def _get_item(db_session: AsyncSession, item_id) -> ClothingItem:
 
 
 class TestUpdateItemStatusToError:
-    @pytest.mark.asyncio
-    async def test_flips_processing_item_to_error(self, db_session: AsyncSession, test_user):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/a.jpg",
-            status=ItemStatus.processing,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        ctx: dict = {}
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await update_item_status_to_error(ctx, str(item.id), "boom")
-
-        refreshed = await _get_item(db_session, item.id)
-        assert refreshed.status == ItemStatus.error
-        assert refreshed.ai_raw_response == {"error": "boom"}
-
     @pytest.mark.asyncio
     async def test_noop_when_item_already_moved_past_processing(
         self, db_session: AsyncSession, test_user

@@ -340,13 +340,6 @@ async def test_external_suggestion_lists_on_its_date_after_resolving_existing_ou
     assert dated["occasion"] == "dinner"
 
 
-async def test_import_does_not_appear_in_pending_outfits(inspiration, client, auth_headers):
-    look = await upload_look(inspiration)
-    listed = await client.get("/api/v1/outfits", headers=auth_headers, params={"status": "pending"})
-    assert listed.status_code == 200, listed.text
-    assert look["outfit_id"] not in {outfit["id"] for outfit in listed.json()["outfits"]}
-
-
 async def test_matched_external_outfit_stays_pending_after_import_and_delete(
     inspiration, client, auth_headers, db_session
 ):

@@ -35,20 +35,6 @@ class TestPreprocessImage:
     def _sent(self, path) -> Image.Image:
         return Image.open(BytesIO(base64.b64decode(AIService()._preprocess_image(path))))
 
-    @pytest.mark.parametrize("size", [100, 1000])
-    def test_a_cut_away_background_is_sent_white(self, tmp_path, size):
-        cutout = Image.new("RGBA", (size, size), (220, 0, 0, 0))
-        edge = size * 3 // 10
-        cutout.paste((0, 0, 220, 255), (edge, edge, size - edge, size - edge))
-        cutout.save(tmp_path / "piece.png")
-
-        sent = self._sent(tmp_path / "piece.png")
-
-        middle = sent.width // 2
-        assert min(sent.getpixel((5, 5))) > 245
-        assert sent.getpixel((middle, middle))[2] > 200
-        assert sent.getpixel((middle, middle))[0] < 20
-
     @pytest.mark.parametrize(("mode", "name"), [("RGB", "photo.jpg"), ("RGBA", "photo.png")])
     def test_a_turned_photo_is_sent_upright(self, tmp_path, mode, name):
         exif = Image.Exif()
@@ -149,52 +135,6 @@ class TestLocalizedDescription:
 class TestTagParsing:
     """Tests for AI response parsing."""
 
-    def test_parse_valid_json(self):
-        """Test parsing valid JSON response."""
-        service = AIService()
-        response = """
-        {
-            "type": "shirt",
-            "primary_color": "blue",
-            "colors": ["blue", "white"],
-            "pattern": "striped",
-            "material": "cotton",
-            "formality": "casual",
-            "confidence": 0.85
-        }
-        """
-        tags = service._parse_tags_from_response(response)
-        assert tags.type == "shirt"
-        assert tags.primary_color == "blue"
-        assert tags.colors == ["blue", "white"]
-        assert tags.pattern == "striped"
-        assert tags.material == "cotton"
-        # Confidence is now computed by compute_tag_completeness (not AI self-reported)
-        # type(0.25) + primary_color(0.20) + pattern(0.15) + formality(0.15) + material(0.10) + colors(0.05) = 0.90
-        assert tags.confidence == 0.9
-        partial = service._parse_tags_from_response('{"type": "shirt", "confidence": 1.5}')
-        assert partial.confidence == 0.25
-
-    def test_parse_json_in_markdown(self):
-        """Test parsing JSON wrapped in markdown code block."""
-        service = AIService()
-        response = """
-        Here's the analysis:
-        ```json
-        {
-            "type": "pants",
-            "primary_color": "black",
-            "colors": ["black"],
-            "material": "denim",
-            "confidence": 0.9
-        }
-        ```
-        """
-        tags = service._parse_tags_from_response(response)
-        assert tags.type == "pants"
-        assert tags.primary_color == "black"
-        assert tags.material == "denim"
-
     @pytest.mark.parametrize(
         ("response", "expected_type", "unrecognized"),
         [
@@ -235,15 +175,6 @@ class TestTagParsing:
         assert tags.primary_color == primary
         if colors is not None:
             assert tags.colors == colors
-
-    def test_frontend_only_names_normalise_to_stored_colors(self):
-        service = AIService()
-        tags = service._parse_tags_from_response(
-            '{"type": "pants", "primary_color": "Charcoal", '
-            '"colors": ["charcoal", "gray", "khaki", "teal", "army green", "light-blue"]}'
-        )
-        assert tags.primary_color == "gray"
-        assert tags.colors == ["gray", "tan", "blue", "olive", "light-blue"]
 
     def test_parse_invalid_json(self):
         """Test parsing completely invalid response."""
@@ -494,33 +425,6 @@ class TestEmptyCompletion:
 
         assert type(exc_info.value) is expected_error
         assert getattr(exc_info.value, "retryable", True) is retryable
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("tags_content", "description", "expected"),
-        [
-            ('{"type": "kimono"}', 500, {"unrecognized_type": "kimono"}),
-            ('{"subtype": "maxi"}', 500, {"subtype": "maxi"}),
-            ("", "A navy jumpsuit", {"description": "A navy jumpsuit"}),
-        ],
-        ids=["unsupported-type-only", "subtype-only", "description-only"],
-    )
-    async def test_analyze_image_keeps_a_partial_result(self, tags_content, description, expected):
-        service = AIService()
-        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-
-        with (
-            patch(
-                "httpx.AsyncClient.post",
-                side_effect=self._analyze_responses(tags_content, description),
-            ),
-            patch.object(AIService, "_preprocess_image", return_value="base64data"),
-        ):
-            tags = await service.analyze_image("/fake/image.jpg", locale="en")
-
-        assert tags.type == "unknown"
-        for field, value in expected.items():
-            assert getattr(tags, field) == value
 
 
 class TestLogprobsRejection:

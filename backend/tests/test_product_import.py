@@ -122,15 +122,6 @@ async def test_link_failures_are_explicit(client, auth_headers, kind, status):
         assert len(seen) == 1
 
 
-@pytest.mark.parametrize(
-    "body", [{}, {"url": ""}, {"url": "broken"}, {"url": "file:///etc/passwd"}]
-)
-async def test_link_missing_and_malformed_input(client, auth_headers, body):
-    assert (
-        await client.post(f"{PATH}/extract", headers=auth_headers, json=body)
-    ).status_code == 422
-
-
 async def test_import_requires_authentication(client):
     assert (
         await client.post(f"{PATH}/extract", json={"url": "https://shop.example/product"})

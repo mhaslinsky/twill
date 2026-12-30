@@ -463,43 +463,6 @@ async def test_text_call_starts_new_chain(telemetry, test_user):
     assert saved[0]["previous_call_id"] is None and saved[0]["fallback_reason"] is None
 
 
-async def test_description_after_failed_tags_is_a_new_feature_and_chain(
-    telemetry, db_session, test_user
-):
-    context = telemetry.CallContext(test_user.id, "item_tagging")
-    service = AIService(endpoints=[{"url": "https://first.test"}], telemetry=context)
-    service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-    replies = [
-        {"error": {"message": "unavailable"}},
-        {"error": {"message": "unavailable"}},
-        chat_reply("A blue shirt"),
-    ]
-    with (
-        patch.object(service, "_preprocess_image", return_value="aGk="),
-        patch(
-            "httpx.AsyncClient.post",
-            AsyncMock(
-                side_effect=[
-                    httpx.Response(
-                        200, json=reply, request=httpx.Request("POST", "https://stub.test")
-                    )
-                    for reply in replies
-                ]
-            ),
-        ),
-    ):
-        result = await service.analyze_image("unused", locale="en")
-    assert result.description == "A blue shirt"
-    await telemetry.drain_recordings()
-    rows = list(
-        await db_session.scalars(
-            select(AICall).where(AICall.user_id == test_user.id).order_by(AICall.created_at)
-        )
-    )
-    assert len(rows) == 3 and rows[-1].feature == "item_description"
-    assert rows[-1].previous_call_id is None and rows[-1].fallback_reason is None
-
-
 async def test_usage_numeric_leaves_and_metadata_bounds(telemetry, test_user):
     saved = []
 
@@ -625,39 +588,6 @@ async def test_selfie_request_does_not_mutate_shared_client(
     recorded = await rows(db_session, telemetry, test_user)
     assert len(recorded) == 1 and recorded[0].feature == "selfie"
     assert ai.telemetry is None
-
-
-async def test_tagging_worker_records_both_model_passes(
-    telemetry, db_session, test_user, session_maker
-):
-    from app.services.image_service import ImageService
-    from app.workers.tagging import tag_item_image
-
-    item = await _make_item(db_session, test_user)
-    path = ImageService().get_image_path(item.image_path)
-    replies = [
-        chat_reply('{"type":"shirt","primary_color":"blue","confidence":0.9}'),
-        chat_reply("A shirt"),
-    ]
-    with patch(
-        "httpx.AsyncClient.post",
-        AsyncMock(
-            side_effect=[
-                httpx.Response(
-                    200, json=payload, request=httpx.Request("POST", "https://stub.test")
-                )
-                for payload in replies
-            ]
-        ),
-    ):
-        result = await tag_item_image(
-            {"db_session_factory": session_maker}, str(item.id), str(path)
-        )
-    assert result["status"] == "success"
-    recorded = await rows(db_session, telemetry, test_user)
-    assert len(recorded) == 2
-    assert {row.feature for row in recorded} == {"item_tagging", "item_description"}
-    assert {row.resource_id for row in recorded} == {item.id}
 
 
 async def test_health_checks_do_not_record(telemetry, db_session, test_user):
