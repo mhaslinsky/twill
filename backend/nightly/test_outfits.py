@@ -88,6 +88,120 @@ def test_build_and_save_a_look(account):
 
 
 @pytest.mark.local_only
+def test_follow_a_personal_outfit_rule(account):
+    shirt = add_piece(account, "t-shirt")
+    jeans = add_piece(account, "jeans")
+    chinos = add_piece(account, "chinos")
+    request(
+        account,
+        "POST",
+        f"/items/{shirt['id']}/rules",
+        expected=201,
+        json={"kind": "with", "target_item_id": chinos["id"]},
+    )
+    request(
+        account,
+        "POST",
+        f"/items/{chinos['id']}/rules",
+        expected=201,
+        json={"kind": "never", "target_item_id": jeans["id"]},
+    )
+    hints = request(account, "GET", "/outfit-hints", params={"items": [shirt["id"], jeans["id"]]})
+    [hint] = hints["hints"]
+    assert (hint["code"], hint["asked_by"]) == ("wear_with", shirt["id"])
+    assert [piece["id"] for piece in hint["fixes"]] == [chinos["id"]]
+
+    chosen = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={"items": [shirt["id"], chinos["id"]], "occasion": "casual"},
+    )
+    assert {piece["id"] for piece in chosen["items"]} == {shirt["id"], chinos["id"]}
+    fixed = request(account, "GET", "/outfit-hints", params={"items": [shirt["id"], chinos["id"]]})
+    assert fixed["hints"] == []
+
+    other_shirt = add_piece(account, "t-shirt", label="other")
+    untyped = add_piece(account, "unknown")
+    add_piece(account, "unknown", label="unrelated")
+    request(
+        account,
+        "POST",
+        f"/items/{other_shirt['id']}/rules",
+        expected=201,
+        json={"kind": "with", "target_item_id": untyped["id"]},
+    )
+    [hint] = request(account, "GET", "/outfit-hints", params={"items": [other_shirt["id"]]})[
+        "hints"
+    ]
+    assert [piece["id"] for piece in hint["fixes"]] == [untyped["id"]]
+    request(account, "POST", f"/items/{untyped['id']}/in-the-wash")
+    [hint] = request(account, "GET", "/outfit-hints", params={"items": [other_shirt["id"]]})[
+        "hints"
+    ]
+    assert hint["fixes"] == []
+
+    third_shirt = add_piece(account, "t-shirt", label="third")
+    clean_chinos = add_piece(account, "chinos", label="clean")
+    washing_chinos = add_piece(account, "chinos", label="washing")
+    skirt = add_piece(account, "skirt")
+    add_piece(account, "hat")
+    for piece in (chinos, washing_chinos):
+        request(account, "POST", f"/items/{piece['id']}/in-the-wash")
+    for asking, target in ((third_shirt, jeans), (skirt, third_shirt)):
+        request(
+            account,
+            "POST",
+            f"/items/{asking['id']}/rules",
+            expected=201,
+            json={"kind": "never", "target_item_id": target["id"]},
+        )
+    [hint] = request(
+        account, "GET", "/outfit-hints", params={"items": [third_shirt["id"], jeans["id"]]}
+    )["hints"]
+    assert (hint["code"], hint["asked_by"], hint["broken_by"], hint["socks"]) == (
+        "never_with",
+        third_shirt["id"],
+        jeans["id"],
+        [],
+    )
+    assert [piece["id"] for piece in hint["fixes"]] == [clean_chinos["id"]]
+
+    request(account, "PATCH", "/users/me", json={"body_measurements": {"inseam": 76.2}})
+    cropped = add_piece(account, "chinos", label="cropped")
+    low_socks = add_piece(account, "socks", label="low")
+    crew_socks = add_piece(account, "socks", label="crew")
+    request(account, "PATCH", f"/items/{cropped['id']}", json={"notes": "Size: 38x30"})
+    request(account, "PATCH", f"/items/{low_socks['id']}", json={"subtype": "no-show"})
+    request(account, "PATCH", f"/items/{crew_socks['id']}", json={"subtype": "crew"})
+    assert (
+        request(
+            account, "GET", "/outfit-hints", params={"items": [cropped["id"], low_socks["id"]]}
+        )["hints"]
+        == []
+    )
+    request(account, "PATCH", "/users/me", json={"body_measurements": {"inseam": 81.3}})
+    [hint] = request(
+        account, "GET", "/outfit-hints", params={"items": [cropped["id"], low_socks["id"]]}
+    )["hints"]
+    assert hint["code"] == "cropped_bottom"
+    assert hint["socks"] == hint["fixes"]
+    assert [piece["id"] for piece in hint["fixes"]] == [crew_socks["id"]]
+    request(
+        account,
+        "POST",
+        f"/items/{cropped['id']}/rules",
+        expected=201,
+        json={"kind": "with", "target_item_id": low_socks["id"]},
+    )
+    hints = request(
+        account, "GET", "/outfit-hints", params={"items": [cropped["id"], low_socks["id"]]}
+    )
+    assert hints["hints"] == []
+
+
+@pytest.mark.local_only
 def test_rate_a_look_before_and_after_wearing_it(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
