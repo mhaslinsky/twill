@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -68,16 +69,78 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if urlsplit(self.path).path == "/v1/forecast":
+            today = datetime.now(UTC).date()
+            dates = [(today + timedelta(days=offset)).isoformat() for offset in range(2)]
+            hours = [f"{day}T{hour:02d}:00" for day in dates for hour in range(24)]
+            temperatures = [float(hour) for _day in dates for hour in range(24)]
+            self.respond(
+                {
+                    "current": {"time": f"{dates[0]}T00:00", "temperature_2m": 12},
+                    "daily": {
+                        "time": dates,
+                        "temperature_2m_min": [5, 5],
+                        "temperature_2m_max": [20, 20],
+                        "weather_code": [0, 0],
+                    },
+                    "hourly": {
+                        "time": hours,
+                        "temperature_2m": temperatures,
+                        "apparent_temperature": [value - 1 for value in temperatures],
+                    },
+                }
+            )
+            return
+        if self.path == "/deliveries":
+            self.respond(self.server.deliveries)
+            return
         if self.path == "/messages":
             self.respond(self.server.messages)
+            return
+        if self.path == "/ai-events":
+            self.respond(self.server.ai_events)
             return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/reply":
+            config = json.loads(body)
+            self.server.ai_reply = config["content"]
+            self.server.ai_failures = config["failures"]
+            self.server.ai_events = []
+            self.respond({"ok": True})
+            return
+        if self.path == "/hold":
+            self.server.ai_release.clear()
+            self.respond({"ok": True})
+            return
+        if self.path == "/release":
+            self.server.ai_release.set()
+            self.respond({"ok": True})
+            return
         if self.path == "/nightly-notifications":
             self.server.messages.append(body.decode())
-        self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
+            self.server.deliveries.append(
+                {
+                    "body": body.decode(),
+                    "title": self.headers.get("Title"),
+                    "click": self.headers.get("Click"),
+                }
+            )
+        elif self.path.startswith("/v1/"):
+            if not self.server.ai_release.wait(HANG_CEILING):
+                self.send_error(503, "AI stand-in was not released")
+                return
+            if self.server.ai_failures:
+                self.server.ai_failures -= 1
+                self.server.ai_events.append(503)
+                self.send_error(503, "Temporary stand-in failure")
+                return
+            self.server.ai_events.append(200)
+        self.respond(
+            {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
+        )
 
     def respond(self, payload):
         body = json.dumps(payload).encode()
@@ -167,6 +230,12 @@ def server():
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
         stub.messages = []
+        stub.deliveries = []
+        stub.ai_reply = "{}"
+        stub.ai_failures = 0
+        stub.ai_events = []
+        stub.ai_release = threading.Event()
+        stub.ai_release.set()
         stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
@@ -185,6 +254,7 @@ def server():
             "DEBUG": "true",
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
+            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
