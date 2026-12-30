@@ -710,22 +710,17 @@ async def test_wash_reminder_excludes_shelf_rows(db_session, test_user):
     assert str(test_user.id) not in [call.args[0] for call in deliver.await_args_list]
 
 
-async def test_one_entry_answers_what_the_list_answers(client, auth_headers):
+async def test_one_entry_is_readable_in_every_state(client, auth_headers, db_session, test_user):
     saved = await create(client, auth_headers)
     url = f"{PATH}/{saved['item']['id']}"
     listed = (await client.get(PATH, headers=auth_headers)).json()
     assert (await client.get(url, headers=auth_headers)).json() == listed[0]
     assert (await client.get(url)).status_code == 401
-
-
-@pytest.mark.parametrize("state", ["passed", "bought"])
-async def test_one_entry_is_readable_in_every_state(
-    client, auth_headers, db_session, test_user, state
-):
-    item, _ = await purchase(db_session, test_user, state)
-    response = await client.get(f"{PATH}/{item.id}", headers=auth_headers)
-    assert response.status_code == 200
-    assert response.json()["state"] == state
+    for state in ("passed", "bought"):
+        item, _ = await purchase(db_session, test_user, state)
+        response = await client.get(f"{PATH}/{item.id}", headers=auth_headers)
+        assert response.status_code == 200, state
+        assert response.json()["state"] == state
 
 
 async def test_one_entry_of_another_person_is_not_found(client, auth_headers, db_session):

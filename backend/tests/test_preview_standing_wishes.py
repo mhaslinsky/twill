@@ -139,14 +139,19 @@ async def test_hostile_wish_stays_escaped_data(
     assert f"\n{INSTRUCTION}\n<preview_preferences>\n" in prompt
 
 
-async def test_layer_pass_keeps_the_pose(
+@pytest.mark.parametrize("tryon", [False, True], ids=["layer", "cleanup"])
+async def test_later_pass_keeps_the_pose(
     client,
     auth_headers,
     preview_setup,
     db_session,
     layer_transport,
     test_user_with_preferences,
+    request,
+    tryon,
 ):
+    if tryon:
+        request.getfixturevalue("fal_http")
     await draw(
         client,
         auth_headers,
@@ -155,36 +160,18 @@ async def test_layer_pass_keeps_the_pose(
         test_user_with_preferences,
         [("t-shirt", "base"), ("jacket", "outer")],
         [POWER_STANCE],
-        "Arms crossed",
+        None if tryon else "Arms crossed",
     )
     prompt = request_prompt(layer_transport.requests[1])
-    assert f"\n{LAYER_INSTRUCTION}\n" in prompt
-    assert INSTRUCTION not in prompt
-    assert block(prompt, "preview_preferences") == [POWER_STANCE]
-
-
-async def test_cleanup_pass_keeps_the_pose(
-    client,
-    auth_headers,
-    preview_setup,
-    db_session,
-    fal_http,
-    test_user_with_preferences,
-):
-    await draw(
-        client,
-        auth_headers,
-        preview_setup,
-        db_session,
-        test_user_with_preferences,
-        [("t-shirt", "base"), ("jacket", "outer")],
-        [POWER_STANCE],
-    )
-    assert len(fal_http.gemini) == 2
-    prompt = request_prompt(fal_http.gemini[1])
-    assert "third image" in prompt
-    assert f"\n{CLEANUP_INSTRUCTION}\n" in prompt
-    assert LAYER_INSTRUCTION not in prompt
+    if tryon:
+        assert len(layer_transport.requests) == 2
+        assert "third image" in prompt
+        assert f"\n{CLEANUP_INSTRUCTION}\n" in prompt
+        assert LAYER_INSTRUCTION not in prompt
+    else:
+        assert f"\n{LAYER_INSTRUCTION}\n" in prompt
+        assert INSTRUCTION not in prompt
+        assert block(prompt, "preview_preferences") == [POWER_STANCE]
 
 
 @pytest.mark.parametrize("tryon", [False, True])

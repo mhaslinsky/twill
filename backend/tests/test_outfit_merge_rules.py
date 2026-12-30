@@ -121,6 +121,10 @@ def test_joining_twice_gives_the_same_text_as_joining_once():
 
     assert joined(row(once, 3)) == once
     assert joined(row(once, 3), first, second) == once
+    written = "2026-01-05: Too warm\n\n\n2026-01-09: Boxy"
+    once = joined(row(written, 1), row("Runs tight", 2))
+    assert once == "2026-01-05: Too warm\n\n\n2026-01-09: Boxy\n2026-02-02: Runs tight"
+    assert joined(row(once, 3), row(written, 1), row("Runs tight", 2)) == once
 
 
 LOOK = {"title": "Look"}
@@ -239,11 +243,3 @@ BOTH = {"inspiration": LOOK, "created_by": "inspiration", **AGENT}
 def test_a_holder_covers_only_the_values_it_holds(row_fields, survivor_fields, imports, expected):
     survivor = payload_row(**survivor_fields)
     assert kept_payload(payload_row(**row_fields), survivor, (), imports) == expected
-
-
-def test_a_joined_note_keeps_the_blank_lines_between_its_blocks():
-    written = "2026-01-05: Too warm\n\n\n2026-01-09: Boxy"
-    once = joined(row(written, 1), row("Runs tight", 2))
-
-    assert once == "2026-01-05: Too warm\n\n\n2026-01-09: Boxy\n2026-02-02: Runs tight"
-    assert joined(row(once, 3), row(written, 1), row("Runs tight", 2)) == once

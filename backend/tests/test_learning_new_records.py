@@ -37,24 +37,35 @@ async def _recompute(db_session, user_id):
     return await pair_snapshot(db_session, user_id), await profile_snapshot(db_session, user_id)
 
 
-async def test_three_wears_count_three_times_and_the_rating_once(db_session, test_user):
+@pytest.mark.parametrize("rating", [5, None], ids=["rated", "unrated"])
+async def test_wears_and_ratings_contribute_to_learning(db_session, test_user, rating):
     user_id = test_user.id
     items = await seed_items(db_session, user_id, ("navy", "black"))
+    days = (1, 2, 3) if rating is not None else (1, 2)
     await seed_record(
         db_session,
         user_id,
         list(items.values()),
-        wears=[{"day": day} for day in (1, 2, 3)],
-        rating=5,
+        wears=[{"day": day} for day in days],
+        rating=rating,
     )
 
     await LearningService(db_session).recompute_learning_profile(user_id)
 
     pair = (await pair_snapshot(db_session, user_id))["black+navy"]
-    assert (pair["paired"], pair["accepted"], pair["wear_bonus"]) == (3, 3, 0.3)
-    assert (pair["rating_sum"], pair["rating_count"]) == (5, 1)
     profile = await profile_snapshot(db_session, user_id)
-    assert (profile["feedback_count"], profile["outfits_rated"], profile["rating"]) == (1, 1, 5.0)
+    if rating is not None:
+        assert (pair["paired"], pair["accepted"], pair["wear_bonus"]) == (3, 3, 0.3)
+        assert (pair["rating_sum"], pair["rating_count"]) == (5, 1)
+        assert (profile["feedback_count"], profile["outfits_rated"], profile["rating"]) == (
+            1,
+            1,
+            5.0,
+        )
+    else:
+        assert (pair["paired"], pair["accepted"], pair["rating_count"]) == (2, 2, 0)
+        assert (profile["feedback_count"], profile["outfits_rated"]) == (1, 0)
+        assert profile["colors"] == {"navy": 0.6, "black": 0.6}
 
 
 async def test_a_rated_unworn_outfit_joins_the_profile(db_session, test_user):
@@ -68,20 +79,6 @@ async def test_a_rated_unworn_outfit_joins_the_profile(db_session, test_user):
     assert profile["colors"]["tan"] < before["colors"]["tan"]
     assert profile["weather"]["hot"] == {"preferred_layers": 2.0, "success_rate": 0.0}
     assert profile["acceptance"] == 1.0
-
-
-async def test_an_unrated_worn_outfit_contributes_its_wears(db_session, test_user):
-    items = await seed_items(db_session, test_user.id, ("navy", "black"))
-    await seed_record(
-        db_session, test_user.id, list(items.values()), wears=[{"day": 1}, {"day": 2}]
-    )
-
-    pairs, profile = await _recompute(db_session, test_user.id)
-
-    pair = pairs["black+navy"]
-    assert (pair["paired"], pair["accepted"], pair["rating_count"]) == (2, 2, 0)
-    assert (profile["feedback_count"], profile["outfits_rated"]) == (1, 0)
-    assert profile["colors"] == {"navy": 0.6, "black": 0.6}
 
 
 async def test_a_low_rating_balances_a_wear_without_counting_as_a_rejection(db_session, test_user):
