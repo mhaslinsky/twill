@@ -440,12 +440,16 @@ async def test_the_same_comment_on_one_outfit_appears_once_at_its_newest(db_sess
 
 
 @pytest.mark.asyncio
-async def test_text_an_outside_agent_wrote_is_left_out(db_session, test_user):
+@pytest.mark.parametrize("field", ["source_payload", "ai_raw_response"])
+async def test_text_an_outside_agent_wrote_is_left_out(db_session, test_user, field):
     outfit, _items = await outfit_with(
         db_session,
         test_user,
         "shirt",
-        notes="Agent payload line\nAgent suggestion line\n2026-01-05: Agent second line\nMine",
+        notes=(
+            "Agent payload line\nAgent suggestion line\n2026-01-05: Agent second line\n"
+            "2026-01-05: Merged agent line\nMine"
+        ),
         source_payload={"notes": "Agent payload line"},
     )
     db_session.add(
@@ -457,6 +461,15 @@ async def test_text_an_outside_agent_wrote_is_left_out(db_session, test_user):
             occasion="casual",
             proposed_items=[],
             ai_raw_response={"notes": "Agent suggestion line\nAgent second line"},
+        )
+    )
+    db_session.add(
+        OutfitIdMap(
+            old_outfit_id=uuid4(),
+            new_outfit_id=outfit.id,
+            user_id=test_user.id,
+            reason="merged",
+            merged_payload={field: {"notes": "Merged agent line"}},
         )
     )
     await db_session.commit()
@@ -478,25 +491,6 @@ async def test_new_note_sources_are_private_and_skip_shelf_pieces(db_session, te
     await wear(db_session, outfit, [shirt, shelf], "Worn with a loaner", now)
     await db_session.commit()
     assert await recent(db_session, test_user) == [("Worn with a loaner", ["shirt"])]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("field", ["source_payload", "ai_raw_response"])
-async def test_a_merged_agent_note_is_left_out(db_session, test_user, field):
-    outfit, _items = await outfit_with(
-        db_session, test_user, "shirt", notes="2026-01-05: Merged agent line\nMine"
-    )
-    db_session.add(
-        OutfitIdMap(
-            old_outfit_id=uuid4(),
-            new_outfit_id=outfit.id,
-            user_id=test_user.id,
-            reason="merged",
-            merged_payload={field: {"notes": "Merged agent line"}},
-        )
-    )
-    await db_session.commit()
-    assert await recent(db_session, test_user) == [("Mine", ["shirt"])]
 
 
 async def reread(db_session, outfit_id):

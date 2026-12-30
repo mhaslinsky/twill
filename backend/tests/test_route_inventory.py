@@ -146,33 +146,29 @@ def test_inventory_red_controls(control):
 
 
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("route_class", [BaseRoute, Mount])
-def test_unknown_route_classes_fail(nested, route_class):
+@pytest.mark.parametrize("route_kind", ["base", "mount", "frontend"])
+def test_unsupported_routes_fail(nested, route_kind, tmp_path):
     application = _control_app()
     router = APIRouter()
-    router.routes.append(
-        route_class("/mounted", app=_endpoint) if route_class is Mount else BaseRoute()
-    )
-    if nested:
-        application.include_router(router)
-    else:
-        application.routes.extend(router.routes)
-    with pytest.raises(AssertionError, match="Unknown route class"):
+    if route_kind == "frontend":
         _assert_inventory(application, [], [])
-
-
-@pytest.mark.parametrize("nested", [False, True])
-def test_frontend_routes_fail(nested, tmp_path):
-    application = _control_app()
-    _assert_inventory(application, [], [])
-    if nested:
-        router = APIRouter()
-        router.add_api_route("/private", _endpoint, dependencies=[Depends(get_current_user)])
-        router.frontend("/files", directory=tmp_path, fallback=None)
-        parent = APIRouter()
-        parent.include_router(router, prefix="/nested")
-        application.include_router(parent, prefix="/api")
+        if nested:
+            router.add_api_route("/private", _endpoint, dependencies=[Depends(get_current_user)])
+            router.frontend("/files", directory=tmp_path, fallback=None)
+            parent = APIRouter()
+            parent.include_router(router, prefix="/nested")
+            application.include_router(parent, prefix="/api")
+        else:
+            application.frontend("/files", directory=tmp_path, fallback=None)
+        message = "Unsupported low-priority routes"
     else:
-        application.frontend("/files", directory=tmp_path, fallback=None)
-    with pytest.raises(AssertionError, match="Unsupported low-priority routes"):
+        router.routes.append(
+            Mount("/mounted", app=_endpoint) if route_kind == "mount" else BaseRoute()
+        )
+        if nested:
+            application.include_router(router)
+        else:
+            application.routes.extend(router.routes)
+        message = "Unknown route class"
+    with pytest.raises(AssertionError, match=message):
         _assert_inventory(application, [], [])

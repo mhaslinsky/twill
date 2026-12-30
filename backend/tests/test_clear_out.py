@@ -159,24 +159,33 @@ async def archived_as(db, item):
 
 
 @pytest.mark.parametrize(
-    "near_miss,left_out",
+    "near_miss,left_out,latitude",
     [
-        ({}, {"is_archived": True}),
-        ({}, {"status": ItemStatus.processing}),
-        ({"wear_count": 0}, {"wear_count": 1}),
-        ({"created_at": OLD_ENOUGH}, {"created_at": OLD_ENOUGH + timedelta(seconds=1)}),
-        ({"season": ["winter", "summer"]}, {"season": ["winter", "spring", "fall"]}),
-        ({"season": ["all-season"]}, {"season": ["winter"]}),
-        ({"season": []}, {"season": ["fall"]}),
-        ({"indoor_only": False}, {"indoor_only": True}),
-        ({"type": "tights"}, {"type": "socks"}),
-        ({"type": "tie"}, {"type": "belt"}),
-        ({"type": "camisole"}, {"type": "underwear"}),
+        (near_miss, left_out, None)
+        for near_miss, left_out in [
+            ({}, {"is_archived": True}),
+            ({}, {"status": ItemStatus.processing}),
+            ({"wear_count": 0}, {"wear_count": 1}),
+            ({"created_at": OLD_ENOUGH}, {"created_at": OLD_ENOUGH + timedelta(seconds=1)}),
+            ({"season": ["winter", "summer"]}, {"season": ["winter", "spring", "fall"]}),
+            ({"season": ["all-season"]}, {"season": ["winter"]}),
+            ({"season": []}, {"season": ["fall"]}),
+            ({"indoor_only": False}, {"indoor_only": True}),
+            ({"type": "tights"}, {"type": "socks"}),
+            ({"type": "tie"}, {"type": "belt"}),
+            ({"type": "camisole"}, {"type": "underwear"}),
+        ]
+    ]
+    + [
+        ({"season": ["winter"]}, {"season": ["summer"]}, -33.9),
+        ({"season": ["summer"]}, {"season": ["winter"]}, 40.7),
+        ({"season": ["summer"]}, {"season": ["winter"]}, None),
     ],
 )
 async def test_each_rule_leaves_out_only_its_own_pieces(
-    db_session, test_user, deck, near_miss, left_out
+    db_session, test_user, deck, near_miss, left_out, latitude
 ):
+    test_user.location_lat = latitude
     offered_piece = await piece(db_session, test_user, **near_miss)
     await piece(db_session, test_user, **left_out)
 
@@ -186,34 +195,15 @@ async def test_each_rule_leaves_out_only_its_own_pieces(
     assert answered["total"] == 1
 
 
-async def test_a_piece_with_a_wear_in_its_history_is_left_out(db_session, test_user, offered):
-    worn, unworn = [await piece(db_session, test_user) for _ in range(2)]
-    db_session.add(ItemHistory(item_id=worn.id, worn_at=TODAY))
-    await db_session.commit()
-
-    assert await offered() == [str(unworn.id)]
-
-
-async def test_only_pieces_the_person_owns_are_offered(db_session, test_user, offered):
-    bought, considering, passed = [await piece(db_session, test_user) for _ in range(3)]
+async def test_only_owned_pieces_without_wear_are_offered(db_session, test_user, offered):
+    bought, considering, passed, worn = [await piece(db_session, test_user) for _ in range(4)]
     for item, state in ((bought, "bought"), (considering, "considering"), (passed, "passed")):
         db_session.add(ItemPurchase(item_id=item.id, state=state, updated_at=OLD_ENOUGH))
+    db_session.add(ItemHistory(item_id=worn.id, worn_at=TODAY))
     await db_session.commit()
     await piece(db_session, await another_user(db_session))
 
     assert await offered() == [str(bought.id)]
-
-
-@pytest.mark.parametrize("latitude,season", [(-33.9, "winter"), (40.7, "summer"), (None, "summer")])
-async def test_the_season_follows_the_persons_latitude(
-    db_session, test_user, offered, latitude, season
-):
-    test_user.location_lat = latitude
-    pieces = {
-        name: await piece(db_session, test_user, season=[name]) for name in ("summer", "winter")
-    }
-
-    assert await offered() == [str(pieces[season].id)]
 
 
 async def test_most_turned_down_comes_first_then_oldest_then_id(db_session, test_user, deck):
