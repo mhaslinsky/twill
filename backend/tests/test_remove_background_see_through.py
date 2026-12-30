@@ -62,25 +62,33 @@ async def remove(client, headers, db_session, item_id, body=None):
     return await current(db_session, item_id)
 
 
-async def test_removal_again_and_restore(db_session, test_user, client, auth_headers):
-    item = await _make_item(db_session, test_user)
+@pytest.mark.parametrize("redrawn", [False, True], ids=["plain", "redrawn"])
+async def test_repeated_removal_keeps_first_photo(
+    db_session, test_user, client, auth_headers, redrawn
+):
+    if redrawn:
+        service, item = await persisted_cutout(db_session, test_user, metadata=True)
+    else:
+        item = await _make_item(db_session, test_user)
+        service = photos.ImageService()
     item_id = item.id
-    service = photos.ImageService()
     first_photo = service.get_image_path(item.image_path).read_bytes()
 
     for _attempt in range(2):
         item = await remove(client, auth_headers, db_session, item_id)
-        assert_see_through(service, item)
+        if not redrawn:
+            assert_see_through(service, item)
         assert service.get_image_path(item.original_image_path).read_bytes() == first_photo
         assert_owned_files_exist(service, item, test_user)
 
-    await post(client, auth_headers, item_id, "restore-original")
-    item = await current(db_session, item_id)
-    assert all(path.endswith(".jpg") for path in paths_of(item).values())
-    with Image.open(service.get_image_path(item.image_path)) as restored:
-        assert _close(restored.getpixel((2, 2)), GREEN)
-    assert item.original_image_path is None
-    assert_owned_files_exist(service, item, test_user)
+    if not redrawn:
+        await post(client, auth_headers, item_id, "restore-original")
+        item = await current(db_session, item_id)
+        assert all(path.endswith(".jpg") for path in paths_of(item).values())
+        with Image.open(service.get_image_path(item.image_path)) as restored:
+            assert _close(restored.getpixel((2, 2)), GREEN)
+        assert item.original_image_path is None
+        assert_owned_files_exist(service, item, test_user)
 
 
 async def test_rotate_keeps_the_piece_see_through(db_session, test_user, client, auth_headers):
@@ -144,17 +152,6 @@ async def test_colour_on_a_see_through_piece_is_stored_as_jpg(
     item = await current(db_session, item_id)
     assert_see_through(service, item)
     assert_owned_files_exist(service, item, test_user)
-
-
-async def test_redrawn_piece_keeps_the_first_photo(db_session, test_user, client, auth_headers):
-    service, item = await persisted_cutout(db_session, test_user, metadata=True)
-    item_id = item.id
-    first_photo = service.get_image_path(item.image_path).read_bytes()
-
-    for _attempt in range(2):
-        item = await remove(client, auth_headers, db_session, item_id)
-        assert service.get_image_path(item.original_image_path).read_bytes() == first_photo
-        assert_owned_files_exist(service, item, test_user)
 
 
 async def test_failed_commit_leaves_only_the_old_files(db_session, test_user, client, auth_headers):

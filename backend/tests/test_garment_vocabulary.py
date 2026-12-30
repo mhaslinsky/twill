@@ -54,15 +54,6 @@ def _prompt_options(heading: str) -> set[str]:
     return {term.strip() for term in match.group(1).split(",")}
 
 
-def test_vocabulary_entries_are_unique():
-    assert len(set(TYPES)) == len(TYPES)
-    assert len(set(MATERIALS)) == len(MATERIALS)
-    assert len(set(FORMALITY)) == len(FORMALITY)
-    assert len(set(OCCASIONS)) == len(OCCASIONS)
-    assert len(set(COLORS)) == len(COLORS)
-    assert len(set(ROLES)) == len(ROLES)
-
-
 def test_prompt_suggests_exactly_the_vocabulary_subtypes():
     match = re.search(r"^SUBTYPE \([^)]*\):[^\n]*\n((?:- .+\n)+)", TAGGING_PROMPT, re.MULTILINE)
     assert match, "SUBTYPE examples not found in clothing_analysis prompt"
@@ -94,14 +85,31 @@ def test_no_subtype_names_a_type():
     assert clashes == ["socks → dress"]
 
 
-@pytest.mark.parametrize(
-    ("heading", "values"),
-    [("PATTERN", PATTERNS), ("STYLE", STYLES), ("SEASON", SEASONS), ("FIT", FITS)],
-)
-def test_tag_lists_in_the_prompt_come_from_the_vocabulary(heading, values):
-    assert _prompt_options(heading) == set(values)
-    assert len(set(values)) == len(values)
-    assert all(value == value.strip().lower() for value in values)
+def test_prompt_lists_and_vocabulary_entries_are_valid():
+    for heading, values in (
+        ("PATTERN", PATTERNS),
+        ("STYLE", STYLES),
+        ("SEASON", SEASONS),
+        ("FIT", FITS),
+    ):
+        assert _prompt_options(heading) == set(values), heading
+        assert len(set(values)) == len(values), heading
+        assert all(value == value.strip().lower() for value in values), heading
+    for heading, values in (
+        ("MATERIAL", VALID_MATERIALS),
+        ("FORMALITY", VALID_FORMALITY),
+        ("PRIMARY_COLOR", VALID_COLORS),
+    ):
+        assert _prompt_options(heading) == values, heading
+    for name, values in (
+        ("types", TYPES),
+        ("materials", MATERIALS),
+        ("formality", FORMALITY),
+        ("occasions", OCCASIONS),
+        ("colors", COLORS),
+        ("roles", ROLES),
+    ):
+        assert len(set(values)) == len(values), name
 
 
 def test_tagging_prompt_uses_garment_vocabulary():
@@ -132,18 +140,6 @@ def test_the_outfit_prompt_lists_the_vocabulary_for_each_silhouette_role():
     assert "<<" not in prompt
     for role in ("base_top", "bottom", "full_body", "suit", "footwear", "legwear"):
         assert f"({', '.join(types_for_role(role))})" in prompt, role
-
-
-@pytest.mark.parametrize(
-    ("heading", "vocabulary"),
-    [
-        ("MATERIAL", VALID_MATERIALS),
-        ("FORMALITY", VALID_FORMALITY),
-        ("PRIMARY_COLOR", VALID_COLORS),
-    ],
-)
-def test_prompt_offers_exactly_the_validated_vocabulary(heading, vocabulary):
-    assert _prompt_options(heading) == vocabulary
 
 
 def test_scorer_layer_types_are_real_types():
