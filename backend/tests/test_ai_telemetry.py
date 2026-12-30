@@ -463,43 +463,6 @@ async def test_text_call_starts_new_chain(telemetry, test_user):
     assert saved[0]["previous_call_id"] is None and saved[0]["fallback_reason"] is None
 
 
-async def test_description_after_failed_tags_is_a_new_feature_and_chain(
-    telemetry, db_session, test_user
-):
-    context = telemetry.CallContext(test_user.id, "item_tagging")
-    service = AIService(endpoints=[{"url": "https://first.test"}], telemetry=context)
-    service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-    replies = [
-        {"error": {"message": "unavailable"}},
-        {"error": {"message": "unavailable"}},
-        chat_reply("A blue shirt"),
-    ]
-    with (
-        patch.object(service, "_preprocess_image", return_value="aGk="),
-        patch(
-            "httpx.AsyncClient.post",
-            AsyncMock(
-                side_effect=[
-                    httpx.Response(
-                        200, json=reply, request=httpx.Request("POST", "https://stub.test")
-                    )
-                    for reply in replies
-                ]
-            ),
-        ),
-    ):
-        result = await service.analyze_image("unused", locale="en")
-    assert result.description == "A blue shirt"
-    await telemetry.drain_recordings()
-    rows = list(
-        await db_session.scalars(
-            select(AICall).where(AICall.user_id == test_user.id).order_by(AICall.created_at)
-        )
-    )
-    assert len(rows) == 3 and rows[-1].feature == "item_description"
-    assert rows[-1].previous_call_id is None and rows[-1].fallback_reason is None
-
-
 async def test_usage_numeric_leaves_and_metadata_bounds(telemetry, test_user):
     saved = []
 

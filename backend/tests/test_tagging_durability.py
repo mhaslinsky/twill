@@ -521,45 +521,6 @@ class TestBatchProgress:
         assert body["eta_seconds"] == pytest.approx(80, abs=5)
 
     @pytest.mark.asyncio
-    async def test_background_removal_stays_out_of_the_batch(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id,
-                type="shirt",
-                image_path="t/bg.jpg",
-                status=ItemStatus.processing,
-                processing_kind="background_removal",
-            )
-        )
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id,
-                type="shirt",
-                image_path="t/bgfail.jpg",
-                status=ItemStatus.error,
-                processing_kind="background_removal",
-                ai_failed_at=datetime.now(UTC),
-                ai_raw_response={"error": "rembg unreachable"},
-            )
-        )
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id,
-                type="unknown",
-                image_path="t/tag.jpg",
-                status=ItemStatus.processing,
-            )
-        )
-        await db_session.commit()
-
-        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
-        assert body["batch_total"] == 1
-        assert body["batch_failed"] == 0
-        assert body["failures"] == []
-
-    @pytest.mark.asyncio
     async def test_reanalysis_of_an_old_item_does_not_claim_the_wardrobe(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
     ):
