@@ -18,12 +18,17 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
+HA_ACCOUNT = "suggestion_wear_swap_and_undo"
+HA_TEST_TOKEN = "nightly-test-token"
 executed_journeys = 0
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "no_ai: journey does not initiate AI work")
     config.addinivalue_line("markers", "requires_ai: journey needs the local AI stand-in")
+    config.addinivalue_line(
+        "markers", "local_only: journey uses routes excluded on supplied servers"
+    )
     if os.environ.get("NIGHTLY_SERVER_URL") and "s" not in config.option.reportchars:
         config.option.reportchars += "s"
 
@@ -31,7 +36,9 @@ def pytest_configure(config):
 def pytest_collection_modifyitems(items):
     if os.environ.get("NIGHTLY_SERVER_URL"):
         for item in items:
-            if item.get_closest_marker("requires_ai"):
+            if item.get_closest_marker("local_only"):
+                item.add_marker(pytest.mark.skip(reason="Runs only against an isolated server"))
+            elif item.get_closest_marker("requires_ai"):
                 item.add_marker(pytest.mark.skip(reason="Needs the local AI stand-in"))
             elif not item.get_closest_marker("no_ai"):
                 item.add_marker(pytest.mark.skip(reason="Not marked no_ai for a supplied server"))
@@ -46,6 +53,11 @@ def pytest_runtest_logreport(report):
 def pytest_sessionfinish(session, exitstatus):
     if not executed_journeys and not session.testsfailed:
         session.exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
+
+
+@pytest.fixture
+def ha_headers():
+    return {"X-HA-Token": HA_TEST_TOKEN}
 
 
 class AIHandler(BaseHTTPRequestHandler):
@@ -145,6 +157,8 @@ def server():
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
+            "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
+            "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
             "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
             "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
