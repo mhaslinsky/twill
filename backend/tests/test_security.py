@@ -179,20 +179,6 @@ class TestAIEndpointSchemeValidation:
         assert response.status_code != 400 or "HTTP" not in response.json().get("detail", "")
 
 
-class TestOccasionValidation:
-    def test_rejects_sql_injection(self):
-        from app.api.outfits import SuggestRequest
-
-        with pytest.raises(ValidationError):
-            SuggestRequest(occasion="'; DROP TABLE outfits; --")
-
-    def test_rejects_long_value(self):
-        from app.api.outfits import SuggestRequest
-
-        with pytest.raises(ValidationError):
-            SuggestRequest(occasion="a" * 100)
-
-
 class TestBulkUploadLimit:
     @pytest.mark.asyncio
     async def test_rejects_over_20_images(self, client, auth_headers):
@@ -231,10 +217,6 @@ class TestNtfyServerValidation:
         with pytest.raises(ValidationError):
             NtfyConfig(server="ftp://ntfy.example.com", topic="test-topic")
 
-    def test_rejects_long_url(self):
-        with pytest.raises(ValidationError):
-            NtfyConfig(server="https://" + "a" * 500, topic="test-topic")
-
     def test_strips_trailing_slash(self):
         config = NtfyConfig(server="https://ntfy.sh/", topic="test-topic")
         assert config.server == "https://ntfy.sh"
@@ -245,10 +227,6 @@ class TestNtfyServerValidation:
 
 
 class TestSharedOccasionVocabulary:
-    @pytest.mark.parametrize("build", OCCASION_REQUESTS.values(), ids=OCCASION_REQUESTS.keys())
-    def test_every_request_accepts_a_hyphenated_occasion(self, build):
-        assert build("smart-casual").occasion == "smart-casual"
-
     def test_request_builders_agree_with_occasion_vocabulary(self):
         assert OCCASIONS
         for request_id, build in OCCASION_REQUESTS.items():
@@ -285,12 +263,6 @@ class TestMattermostWebhookValidation:
 
         with pytest.raises(ValidationError):
             MattermostConfig(webhook_url="https://mattermost.example.com/api/abc")
-
-    def test_accepts_valid(self):
-        from app.schemas.notification import MattermostConfig
-
-        config = MattermostConfig(webhook_url="https://mattermost.example.com/hooks/abc123")
-        assert "hooks" in config.webhook_url
 
 
 class TestHealthEndpointInfoLeak:

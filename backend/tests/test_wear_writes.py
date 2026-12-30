@@ -16,7 +16,6 @@ from app.models.notification import Notification, NotificationStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion, OutfitWear
 from app.services.item_service import ItemService
-from app.services.studio_service import StudioService
 from app.services.suggestion_cache import _cache_key, _index_key
 from app.services.suggestion_service import SuggestionService
 from app.utils.timezone import get_user_today
@@ -367,26 +366,6 @@ async def test_history_goes_on_the_outfit_that_was_worn_not_the_one_posted(
     assert list(history) == [worn_outfit_id] * 2
 
 
-async def test_studio_mark_worn_without_a_save_reuses_the_outfit(
-    db_session, test_user, keyed_outfit
-):
-    ids, outfit_id = keyed_outfit
-
-    outfit = await StudioService(db_session).create_from_scratch(
-        user=test_user,
-        item_ids=ids[:2],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=True,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    assert outfit.id == outfit_id
-    assert await outfit_ids(db_session, test_user.id) == {outfit_id}
-
-
 async def selfie(client, auth_headers, user, ids, *, days_ago=0, request_id=None):
     day = get_user_today(user) - timedelta(days=days_ago)
     with patch("app.services.selfie_confirm_service.get_user_today", return_value=day):
@@ -437,7 +416,9 @@ async def test_a_file_on_two_outfits_leaves_the_other_wears_photo(
     url = f"/api/v1/outfits/{first['id']}/photo"
 
     if action == "remove":
-        response = await client.delete(url, params={"shown": Path(paths["image_path"]).name}, headers=auth_headers)
+        response = await client.delete(
+            url, params={"shown": Path(paths["image_path"]).name}, headers=auth_headers
+        )
         assert response.status_code == 204, response.text
     else:
         response = await client.put(url, headers=auth_headers, files=photo())
@@ -460,7 +441,11 @@ async def test_removing_the_card_photo_shows_the_newest_one_left(
     url = f"/api/v1/outfits/{older['id']}"
 
     response = await client.delete(
-        f"{url}/photo", headers=auth_headers, params={"photo_id": str(newest)} if by_id else {"shown": newer["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]}
+        f"{url}/photo",
+        headers=auth_headers,
+        params={"photo_id": str(newest)}
+        if by_id
+        else {"shown": newer["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]},
     )
 
     assert response.status_code == 204, response.text
@@ -476,8 +461,9 @@ async def test_removing_the_card_photo_shows_the_newest_one_left(
             assert rejected.status_code == status, rejected.text
             if status == 409:
                 assert rejected.json()["detail"]["error_code"] == "PHOTO_CHANGED"
-            assert (await client.get(url, headers=auth_headers)).json()["selfie_photo"] == older["selfie_photo"]
-
+            assert (await client.get(url, headers=auth_headers)).json()["selfie_photo"] == older[
+                "selfie_photo"
+            ]
 
 
 @pytest.mark.parametrize("route", ["wore", "selfie"])

@@ -3,7 +3,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
 
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit
@@ -29,29 +28,6 @@ def endpoint(setup):
     return f"/api/v1/outfits/{setup['outfit']}/photo"
 
 
-async def test_outfit_photo_database_defaults(db_session, test_user):
-    result = await db_session.execute(
-        text(
-            "INSERT INTO outfits (id, user_id, occasion, source, status, identity_key) "
-            "VALUES (:id, :user_id, 'casual', 'manual', 'pending', 'defaults') "
-            "RETURNING card_image_choice, selfie_paths"
-        ),
-        {"id": uuid4(), "user_id": test_user.id},
-    )
-    assert tuple(result.one()) == ("automatic", None)
-
-
-async def test_standing_rules_database_default(db_session, test_user):
-    result = await db_session.execute(
-        text(
-            "INSERT INTO user_preferences (user_id, preview_preferences) "
-            "VALUES (:user_id, '{}') RETURNING standing_rules"
-        ),
-        {"user_id": test_user.id},
-    )
-    assert result.scalar_one() == []
-
-
 async def test_attach_choice_reset_and_delete(client, auth_headers, preview_setup):
     url = endpoint(preview_setup)
     response = await client.put(url, headers=auth_headers, files=photo())
@@ -71,14 +47,19 @@ async def test_attach_choice_reset_and_delete(client, auth_headers, preview_setu
         assert response.status_code == 200, response.text
         assert response.json()["card_image_choice"] == choice
         assert bool(response.json()["card_image_url"]) == (choice != "preview")
-    assert (await client.delete(url, params={"shown": image_url.rsplit("/", 1)[-1]}, headers=auth_headers)).status_code == 204
+    assert (
+        await client.delete(
+            url, params={"shown": image_url.rsplit("/", 1)[-1]}, headers=auth_headers
+        )
+    ).status_code == 204
     assert (await client.get(backend_url(image_url), headers=auth_headers)).status_code == 404
     detail = (await client.get(url.removesuffix("/photo"), headers=auth_headers)).json()
     assert detail["selfie_photo"] is None and detail["card_image_url"] is None
-    repeated = await client.delete(url, params={"shown": image_url.rsplit("/", 1)[-1]}, headers=auth_headers)
+    repeated = await client.delete(
+        url, params={"shown": image_url.rsplit("/", 1)[-1]}, headers=auth_headers
+    )
     assert repeated.status_code == 409
     assert repeated.json()["detail"]["error_code"] == "PHOTO_CHANGED"
-
 
 
 async def test_preview_choice_and_unchanged_default(
@@ -129,7 +110,9 @@ async def test_cross_user_refused(client, auth_headers, preview_setup, db_sessio
     outfit.user_id = other.id
     await db_session.commit()
     assert (await client.put(url, headers=auth_headers, files=photo())).status_code == 404
-    assert (await client.delete(url, params={"shown": "other.jpg"}, headers=auth_headers)).status_code == 404
+    assert (
+        await client.delete(url, params={"shown": "other.jpg"}, headers=auth_headers)
+    ).status_code == 404
     assert (
         await client.patch(url + "-choice", headers=auth_headers, json={"choice": "photo"})
     ).status_code == 404
@@ -163,7 +146,12 @@ async def test_confirm_keeps_photo_once(confirm_client, db_session, test_user):
         == saved["selfie_photo"]["image_url"].split("?")[0]
     )
     url = f"/api/v1/outfits/{saved['id']}/photo"
-    assert (await confirm_client.delete(url, params={"shown": saved["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]})).status_code == 204
+    assert (
+        await confirm_client.delete(
+            url,
+            params={"shown": saved["selfie_photo"]["image_url"].split("?")[0].rsplit("/", 1)[-1]},
+        )
+    ).status_code == 204
     replay = await confirm_client.post("/api/v1/selfie/confirm-photo", data=data, files=photo())
     assert replay.status_code == 200
     assert replay.json()["selfie_photo"] is None

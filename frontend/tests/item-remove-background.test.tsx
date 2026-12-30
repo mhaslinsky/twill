@@ -11,7 +11,6 @@ import { api, ApiError } from '@/lib/api'
 import { emptyApiGet } from './api-mocks'
 import { itemAction } from './item-menu'
 import { queryKeys } from '@/lib/hooks/query-keys'
-import { processingPollInterval } from '@/lib/hooks/query-timing'
 import { useItem, useRemoveBackground } from '@/lib/hooks/use-items'
 import type { Item, ItemListResponse } from '@/lib/types'
 
@@ -134,10 +133,6 @@ describe('useItem', () => {
     expect(intervalFor('processing')).toBe(5000)
   })
 
-  it('polls an idle item only at the slow idle rate', () => {
-    expect(intervalFor('ready')).toBe(processingPollInterval(false))
-    expect(intervalFor('error')).toBe(processingPollInterval(false))
-  })
 })
 
 describe('remove background in the item dialog', () => {

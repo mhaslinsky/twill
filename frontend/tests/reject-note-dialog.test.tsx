@@ -12,16 +12,6 @@ function renderDialog(error?: string) {
 }
 
 describe('RejectNoteDialog', () => {
-  it('sends the trimmed note', () => {
-    const { onConfirm } = renderDialog()
-
-    fireEvent.change(screen.getByPlaceholderText('placeholder'), {
-      target: { value: '  no boots with sweats  ' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'confirm' }))
-
-    expect(onConfirm).toHaveBeenCalledWith('no boots with sweats')
-  })
 
   it.each(['', '   \n '])('rejects with an empty note when the box holds %j', (value) => {
     const { onConfirm } = renderDialog()

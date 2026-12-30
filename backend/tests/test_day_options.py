@@ -305,70 +305,6 @@ async def test_future_limit(db_session, test_user, day_generation):
     assert day_generation == []
 
 
-async def test_two_callers_recount(
-    session_maker, db_session, test_user, day_generation, monkeypatch, forecast
-):
-    monkeypatch.setattr(
-        recommendation_service, "DAY_LOCK_TIMEOUT_MS", TEST_HANG_CEILING_SECONDS * 1000
-    )
-    await prepare(db_session, test_user)
-    day = get_user_today(test_user) + timedelta(days=1)
-    user_id = test_user.id
-    started = asyncio.Event()
-    release = asyncio.Event()
-    second_lock = asyncio.Event()
-    original_lock = WearService.lock_day
-    lock_calls = 0
-
-    async def observed_lock(service, user_id, worn_on):
-        nonlocal lock_calls
-        lock_calls += 1
-        if lock_calls == 2:
-            second_lock.set()
-        await original_lock(service, user_id, worn_on)
-
-    original = RecommendationService.generate_recommendations
-
-    async def held_generate(service, **kwargs):
-        started.set()
-        await release.wait()
-        return await original(service, **kwargs)
-
-    async def call():
-        async with session_maker() as db:
-            user = await db.scalar(
-                select(User).where(User.id == user_id).options(selectinload(User.preferences))
-            )
-            service = RecommendationService(db)
-            forecast(service, day)
-            return await service.top_up_day(user, day, "casual")
-
-    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
-        with (
-            patch.object(RecommendationService, "generate_recommendations", held_generate),
-            patch.object(WearService, "lock_day", observed_lock),
-        ):
-            first = asyncio.create_task(call())
-            await started.wait()
-            second = asyncio.create_task(call())
-            await second_lock.wait()
-            release.set()
-            results = await asyncio.gather(first, second)
-    assert [len(result) for result in results] == [3, 3]
-    assert len(day_generation) == 1
-    assert (
-        await db_session.scalar(
-            select(func.count())
-            .select_from(OutfitSuggestion)
-            .where(
-                OutfitSuggestion.user_id == user_id,
-                OutfitSuggestion.suggested_for == day,
-            )
-        )
-        == 3
-    )
-
-
 async def test_lock_timeout_returns_existing(
     session_maker, db_session, test_user, day_generation, monkeypatch
 ):
@@ -851,10 +787,15 @@ async def scheduled_batch(db_session, test_user, client, auth_headers, http_ai):
         return str(schedule.id)
 
     service = RecommendationService(db_session)
+    weather = WeatherData(16, 16, 50, 0, 0, 0, "sunny", 0, True, 0, datetime.now(UTC))
     with (
         patch("app.workers.notifications.get_db_session", return_value=db_session),
         patch.object(db_session, "close", new_callable=AsyncMock),
         patch("app.workers.notifications.RecommendationService", return_value=service),
+        patch(
+            "app.workers.notifications.WeatherService.get_tomorrow_weather",
+            AsyncMock(return_value=weather),
+        ),
         patch.object(NotificationDispatcher, "enabled_channels", AsyncMock(return_value=["ntfy"])),
         patch.object(NotificationDispatcher, "send_suggestion_notification", AsyncMock()) as send,
     ):

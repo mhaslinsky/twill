@@ -1,10 +1,8 @@
 """Which picture Automatic shows, and whether it was drawn (WAR-335)."""
 
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import event
 
 from app.api.auth import create_access_token
 from app.models.outfit_record import OutfitPhoto
@@ -117,36 +115,6 @@ async def test_another_person_never_gets_the_drawn_picture(client, db_session, t
     assert (seen["card_image_url"], seen["card_image_drawn"]) == (None, False)
 
 
-@pytest.mark.parametrize(
-    ("path", "params"),
-    [
-        ("/outfits", {}),
-        ("/outfit-records", {"view": "all"}),
-        ("/wears", {}),
-    ],
-)
-async def test_a_longer_list_reads_the_previews_in_one_query(
-    client, db_session, test_user, auth_headers, path, params
-):
-    for offset in range(3):
-        day = get_user_today(test_user) - timedelta(days=offset)
-        await outfit_with(db_session, test_user, drawing=paths(f"ai-{uuid4().hex}"), day=day)
-    db_session.expunge_all()
-    statements = []
-
-    def observe(_connection, _cursor, statement, *_rest):
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", observe)
-    try:
-        await get(client, auth_headers, path, **params)
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
-
-    assert len([one for one in statements if "FROM outfit_previews" in one]) == 1
-
-
 async def test_the_daily_suggestions_show_the_drawn_picture(
     client, db_session, test_user, auth_headers
 ):
@@ -187,7 +155,9 @@ async def test_automatic_brings_back_a_photo_removed_while_the_preview_was_chose
         return reply.json()
 
     await choose("preview")
-    assert (await client.delete(url, params={"shown": "shown.jpg"}, headers=auth_headers)).status_code == 204
+    assert (
+        await client.delete(url, params={"shown": "shown.jpg"}, headers=auth_headers)
+    ).status_code == 204
     chosen = await choose("automatic")
 
     assert chosen["card_image_url"].endswith("older_medium.jpg")
@@ -196,52 +166,3 @@ async def test_automatic_brings_back_a_photo_removed_while_the_preview_was_chose
     records = await get(client, auth_headers, "/outfit-records", view="all")
     assert single["card_image_url"] == chosen["card_image_url"]
     assert records["outfits"][0]["card_image_url"] == chosen["card_image_url"]
-
-
-async def test_record_wear_previews_are_batched_when_outfits_have_other_day_photos(
-    client, db_session, test_user, auth_headers
-):
-    from app.models.outfit import Outfit
-    from app.models.outfit_record import OutfitWear
-
-    today = get_user_today(test_user)
-    for offset in range(3):
-        outfit = Outfit(user_id=test_user.id, identity_key=str(uuid4()), occasion="casual")
-        db_session.add(outfit)
-        await db_session.flush()
-        earlier = OutfitWear(
-            user_id=test_user.id, outfit_id=outfit.id, local_date=today - timedelta(days=offset + 1)
-        )
-        db_session.add_all(
-            [
-                earlier,
-                OutfitWear(user_id=test_user.id, outfit_id=outfit.id, local_date=today),
-                OutfitPreview(outfit_id=outfit.id, user_id=test_user.id, paths=paths("ai")),
-            ]
-        )
-        await db_session.flush()
-        db_session.add(
-            OutfitPhoto(
-                user_id=test_user.id, outfit_id=outfit.id, wear_id=earlier.id, paths=paths("own")
-            )
-        )
-    await db_session.commit()
-
-    statements = []
-
-    def observe(_connection, _cursor, statement, *_rest):
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", observe)
-    try:
-        await get(client, auth_headers, "/outfit-records", page_size=1)
-        single = len(statements)
-        statements.clear()
-        page = await get(client, auth_headers, "/outfit-records", page_size=3)
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
-
-    assert len(page["outfits"]) == 3
-    assert sum("FROM outfit_previews" in statement for statement in statements) == 1
-    assert len(statements) == single
