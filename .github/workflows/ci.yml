@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, deploy/home]
+    branches: [main, deploy/home]
   pull_request:
-    branches: [main, master, deploy/home]
+    branches: [main, deploy/home]
 
 permissions:
   contents: read
@@ -33,8 +33,6 @@ jobs:
           node-version-file: frontend/.nvmrc
       - name: Classify changed files
         id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
         run: node scripts/ci-route.mts
 
   actionlint:

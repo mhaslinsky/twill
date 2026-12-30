@@ -55,7 +55,7 @@ test("a failed push removes the local tag and shows why", () => {
 });
 
 test("refuses a commit off the branch or already released, and writes nothing on a dry run", () => {
-  assert.throws(() => release([head], fake({ base: older }).runner), /not on origin\/deploy\/home/);
+  assert.throws(() => release([head], fake({ base: older }).runner), /not on origin\/main/);
   const done = fake({ tags: `${head}\trefs/tags/v2026.12.22` });
   assert.throws(() => release([head], done.runner), /already released as v2026\.12\.22/);
   const dry = fake();

@@ -2,6 +2,11 @@ import { spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { resolve } from "node:path";
 
+/** Where pull requests land. The dev site follows it. */
+export const workBranch = "main";
+/** The commit that the main site runs. A live deploy moves it. */
+export const liveBranch = "prod";
+
 /** The exit code when another deploy holds the lock, so that a caller can wait instead of reporting a failure. */
 export const lockHeld = 75;
 

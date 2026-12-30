@@ -16,8 +16,8 @@ const template = readFileSync(new URL("../nginx/templates/default.conf.template"
 type World = {
   free?: number; lockHeld?: boolean; heads?: string; wrongLabel?: boolean; noTag?: boolean;
   filesChanged?: boolean; baseImage?: boolean; healthFails?: number; liveChanges?: boolean; images?: string;
-  migrationFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
-  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean;
+  migrationFails?: boolean; pruneFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
+  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean; pushFails?: boolean; recordStays?: boolean;
 };
 
 function fake(world: World = {}) {
@@ -34,6 +34,7 @@ function fake(world: World = {}) {
     const fail = { status: 1, stdout: "" };
     if (program === "git") {
       if (args.includes("ls-remote")) return ok(world.noTag ? "" : `${commit}\trefs/tags/v2026.12.23`);
+      if (args.includes("push")) return world.pushFails ? fail : ok();
       if (args.includes("rev-parse")) return ok(commit);
       if (args.includes("diff")) return world.filesChanged ? fail : ok();
       if (args.includes("show")) return ok(line.endsWith(".template") ? template : "events {}");
@@ -50,6 +51,8 @@ function fake(world: World = {}) {
     }
     if (script.includes("pg_dump -Fc") && world.movedDuringDump) broken = true;
     if (script.includes("pg_database_size")) return ok(String(20 * 1024 ** 2));
+    if (script.includes("docker image ls --no-trunc") && world.pruneFails) return fail;
+    if (/^set -eu\nrm -f \S+\/pre-migration-dump\s*$/.test(script) && world.recordStays) return fail;
     if (script.includes("rmdir /opt")) return world.lockStuck ? fail : ok();
     if (script.includes("alembic upgrade head") && world.migrationLost) {
       if (world.migrationLost === "killed") throw new Error("ssh did not complete (SIGTERM).");
@@ -182,6 +185,37 @@ test("live dumps, switches and checks in that order", () => {
   assert.deepEqual(order, [...order].sort((first, second) => first - second));
   assert.ok(order.every(position => position >= 0));
   assert.doesNotMatch(all, /alembic upgrade|docker compose.* down/);
+});
+
+const pushed = (host: { calls: string[] }) => host.calls.filter(call => call.startsWith("git push"));
+
+test("prod moves to the commit that live runs, and only then", () => {
+  const released = start(live);
+  released.go();
+  assert.deepEqual(pushed(released), [`git push --quiet --no-follow-tags --force origin ${commit}:refs/heads/prod`]);
+
+  const failed = start(live, { healthFails: 99 });
+  assert.throws(failed.go);
+  const dev = start(["dev"]);
+  dev.go();
+  const dry = start([...live, "--dry-run"]);
+  dry.go();
+  assert.deepEqual([failed, dev, dry].flatMap(pushed), []);
+});
+
+test("prod moves even when a clean-up step after the release fails", () => {
+  for (const world of [{ pruneFails: true }, { recordStays: true }]) {
+    const host = start(live, world);
+    assert.throws(host.go);
+    assert.equal(pushed(host).length, 1);
+  }
+});
+
+test("a prod branch that could not be moved is reported, and live stays up", () => {
+  const host = start(live, { pushFails: true });
+  assert.throws(host.go, /Live runs a{40}, but the branch prod was not moved.*git push .*a{40}:refs\/heads\/prod/);
+  assert.doesNotMatch(host.output.join("\n"), /Going back/);
+  assert.match(host.all(), /rmdir \/opt\/wardrowbe-deploy\/lock/);
 });
 
 test("live goes back when the site does not answer", () => {

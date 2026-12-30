@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  This is Mike's fork of Wardrowbe (deploy/home branch), deployed on his own server for himself and a few testers.
+  This is Mike's fork of Wardrowbe (main branch; prod is what runs live), deployed on his own server for himself and a few testers.
   It is becoming a hard fork: upstream outfit code is no longer merged once the one-outfit change lands.
   Every user-facing change updates docs/user-guide.md in the same PR, and keeps all 8 locale files under frontend/messages in step.
   Backend: FastAPI, SQLAlchemy, Alembic migrations, Postgres. Frontend: Next.js, vitest.

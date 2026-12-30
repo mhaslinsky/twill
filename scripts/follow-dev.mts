@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 // Nothing else from the checkout: it moves with every commit, and a broken deploy.mts must not stop this script.
-import { lockHeld, run, type Runner } from "./run.mts";
+import { lockHeld, run, workBranch, type Runner } from "./run.mts";
 
 const triesBeforeAlert = 3;
 
@@ -20,7 +20,7 @@ export type Parts = {
   log: (line: string) => void;
 };
 
-/** Brings dev to the tip of deploy/home. After three failures in a row it alerts once and leaves that commit alone. */
+/** Brings dev to the tip of main. After three failures in a row it alerts once and leaves that commit alone. */
 export function follow({ runner, deploy, alert, read, write, log }: Parts): number {
   const clean = () => ({ failures: 0, alerted: false });
   const state = read() ?? { look: clean(), deploy: { ...clean(), commit: "" } };
@@ -48,8 +48,8 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
   let tip: string;
   let current: string;
   try {
-    tip = call("git", ["ls-remote", "origin", "refs/heads/deploy/home"]).split("\t")[0];
-    if (!/^[a-f0-9]{40}$/.test(tip)) throw new Error("origin has no deploy/home.");
+    tip = call("git", ["ls-remote", "origin", `refs/heads/${workBranch}`]).split("\t")[0];
+    if (!/^[a-f0-9]{40}$/.test(tip)) throw new Error(`origin has no ${workBranch}.`);
     // Read without the deploy lock, so a check never gets in the way of a release.
     current = call("ssh", ["wardrobe-ct", "cat /opt/wardrowbe-deploy/dev-sha 2>/dev/null || true"]);
   } catch (error) {
@@ -77,7 +77,7 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
   if (state.deploy.failures < triesBeforeAlert) {
     try {
       log(`updating dev from ${current || "nothing"} to ${tip}`);
-      call("git", ["fetch", "--quiet", "origin", "deploy/home"], { showErrors: true });
+      call("git", ["fetch", "--quiet", "origin", workBranch], { showErrors: true });
       call("git", ["checkout", "--quiet", "--detach", tip], { showErrors: true });
       const status = deploy();
       waiting = status === lockHeld;
