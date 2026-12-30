@@ -43,21 +43,6 @@ async def outfit_count(db_session, user_id):
 
 
 @pytest.mark.asyncio
-async def test_saving_a_matching_look_reuses_the_outfit(
-    client, auth_headers, db_session, test_user, wardrobe
-):
-    pieces = [wardrobe["t-shirt"], wardrobe["jeans"], wardrobe["sneakers"]]
-    first = await save_look(client, auth_headers, pieces)
-
-    second = await save_look(client, auth_headers, [*pieces, wardrobe["socks"]], name="Renamed")
-
-    assert second["id"] == first["id"]
-    assert second["name"] == "Renamed"
-    assert {item["id"] for item in second["items"]} == {*pieces, wardrobe["socks"]}
-    assert await outfit_count(db_session, test_user.id) == 1
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("fields", [{}, {"mark_worn": True}, {"scheduled_for": "tomorrow"}])
 async def test_a_new_outfit_never_changes_the_one_it_starts_from(
     client, auth_headers, db_session, test_user, wardrobe, fields

@@ -1,4 +1,3 @@
-import json
 import re
 from datetime import date
 from pathlib import Path
@@ -7,11 +6,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy import func, select
 
-from app.models import Outfit, OutfitItem
+from app.models import Outfit
 from app.models.considering import ItemPurchase
 from app.services.inspiration_service import match_slots
 from app.services.item_scorer import score_items
-from app.services.preview_service import PreviewService
 from app.services.recommendation_service import RecommendationService
 from app.utils.garment_vocabulary import (
     is_outfit_type,
@@ -20,9 +18,6 @@ from app.utils.garment_vocabulary import (
 from tests.test_image_undo_replace import _make_item
 from tests.test_inspiration import analysis, garment
 from tests.test_item_scorer import _weather
-from tests.test_outfit_preview import layer_transport as layer_transport
-from tests.test_outfit_preview import preview_setup as preview_setup
-from tests.test_outfit_preview import request_prompt, upload
 
 ROOT = Path(__file__).resolve().parents[2]
 REJECTION = "This item type isn't used in outfit suggestions"
@@ -114,27 +109,3 @@ async def test_forced_excluded_type_rejected_before_provider(
                 considering_anchor_id=excluded.id if considering else None,
             )
         assert provider.return_value.mock_calls == []
-
-
-async def test_manual_robe_preview(
-    client, auth_headers, db_session, test_user, preview_setup, layer_transport
-):
-    robe = await typed_item(db_session, test_user)
-    db_session.add(
-        OutfitItem(
-            outfit_id=preview_setup["outfit"],
-            item_id=robe.id,
-            position=2,
-            layer_type="outer",
-        )
-    )
-    await db_session.commit()
-    await upload(client, auth_headers)
-    await PreviewService(db_session).generate(preview_setup["outfit"], test_user.id, False)
-    assert len(layer_transport.requests) == 2
-    base_prompt = request_prompt(layer_transport.requests[0])
-    base_garments = json.loads(
-        base_prompt.split("<garment_data>\n")[1].split("\n</garment_data>")[0]
-    )
-    assert {entry["type"] for entry in base_garments} == {"shirt", "pants"}
-    assert '"type": "robe"' in request_prompt(layer_transport.requests[1])

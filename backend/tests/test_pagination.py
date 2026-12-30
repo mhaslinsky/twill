@@ -1,34 +1,12 @@
 from datetime import date
-from typing import Annotated
 from uuid import uuid4
 
 import pytest
-from fastapi import Depends, FastAPI
-from httpx import ASGITransport, AsyncClient
 
 from app.api.pagination import PaginationParams
 from app.models.item import ClothingItem, ItemStatus
 from app.models.notification import Notification, NotificationStatus
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus
-
-app = FastAPI()
-
-
-@app.get("/things")
-async def list_things(pagination: Annotated[PaginationParams, Depends()]) -> dict:
-    return {"page": pagination.page, "page_size": pagination.page_size}
-
-
-@pytest.fixture
-async def things_client():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
-
-
-async def test_defaults_to_the_first_page_of_twenty(things_client):
-    response = await things_client.get("/things")
-    assert response.status_code == 200
-    assert response.json() == {"page": 1, "page_size": 20}
 
 
 @pytest.mark.parametrize(

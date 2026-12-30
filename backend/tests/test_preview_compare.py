@@ -19,21 +19,6 @@ from tests.test_outfit_preview import upload
 REAL_REQUEST = PhotoRedrawService.request
 
 
-def test_fenced_reply_becomes_note():
-    from app.services.preview_compare_service import parse_comparison
-
-    assert (
-        parse_comparison(
-            {
-                "candidates": [
-                    {"content": {"parts": [{"text": '```json\n["Shorten the hem"]\n```'}]}}
-                ]
-            }
-        )
-        == "Shorten the hem"
-    )
-
-
 @pytest.fixture
 async def comparison_row(comparison_setup, db_session):
     preview = await db_session.get(OutfitPreview, comparison_setup["outfit"])

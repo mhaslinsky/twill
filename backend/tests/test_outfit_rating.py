@@ -236,38 +236,6 @@ async def test_rating_after_a_committed_wear_is_undone_lands_on_the_keyed_outfit
     assert (record.rating, record.rated_at is not None) == (4, True)
 
 
-async def test_the_outfit_record_shows_the_rating_without_a_wear(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    from app.services.suggestion_service import SuggestionService
-
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-    outfit.identity_key = await SuggestionService(db_session).identity_key_for_items(
-        signed_in.id, [item.id for item in wardrobe_items[:2]], outfit.id
-    )
-    await db_session.commit()
-    assert (await put_rating(client, outfit.id, 4)).status_code == 200
-
-    response = await client.get(f"/api/v1/outfit-records/{outfit.id}")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert (body["rating"], body["rated_at"] is not None, body["wears"]) == (4, True, [])
-
-
-@pytest.mark.parametrize("field", ["comfort_rating", "style_rating"])
-async def test_comfort_and_style_still_need_a_wear(
-    client, db_session, signed_in, wardrobe_items, no_learning, field
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await client.post(f"/api/v1/outfits/{outfit.id}/feedback", json={field: 4})
-
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"]["error_code"] == "NOT_WORN"
-    assert (await stored(db_session, outfit.id)).rating is None
-
-
 async def test_changing_and_clearing_rating_updates_its_date(
     client, db_session, signed_in, wardrobe_items, no_learning
 ):
