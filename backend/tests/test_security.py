@@ -181,35 +181,23 @@ class TestAIEndpointSchemeValidation:
 
 class TestBulkUploadLimit:
     @pytest.mark.asyncio
-    async def test_rejects_over_20_images(self, client, auth_headers):
-        files = [("images", (f"img{i}.jpg", b"\xff\xd8\xff\xe0", "image/jpeg")) for i in range(21)]
+    @pytest.mark.parametrize("limit", [20, 5], ids=["default", "configured"])
+    async def test_rejects_uploads_above_the_limit(self, client, auth_headers, monkeypatch, limit):
+        from app.api import items as items_api
+
+        if limit == 5:
+            monkeypatch.setattr(items_api.settings, "max_bulk_upload_count", limit)
+        files = [
+            ("images", (f"img{number}.jpg", b"\xff\xd8\xff\xe0", "image/jpeg"))
+            for number in range(limit + 1)
+        ]
         response = await client.post(
             "/api/v1/items/bulk",
             files=files,
             headers=auth_headers,
         )
         assert response.status_code == 400
-        assert "Maximum 20" in response.json()["detail"]
-
-    @pytest.mark.asyncio
-    async def test_limit_is_configurable(self, client, auth_headers):
-        from app.api import items as items_api
-
-        original = items_api.settings.max_bulk_upload_count
-        items_api.settings.max_bulk_upload_count = 5
-        try:
-            files = [
-                ("images", (f"img{i}.jpg", b"\xff\xd8\xff\xe0", "image/jpeg")) for i in range(6)
-            ]
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=files,
-                headers=auth_headers,
-            )
-            assert response.status_code == 400
-            assert "Maximum 5" in response.json()["detail"]
-        finally:
-            items_api.settings.max_bulk_upload_count = original
+        assert f"Maximum {limit}" in response.json()["detail"]
 
 
 class TestNtfyServerValidation:
@@ -236,6 +224,7 @@ class TestSharedOccasionVocabulary:
                 except ValidationError as error:
                     pytest.fail(f"{request_id}[{occasion}]: {error}")
                 assert result.occasion == occasion, (request_id, occasion)
+            assert build("  Wedding ").occasion == "wedding"
 
     @pytest.mark.parametrize(
         ("occasion", "request_id"),
@@ -245,10 +234,6 @@ class TestSharedOccasionVocabulary:
     def test_every_request_rejects_unknown_occasions(self, request_id, occasion):
         with pytest.raises(ValidationError):
             OCCASION_REQUESTS[request_id](occasion)
-
-    @pytest.mark.parametrize("build", OCCASION_REQUESTS.values(), ids=OCCASION_REQUESTS.keys())
-    def test_every_request_normalizes_case_and_whitespace(self, build):
-        assert build("  Wedding ").occasion == "wedding"
 
 
 class TestMattermostWebhookValidation:
@@ -719,21 +704,19 @@ class TestDefaultSecretKeyWithRealAuth:
     OIDC = {"oidc_issuer_url": "https://auth.example.com", "oidc_client_id": "test-client"}
     FORWARD_AUTH = {"forward_auth_secret": "p" * 32}
 
-    @pytest.mark.parametrize("auth", [OIDC, FORWARD_AUTH])
-    def test_default_key_is_refused_when_a_real_auth_mode_is_configured(self, auth):
-        settings = Settings(debug=True, secret_key=DEFAULT_SECRET_KEY, **auth)
-        with pytest.raises(RuntimeError, match="SECRET_KEY"):
-            settings.validate_security()
-
-    def test_default_key_is_allowed_in_pure_dev_mode(self):
-        settings = Settings(debug=True, secret_key=DEFAULT_SECRET_KEY)
-        assert settings.validate_security() is None
-        assert settings.get_auth_mode() == "dev"
-
-    def test_default_key_is_refused_without_debug(self):
-        settings = Settings(debug=False, secret_key=DEFAULT_SECRET_KEY)
-        with pytest.raises(RuntimeError, match="SECRET_KEY"):
-            settings.validate_security()
+    @pytest.mark.parametrize(
+        ("debug", "auth", "refused"),
+        [(True, OIDC, True), (True, FORWARD_AUTH, True), (False, {}, True), (True, {}, False)],
+        ids=["oidc", "forward-auth", "no-debug", "dev"],
+    )
+    def test_default_key_depends_on_auth_mode(self, debug, auth, refused):
+        settings = Settings(debug=debug, secret_key=DEFAULT_SECRET_KEY, **auth)
+        if refused:
+            with pytest.raises(RuntimeError, match="SECRET_KEY"):
+                settings.validate_security()
+        else:
+            assert settings.validate_security() is None
+            assert settings.get_auth_mode() == "dev"
 
 
 class TestApiDocsExposure:
@@ -755,6 +738,7 @@ class TestApiDocsExposure:
 
         urls = docs_urls(settings)
 
+        assert settings.dev_mode is exposed
         assert (urls["docs_url"] == "/docs") is exposed
         assert (urls["redoc_url"] == "/redoc") is exposed
         assert (urls["openapi_url"] == "/openapi.json") is exposed
@@ -775,18 +759,3 @@ class TestOidcConfigured:
             secret_key="a-strong-custom-secret", oidc_issuer_url=issuer, oidc_client_id=client_id
         )
         assert settings.oidc_configured is expected
-
-
-class TestDevModeProperty:
-    @pytest.mark.parametrize(
-        ("debug", "auth", "expected"),
-        [
-            (True, {}, True),
-            (False, {}, False),
-            (True, {"oidc_issuer_url": "https://a.example.com", "oidc_client_id": "c"}, False),
-            (True, {"forward_auth_secret": "p" * 32}, False),
-        ],
-    )
-    def test_dev_mode_is_debug_with_no_real_auth(self, debug, auth, expected):
-        settings = Settings(debug=debug, secret_key="a-strong-custom-secret", **auth)
-        assert settings.dev_mode is expected

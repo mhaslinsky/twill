@@ -163,13 +163,6 @@ async def test_user_deletion_removes_photo(
     reply = await client.put(endpoint(preview_setup), headers=auth_headers, files=photo())
     assert reply.status_code == 200
     url = reply.json()["selfie_photo"]["image_url"]
-    await db_session.delete(test_user)
-    await db_session.commit()
-    assert (await client.get(backend_url(url), headers=auth_headers)).status_code == 401
-    assert list(preview_setup["folder"].glob("*.jpg")) == []
-
-
-async def test_user_deletion_removes_photo_row_files(db_session, preview_setup, test_user):
     paths = store_photo(test_user.id, _jpeg_bytes(), "worn.jpg")
     db_session.add(
         OutfitPhoto(outfit_id=preview_setup["outfit"], user_id=test_user.id, paths=paths)
@@ -179,6 +172,8 @@ async def test_user_deletion_removes_photo_row_files(db_session, preview_setup, 
     assert stored.is_file()
     await db_session.delete(test_user)
     await db_session.commit()
+    assert (await client.get(backend_url(url), headers=auth_headers)).status_code == 401
+    assert list(preview_setup["folder"].glob("*.jpg")) == []
     assert not stored.is_file()
 
 
