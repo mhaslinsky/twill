@@ -7,7 +7,10 @@ import sys
 import tempfile
 import threading
 import time
+from email.parser import BytesParser
+from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -15,12 +18,16 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from PIL import Image, ImageDraw
 from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
+NIGHTLY_BULK_ACTION_LIMIT = 2
+NIGHTLY_BULK_UPLOAD_LIMIT = 3
+NIGHTLY_UPLOAD_SIZE_MB = 1
 executed_journeys = 0
 
 
@@ -62,19 +69,97 @@ def ha_headers():
 
 
 class AIHandler(BaseHTTPRequestHandler):
+    replies = []
+    prompts = []
+    images = []
+    replies_lock = threading.Lock()
+    release = threading.Event()
+    release_second = threading.Event()
+    port = None
+
     def log_message(self, format, *args):
         pass
 
     def do_GET(self):
+        if self.path == "/control":
+            with self.replies_lock:
+                self.respond({"prompts": self.prompts, "images": self.images})
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/api/remove-background":
+            message = BytesParser(policy=default).parsebytes(
+                f"Content-Type: {self.headers['Content-Type']}\r\nMIME-Version: 1.0\r\n\r\n".encode()
+                + body
+            )
+            image = Image.open(BytesIO(next(message.iter_parts()).get_payload(decode=True)))
+            cutout = image.convert("RGBA")
+            mask = Image.new("L", image.size, 0)
+            width, height = image.size
+            drawing = ImageDraw.Draw(mask)
+            drawing.rectangle((width // 4, height // 4, width * 3 // 4, height * 3 // 4), fill=255)
+            drawing.rectangle((1, 1, 4, 4), fill=255)
+            cutout.putalpha(mask)
+            output = BytesIO()
+            cutout.save(output, format="PNG")
+            data = output.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if self.path == "/control":
+            with self.replies_lock:
+                AIHandler.replies = json.loads(body)
+                AIHandler.prompts = []
+                AIHandler.images = []
+                if any(reply.get("hold") for reply in AIHandler.replies):
+                    self.release.clear()
+                if any(reply.get("hold") == "second" for reply in AIHandler.replies):
+                    self.release_second.clear()
+            self.respond({"ok": True})
+            return
+        if self.path == "/control/release":
+            if body and json.loads(body).get("gate") == "second":
+                self.release_second.set()
+            else:
+                self.release.set()
+            self.respond({"ok": True})
+            return
+        with self.replies_lock:
+            messages = json.loads(body)["messages"]
+            AIHandler.prompts.append(messages[0]["content"])
+            for message in messages:
+                content = message.get("content")
+                if isinstance(content, list):
+                    AIHandler.images.extend(
+                        part["image_url"]["url"]
+                        for part in content
+                        if part.get("type") == "image_url"
+                    )
+            reply = self.replies.pop(0) if self.replies else {"content": "{}"}
+        gate = self.release_second if reply.get("hold") == "second" else self.release
+        if reply.get("hold") and not gate.wait(timeout=90):
+            self.respond({"error": "AI stand-in was not released"}, status=503)
+            return
+        self.respond(
+            {
+                "choices": [
+                    {
+                        "message": {"content": reply.get("content", "{}")},
+                        "finish_reason": reply.get("finish_reason", "stop"),
+                    }
+                ]
+            },
+            status=reply.get("status", 200),
+        )
 
-    def respond(self, payload):
+    def respond(self, payload, status=200):
         body = json.dumps(payload).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -158,6 +243,7 @@ def server():
     with tempfile.TemporaryDirectory(prefix="wardrowbe-nightly-") as temporary:
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
+        AIHandler.port = stub.server_port
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
         port = unused_port()
@@ -177,6 +263,13 @@ def server():
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
+            "AI_MAX_RETRIES": "1",
+            "AI_RETRY_COOLDOWN_SECONDS": "0",
+            "BG_REMOVAL_PROVIDER": "http",
+            "BG_REMOVAL_URL": f"http://127.0.0.1:{stub.server_port}",
+            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_ACTION_LIMIT),
+            "MAX_BULK_UPLOAD_COUNT": str(NIGHTLY_BULK_UPLOAD_LIMIT),
+            "MAX_UPLOAD_SIZE_MB": str(NIGHTLY_UPLOAD_SIZE_MB),
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
             "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
@@ -227,6 +320,13 @@ def server():
                         "asyncio",
                     ],
                     [sys.executable, "-m", "guarded", "arq", "app.workers.worker.WorkerSettings"],
+                    [
+                        sys.executable,
+                        "-m",
+                        "guarded",
+                        "arq",
+                        "app.workers.image_worker.ImageWorkerSettings",
+                    ],
                 ):
                     processes.append(
                         subprocess.Popen(
@@ -259,3 +359,16 @@ def server():
                 )
             if denied.exists():
                 pytest.fail(denied.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def local_ai(server):
+    if os.environ.get("NIGHTLY_SERVER_URL"):
+        pytest.skip("Needs the local AI stand-in")
+    address = f"http://127.0.0.1:{AIHandler.port}/control"
+    yield address
+    httpx.post(f"{address}/release", timeout=5, trust_env=False).raise_for_status()
+    httpx.post(
+        f"{address}/release", json={"gate": "second"}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(address, json=[], timeout=5, trust_env=False).raise_for_status()
