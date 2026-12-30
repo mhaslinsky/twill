@@ -47,9 +47,9 @@ def item(kind, wears=0, interval=None, type_setting=None):
         ("sweater", 0, 2, None, 2),
         ("JEANS", 0, None, None, 6),
         ("jeans", 2, 3, None, 1),
-        ("jeans", 3, 3, None, 0),
+        ("jeans", 3, 3, None, 1),
         ("unknown", 0, None, None, 3),
-        ("shirt", 2, None, None, 0),
+        ("shirt", 2, None, None, 1),
         ("socks", 0, None, 2, 2),
         ("socks", 0, None, 999, float("inf")),
         ("socks", 0, 5, 2, 5),
@@ -723,7 +723,9 @@ async def test_trip_rate_limit(client, auth_headers, test_user):
     plan.assert_not_called()
 
 
-async def real_plan(client, db_session, user, headers, kinds, days, *, home_wears=None):
+async def real_plan(
+    client, db_session, user, headers, kinds, days, *, home_wears=None, still_clean=()
+):
     from app.models.item import ClothingItem, ItemStatus
     from app.services.item_service import ItemService
 
@@ -740,11 +742,15 @@ async def real_plan(client, db_session, user, headers, kinds, days, *, home_wear
     ]
     db_session.add_all(wardrobe)
     await db_session.commit()
+    cleared_ids = [garment.id for garment in wardrobe if garment.type in still_clean]
     for garment in wardrobe:
         item_id = garment.id
         for _ in range((home_wears or {}).get(garment.type, 0)):
             await ItemService(db_session).record_wears(user.id, [item_id], date(2026, 10, 28))
     await db_session.commit()
+    for item_id in cleared_ids:
+        cleared = await client.post(f"/api/v1/items/{item_id}/still-clean", headers=headers)
+        assert cleared.status_code == 200, cleared.text
     prompts = []
 
     async def ai_reply(prompt, **kwargs):
@@ -797,6 +803,27 @@ async def test_manual_mode_pants_are_planned_past_the_interval(
     assert response.status_code == 201, response.text
     assert '"trip-pants"' in prompts[0]
     assert "trip-pants" in response.text
+
+
+async def test_trip_packs_still_clean_piece_at_wash_limit(
+    client, db_session, test_user, auth_headers
+):
+    response, prompts = await real_plan(
+        client,
+        db_session,
+        test_user,
+        auth_headers,
+        ["t-shirt", "hoodie", "sweater", "pants"],
+        1,
+        home_wears={"hoodie": 2, "sweater": 2},
+        still_clean=("hoodie",),
+    )
+    assert response.status_code == 201, response.text
+    assert '"trip-hoodie"' in prompts[0]
+    assert '"trip-sweater"' not in prompts[0]
+    packed = {entry["name"] for entry in response.json()["packing"]}
+    assert "trip-hoodie" in packed
+    assert "trip-sweater" not in packed
 
 
 @pytest.mark.parametrize("banned", ["never", "one_star"])

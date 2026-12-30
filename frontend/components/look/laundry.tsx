@@ -13,7 +13,7 @@ import { clothesClass, CUT_OUT, PiecePlate } from '@/components/look/tile';
 import { SettingsScreen } from '@/components/settings/settings-screen';
 import { garmentImageUrl } from '@/lib/garment-image';
 import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
-import { useItemPages, useItems, useLaundryDone, usePutInWash } from '@/lib/hooks/use-items';
+import { useItemPages, useItems, useLaundryDone, usePutInWash, useStillClean } from '@/lib/hooks/use-items';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { MAX_PAGE_SIZE } from '@/lib/pagination';
@@ -38,12 +38,14 @@ function useLaundryList(filters: ItemFilter) {
   return { ...list, loading: list.isLoading || list.loadedPages < pages || more };
 }
 
-function Piece({ item, name, extra, action, children }: { item: Item; name: string; extra?: string; action?: boolean; children: ReactNode }) {
+function Piece({ item, name, extra, action, tick, children }: {
+  item: Item; name: string; extra?: string; action?: boolean; tick?: ReactNode; children: ReactNode;
+}) {
   const image = garmentImageUrl(item, 'card');
   return (
     <li className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b py-2">
       <Link href={`/dashboard/wardrobe?item=${encodeURIComponent(item.id)}`}
-        className={cn('flex min-w-0 flex-1 items-center gap-3', action && 'basis-full sm:basis-[208px]')}>
+        className={cn('flex min-w-0 flex-1 items-center gap-3', tick ? 'min-w-[208px]' : action && 'basis-full sm:basis-[208px]')}>
         <PiecePlate className="size-14 shrink-0" picture={image && (
           <Image src={image} alt="" fill sizes="56px" className={cn(clothesClass(image), CUT_OUT, '!p-1')} />
         )} />
@@ -52,6 +54,7 @@ function Piece({ item, name, extra, action, children }: { item: Item; name: stri
           {extra && <p className="text-label font-normal tracking-normal text-muted-foreground">{extra}</p>}
         </div>
       </Link>
+      {tick}
       {children}
     </li>
   );
@@ -68,6 +71,8 @@ export function Laundry() {
   const worn = useLaundryList(WORN);
   const mark = useLaundryDone();
   const put = usePutInWash();
+  const stillClean = useStillClean();
+  const stillCleanLabel = wardrobe('itemDetail.actions.stillClean');
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [picker, setPicker] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -84,6 +89,17 @@ export function Laundry() {
   );
   const name = (item: Item) => item.name || typeLabel(item.type);
   const hasData = wash.loadedPages > 0 && worn.loadedPages > 0;
+
+  function clear(id: string) {
+    setNotice(null);
+    stillClean.mutate(id, {
+      onSuccess: () => setChoices((previous) => {
+        const remaining = { ...previous };
+        delete remaining[id];
+        return remaining;
+      }),
+    });
+  }
 
   async function add(ids: string[]) {
     setAdding(true);
@@ -122,17 +138,23 @@ export function Laundry() {
                 <ul>
                   {wash.items.map((item) => (
                     <Piece key={item.id} item={item} name={name(item)}
-                      extra={item.quantity > 1 ? wardrobe('cleanCount', { clean: item.clean_count, total: item.quantity }) : undefined}>
-                      <label className="flex size-11 items-center justify-center">
+                      extra={item.quantity > 1 ? wardrobe('cleanCount', { clean: item.clean_count, total: item.quantity }) : undefined}
+                      tick={<label className="flex size-11 shrink-0 items-center justify-center">
                         <input type="checkbox" className="size-5 accent-highlight" aria-label={name(item)}
                           checked={selected(item)} disabled={mark.isPending}
                           onChange={(event) => setChoices({ ...choices, [item.id]: event.target.checked })} />
-                      </label>
+                      </label>}>
+                      <div className="basis-full sm:basis-auto">
+                        <Button variant="ghost" className="min-h-11"
+                          disabled={mark.isPending || stillClean.isPending}
+                          aria-label={`${stillCleanLabel}: ${name(item)}`}
+                          onClick={() => clear(item.id)}>{stillCleanLabel}</Button>
+                      </div>
                     </Piece>
                   ))}
                 </ul>
               )}
-              {wash.items.length > 0 && <Button className="min-h-11 bg-highlight text-highlight-foreground hover:bg-highlight/90" disabled={checkedIds.length === 0 || mark.isPending} onClick={() => {
+              {wash.items.length > 0 && <Button className="min-h-11 bg-highlight text-highlight-foreground hover:bg-highlight/90" disabled={checkedIds.length === 0 || mark.isPending || stillClean.isPending} onClick={() => {
                 setNotice(null);
                 mark.mutate(checkedIds, {
                   onSuccess: (result) => {

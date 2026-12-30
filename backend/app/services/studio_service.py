@@ -21,12 +21,12 @@ from app.services.learning_service import LearningService
 from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_tries import clear_try_mark, lock_user_and_outfit, only_try
 from app.services.suggestion_service import SuggestionService
+from app.services.wear_service import FutureWearDateError as FutureWearDateError
 from app.services.wear_service import (
     ItemOwnershipError,
     WearService,
     require_wear,
 )
-from app.services.wear_service import FutureWearDateError as FutureWearDateError
 from app.utils.clothing import canonical_item_order
 from app.utils.timezone import get_user_today
 
