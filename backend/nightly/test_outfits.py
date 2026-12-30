@@ -270,6 +270,18 @@ def test_follow_a_personal_outfit_rule(account):
     )
     assert hints["hints"] == []
 
+    shorts = add_piece(account, "shorts")
+    boots = add_piece(account, "boots")
+    request(account, "PATCH", f"/items/{jeans['id']}", json={"notes": "Size: 38x32"})
+    for pieces, code, asking in (
+        ((shorts, low_shoes, crew_socks), "shorts_low_sneakers", shorts),
+        ((jeans, boots, ankle_socks), "boots", boots),
+    ):
+        [hint] = request(
+            account, "GET", "/outfit-hints", params={"items": [piece["id"] for piece in pieces]}
+        )["hints"]
+        assert (hint["code"], hint["asked_by"]) == (code, asking["id"])
+
 
 @pytest.mark.local_only
 def test_rate_a_look_before_and_after_wearing_it(account):
