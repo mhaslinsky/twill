@@ -24,6 +24,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
+HANG_CEILING_SECONDS = 90
 executed_journeys = 0
 
 
@@ -72,7 +73,7 @@ class AIHandler(BaseHTTPRequestHandler):
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path.startswith("/v1beta/models/"):
             picture = BytesIO()
             Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
@@ -81,7 +82,25 @@ class AIHandler(BaseHTTPRequestHandler):
                 {"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]}
             )
             return
-        self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
+        content = "{}"
+        payload = json.loads(body)
+        for message in payload.get("messages", []):
+            if message.get("role") == "user":
+                try:
+                    note = json.loads(message["content"])
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(note, dict) and "note_kind" in note:
+                    content = json.dumps(
+                        {
+                            "add": [note["note"]],
+                            "change": [],
+                            "drop": [],
+                            "restore": [],
+                            "shirts": None,
+                        }
+                    )
+        self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
 
     def respond(self, payload):
         body = json.dumps(payload).encode()
@@ -109,7 +128,7 @@ async def database_command(database_url, statement):
 
 
 def wait_until_ready(address, processes, log_file):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
     with httpx.Client(timeout=1, trust_env=False) as client:
         while time.monotonic() < deadline:
             if any(process.poll() is not None for process in processes):

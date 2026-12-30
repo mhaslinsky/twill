@@ -1,6 +1,9 @@
+import time
 from io import BytesIO
+from threading import Event
 
 import pytest
+from conftest import HANG_CEILING_SECONDS
 from PIL import Image
 from test_journeys import account as account
 from test_journeys import add_piece, request
@@ -70,13 +73,26 @@ def test_build_and_save_a_look(account):
 def test_rate_a_look_before_and_after_wearing_it(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
+    shoes = add_piece(account, "sneakers")
     outfit = request(
         account,
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [shirt["id"], jeans["id"]], "occasion": "casual"},
+        json={
+            "items": [shoes["id"], jeans["id"], shirt["id"]],
+            "occasion": "casual",
+            "name": "Afternoon look",
+        },
     )
+    assert (outfit["source"], outfit["name"], outfit["occasion"], outfit["scheduled_for"]) == (
+        "manual",
+        "Afternoon look",
+        "casual",
+        None,
+    )
+    assert [item["type"] for item in outfit["items"]] == ["t-shirt", "jeans", "sneakers"]
+    assert all(outfit[field] is None for field in ("season", "formality", "palette", "notes"))
     outfit_id = outfit["id"]
     rated = request(account, "PUT", f"/outfits/{outfit_id}/rating", json={"rating": 4})
     assert rated["rating"] == 4
@@ -146,6 +162,15 @@ def test_draw_choose_and_remove_a_picture(account):
     )
     assert feedback["comment"] == "Good fit"
     assert request(account, "GET", preview_path)["comment"] == "Good fit"
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    while time.monotonic() < deadline:
+        preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
+        if "Good fit" in preferences["lines"]:
+            break
+        assert preferences["learning"]["failed"] is False, preferences
+        Event().wait(0.1)
+    else:
+        pytest.fail("The worker did not learn the picture comment")
     request(account, "DELETE", preview_path, expected=204)
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["card_image_choice"] == "automatic"

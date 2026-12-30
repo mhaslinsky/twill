@@ -528,7 +528,11 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     )
     assert preview["id"] in {entry["id"] for entry in plain["outfits"]}
     assert preview["id"] not in {entry["id"] for entry in owned["outfits"]}
-    assert first_plan_outfit["id"] in {entry["id"] for entry in owned["outfits"]}
+    assert {entry["id"] for entry in owned["outfits"]} == {
+        first_plan_outfit["id"],
+        second_plan_outfit["id"],
+    }
+    assert owned["total"] == 2
     request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
     request(account, "DELETE", f"/items/{considering_id}", expected=204)
     first_plan = request(
