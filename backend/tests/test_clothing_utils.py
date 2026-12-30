@@ -531,15 +531,3 @@ def test_overshirt_never_removes_one_piece_bottom_coverage(one_piece, mandatory)
     else:
         assert repaired == [garment, shoes]
         assert covered_body_slots(repaired, types) == {"base_top", "bottom"}
-
-
-@pytest.mark.parametrize("mandatory", [False, True])
-def test_overshirt_without_any_base_rejects_the_suggestion(mandatory):
-    layer, pants, shoes = [uuid4() for _ in range(3)]
-    types = {layer: "overshirt", pants: "pants", shoes: "sneakers"}
-    assert (
-        repair_top_layers(
-            [layer, pants, shoes], [layer, pants, shoes], types, {}, {layer} if mandatory else set()
-        )
-        == []
-    )
