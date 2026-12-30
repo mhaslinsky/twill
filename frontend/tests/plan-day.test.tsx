@@ -359,14 +359,14 @@ describe('planning', () => {
     expect(await planned()).not.toHaveFocus()
   })
   it.each([
-    ['failed', refused(500)],
-    ['failed', refused(409, 'SOMETHING_NEW')],
-    ['failed', refused(422)],
-    ['failed', refused(404, 'OUTFIT_NOT_FOUND')],
-    ['unavailable', refused(403, 'OUTFIT_ITEM_OWNERSHIP')],
-    ['never', refused(409, 'OUTFIT_MARKED_NEVER')],
-    ['detail.alreadyLogged', refused(409, 'DAY_LOGGED')],
-  ])('shows "%s" and stays usable', async (line, error) => {
+    ['server error', 'failed', refused(500)],
+    ['unknown conflict', 'failed', refused(409, 'SOMETHING_NEW')],
+    ['invalid input', 'failed', refused(422)],
+    ['missing outfit', 'failed', refused(404, 'OUTFIT_NOT_FOUND')],
+    ['unowned item', 'unavailable', refused(403, 'OUTFIT_ITEM_OWNERSHIP')],
+    ['marked Never', 'never', refused(409, 'OUTFIT_MARKED_NEVER')],
+    ['day already logged', 'detail.alreadyLogged', refused(409, 'DAY_LOGGED')],
+  ])('handles %s with "%s" and stays usable', async (_case, line, error) => {
     state.post.mockRejectedValueOnce(error)
     show()
     fireEvent.click(await ready('Blue day'))

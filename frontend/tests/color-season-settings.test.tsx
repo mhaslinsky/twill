@@ -46,6 +46,7 @@ afterEach(() => {
 vi.mock('@/components/access-token-settings', () => ({ AccessTokenSettings: () => null }))
 
 it('offers all seasons, saves a choice, and clears it', async () => {
+  state.preferences = { standing_rules: [], color_favorites: ['blue'], color_avoid: ['tan'] }
   render(<ColorsPage />)
   const select = screen.getByLabelText('colorSeason.label')
   expect(select).toHaveValue('')
@@ -55,8 +56,15 @@ it('offers all seasons, saves a choice, and clears it', async () => {
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: 'cool-winter',
   }))
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'colorSeason.useColors' })).toBeEnabled())
+  fireEvent.click(within(dialog).getByRole('button', { name: 'colorSeason.notNow' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  vi.mocked(api.get).mockClear()
   state.save.mockClear()
   fireEvent.change(select, { target: { value: '' } })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalled()
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: null,
   }))
@@ -144,23 +152,6 @@ it.each(['not-now', 'escape'])('dismisses the palette with %s and keeps both lis
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: 'cool-winter',
-  }))
-})
-
-it('clears a season without opening the palette or changing colors', async () => {
-  state.preferences = { standing_rules: [], color_favorites: ['blue'], color_avoid: ['tan'] }
-  render(<ColorsPage />)
-  fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: 'cool-winter' } })
-  const dialog = await screen.findByRole('dialog')
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'colorSeason.useColors' })).toBeEnabled())
-  fireEvent.click(within(dialog).getByRole('button', { name: 'colorSeason.notNow' }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  vi.mocked(api.get).mockClear()
-  fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: '' } })
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(api.get).not.toHaveBeenCalled()
-  await waitFor(() => expect(state.save).toHaveBeenCalledWith({
-    color_season: null,
   }))
 })
 

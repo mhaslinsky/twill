@@ -49,33 +49,28 @@ describe("ProfileLocaleSync", () => {
     document.cookie = "NEXT_LOCALE=; path=/; max-age=0";
   });
 
-  it("saves the UI language when it differs and after switching", async () => {
+  it.each(["no locale cookie", "switcher cookie"])("saves the UI language with %s", async (condition) => {
+    if (condition === "switcher cookie") {
+      document.cookie = "theme=dark; path=/";
+      document.cookie = "NEXT_LOCALE=de; path=/";
+      session.locale = "de";
+    }
     vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({ locale: "fr" });
+    vi.mocked(api.patch).mockResolvedValue({ locale: session.locale });
 
     const { client, view } = renderSync();
 
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "fr" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: session.locale }));
     expect(api.patch).toHaveBeenCalledTimes(1);
-    session.locale = "de";
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <ProfileLocaleSync />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
-  });
-
-  it("saves the language just picked in the switcher", async () => {
-    document.cookie = "theme=dark; path=/";
-    document.cookie = "NEXT_LOCALE=de; path=/";
-    session.locale = "de";
-    vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({ locale: "de" });
-
-    renderSync();
-
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
+    if (condition === "no locale cookie") {
+      session.locale = "de";
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <ProfileLocaleSync />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
+    }
   });
 
   it("leaves a profile that already matches alone", async () => {

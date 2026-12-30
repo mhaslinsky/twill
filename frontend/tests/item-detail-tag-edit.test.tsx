@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ItemDetailDialog } from '@/components/item-detail-dialog'
 import { ApiError, api } from '@/lib/api'
+import { PATTERN_VALUES } from '@/lib/generated/garment-vocabulary'
 import { emptyApiGet } from './api-mocks'
 import { createQueryClient } from '@/lib/query-client'
 import type { Item } from '@/lib/types'
@@ -99,11 +100,18 @@ describe('editing an item with the tag editor', () => {
   })
 
   it('shows the tag editor in edit mode', () => {
-    renderDialog()
+    renderDialog({
+      colors: ['navy', 'white'],
+      tags: { ...item.tags, colors: ['navy', 'white'], material: 'cotton', formality: 'casual', fit: 'slim' },
+    })
     expect(screen.queryByText(labels.tagsEditor.title)).not.toBeInTheDocument()
     startEditing()
     expect(screen.getByText(labels.tagsEditor.title)).toBeInTheDocument()
     expect(screen.getByLabelText(labels.tagsEditor.pattern)).toHaveTextContent('Striped')
+    expect(screen.getByLabelText('Material')).toHaveTextContent('Cotton')
+    expect(screen.getByLabelText('Formality')).toHaveTextContent('Casual')
+    expect(screen.getByLabelText('Fit')).toHaveTextContent('Slim')
+    expect(screen.getByLabelText('Secondary color')).toHaveTextContent('White')
   })
 
   it.each([
@@ -125,28 +133,27 @@ describe('editing an item with the tag editor', () => {
     if (_case !== 'current tags') expect(body).toEqual({ name: 'My oxford' })
   })
 
-  it('sends only the tags that were changed', async () => {
+  it.each([
+    ['changed', 'Plaid', { pattern: 'plaid', style: ['preppy', 'sporty'] }],
+    ['cleared', labels.tagsEditor.none, { pattern: null }],
+  ])('sends only the tags that were %s', async (change, option, expected) => {
     renderDialog()
     startEditing()
-    const style = screen.getByRole('group', { name: labels.tagsEditor.style })
-    fireEvent.click(within(style).getByRole('button', { name: 'Sporty' }))
+    if (change === 'changed') {
+      const style = screen.getByRole('group', { name: labels.tagsEditor.style })
+      fireEvent.click(within(style).getByRole('button', { name: 'Sporty' }))
+    }
     fireEvent.keyDown(screen.getByLabelText(labels.tagsEditor.pattern), { key: 'Enter' })
-    fireEvent.click(screen.getByRole('option', { name: 'Plaid' }))
+    if (change === 'changed') {
+      const options = screen.getAllByRole('option').map((option) => option.textContent)
+      const patterns = catalog('constants').patterns
+      expect(options).toEqual([labels.tagsEditor.none, ...PATTERN_VALUES.map((value) => patterns[value])])
+    }
+    fireEvent.click(screen.getByRole('option', { name: option }))
 
     const { body } = await save()
 
-    expect(body.tags).toEqual({ pattern: 'plaid', style: ['preppy', 'sporty'] })
-  })
-
-  it('clears a tag with null', async () => {
-    renderDialog()
-    startEditing()
-    fireEvent.keyDown(screen.getByLabelText(labels.tagsEditor.pattern), { key: 'Enter' })
-    fireEvent.click(screen.getByRole('option', { name: labels.tagsEditor.none }))
-
-    const { body } = await save()
-
-    expect(body.tags).toEqual({ pattern: null })
+    expect(body.tags).toEqual(expected)
   })
 
   it('adds a secondary colour after the primary one', async () => {
@@ -259,26 +266,22 @@ describe('editing an item with the tag editor', () => {
     expect(body.subtype).toBe('skort')
   })
 
-  it('drops a subtype that belongs to the old type when the type changes', async () => {
+  it.each([
+    ['Polo', ''],
+    ['Shirt', 'button-down'],
+  ])('updates the subtype when the type changes to %s', async (type, subtype) => {
     renderDialog({ type: 't-shirt', subtype: 'button-down' })
     startEditing()
     const typeSelect = screen.getAllByRole('combobox')[0]
     fireEvent.keyDown(typeSelect, { key: 'Enter' })
-    fireEvent.click(screen.getByRole('option', { name: 'Polo' }))
+    fireEvent.click(screen.getByRole('option', { name: type }))
 
-    expect(screen.getByPlaceholderText(labels.placeholders.subtype)).toHaveValue('')
-    const { body } = await save()
-    expect(body.type).toBe('polo')
-    expect(body.subtype).toBeNull()
-  })
-
-  it('keeps a subtype that fits the new type', async () => {
-    renderDialog({ type: 't-shirt', subtype: 'button-down' })
-    startEditing()
-    fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' })
-    fireEvent.click(screen.getByRole('option', { name: 'Shirt' }))
-
-    expect(screen.getByPlaceholderText(labels.placeholders.subtype)).toHaveValue('button-down')
+    expect(screen.getByPlaceholderText(labels.placeholders.subtype)).toHaveValue(subtype)
+    if (type === 'Polo') {
+      const { body } = await save()
+      expect(body.type).toBe('polo')
+      expect(body.subtype).toBeNull()
+    }
   })
 
   it.each([

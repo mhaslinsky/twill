@@ -700,8 +700,10 @@ describe('a delete leaves alone what has left the view', () => {
     expect(sent()).toMatchObject({ item_ids: ['i4'], filters: { is_archived: true } })
   })
 
-  it('says how many were left alone', async () => {
-    vi.mocked(api.post).mockResolvedValue({ ...none, skipped_ids: ['i1', 'i2'] })
+  it.each([false, true])('reports skipped items with other outcomes: %s', async (mixed) => {
+    vi.mocked(api.post).mockResolvedValue(mixed
+      ? { ...none, failed: 1, archive_only: [{ id: 'i2', reasons: ['worn'] }], skipped_ids: ['i1'] }
+      : { ...none, skipped_ids: ['i1', 'i2'] })
     render(wrap(<WardrobePage />))
     await screen.findByText('Shirt i1')
     await startSelecting()
@@ -709,28 +711,13 @@ describe('a delete leaves alone what has left the view', () => {
 
     await confirmDelete()
 
-    await waitFor(() =>
-      expect(toast.info).toHaveBeenCalledWith('2 items are no longer in this view')
-    )
-    expect(toast.success).not.toHaveBeenCalled()
-  })
-
-  it('says it in the summary too', async () => {
-    vi.mocked(api.post).mockResolvedValue({
-      ...none,
-      failed: 1,
-      archive_only: [{ id: 'i2', reasons: ['worn'] }],
-      skipped_ids: ['i1'],
-    })
-    render(wrap(<WardrobePage />))
-    await screen.findByText('Shirt i1')
-    await startSelecting()
-    fireEvent.click(boxes()[0])
-
-    await confirmDelete()
-
-    const result = await screen.findByRole('alertdialog', { name: "Some items weren't deleted" })
-    expect(within(result).getByText('1 item is no longer in this view')).toBeInTheDocument()
+    if (mixed) {
+      const result = await screen.findByRole('alertdialog', { name: "Some items weren't deleted" })
+      expect(within(result).getByText('1 item is no longer in this view')).toBeInTheDocument()
+    } else {
+      await waitFor(() => expect(toast.info).toHaveBeenCalledWith('2 items are no longer in this view'))
+      expect(toast.success).not.toHaveBeenCalled()
+    }
   })
 
   it('selects nothing again from a summary of a view that was left', async () => {

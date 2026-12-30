@@ -33,8 +33,13 @@ describe('public hostname routing', () => {
       expect((await logout(request(host, '/auth/logout'))).headers.get('location')).toBe(`https://${HOSTS[0]}/login?loggedOut=1`);
     }
   });
-  it.each(['/login', '/dashboard', '/api/auth/session', '/asset.jpg', '/auth/logout'])('refuses an unknown host on %s', async (path) => {
+  it.each(['/login', '/dashboard', '/api/auth/session', '/asset.jpg', '/auth/logout'])('refuses untrusted hosts on %s', async (path) => {
     expect((await middleware(request('attacker.example', path))).status).toBe(400);
+    if (path === '/login') {
+      const missing = request(HOSTS[0]); missing.headers.delete('host');
+      expect((await middleware(missing)).status).toBe(400);
+      expect((await middleware(request(`${HOSTS[0]},attacker.example`))).status).toBe(400);
+    }
   });
   it.each(HOSTS)('replaces forwarded headers with the validated host %s', async (host) => {
     const response = await middleware(request(host));
@@ -56,11 +61,6 @@ describe('public hostname routing', () => {
   });
   it('leaves the localhost root health check working', async () => {
     expect((await middleware(request('localhost:3000', '/'))).status).toBe(200);
-  });
-  it('refuses missing and malformed public hosts instead of trusting forwarded headers', async () => {
-    const missing = request(HOSTS[0]); missing.headers.delete('host');
-    expect((await middleware(missing)).status).toBe(400);
-    expect((await middleware(request(`${HOSTS[0]},attacker.example`))).status).toBe(400);
   });
 });
 

@@ -5,7 +5,6 @@ import { NextIntlClientProvider } from 'next-intl'
 import { useState, type ReactNode } from 'react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ItemTagsEditor } from '@/components/item-tags-editor'
-import { PATTERN_VALUES } from '@/lib/generated/garment-vocabulary'
 import { draftFromTags, type TagDraft } from '@/lib/tag-edits'
 import type { ItemTags } from '@/lib/types'
 
@@ -70,27 +69,11 @@ function pick(label: string, option: string) {
 }
 
 describe('ItemTagsEditor', () => {
-  it('shows the current tags in the user language', () => {
-    renderEditor()
-    expect(screen.getByLabelText('Pattern')).toHaveTextContent('Striped')
-    expect(screen.getByLabelText('Material')).toHaveTextContent('Cotton')
-    expect(screen.getByLabelText('Formality')).toHaveTextContent('Casual')
-    expect(screen.getByLabelText('Fit')).toHaveTextContent('Slim')
-    expect(screen.getByLabelText('Secondary color')).toHaveTextContent('White')
-  })
-
 
   it('clears a tag with None', () => {
     const { last } = renderEditor()
     pick('Material', 'None')
     expect(last().material).toBeNull()
-  })
-
-  it('offers every pattern, and None first', () => {
-    renderEditor()
-    fireEvent.keyDown(screen.getByLabelText('Pattern'), { key: 'Enter' })
-    const options = screen.getAllByRole('option').map((option) => option.textContent)
-    expect(options).toEqual(['None', ...PATTERN_VALUES.map((value) => messages.constants.patterns[value])])
   })
 
   it('still shows a value the list no longer offers', () => {
@@ -137,17 +120,16 @@ describe('ItemTagsEditor', () => {
     expect(last().extraColors).toEqual(['red', 'gray'])
   })
 
-  it('moves the tertiary colour up when the secondary one is removed', () => {
-    const { last } = renderEditor({ ...tags, colors: ['navy', 'red', 'gray'] })
-    pick('Secondary color', 'None')
-    expect(last().extraColors).toEqual(['gray'])
-    expect(screen.getByLabelText('Secondary color')).toHaveTextContent('Gray')
-    expect(screen.queryByLabelText('Tertiary color')).toHaveTextContent('None')
-  })
-
-  it('keeps colours beyond the third when the first two change', () => {
-    const { last } = renderEditor({ ...tags, colors: ['navy', 'red', 'gray', 'gold'] })
-    pick('Secondary color', 'Green')
-    expect(last().extraColors).toEqual(['green', 'gray', 'gold'])
+  it.each([
+    ['removed', ['navy', 'red', 'gray'], 'None', ['gray']],
+    ['changed', ['navy', 'red', 'gray', 'gold'], 'Green', ['green', 'gray', 'gold']],
+  ] as const)('preserves later colours when the secondary colour is %s', (action, colors, choice, expected) => {
+    const { last } = renderEditor({ ...tags, colors: [...colors] })
+    pick('Secondary color', choice)
+    expect(last().extraColors).toEqual(expected)
+    if (action === 'removed') {
+      expect(screen.getByLabelText('Secondary color')).toHaveTextContent('Gray')
+      expect(screen.queryByLabelText('Tertiary color')).toHaveTextContent('None')
+    }
   })
 })

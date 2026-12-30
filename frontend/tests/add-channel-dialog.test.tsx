@@ -80,18 +80,14 @@ describe("AddChannelDialog ntfy defaults", () => {
 });
 
 describe("AddChannelDialog keeps credentials out of session replay", () => {
-  it("marks ntfy fields as secrets", () => {
-    openDialog();
-    expect(document.getElementById("token")!.matches(secretSelector)).toBe(true);
-    expect(document.getElementById("server")!.matches(secretSelector)).toBe(true);
-    expect(document.getElementById("topic")!.matches(secretSelector)).toBe(true);
-  });
-
-  it("marks the Mattermost webhook URL as a secret", async () => {
+  it("marks ntfy fields and the Mattermost webhook as secrets", async () => {
     const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
     try {
       openDialog();
+      expect(document.getElementById("token")!.matches(secretSelector)).toBe(true);
+      expect(document.getElementById("server")!.matches(secretSelector)).toBe(true);
+      expect(document.getElementById("topic")!.matches(secretSelector)).toBe(true);
       fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
       fireEvent.click(await screen.findByRole("option", { name: "channels.types.mattermost" }));
       expect(document.getElementById("webhook")!.matches(secretSelector)).toBe(true);
