@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 
 from app.models import Outfit, Trip, User
 from app.models.preview import OutfitPreview, PreviewFeedback
@@ -251,3 +251,25 @@ async def test_feedback_model_matches_migration(db_session):
     connection = await db_session.connection()
     actual = await connection.run_sync(lambda sync: inspect(sync).get_indexes("preview_feedback"))
     assert any(record["name"] == index.name and record["unique"] for record in actual)
+
+
+@pytest.mark.parametrize("note", ["", " \t\n "])
+async def test_clear_preview_comment(note, commented_preview, client, auth_headers, db_session):
+    url = commented_preview["url"]
+    for _ in range(2):
+        result = await client.post(
+            url + "/feedback",
+            headers=auth_headers,
+            json={
+                "kind": "comment",
+                "note": note,
+                "preview_created_at": commented_preview["created_at"],
+            },
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["comment"] == ""
+        assert (await client.get(url, headers=auth_headers)).json()["comment"] == ""
+        assert not await db_session.scalar(
+            select(PreviewFeedback).where(PreviewFeedback.user_id == commented_preview["user"])
+        )
+        assert all(path.is_file() for path in commented_preview["files"])
