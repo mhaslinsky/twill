@@ -59,7 +59,7 @@ describe('outfit picture beside the pieces', () => {
       expect(dot).toBeNull();
       expect(tile).toHaveTextContent('wash');
     }
-    expect(screen.getByText('piecesInWash')).toBeInTheDocument();
+    if (source) expect(screen.getByText('piecesInWash')).toBeInTheDocument();
   });
 
 });

@@ -72,24 +72,6 @@ describe('Look settings', () => {
     expect(root).toHaveAttribute('data-accent', 'violet');
   });
 
-  it('shows the accent in use after leaving and coming back with storage blocked', () => {
-    const blocked = () => {
-      throw new Error('blocked');
-    };
-    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
-    firstPaint();
-    const view = app(<LookSettings />);
-    fireEvent.click(screen.getByRole('radio', { name: 'colors.blue' }));
-    const page = (children: React.ReactNode) => (
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        {children}
-      </ThemeProvider>
-    );
-    view.rerender(page(null));
-    view.rerender(page(<LookSettings />));
-    expect(screen.getByRole('radio', { name: 'colors.blue' })).toBeChecked();
-  });
-
   it('falls back to orange for an accent it does not know', () => {
     localStorage.setItem(ACCENT_STORAGE_KEY, 'plaid');
     firstPaint();
@@ -98,18 +80,26 @@ describe('Look settings', () => {
     expect(screen.getByRole('radio', { name: 'colors.orange' })).toBeChecked();
   });
 
-  it('still works when storage throws', () => {
+  it('keeps the selected look when storage throws and settings reopen', () => {
     const blocked = () => {
       throw new Error('blocked');
     };
     vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
     firstPaint();
     expect(root).toHaveAttribute('data-accent', 'orange');
-    app(<LookSettings />);
+    const view = app(<LookSettings />);
     fireEvent.click(screen.getByRole('radio', { name: 'colors.blue' }));
     fireEvent.click(screen.getByRole('radio', { name: 'modes.dark' }));
     expect(root).toHaveAttribute('data-accent', 'blue');
     expect(root).toHaveClass('dark');
+    const page = (children: React.ReactNode) => (
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+        {children}
+      </ThemeProvider>
+    );
+    view.rerender(page(null));
+    view.rerender(page(<LookSettings />));
+    expect(screen.getByRole('radio', { name: 'colors.blue' })).toBeChecked();
   });
 });
 

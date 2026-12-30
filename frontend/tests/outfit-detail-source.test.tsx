@@ -165,32 +165,20 @@ function purchasePage() {
   return <NextIntlClientProvider locale="en" messages={en}><OutfitDetailPage /></NextIntlClientProvider>
 }
 
-it('purchase membership disables both wear buttons', () => {
-  outfit.scheduled_for = null
-  try {
-    const view = render(purchasePage())
-    choose('Wear on…')
-    outfit.unowned_item_ids = ['shirt-1']
-    view.rerender(purchasePage())
-    expect(screen.getByRole('button', { name: 'Wear today', hidden: true })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Log wear' })).toBeDisabled()
-  } finally {
-    outfit.scheduled_for = '2026-10-05'
-    outfit.unowned_item_ids = []
-  }
-})
-
-it('purchase membership prevents the wear handler from sending a request', () => {
+it('purchase membership blocks wear before and after the controls update', () => {
   outfit.scheduled_for = null
   wearRequest.mockClear()
   try {
-    render(purchasePage())
+    const view = render(purchasePage())
     choose('Wear on…')
     const submit = screen.getByRole('button', { name: 'Log wear' })
     expect(submit).toBeEnabled()
     outfit.unowned_item_ids = ['shirt-1']
     fireEvent.click(submit)
     expect(wearRequest).not.toHaveBeenCalled()
+    view.rerender(purchasePage())
+    expect(screen.getByRole('button', { name: 'Wear today', hidden: true })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Log wear' })).toBeDisabled()
   } finally {
     outfit.scheduled_for = '2026-10-05'
     outfit.unowned_item_ids = []

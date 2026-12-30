@@ -17,19 +17,13 @@ describe('mergeAiAssist with multi-slot items', () => {
     expect(skipped).toHaveLength(0);
   });
 
-  it('skips trousers when a suit is already on the canvas', () => {
-    const { merged, skipped } = mergeAiAssist([makeItem('1', 'suit')], [makeItem('2', 'pants')]);
-    expect(merged).toHaveLength(1);
-    expect(skipped.map((s) => s.item.id)).toEqual(['2']);
-  });
-
-  it('skips a suit when the canvas already has trousers', () => {
-    const { merged, skipped } = mergeAiAssist(
-      [makeItem('1', 'shirt'), makeItem('2', 'jeans')],
-      [makeItem('3', 'suit')]
-    );
-    expect(merged).toHaveLength(2);
-    expect(skipped.map((s) => s.item.id)).toEqual(['3']);
+  it.each([
+    { name: 'trousers after a suit', canvas: [makeItem('1', 'suit')], suggestion: makeItem('2', 'pants'), count: 1, skippedId: '2' },
+    { name: 'a suit after trousers', canvas: [makeItem('1', 'shirt'), makeItem('2', 'jeans')], suggestion: makeItem('3', 'suit'), count: 2, skippedId: '3' },
+  ])('skips $name', ({ canvas, suggestion, count, skippedId }) => {
+    const { merged, skipped } = mergeAiAssist(canvas, [suggestion]);
+    expect(merged).toHaveLength(count);
+    expect(skipped.map((entry) => entry.item.id)).toEqual([skippedId]);
   });
 
   it('skips a shirt when a dress is already on the canvas', () => {

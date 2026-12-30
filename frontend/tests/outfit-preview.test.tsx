@@ -84,8 +84,8 @@ it.each([false, true])('loads a saved preview on mount with stale=%s without dra
   expect(fetch).toHaveBeenCalledWith('/api/v1/outfits/one/preview', expect.objectContaining({ method: 'GET' }));
 });
 
-it.each(['NO_PREVIEW', 'NO_PREVIEW_PHOTO'])('keeps the button after a missing preview: %s', async (detail) => {
-  vi.mocked(fetch).mockResolvedValue(response({ detail }, 404) as Response);
+it('keeps the button when the reference photo is missing', async () => {
+  vi.mocked(fetch).mockResolvedValue(response({ detail: 'NO_PREVIEW_PHOTO' }, 404) as Response);
   render(<OutfitPreview outfitId="one" />);
   await waitFor(() => expect(client.getQueryState(['outfit-preview', 'one'])?.fetchStatus).toBe('idle'));
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -101,6 +101,12 @@ it('draws only after a missing saved preview and shows loading', async () => {
   vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   render(<OutfitPreview outfitId="one" />);
+  await waitFor(() => expect(client.getQueryState(['outfit-preview', 'one'])?.fetchStatus).toBe('idle'));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true);
   await submitDrawing();
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
   expect(screen.getByRole('status')).toHaveTextContent('drawing');
@@ -131,11 +137,20 @@ it('links to Settings when the reference photo is missing', async () => {
   expect(await screen.findByText('addPhoto')).toHaveAttribute('href', '/dashboard/settings/preview#preview-photo');
 });
 
-it('reports a failed saved-preview read without drawing', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({}, 503) as Response);
+it.each([
+  ['server error', {}, 503],
+  ['empty success', {}, 200],
+  ['empty not found', {}, 404],
+  ['generic not found', { detail: 'NOT_FOUND' }, 404],
+  ['preview code in a message', { detail: { message: 'NO_PREVIEW' } }, 404],
+  ['photo code in a message', { detail: { message: 'NO_PREVIEW_PHOTO' } }, 409],
+] as const)('reports %s without drawing or missing-photo guidance', async (_name, data, status) => {
+  vi.mocked(fetch).mockResolvedValue(response(data, status) as Response);
   render(<OutfitPreview outfitId="one" />);
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(screen.queryByText('addPhoto')).not.toBeInTheDocument();
 });
 
 it('uploads, replaces, confirms removal and resets the file input', async () => {
@@ -180,13 +195,6 @@ it('reports photo load and upload failures', async () => {
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
 });
 
-it('rejects an empty preview response', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({}) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  expect(await screen.findByRole('alert')).toBeVisible();
-  expect(screen.queryByRole('img')).not.toBeInTheDocument();
-});
-
 it('ignores an earlier outfit request after navigation', async () => {
   let finish!: (value: Response) => void;
   vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
@@ -201,13 +209,6 @@ it('ignores an earlier outfit request after navigation', async () => {
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
 });
 
-it.each([{}, { detail: 'NOT_FOUND' }, { detail: { message: 'NO_PREVIEW' } }])('does not draw for unrelated 404: %j', async (data) => {
-  vi.mocked(fetch).mockResolvedValue(response(data, 404) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  expect(await screen.findByRole('alert')).toBeVisible();
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-
 it.each(['NO_PREVIEW_PHOTO', { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exact missing-photo code: %j', async (detail) => {
   knowPoseSetting();
   vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
@@ -215,13 +216,6 @@ it.each(['NO_PREVIEW_PHOTO', { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exa
   render(<OutfitPreview outfitId="one" />);
   await submitDrawing();
   expect(await screen.findByText('addPhoto')).toBeVisible();
-});
-
-it('ignores error-code text in unrelated fields', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({ detail: { message: 'NO_PREVIEW_PHOTO' } }, 409) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  expect(await screen.findByRole('alert')).toBeVisible();
-  expect(screen.queryByText('addPhoto')).not.toBeInTheDocument();
 });
 
 it('sends only one draw for two synchronous clicks', async () => {
@@ -520,31 +514,27 @@ it('sends the optional redraw note and resets it after cancel', async () => {
   await waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/api/v1/outfits/one/preview?regenerate=true', expect.objectContaining({ method: 'POST', body: JSON.stringify({ note: 'Looser sleeves', pose: 'casual' }) })));
 });
 
-it('confirms deletion and returns to See it on me', async () => {
-  vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response).mockResolvedValue(response(null, 204) as Response);
+it('keeps the preview after a failed deletion and removes it after retry', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)
+    .mockResolvedValueOnce(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response)
+    .mockResolvedValue(response(null, 204) as Response);
   render(<OutfitPreview outfitId="one" />);
   fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
   expect(screen.getByRole('dialog', { name: 'deleteConfirm' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
   expect(fetch).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' })); });
+  expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('failed');
+  expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }));
+  expect(screen.getByRole('img')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
   expect(await screen.findByRole('button', { name: 'see' })).toBeVisible();
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
   expect(fetch).toHaveBeenLastCalledWith('/api/v1/outfits/one/preview', expect.objectContaining({ method: 'DELETE' }));
 });
-
-it('keeps the saved preview when deletion fails', async () => {
-  vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response).mockResolvedValue(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
-  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('failed');
-  expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1);
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'cancel' }));
-  expect(screen.getByRole('img')).toBeVisible();
-});
-
 
 it('restores the note dialog after a conflict and retries the same note', async () => {
   knowPoseSetting();
@@ -770,6 +760,10 @@ it('compares only after paid confirmation and submits the edited note with prove
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('heading', { name: 'compare' })).toBeVisible();
   expect(screen.getByText('comparePaid')).toBeVisible();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'cancel' })); });
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'compare' }));
   fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
   const note = await screen.findByRole('textbox', { name: 'changeNote' });
   expect(note).toHaveValue('Shorten the hem');
@@ -792,15 +786,6 @@ it('offers comparison while the preview is collapsed behind the outfit photo', a
   render(<OutfitPreview outfitId="one" hasRealPhoto cardImageUrl="/my-photo.jpg" cardImageIsPreview={false} />);
   expect(await screen.findByRole('button', { name: 'compare' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'show' })).toHaveAttribute('aria-expanded', 'false');
-});
-
-it('cancels comparison without a paid call', async () => {
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<OutfitPreview outfitId="one" hasRealPhoto />);
-  fireEvent.click(await screen.findByRole('button', { name: 'compare' }));
-  fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
-  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('leaves no note on comparison failure and resets provenance for an ordinary redraw', async () => {
