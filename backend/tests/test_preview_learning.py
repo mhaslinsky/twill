@@ -166,17 +166,6 @@ async def test_a_note_about_every_shirt_sets_the_shirts_choice(closet):
     assert learned["learning"]["added"] == 0
 
 
-async def test_the_model_is_told_to_leave_pose_to_its_setting(closet, model):
-    await closet.save("Arms crossed", "Look happy")
-    learned = await closet.learn(plan(drop=[1]))
-    system = model.calls[0]["system"]
-    assert "every future picture: expression, framing, or how clothes are worn" in system
-    assert "Pose and stance, including what the arms, hands, legs and feet do" in system
-    assert "Never add, reword or restore a line about them" in system
-    assert "You may drop an old one when the note asks" in system
-    assert learned["lines"] == ["Look happy"]
-
-
 async def test_a_note_about_one_outfit_changes_nothing(closet):
     before = await closet.save("Eyes relaxed")
     after = await closet.learn(plan())

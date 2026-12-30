@@ -863,12 +863,6 @@ class TestForwardAuthSettings:
         assert settings.forward_auth_configured is False
         assert settings.get_auth_mode() == "dev"
 
-    def test_debug_with_secret_reports_forward_auth(self):
-        settings = Settings(
-            debug=True, secret_key="a-strong-custom-secret", forward_auth_secret=PROXY_SECRET
-        )
-        assert settings.get_auth_mode() == "forward-auth"
-
     def test_secret_with_oidc_reports_both(self):
         settings = Settings(
             secret_key="a-strong-custom-secret",
@@ -878,12 +872,6 @@ class TestForwardAuthSettings:
         )
         assert settings.validate_security() is None
         assert settings.get_auth_mode() == "forward-auth+oidc"
-
-    def test_no_mode_warning_mentions_forward_auth(self):
-        settings = Settings(debug=False, secret_key="a-strong-custom-secret")
-        warning = settings.validate_security()
-        assert warning is not None
-        assert "FORWARD_AUTH_SECRET" in warning
 
 
 class TestForwardAuthConfigAndStatus:

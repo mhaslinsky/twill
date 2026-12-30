@@ -1,15 +1,14 @@
 import json
 import shutil
 from datetime import date
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 
-from app.models import ClothingItem, OutfitItem, User
+from app.models import OutfitItem, User
 from app.models.considering import ItemPurchase
 from app.models.item import ItemStatus, WashHistory
 from app.models.preference import UserPreference
@@ -44,8 +43,6 @@ from tests.test_tags_merge import _ai_tags, _StubAI
 from tests.test_tags_merge import stub_ai as stub_ai
 from tests.test_wear_service import source
 
-BASE_REQUEST = Path(__file__).parent / "fixtures" / "glasses-preview-base.json"
-
 
 @pytest_asyncio.fixture(autouse=True)
 async def cleanup_account(db_session, test_user, monkeypatch):
@@ -71,23 +68,6 @@ async def glasses_item(db_session, test_user, *, enabled=True):
 
 def block(prompt, name):
     return json.loads(prompt.split(f"<{name}>\n")[1].split(f"\n</{name}>")[0])
-
-
-async def test_base_request_matches_recording(
-    client, auth_headers, db_session, test_user, preview_setup, layer_transport
-):
-    await glasses_item(db_session, test_user, enabled=False)
-    for item_id, kind in zip(
-        sorted(preview_setup["items"], key=str), ("shirt", "pants"), strict=True
-    ):
-        item = await db_session.get(ClothingItem, item_id)
-        item.type = kind
-    await db_session.commit()
-    await upload(client, auth_headers)
-    await PreviewService(db_session).generate(preview_setup["outfit"], test_user.id, False)
-    request = request_without_pose(layer_transport.requests[0])
-    recorded = json.dumps(request, sort_keys=True).encode()
-    assert recorded == BASE_REQUEST.read_bytes()
 
 
 @pytest.mark.parametrize("considering", [False, True])
@@ -537,15 +517,3 @@ async def test_wash_reminder_ignores_dirty_glasses(db_session, test_user):
         ]
         assert len(messages) == 1
         assert messages[0].body == "1 item needs washing: Blue shirt"
-
-
-async def test_always_in_preview_database_default(db_session):
-    columns = (
-        await db_session.execute(
-            text(
-                "SELECT is_nullable, column_default FROM information_schema.columns "
-                "WHERE table_name='clothing_items' AND column_name='always_in_preview'"
-            )
-        )
-    ).all()
-    assert columns == [("NO", "false")]

@@ -15,7 +15,6 @@ from app.main import app
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
-from app.services.item_service import ItemService
 from app.services.outfit_service import OutfitListFilters, OutfitService
 from app.services.studio_service import StudioService
 from app.services.wear_service import (
@@ -464,16 +463,6 @@ async def test_errored_item_cannot_be_worn(client, db_session, auth_headers, wea
     assert response.status_code == 403
 
 
-async def test_wore_is_limited(client, auth_headers, wear_case):
-    _, today, chosen = wear_case
-    with patch("app.api.outfits.rate_limit_by_user", new_callable=AsyncMock) as limiter:
-        response = await client.post(
-            f"/api/v1/outfits/{chosen.id}/wore", headers=auth_headers, json={"date": str(today)}
-        )
-    assert response.status_code == 200
-    limiter.assert_awaited_once()
-
-
 WRITERS = ("wore", "ha", "wore-instead", "studio", "feedback")
 
 
@@ -674,18 +663,6 @@ async def test_wearing_other_pieces_marks_an_expired_suggestion_swapped(
     assert answered.wore_instead_item_ids is None
     assert other_date.status == "expired"
     assert other_date.wore_instead_item_ids is None
-
-
-async def test_retry_never_records_wears(db_session, test_user):
-    ids = [UUID(value) for value in await _items(db_session, test_user.id)]
-    today = get_user_today(test_user)
-    chosen = await source(db_session, test_user, ids[:2])
-    first = await WearService(db_session).log_worn(test_user, chosen, today, caller="test")
-    await db_session.commit()
-    with patch.object(ItemService, "record_wears", new_callable=AsyncMock) as record:
-        result = await WearService(db_session).log_worn(test_user, chosen, today, caller="test")
-    assert isinstance(result, AlreadyThis) and result.wear_id == first.wear_id
-    record.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

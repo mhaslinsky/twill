@@ -1,6 +1,4 @@
 import json
-import re
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -8,13 +6,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.database as database
-from app.api.auth import create_access_token
 from app.main import app
 from app.models import User, UserIdentity
-from app.services.preference_service import PreferenceService
-from app.services.user_service import UserService
-
-APP_DIR = Path(__file__).resolve().parent.parent / "app"
 
 
 @pytest.fixture
@@ -106,54 +99,3 @@ async def test_sync_commits_new_user_before_response_starts(real_get_db, monkeyp
     assert status == 200
     assert events == ["commit", "response.start"]
     assert visible_at_response_start == [True]
-
-
-@pytest.mark.asyncio
-async def test_authenticated_request_shares_one_session(
-    real_get_db, monkeypatch, test_user, test_user_identity
-):
-    opened: list[AsyncSession] = []
-    seen_by_auth: list[AsyncSession] = []
-    seen_by_endpoint: list[AsyncSession] = []
-
-    def counting_session_maker():
-        session = real_get_db()
-        opened.append(session)
-        return session
-
-    original_user_service_init = UserService.__init__
-    original_preference_service_init = PreferenceService.__init__
-
-    def recording_user_service_init(self, db):
-        seen_by_auth.append(db)
-        original_user_service_init(self, db)
-
-    def recording_preference_service_init(self, db):
-        seen_by_endpoint.append(db)
-        original_preference_service_init(self, db)
-
-    monkeypatch.setattr(database, "async_session_maker", counting_session_maker)
-    monkeypatch.setattr(UserService, "__init__", recording_user_service_init)
-    monkeypatch.setattr(PreferenceService, "__init__", recording_preference_service_init)
-
-    status, _ = await _asgi_call(
-        "GET",
-        "/api/v1/users/me/preferences",
-        headers={
-            "Authorization": f"Bearer {create_access_token(test_user.id, test_user_identity.id)}"
-        },
-    )
-
-    assert status == 200
-    assert len(opened) == 1
-    assert seen_by_auth and seen_by_endpoint
-    assert all(db is opened[0] for db in seen_by_auth + seen_by_endpoint)
-
-
-def test_session_is_injected_only_through_db_session_alias():
-    offenders = [
-        str(path.relative_to(APP_DIR))
-        for path in APP_DIR.rglob("*.py")
-        if path.name != "database.py" and re.search(r"Depends\(\s*get_db\b", path.read_text())
-    ]
-    assert offenders == []

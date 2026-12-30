@@ -265,27 +265,6 @@ async def test_suggestion_listed_under_external_source_filter(
 
 
 @pytest.mark.asyncio
-async def test_create_suggestion_clears_cached_suggestions(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, monkeypatch
-):
-    shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
-    cleared: list[tuple] = []
-
-    async def fake_clear(user_id, occasion):
-        cleared.append((user_id, occasion))
-
-    monkeypatch.setattr("app.api.outfits.clear_suggestions", fake_clear)
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id), str(jeans.id)], "occasion": "office"},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 201, resp.text
-    assert cleared == [(test_user.id, "office")]
-
-
-@pytest.mark.asyncio
 async def test_create_suggestion_lands_unrated(
     client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
 ):

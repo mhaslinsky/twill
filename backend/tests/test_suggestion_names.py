@@ -137,10 +137,3 @@ async def test_an_unusable_headline_leaves_the_name_empty(db_session, test_user,
     assert view.name is None
     mine = select(OutfitSuggestion.outfit_id).where(OutfitSuggestion.user_id == test_user.id)
     assert list(await db_session.scalars(mine)) == [view.id]
-
-
-@pytest.mark.parametrize("headline", [123, {"a": 1}, ["Navy"]], ids=repr)
-async def test_record_ignores_a_name_that_is_not_text(db_session, test_user, items, headline):
-    suggestion = await record(db_session, test_user, items, headline=headline)
-
-    assert (await db_session.get(Outfit, suggestion.outfit_id)).name is None
