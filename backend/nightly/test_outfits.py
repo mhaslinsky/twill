@@ -68,12 +68,19 @@ def test_build_and_save_a_look(account):
     assert {item["id"] for item in changed["items"]} == {*pieces, socks["id"]}
     assert request(account, "GET", "/outfits")["total"] == 1
 
+    archived = add_piece(account, "boots")
+    request(account, "POST", f"/items/{archived['id']}/archive", json={})
+    refused = account.post("/api/v1/outfits/try", json={"items": [shirt["id"], archived["id"]]})
+    assert refused.status_code in (403, 422), refused.text
+    assert request(account, "GET", "/outfits")["total"] == 1
+
 
 @pytest.mark.local_only
 def test_rate_a_look_before_and_after_wearing_it(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     shoes = add_piece(account, "sneakers")
+    request(account, "PATCH", f"/items/{shirt['id']}", json={"primary_color": "navy"})
     outfit = request(
         account,
         "POST",
@@ -98,6 +105,17 @@ def test_rate_a_look_before_and_after_wearing_it(account):
     assert rated["rating"] == 4
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert (record["rating"], bool(record["rated_at"]), record["wears"]) == (4, True, [])
+    profile = request(account, "GET", "/learning")["profile"]
+    assert profile["has_learning_data"] is True
+    assert (profile["feedback_count"], profile["outfits_rated"], profile["average_rating"]) == (
+        1,
+        1,
+        4,
+    )
+    assert (
+        next(color for color in profile["color_preferences"] if color["color"] == "navy")["score"]
+        > 0
+    )
 
     worn = request(
         account,
@@ -134,8 +152,40 @@ def test_draw_choose_and_remove_a_picture(account):
         json={"items": [shirt["id"], jeans["id"]], "occasion": "casual"},
     )
     outfit_id = outfit["id"]
+    glasses = add_piece(account, "glasses")
+    assert glasses["always_in_preview"] is False
+    for enabled in (True, False):
+        changed = request(
+            account, "PATCH", f"/items/{glasses['id']}", json={"always_in_preview": enabled}
+        )
+        assert changed["always_in_preview"] is enabled
+        assert request(account, "GET", f"/items/{glasses['id']}")["always_in_preview"] is enabled
+        if enabled:
+            favorite = request(account, "PATCH", f"/items/{glasses['id']}", json={"favorite": True})
+            assert favorite["favorite"] is True and favorite["always_in_preview"] is True
+    invalid = account.patch(f"/api/v1/items/{glasses['id']}", json={"always_in_preview": None})
+    assert invalid.status_code == 422, invalid.text
     photo = BytesIO()
     Image.new("RGB", (600, 800), "red").save(photo, format="JPEG")
+    attached = request(
+        account,
+        "PUT",
+        f"/outfits/{outfit_id}/photo",
+        files={"image": ("outfit.jpg", photo.getvalue(), "image/jpeg")},
+    )
+    shown = attached["selfie_photo"]["image_url"].rsplit("/", 1)[-1]
+    request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "photo"})
+    assert request(account, "GET", f"/outfit-records/{outfit_id}")["card_image_choice"] == "photo"
+    request(
+        account,
+        "DELETE",
+        f"/outfits/{outfit_id}/photo",
+        expected=204,
+        params={"shown": shown},
+    )
+    assert (
+        request(account, "GET", f"/outfit-records/{outfit_id}")["card_image_choice"] == "automatic"
+    )
     request(
         account,
         "PUT",
@@ -149,6 +199,22 @@ def test_draw_choose_and_remove_a_picture(account):
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_url"] == drawn["medium_url"]
     assert record["card_image_drawn"] is True
+
+    angle = request(
+        account,
+        "PUT",
+        "/users/me/preview-photo?angle=side",
+        files={"image": ("side.jpg", photo.getvalue(), "image/jpeg")},
+    )
+    assert angle["photos"]["side"]["image_url"]
+    stale = request(account, "GET", preview_path)
+    assert stale["stale"] is True
+    assert stale["image_url"] == drawn["image_url"]
+    image_url = drawn["image_url"].replace("/photos/", "/api/v1/", 1)
+    assert account.get(image_url).status_code == 200
+    drawn = request(account, "POST", preview_path, json={})
+    assert drawn["stale"] is False
+    assert request(account, "GET", preview_path)["stale_reasons"] == []
 
     request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "preview"})
     [record] = request(account, "GET", "/outfit-records")["outfits"]
@@ -171,6 +237,18 @@ def test_draw_choose_and_remove_a_picture(account):
         Event().wait(0.1)
     else:
         pytest.fail("The worker did not learn the picture comment")
+    for note in ("", "", " \t\n ", " \t\n "):
+        cleared = request(
+            account,
+            "POST",
+            f"{preview_path}/feedback",
+            json={"kind": "comment", "note": note, "preview_created_at": drawn["created_at"]},
+        )
+        assert cleared["comment"] == ""
+        kept = request(account, "GET", preview_path)
+        assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
+        image_url = drawn["image_url"].replace("/photos/", "/api/v1/", 1)
+        assert account.get(image_url).status_code == 200
     request(account, "DELETE", preview_path, expected=204)
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["card_image_choice"] == "automatic"
