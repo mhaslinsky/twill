@@ -1632,6 +1632,19 @@ class RecommendationService:
             if resolved is not None:
                 if not self._outfit_is_eligible(resolved.never_at, resolved.rating):
                     raise IneligibleOutfitError("Outfit is excluded from suggestions", repaired)
+                # The day lists a planned outfit once, so it would take the place of an option.
+                if (
+                    self._defer_commit
+                    and origin == "on_demand"
+                    and not allow_three_stars
+                    and any(
+                        suggestion.is_plan and suggestion.outfit_id == resolved.id
+                        for suggestion in await suggestion_service.open_for_day(
+                            user, scheduled_date or get_user_today(user)
+                        )
+                    )
+                ):
+                    raise OpenOutfitError("Outfit is already planned for the day", repaired)
                 if resolved.rating == 3 and not allow_three_stars:
                     raise ThreeStarOutfitError("Outfit is available as a fallback", repaired)
         if preview:
@@ -1938,7 +1951,7 @@ class RecommendationService:
             spare_ids=[item.id for item in candidates],
             needs_coat=needs_outerwear(weather, preferences),
         )
-        fallbacks: list[tuple[dict, dict[int, UUID], list[UUID] | None]] = []
+        fallbacks: list[tuple[bool, dict, dict[int, UUID], list[UUID] | None]] = []
         rejected_ineligible = False
         # Check cache for pre-generated suggestions (used when count is 1)
         if use_cache and count == 1:
@@ -1999,8 +2012,10 @@ class RecommendationService:
                     outfit = await materialize(
                         cached, number_map=number_map, sock_ids=sock_ids, spare_ids=spare_ids
                     )
-                except ThreeStarOutfitError:
-                    fallbacks.append((cached, number_map, sock_ids))
+                except ThreeStarOutfitError as error:
+                    fallbacks.append(
+                        (isinstance(error, OpenOutfitError), cached, number_map, sock_ids)
+                    )
                     continue
                 except IneligibleOutfitError:
                     rejected_ineligible = True
@@ -2187,8 +2202,8 @@ class RecommendationService:
                 od["_ai_call_id"] = call_id
                 try:
                     outfit = await materialize(od, number_map=number_map, sock_ids=sock_ids)
-                except ThreeStarOutfitError:
-                    fallbacks.append((od, number_map, sock_ids))
+                except ThreeStarOutfitError as error:
+                    fallbacks.append((isinstance(error, OpenOutfitError), od, number_map, sock_ids))
                     continue
                 except IneligibleOutfitError:
                     rejected_ineligible = True
@@ -2210,7 +2225,12 @@ class RecommendationService:
                     )
                 ):
                     return []
-                for proposal, proposal_numbers, proposal_sock_ids in fallbacks:
+                # An outfit the day already has comes last, and only if nothing else fits.
+                for already_open, proposal, proposal_numbers, proposal_sock_ids in sorted(
+                    fallbacks, key=lambda fallback: fallback[0]
+                ):
+                    if already_open and outfits:
+                        break
                     try:
                         outfit = await materialize(
                             proposal,
