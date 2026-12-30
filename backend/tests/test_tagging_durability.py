@@ -117,6 +117,42 @@ class TestWorkerFailsLoudly:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
+        "error",
+        [RuntimeError("upstream 500"), AIResponseTruncatedError("upstream 500 cut off")],
+        ids=["error", "retryable-truncation"],
+    )
+    async def test_reraises_ai_errors_so_arq_can_retry(
+        self, db_session: AsyncSession, test_user, error
+    ):
+        item = ClothingItem(
+            user_id=test_user.id,
+            type="unknown",
+            image_path="t/x.jpg",
+            status=ItemStatus.processing,
+            ai_started_at=datetime(2026, 1, 1, tzinfo=UTC),
+            ai_completed_at=datetime(2026, 1, 1, 0, 5, tzinfo=UTC),
+        )
+        db_session.add(item)
+        await db_session.commit()
+
+        with (
+            patch("app.workers.tagging.get_db_session", return_value=db_session),
+            patch.object(db_session, "close", new_callable=AsyncMock),
+            patch.object(AIService, "analyze_image", new_callable=AsyncMock) as analyze,
+        ):
+            analyze.side_effect = error
+            with pytest.raises(Retry):
+                await tag_item_image({"job_try": 1}, str(item.id), __file__)
+
+        # Still processing: arq has retries left, so the item must not be
+        # condemned until the final attempt is spent.
+        await db_session.refresh(item)
+        assert item.status == ItemStatus.processing
+        assert item.ai_started_at is None
+        assert item.ai_completed_at is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
         ("job_try", "error"),
         [
             (WorkerSettings.max_tries, RuntimeError("upstream 500")),

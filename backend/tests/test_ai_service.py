@@ -1,7 +1,10 @@
+import base64
+from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from PIL import Image
 
 from app.services.ai_service import (
     DESCRIPTION_LANGUAGES,
@@ -26,6 +29,24 @@ async def _complete(service: AIService, path: str) -> str:
     if error is not None:
         raise error
     return content
+
+
+class TestPreprocessImage:
+    def _sent(self, path) -> Image.Image:
+        return Image.open(BytesIO(base64.b64decode(AIService()._preprocess_image(path))))
+
+    @pytest.mark.parametrize(("mode", "name"), [("RGB", "photo.jpg"), ("RGBA", "photo.png")])
+    def test_a_turned_photo_is_sent_upright(self, tmp_path, mode, name):
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        photo = Image.new(mode, (100, 50), "blue")
+        photo.paste("red", (0, 0, 50, 50))
+        photo.save(tmp_path / name, exif=exif)
+
+        sent = self._sent(tmp_path / name)
+
+        assert sent.size == (50, 100)
+        assert sent.getpixel((25, 20))[0] > 200 and sent.getpixel((25, 80))[2] > 200
 
 
 class TestLocalizedDescription:
