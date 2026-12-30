@@ -53,13 +53,18 @@ class TestFamilyInviteEmailValidation:
             ("user@münchen.de", "user@münchen.de"),
         ],
     )
-    async def test_invite_accepts_and_mails_what_sign_in_accepts(
+    async def test_invite_validates_and_mails_what_sign_in_accepts(
         self, client: AsyncClient, test_user, auth_headers, monkeypatch, submitted, stored
     ):
+        assert InviteMemberRequest(email="a@example.com").role == "member"
         settings = Settings(_env_file=None, smtp_host="smtp.example.com", smtp_user="mailer")
         monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
         send = AsyncMock(return_value={"success": True})
         await client.post("/api/v1/families", json={"name": "Household"}, headers=auth_headers)
+        invalid = await client.post(
+            "/api/v1/families/me/invite", json={"email": "not-an-email"}, headers=auth_headers
+        )
+        assert invalid.status_code == 422
 
         with patch.object(EmailProvider, "send", send):
             response = await client.post(
@@ -73,25 +78,6 @@ class TestFamilyInviteEmailValidation:
         assert response.json()["email_sent"] is True
         send.assert_awaited_once()
         assert send.call_args.args[0].to == stored
-
-    @pytest.mark.asyncio
-    async def test_invite_rejects_malformed_email(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        await client.post("/api/v1/families", json={"name": "Household"}, headers=auth_headers)
-
-        response = await client.post(
-            "/api/v1/families/me/invite",
-            json={"email": "not-an-email"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 422
-
-
-def test_invite_role_defaults_to_member():
-    request = InviteMemberRequest(email="a@example.com")
-    assert request.role == "member"
 
 
 @pytest.mark.parametrize("role", ["admin", "member"])

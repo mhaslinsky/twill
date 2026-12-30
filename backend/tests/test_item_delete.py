@@ -80,11 +80,16 @@ async def test_an_item_worn_only_as_a_logged_item_is_refused(
     await refused(client, auth_headers, db_session, test_user, shirt_id, ["worn"])
 
 
+@pytest.mark.parametrize("rating_source", ["outfit", "feedback"])
 async def test_deleting_an_item_of_a_rated_outfit_is_refused(
-    client, auth_headers, db_session, test_user
+    client, auth_headers, db_session, test_user, rating_source
 ):
     shirt, pants = await closet(db_session, test_user)
-    await keyed(db_session, test_user, [shirt, pants], rating=2)
+    outfit_id = await keyed(
+        db_session, test_user, [shirt, pants], rating=2 if rating_source == "outfit" else None
+    )
+    if rating_source == "feedback":
+        db_session.add(UserFeedback(outfit_id=outfit_id, rating=4))
     shirt_id = shirt.id
     await db_session.commit()
 
@@ -466,18 +471,6 @@ async def test_a_photo_choice_the_merge_takes_is_kept(client, auth_headers, db_s
     assert row.card_image_choice == "photo"
 
 
-async def test_an_owner_rating_held_only_in_feedback_refuses(
-    client, auth_headers, db_session, test_user
-):
-    shirt, pants = await closet(db_session, test_user)
-    outfit_id = await keyed(db_session, test_user, [shirt, pants])
-    db_session.add(UserFeedback(outfit_id=outfit_id, rating=4))
-    shirt_id = shirt.id
-    await db_session.commit()
-
-    await refused(client, auth_headers, db_session, test_user, shirt_id, ["rated_outfit"])
-
-
 async def test_a_repeated_id_in_a_bulk_delete_is_handled_once(
     client, auth_headers, db_session, test_user
 ):
@@ -668,29 +661,22 @@ async def test_the_latest_decision_settles_the_never_mark_of_a_fold(
     assert row.never_at == (marked_at if kept_mark else None)
 
 
-async def test_two_outfits_that_shrink_into_each_other_keep_the_newer_mark(
-    client, auth_headers, db_session, test_user
+@pytest.mark.parametrize("holder", ["survivor", "folded"])
+async def test_two_outfits_that_shrink_into_each_other_keep_the_mark(
+    client, auth_headers, db_session, test_user, holder
 ):
     shirt, pants = await closet(db_session, test_user)
     mark = datetime(2026, 3, 1, tzinfo=UTC)
-    older = await keyed(db_session, test_user, [shirt, pants], day=1)
-    await outfit(db_session, test_user, [pants, shirt], day=2, never_at=mark)
-    shirt_id = shirt.id
-    await db_session.commit()
-
-    await delete(client, auth_headers, shirt_id)
-
-    row = await db_session.get(Outfit, older, populate_existing=True)
-    assert row.never_at == mark
-
-
-async def test_a_marked_survivor_of_two_shrunk_outfits_keeps_its_mark(
-    client, auth_headers, db_session, test_user
-):
-    shirt, pants = await closet(db_session, test_user)
-    mark = datetime(2026, 3, 1, tzinfo=UTC)
-    older = await keyed(db_session, test_user, [shirt, pants], day=1, never_at=mark)
-    await outfit(db_session, test_user, [pants, shirt], day=2)
+    older = await keyed(
+        db_session,
+        test_user,
+        [shirt, pants],
+        day=1,
+        never_at=mark if holder == "survivor" else None,
+    )
+    await outfit(
+        db_session, test_user, [pants, shirt], day=2, never_at=mark if holder == "folded" else None
+    )
     shirt_id = shirt.id
     await db_session.commit()
 

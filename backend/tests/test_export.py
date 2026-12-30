@@ -208,7 +208,7 @@ async def test_skill_flattens_material_and_omits_blank_fields(
 
 
 @pytest.mark.asyncio
-async def test_follows_filters_and_exclusions_like_select_all(
+async def test_filters_and_exclusions_require_unambiguous_selection(
     client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
 ):
     kept, excluded, _, _ = await _add(
@@ -233,6 +233,12 @@ async def test_follows_filters_and_exclusions_like_select_all(
     assert "Kept shirt" in response.text
     for missing in ("Excluded shirt", "Filtered pants", "Archived shirt"):
         assert missing not in response.text
+    response = await client.post(
+        URL,
+        json={"item_ids": [str(kept.id)], "filters": {"type": "pants"}},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -330,19 +336,6 @@ async def test_skill_tells_the_assistant_to_answer_in_the_users_language(
 async def test_requires_authentication(client: AsyncClient):
     response = await client.post(URL, json={"format": "skill"})
     assert response.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_rejects_mixing_ids_with_filters(
-    client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
-):
-    [shirt] = await _add(db_session, _item(test_user, "shirt"))
-    response = await client.post(
-        URL,
-        json={"item_ids": [str(shirt.id)], "filters": {"type": "pants"}},
-        headers=auth_headers,
-    )
-    assert response.status_code == 422
 
 
 @pytest.mark.asyncio

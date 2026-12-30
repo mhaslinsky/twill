@@ -65,36 +65,28 @@ class TestEnqueueHappensAfterCommit:
     enqueued before the row is committed can dequeue against an invisible row."""
 
     @pytest.mark.asyncio
-    async def test_single_upload_commits_before_enqueue(
+    async def test_uploads_commit_before_each_enqueue(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession
     ):
         rec = _OrderRecorder()
+        files = [
+            ("images", (f"i{index}.jpg", _image_bytes(index + 2), "image/jpeg"))
+            for index in range(3)
+        ]
         with (
             patch("app.api.items.create_pool", new_callable=AsyncMock) as pool,
             _patch_commit(rec),
         ):
             pool.return_value = rec.redis()
-            resp = await client.post(
+            single = await client.post(
                 "/api/v1/items",
                 files={"image": ("a.jpg", _image_bytes(1), "image/jpeg")},
                 headers=auth_headers,
             )
-
-        assert resp.status_code == 201
-        assert "enqueue" in rec.events
-        assert rec.events.index("commit") < rec.events.index("enqueue"), rec.events
-
-    @pytest.mark.asyncio
-    async def test_bulk_upload_commits_before_every_enqueue(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession
-    ):
-        rec = _OrderRecorder()
-        files = [("images", (f"i{i}.jpg", _image_bytes(i + 2), "image/jpeg")) for i in range(3)]
-        with (
-            patch("app.api.items.create_pool", new_callable=AsyncMock) as pool,
-            _patch_commit(rec),
-        ):
-            pool.return_value = rec.redis()
+            assert single.status_code == 201
+            assert "enqueue" in rec.events
+            assert rec.events.index("commit") < rec.events.index("enqueue"), rec.events
+            rec.events.clear()
             resp = await client.post("/api/v1/items/bulk", files=files, headers=auth_headers)
 
         assert resp.status_code == 201
@@ -137,6 +129,8 @@ class TestWorkerFailsLoudly:
             type="unknown",
             image_path="t/x.jpg",
             status=ItemStatus.processing,
+            ai_started_at=datetime(2026, 1, 1, tzinfo=UTC),
+            ai_completed_at=datetime(2026, 1, 1, 0, 5, tzinfo=UTC),
         )
         db_session.add(item)
         await db_session.commit()
@@ -154,6 +148,8 @@ class TestWorkerFailsLoudly:
         # condemned until the final attempt is spent.
         await db_session.refresh(item)
         assert item.status == ItemStatus.processing
+        assert item.ai_started_at is None
+        assert item.ai_completed_at is None
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -191,32 +187,6 @@ class TestWorkerFailsLoudly:
 
 
 class TestAiStartedAtLifecycle:
-    @pytest.mark.asyncio
-    async def test_clears_ai_started_at_before_non_final_retry(
-        self, db_session: AsyncSession, test_user
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="t/retry.jpg",
-            status=ItemStatus.processing,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-            patch.object(AIService, "analyze_image", new_callable=AsyncMock) as analyze,
-        ):
-            analyze.side_effect = RuntimeError("upstream 500")
-            with pytest.raises(Retry):
-                await tag_item_image({"job_try": 1}, str(item.id), __file__)
-
-        await db_session.refresh(item)
-        assert item.status == ItemStatus.processing
-        assert item.ai_started_at is None
-
     @pytest.mark.asyncio
     async def test_cancelled_error_clears_marker_not_status(
         self, db_session: AsyncSession, test_user
@@ -420,36 +390,6 @@ class TestTaggingQueueProgress:
         assert body["analyzing"] == 0
 
     @pytest.mark.asyncio
-    async def test_splits_queued_from_analyzing(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id,
-                type="unknown",
-                image_path="t/queued.jpg",
-                status=ItemStatus.processing,
-            )
-        )
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id,
-                type="unknown",
-                image_path="t/analyzing.jpg",
-                status=ItemStatus.processing,
-                ai_started_at=datetime.now(UTC),
-            )
-        )
-        await db_session.commit()
-
-        resp = await client.get("/api/v1/items/tagging-progress", headers=auth_headers)
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["processing"] == 2
-        assert body["queued"] == 1
-        assert body["analyzing"] == 1
-
-    @pytest.mark.asyncio
     async def test_excludes_background_removal_jobs(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
     ):
@@ -554,37 +494,6 @@ class TestAnalysisDuration:
         assert item.ai_started_at is not None
         assert item.ai_completed_at >= item.ai_started_at
 
-    @pytest.mark.asyncio
-    async def test_new_attempt_clears_previous_completion_time(
-        self, db_session: AsyncSession, test_user
-    ):
-        # Both timestamps are per-attempt. Leaving the previous run's completion
-        # behind would make a re-analysis report a duration measured against an
-        # older start, so the panel would show a negative or absurd figure while
-        # the item is still analyzing.
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="t/redo.jpg",
-            status=ItemStatus.processing,
-            ai_started_at=datetime(2026, 1, 1, tzinfo=UTC),
-            ai_completed_at=datetime(2026, 1, 1, 0, 5, tzinfo=UTC),
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-            patch.object(AIService, "analyze_image", new_callable=AsyncMock) as analyze,
-        ):
-            analyze.side_effect = RuntimeError("upstream 500")
-            with pytest.raises(Retry):
-                await tag_item_image({"job_try": 1}, str(item.id), __file__)
-
-        await db_session.refresh(item)
-        assert item.ai_completed_at is None
-
 
 def _ready(user_id, name: str, completed_at, started_at=None) -> ClothingItem:
     return ClothingItem(
@@ -628,6 +537,8 @@ class TestBatchProgress:
         assert body["batch_total"] == 3
         assert body["batch_completed"] == 0
         assert body["batch_failed"] == 0
+        assert body["avg_duration_seconds"] is None
+        assert body["eta_seconds"] is None
 
     @pytest.mark.asyncio
     async def test_batch_completion_advances_as_items_finish(
@@ -697,26 +608,6 @@ class TestBatchProgress:
         assert body["current"] == []
         assert body["recent"] == []
         assert body["failures"] == []
-        assert body["avg_duration_seconds"] is None
-        assert body["eta_seconds"] is None
-
-    @pytest.mark.asyncio
-    async def test_queued_batch_has_no_average_and_no_eta(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        for i in range(3):
-            db_session.add(
-                ClothingItem(
-                    user_id=test_user.id,
-                    type="unknown",
-                    image_path=f"t/q{i}.jpg",
-                    status=ItemStatus.processing,
-                )
-            )
-        await db_session.commit()
-
-        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
-        assert body["batch_total"] == 3
         assert body["avg_duration_seconds"] is None
         assert body["eta_seconds"] is None
 
@@ -818,7 +709,12 @@ class TestBatchProgress:
         )
         await db_session.commit()
 
-        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
+        response = await client.get("/api/v1/items/tagging-progress", headers=auth_headers)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["processing"] == 2
+        assert body["queued"] == 1
+        assert body["analyzing"] == 1
         assert len(body["current"]) == 1
         assert body["current"][0]["name"] == "inflight"
         assert body["current"][0]["started_at"] is not None

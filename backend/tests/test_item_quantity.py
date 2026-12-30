@@ -38,27 +38,24 @@ async def _wear(client: AsyncClient, item_id, auth_headers) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_single_copy_wear_marks_needs_wash(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+@pytest.mark.parametrize(
+    ("quantity", "expected"),
+    [(1, [(0, True)]), (3, [(2, False), (1, False), (0, True)])],
+)
+async def test_copies_stay_available_until_all_worn(
+    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, quantity, expected
 ):
-    item = await _make_item(db_session, test_user.id)
-    data = await _wear(client, item.id, auth_headers)
-    assert (data["quantity"], data["clean_count"], data["needs_wash"]) == (1, 0, True)
-    assert data["wears_since_wash"] == 1
-
-
-@pytest.mark.asyncio
-async def test_three_copies_stay_available_until_all_worn(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    item = await _make_item(db_session, test_user.id, quantity=3)
-    expected = [(2, False), (1, False), (0, True)]
+    item = await _make_item(db_session, test_user.id, quantity=quantity)
     for clean, needs_wash in expected:
         data = await _wear(client, item.id, auth_headers)
         assert (data["clean_count"], data["needs_wash"]) == (clean, needs_wash)
-    # Wearing with no clean copies left keeps the count at zero.
-    data = await _wear(client, item.id, auth_headers)
-    assert (data["clean_count"], data["needs_wash"]) == (0, True)
+    if quantity == 1:
+        assert data["quantity"] == 1
+        assert data["wears_since_wash"] == 1
+    else:
+        # Wearing with no clean copies left keeps the count at zero.
+        data = await _wear(client, item.id, auth_headers)
+        assert (data["clean_count"], data["needs_wash"]) == (0, True)
 
 
 @pytest.mark.asyncio

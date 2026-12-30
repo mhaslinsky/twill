@@ -74,23 +74,6 @@ async def test_prompt_lists_only_never_combinations_by_candidate_number(
     assert line.endswith(": [1, 2, 4]")
 
 
-async def test_prompt_caps_never_combinations_to_the_fifteen_newest(
-    db_session, test_user, wardrobe
-):
-    now = datetime.now(UTC)
-    for top_number in range(4, 20):
-        await seed_outfit(
-            db_session, test_user, wardrobe, top_number, now + timedelta(seconds=top_number)
-        )
-
-    prompt = await capture_prompt(db_session, test_user, wardrobe)
-
-    (line,) = [line for line in prompt.splitlines() if line.startswith(NEVER_LINE)]
-    assert line.split(": ", 1)[1] == ", ".join(
-        f"[1, 2, {top_number}]" for top_number in range(19, 4, -1)
-    )
-
-
 async def test_never_prompt_skips_outfit_with_shelf_piece(db_session, test_user, wardrobe):
     await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
     db_session.add(ItemPurchase(item_id=wardrobe[3].id))
@@ -101,18 +84,27 @@ async def test_never_prompt_skips_outfit_with_shelf_piece(db_session, test_user,
     assert NEVER_LINE not in prompt
 
 
-async def test_unavailable_bans_do_not_use_prompt_slots(db_session, test_user, wardrobe):
+async def test_prompt_filters_unavailable_bans_before_applying_limit(
+    db_session, test_user, wardrobe
+):
     now = datetime.now(UTC)
     for top_number in range(4, 20):
         await seed_outfit(
             db_session, test_user, wardrobe, top_number, now + timedelta(seconds=top_number)
         )
+    prompt = await capture_prompt(db_session, test_user, wardrobe)
+    (line,) = [line for line in prompt.splitlines() if line.startswith(NEVER_LINE)]
+    assert line.split(": ", 1)[1] == ", ".join(
+        f"[1, 2, {top_number}]" for top_number in range(19, 4, -1)
+    )
+
     available = {number: wardrobe[number] for number in (1, 2, 4)}
-
     prompt = await capture_prompt(db_session, test_user, available)
-
     (line,) = [line for line in prompt.splitlines() if line.startswith(NEVER_LINE)]
     assert line.endswith(": [1, 2, 4]")
+
+    available = {number: wardrobe[number] for number in (1, 2)}
+    assert NEVER_LINE not in await capture_prompt(db_session, test_user, available)
 
 
 @pytest.mark.usefixtures("before_cutover")
@@ -125,15 +117,6 @@ async def test_never_prompt_uses_stored_pieces_for_legacy_outfit(db_session, tes
 
     (line,) = [line for line in prompt.splitlines() if line.startswith(NEVER_LINE)]
     assert line.endswith(": [1, 2, 3, 4]")
-
-
-async def test_never_prompt_skips_missing_counting_piece(db_session, test_user, wardrobe):
-    await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
-    available = {number: item for number, item in wardrobe.items() if number != 4}
-
-    prompt = await capture_prompt(db_session, test_user, available)
-
-    assert NEVER_LINE not in prompt
 
 
 async def test_never_prompt_skips_another_users_ban(db_session, test_user, wardrobe):

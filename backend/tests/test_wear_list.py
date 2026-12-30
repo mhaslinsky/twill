@@ -351,14 +351,12 @@ def stored_photo(outfit, user, name, wear=None):
     )
 
 
-async def test_a_photo_added_before_the_outfit_was_marked_worn_is_shown(
-    client, db_session, test_user, auth_headers
-):
+async def test_wear_photo_wins_over_undated_photos(client, db_session, test_user, auth_headers):
     shirt, jeans, _, _ = await closet(db_session, test_user)
     outfit = await record(db_session, test_user, [shirt, jeans])
     outfit.selfie_paths = {"image_path": "photos/before.jpg"}
     db_session.add(stored_photo(outfit, test_user, "before"))
-    await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
+    wear = await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
     await db_session.commit()
 
     reply = (await wears(client, auth_headers))["wears"][0]["outfit"]
@@ -366,14 +364,6 @@ async def test_a_photo_added_before_the_outfit_was_marked_worn_is_shown(
     assert "before.jpg" in reply["card_image_url"]
     assert "before.jpg" in reply["selfie_photo"]["image_url"]
     assert reply["other_day_photo_url"] is None
-
-
-async def test_a_wears_own_photo_comes_before_a_newer_photo_of_no_day(
-    client, db_session, test_user, auth_headers
-):
-    shirt, jeans, _, _ = await closet(db_session, test_user)
-    outfit = await record(db_session, test_user, [shirt, jeans])
-    wear = await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
     db_session.add(stored_photo(outfit, test_user, "own", wear))
     await db_session.commit()
     db_session.add(stored_photo(outfit, test_user, "later"))

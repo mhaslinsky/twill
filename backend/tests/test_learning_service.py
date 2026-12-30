@@ -634,6 +634,8 @@ class TestInsightMessage:
                     {"style": "minimalist", "styles": ["minimalist", "casual"]},
                 ),
             ),
+            ("weather", "pattern", None, (None, {})),
+            ("color", "negative", {}, (None, {})),
         ],
     )
     def test_maps_stored_insights_to_translatable_messages(
@@ -643,15 +645,6 @@ class TestInsightMessage:
             category=category, insight_type=insight_type, supporting_data=supporting_data
         )
         assert insight_message(insight) == expected
-
-    def test_unknown_or_incomplete_insights_have_no_message(self):
-        assert insight_message(StyleInsight(category="weather", insight_type="pattern")) == (
-            None,
-            {},
-        )
-        assert insight_message(
-            StyleInsight(category="color", insight_type="negative", supporting_data={})
-        ) == (None, {})
 
 
 @pytest.mark.asyncio
@@ -679,20 +672,6 @@ async def test_learning_api_sends_insight_keys_alongside_the_english_text(
     assert insight["title"] == "You love navy!"
 
 
-@pytest.mark.parametrize(
-    ("score", "key"),
-    [
-        (0.5, "stronglyLiked"),
-        (0.2, "liked"),
-        (0.0, "neutral"),
-        (-0.3, "disliked"),
-        (-0.9, "stronglyDisliked"),
-    ],
-)
-def test_score_interpretation_keys(score, key):
-    assert score_interpretation(score) == key
-
-
 @pytest.mark.asyncio
 async def test_learning_api_sends_colour_interpretation_keys(
     client, db_session, test_user, auth_headers
@@ -714,6 +693,14 @@ async def test_learning_api_sends_colour_interpretation_keys(
         ("navy", "strongly liked", "stronglyLiked"),
         ("orange", "disliked", "disliked"),
     ]
+    for score, key in (
+        (0.5, "stronglyLiked"),
+        (0.2, "liked"),
+        (0.0, "neutral"),
+        (-0.3, "disliked"),
+        (-0.9, "stronglyDisliked"),
+    ):
+        assert score_interpretation(score) == key
 
 
 @pytest.mark.parametrize("shoes", ["sneakers", "heels"])
@@ -727,13 +714,7 @@ def test_every_wearable_type_lands_in_its_slot(shoes):
         "socks": "socks",
         "neckwear": "tie",
     }
-
-
-def test_hoodie_and_tank_top_are_not_dropped():
     assert slot_composition(["Hoodie", "tank-top"]) == {"outerwear": "hoodie", "top": "tank-top"}
-
-
-def test_layers_dresses_and_suits_are_recorded_under_their_role():
     result = slot_composition(["dress", "cardigan", "suit"])
     assert result == {"full_body": "dress", "mid_layer": "cardigan", "suit": "suit"}
 

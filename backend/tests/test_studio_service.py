@@ -78,6 +78,10 @@ async def test_create_from_scratch(db_session, studio_user, wardrobe_items):
     assert len(outfit.items) == 3
     assert outfit.feedback is not None
     assert outfit.feedback.accepted is True
+    assert outfit.season is None
+    assert outfit.formality is None
+    assert outfit.palette is None
+    assert outfit.notes is None
 
 
 @pytest.mark.asyncio
@@ -107,30 +111,6 @@ async def test_create_from_scratch_with_authoring_attributes(
     assert outfit.formality == "smart-casual"
     assert outfit.palette == ["blue", "white"]
     assert outfit.notes == "Composed for the lake trip"
-
-
-@pytest.mark.asyncio
-async def test_create_from_scratch_leaves_authoring_attributes_unset(
-    db_session, studio_user, wardrobe_items
-):
-    service = StudioService(db_session)
-    shirt, jeans = wardrobe_items[0], wardrobe_items[1]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    assert outfit.season is None
-    assert outfit.formality is None
-    assert outfit.palette is None
-    assert outfit.notes is None
 
 
 @pytest.mark.asyncio
@@ -188,7 +168,7 @@ async def test_create_from_scratch_rejects_non_owned_items(db_session, studio_us
 
 
 @pytest.mark.asyncio
-async def test_clone_to_lookbook(db_session, studio_user, wardrobe_items):
+async def test_clone_to_lookbook_reuses_original(db_session, studio_user, wardrobe_items):
     service = StudioService(db_session)
     shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]
 
@@ -215,35 +195,11 @@ async def test_clone_to_lookbook(db_session, studio_user, wardrobe_items):
     assert clone.scheduled_for == date.today()
     assert clone.name == "My office look"
     assert len(clone.items) == len(original.items)
-
-
-@pytest.mark.asyncio
-async def test_clone_to_lookbook_idempotent(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    shirt, jeans = wardrobe_items[0], wardrobe_items[1]
-
-    original = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=date.today(),
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    clone1 = await service.clone_to_lookbook(
-        user=studio_user, source_outfit_id=original.id, name="Look A"
-    )
-    await db_session.commit()
-
-    clone2 = await service.clone_to_lookbook(
+    repeated = await service.clone_to_lookbook(
         user=studio_user, source_outfit_id=original.id, name="Look B"
     )
     await db_session.commit()
-
-    assert clone1.id == clone2.id
+    assert repeated.id == clone.id
 
 
 @pytest.mark.asyncio

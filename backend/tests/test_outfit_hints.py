@@ -47,6 +47,9 @@ async def test_each_rule_names_its_pieces_and_offers_only_socks_that_fit(
     )
     picked = [asks, pair, *rest[: len(others)]]
     fitting = rest[len(others) : -1]
+    if code == "boots":
+        assert await _hints(client, auth_headers, [asks.id]) == []
+        assert await _hints(client, auth_headers, [asks.id, fitting[0].id]) == []
     (hint,) = await _hints(client, auth_headers, [piece.id for piece in picked])
     assert (hint["code"], hint["asked_by"], hint["broken_by"]) == (
         code,
@@ -55,12 +58,6 @@ async def test_each_rule_names_its_pieces_and_offers_only_socks_that_fit(
     )
     assert set(_pairs(hint)) == {str(piece.id) for piece in fitting}
     assert hint["socks"][0]["image_url"]
-
-
-async def test_no_socks_or_socks_that_fit_give_no_hint(client, db_session, test_user, auth_headers):
-    boots, crew = await _save(db_session, test_user, BOOTS, socks("crew"))
-    assert await _hints(client, auth_headers, [boots.id]) == []
-    assert await _hints(client, auth_headers, [boots.id, crew.id]) == []
 
 
 @pytest.mark.parametrize("own_family", [False, True], ids=["family-member", "stranger"])
