@@ -189,7 +189,7 @@ describe('the closet list', () => {
     await waitFor(() => expect(asked().search).toBe('blue tee'))
     fireEvent.click(button('Filter'))
     fireEvent.click(await screen.findByRole('button', { name: /^Show/ }))
-    expect(box).toHaveValue('blue tee')
+    expect(screen.getByRole('searchbox')).toHaveValue('blue tee')
 
     listed = []
     fireEvent.click(button('Close search'))
@@ -279,8 +279,8 @@ describe('the closet list', () => {
 
   it('moves focus with the Filter panel, including after clearing filters', async () => {
     open()
-    const tile = await screen.findByText('Shirt i1')
-    const before = (one: Element) => one.compareDocumentPosition(tile) & Node.DOCUMENT_POSITION_FOLLOWING
+    await screen.findByText('Shirt i1')
+    const before = (one: Element) => one.compareDocumentPosition(screen.getByText('Shirt i1')) & Node.DOCUMENT_POSITION_FOLLOWING
     expect(before(button('Search'))).toBeTruthy()
 
     fireEvent.click(button('Filter'))
@@ -296,6 +296,7 @@ describe('the closet list', () => {
     expect(button('Filter')).toHaveFocus()
 
     await menu('Select')
+    await screen.findByText('Shirt i1')
     expect(before(button('Done selecting'))).toBeTruthy()
   })
 
