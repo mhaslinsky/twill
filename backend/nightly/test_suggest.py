@@ -540,6 +540,34 @@ def test_weather_change_refreshes_cached_suggestions(account):
         hot["id"],
     }
     assert manual["id"] not in {outfit["id"] for outfit in filtered["outfits"]}
+    for days_ago in (2, 1):
+        request(
+            account,
+            "POST",
+            f"/outfits/{first['id']}/wore",
+            json={"date": (account.nightly_today - timedelta(days=days_ago)).isoformat()},
+        )
+        for name in ("tee", "jeans", "shoes"):
+            request(account, "POST", f"/items/{pieces[name]}/still-clean")
+    learning = request(account, "GET", "/learning")
+    assert any(
+        {pair["item1"]["id"], pair["item2"]["id"]} == {pieces["tee"], pieces["jeans"]}
+        and pair["times_paired"] == 2
+        for pair in learning["best_pairs"]
+    )
+    learned = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={
+            "occasion": "casual",
+            "mood": "Learned pair",
+            "weather_override": {"temperature": 20, "condition": "clear"},
+        },
+    )
+    assert {item["id"] for item in learned["items"]} == {
+        pieces[name] for name in ("tee", "jeans", "shoes")
+    }
 
 
 @pytest.mark.requires_ai

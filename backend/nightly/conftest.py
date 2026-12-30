@@ -318,6 +318,17 @@ class AIHandler(BaseHTTPRequestHandler):
                 {"items": [number_for[f"dress {name}"] for name in group]} for group in groups
             ]
             content = json.dumps(outfits[0] if mood == "Only clash" else {"outfits": outfits})
+        elif mood == "Learned pair":
+            number_for = {name: int(number) for number, name in entries}
+            tee_line = next(line for line in prompt.splitlines() if '"Nightly cache tee"' in line)
+            pair_reference = f"[{number_for['cache jeans']}]"
+            annotated_pairs = tee_line.split("pairs well with:", 1)
+            labels = (
+                ("tee", "jeans", "shoes")
+                if len(annotated_pairs) == 2 and pair_reference in annotated_pairs[1]
+                else ("shirt", "trousers", "shoes")
+            )
+            content = json.dumps({"items": [number_for[f"cache {name}"] for name in labels]})
         elif {"cache tee", "cache shirt", "cache jeans", "cache trousers", "cache shoes"} <= {
             name for _, name in entries
         }:
