@@ -16,6 +16,11 @@ from app.services.recommendation_service import (
 from tests.recommendation_helpers import generation_fakes, weather
 
 WEATHER = weather(temp=18)
+SOCK_TEXT = {
+    "headline": "Striped socks steal it",
+    "highlights": ["The striped socks pop.", "Navy chinos keep it calm."],
+    "styling_tip": "Half tuck the tee. Let the socks show; keep the laces loose.",
+}
 
 
 async def _save(db_session, user, *specs):
@@ -164,6 +169,23 @@ class TestSuggestionSwap:
         )
         ((_, _, (kept,)), _) = self.push.call_args
         assert set(kept["_sock_ids"]) == {str(item.id) for item in self.items[3:]}
+
+    async def test_the_outfit_and_its_text_stay_when_no_pair_fits(self, db_session, test_user):
+        outfit, worn = await self._suggest(
+            db_session,
+            test_user,
+            [TEE, CHINOS_30, SNEAKERS, socks("no-show"), socks("crew", needs_wash=True)],
+            [1, 2, 3, 4],
+            text=SOCK_TEXT,
+        )
+        assert worn == {1, 2, 3, 4}
+        assert outfit.reasoning == SOCK_TEXT["headline"]
+
+    async def test_an_outfit_without_socks_stays_without_them(self, db_session, test_user):
+        _, worn = await self._suggest(
+            db_session, test_user, [TEE, CHINOS_30, SNEAKERS, socks("crew")], [1, 2, 3]
+        )
+        assert worn == {1, 2, 3}
 
     @pytest.mark.parametrize(("sock_ids", "expected"), [([5, 6], 5), ([6, 5], 6), (None, 5)])
     async def test_a_cached_option_is_swapped_in_its_saved_order(

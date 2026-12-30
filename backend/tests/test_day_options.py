@@ -120,6 +120,34 @@ async def test_pick_a_day_excludes_cold_morning(
     assert "start_date" not in params
 
 
+async def test_pick_a_day_prompt_uses_saved_hours_and_unit(
+    db_session, test_user, client, auth_headers, http_ai, forecast
+):
+    saved = await client.patch(
+        "/api/v1/users/me/preferences",
+        headers=auth_headers,
+        json={"active_start_hour": 10, "active_end_hour": 17, "temperature_unit": "fahrenheit"},
+    )
+    assert saved.status_code == 200
+    await db_session.refresh(test_user, ["preferences"])
+    service = RecommendationService(db_session)
+    day = get_user_today(test_user) + timedelta(days=1)
+    forecast(
+        service,
+        day,
+        hourly={
+            "time": [f"{day.isoformat()}T{hour:02d}:00" for hour in range(24)],
+            "temperature_2m": [14, 20] * 12,
+            "apparent_temperature": [13, 19] * 12,
+        },
+    )
+    outfits = await service.top_up_day(test_user, day, "casual")
+    assert len(outfits) == 3
+    assert "10 AM to 5 PM: 57 to 68°F" in http_ai["prompts"][0]
+    weather = outfits[0].weather_data
+    assert (weather["window_min"], weather["window_max"]) == (14, 20)
+
+
 @pytest.mark.parametrize(
     "unit,weather_line,window_line",
     [

@@ -16,6 +16,7 @@ from app.services.item_scorer import TOP_N, ScoredItem
 from app.services.recommendation_service import (
     RecommendationService,
     cached_suggestion_fits,
+    format_active_hours_weather,
     format_temp_range_text,
     get_time_of_day,
     suggestion_context,
@@ -211,6 +212,27 @@ class TestGetTimeOfDay:
 
 
 class TestTempRangeText:
+    @pytest.mark.parametrize(
+        "unit,expected", [("fahrenheit", "57 to 68°F"), ("celsius", "14 to 20°C")]
+    )
+    def test_active_hours_in_prompt_use_preferred_unit(self, unit, expected):
+        weather = _weather(temp=17, window_min=14, window_max=20)
+        weather.window_start_hour, weather.window_end_hour = 10, 17
+        preferences = UserPreference(
+            temperature_unit=unit, active_start_hour=10, active_end_hour=17
+        )
+        text = format_active_hours_weather(weather, preferences)
+        assert "10 AM to 5 PM" in text
+        assert expected in text
+
+    def test_prompt_labels_whole_day_fallback(self):
+        weather = _weather(temp=17, window_min=6, window_max=20)
+        text = format_active_hours_weather(
+            weather, UserPreference(active_start_hour=10, active_end_hour=17)
+        )
+        assert "10 AM to 5 PM" in text
+        assert "Whole-day fallback" in text
+
     def test_swing_advice_requires_a_complete_large_window(self):
         weather = _weather(temp=18, window_min=15, window_max=20)
         assert format_temp_range_text(weather) == ""
@@ -1272,3 +1294,30 @@ async def test_mood_prompt_and_cache(db_session, test_user, monkeypatch):
         **kwargs,
     )
     assert '"excluded shirt" | shirt' in ai.generate_text.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_dated_options_send_mood_to_prompt(client, auth_headers, db_session, test_user):
+    for kind in ("shirt", "pants", "sneakers"):
+        db_session.add(
+            ClothingItem(
+                user_id=test_user.id, type=kind, status=ItemStatus.ready, image_path=f"{kind}.jpg"
+            )
+        )
+    await db_session.commit()
+    ai = fake_ai({"outfits": [{"items": [1, 2, 3], "headline": "Blue layers"}]})
+    with patch.object(recommendation_service, "AIService", return_value=ai):
+        response = await client.post(
+            "/api/v1/outfits/suggest-options",
+            json={
+                "date": get_user_today(test_user).isoformat(),
+                "mood": "  blue layers  ",
+                "weather_override": {"temperature": 20, "condition": "clear"},
+            },
+            headers=auth_headers,
+        )
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 1
+    ai.generate_text.assert_awaited_once()
+    prompt = ai.generate_text.call_args.args[0]
+    assert '<BEGIN_MOOD>\n{"mood": "blue layers"}\n<END_MOOD>' in prompt

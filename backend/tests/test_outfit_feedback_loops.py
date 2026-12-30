@@ -406,6 +406,24 @@ class TestPromptCarriesFeedback:
 
         assert prompt.count("no boots with sweats") == 1
 
+    @pytest.mark.asyncio
+    async def test_no_feedback_adds_no_lines(self, db_session, test_user):
+        async def setup(db_session, user, items):
+            return None
+
+        prompt = await self._prompt(db_session, test_user, setup)
+
+        assert "Pairings the user rejected" not in prompt
+
+    @pytest.mark.asyncio
+    async def test_a_wardrobe_of_only_clashing_options_still_gets_one(self, db_session, test_user):
+        async def setup(db_session, user, items):
+            return None
+
+        await self._prompt(db_session, test_user, setup, ai_outfits=[[1, 2, 3]])
+
+        assert self.headlines == ["AI 1"]
+
 
 class TestInsightsAfterAnswers:
     async def _insights_after_worker(
