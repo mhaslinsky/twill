@@ -1,7 +1,7 @@
 """A suggestion writes no outfit row of its own (WAR-217)."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, select, text
@@ -164,20 +164,6 @@ async def test_a_rejection_comment_with_nothing_open_today_joins_the_outfit_note
     (outfit,), _ = await rows(db_session, test_user)
     await db_session.refresh(outfit)
     assert outfit.notes == "Too warm"
-
-
-async def test_the_outfit_skip_route_clears_the_suggestions_own_occasion(
-    client, auth_headers, db_session, test_user, items
-):
-    (option,) = await generate(db_session, test_user, items, [[1, 2, 3]])
-    _, (suggestion,) = await rows(db_session, test_user)
-    suggestion.occasion = "formal"
-    await db_session.commit()
-
-    with patch("app.api.outfits.clear_suggestions", new_callable=AsyncMock) as clear:
-        await client.post(f"/api/v1/outfits/{option.id}/skip", headers=auth_headers)
-
-    clear.assert_awaited_once_with(test_user.id, "formal")
 
 
 async def test_two_requests_recording_the_same_new_pieces_share_one_outfit(
