@@ -497,9 +497,6 @@ class TestFormatPrefsOccasion:
         assert "Low success rate" in text
 
 
-class TestFormatPrefsBody:
-
-
 class TestIncludeItems:
     def test_format_mandatory_items_section(self):
         service = RecommendationService.__new__(RecommendationService)
