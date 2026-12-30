@@ -16,7 +16,7 @@ async def _mapped(db_session, user, old_id, new_id):
 
 
 @pytest.mark.parametrize("route", ROUTES, ids=["outfits", "outfit_records"])
-async def test_an_old_id_answers_with_the_survivor(
+async def test_an_old_id_redirects_and_an_existing_row_wins_over_the_map(
     client, db_session, test_user, auth_headers, route
 ):
     survivor = await seed_outfit(db_session, test_user, identity_key=uuid4().hex)
@@ -27,15 +27,8 @@ async def test_an_old_id_answers_with_the_survivor(
 
     assert response.status_code == 200, response.text
     assert response.json()["id"] == str(survivor.id)
-
-
-@pytest.mark.parametrize("route", ROUTES, ids=["outfits", "outfit_records"])
-async def test_an_existing_row_wins_over_the_map(
-    client, db_session, test_user, auth_headers, route
-):
     row = await seed_outfit(db_session, test_user, identity_key=uuid4().hex)
-    other = await seed_outfit(db_session, test_user, identity_key=uuid4().hex)
-    await _mapped(db_session, test_user, row.id, other.id)
+    await _mapped(db_session, test_user, row.id, survivor.id)
 
     response = await client.get(route.format(row.id), headers=auth_headers)
 

@@ -20,7 +20,8 @@ from tests.conftest import (
 BASE_URL = "postgresql+asyncpg://test:p%40ss@localhost:5432/wardrobe?ssl=require"
 
 
-def test_worker_database_names_are_distinct_and_idempotent():
+def test_serial_and_worker_database_urls_are_stable_and_distinct():
+    assert worker_database_url(BASE_URL, None) == BASE_URL
     names = set()
     for index in range(32):
         worker = f"gw{index}"
@@ -31,10 +32,6 @@ def test_worker_database_names_are_distinct_and_idempotent():
         assert worker_database_url(worker_database_url(BASE_URL, "gw31"), worker) == result
         names.add(result_url.database)
     assert len(names) == 32
-
-
-def test_serial_database_url_is_unchanged():
-    assert worker_database_url(BASE_URL, None) == BASE_URL
 
 
 def test_dbname_query_override_is_rejected():

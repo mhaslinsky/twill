@@ -5,14 +5,21 @@ import pytest
 from httpx import AsyncClient
 
 from app.api.weather import GEOCODING_FAILURE_DETAIL
-from app.services.weather_service import GeocodingServiceError
+from app.services.weather_service import GeocodingServiceError, WeatherData, wearing_hours
 
 
 async def test_current_weather_preserves_live_reading_and_loads_user_hours(
-    client, test_user, auth_headers, db_session, openmeteo_http, weather_cache
+    client, test_user, auth_headers, db_session, openmeteo_http, weather_cache, monkeypatch
 ):
+    from app.config import Settings
     from app.models.preference import UserPreference
 
+    settings = Settings(_env_file=None, wearing_day_start_hour=10, wearing_day_end_hour=18)
+    monkeypatch.setattr("app.services.weather_service.get_settings", lambda: settings)
+    assert wearing_hours() == (10, 18)
+    assert wearing_hours(UserPreference()) == (10, 18)
+    assert wearing_hours(UserPreference(active_start_hour=0, active_end_hour=23)) == (0, 23)
+    assert wearing_hours(UserPreference(), fallback=(10, 18)) == (10, 18)
     test_user.location_lat, test_user.location_lon = 40, -74
     db_session.add(UserPreference(user_id=test_user.id, active_start_hour=10, active_end_hour=17))
     await db_session.commit()
@@ -21,6 +28,7 @@ async def test_current_weather_preserves_live_reading_and_loads_user_hours(
         "hourly": {
             "time": [f"2026-10-29T{hour:02d}:00" for hour in range(24)],
             "temperature_2m": [float(hour) for hour in range(24)],
+            "apparent_temperature": [19] * 24,
         },
     }
     response = await client.get("/api/v1/weather/current", headers=auth_headers)
@@ -29,6 +37,10 @@ async def test_current_weather_preserves_live_reading_and_loads_user_hours(
     weather_cache.read.assert_awaited_once_with(40.0, -74.0, (10, 17))
     weather = weather_cache.write.call_args.args[2]
     assert (weather.window_min, weather.window_max) == (10, 17)
+    assert (weather.window_temperature, weather.window_feels_like) == (13.5, 19)
+    restored = WeatherData(**{**weather.to_dict(), "timestamp": weather.timestamp})
+    assert (restored.for_scoring().temperature, restored.for_scoring().feels_like) == (13.5, 19)
+    assert (weather.temperature, weather.feels_like) == (6.8, 5.2)
 
 
 class TestWeatherApi:

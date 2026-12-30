@@ -21,30 +21,20 @@ def _jpeg_with_orientation(orientation: int, size: tuple[int, int] = (600, 400))
 
 
 class TestExifOrientation:
+    @pytest.mark.parametrize(("orientation", "expected_size"), [(6, (400, 600)), (1, (600, 400))])
     @pytest.mark.asyncio
-    async def test_rotated_portrait_photo_stored_upright(self, test_user: User):
+    async def test_photo_stored_upright(self, test_user: User, orientation, expected_size):
         svc = ImageService()
-        data = _jpeg_with_orientation(orientation=6, size=(600, 400))
+        data = _jpeg_with_orientation(orientation=orientation, size=(600, 400))
 
         paths = await svc.process_and_store(
             user_id=test_user.id, image_data=data, original_filename="portrait.jpg"
         )
 
         stored = Image.open(svc.get_image_path(paths["image_path"]))
-        assert stored.size == (400, 600)
-        assert "exif" not in stored.info or stored.getexif().get(0x0112) in (None, 1)
-
-    @pytest.mark.asyncio
-    async def test_unrotated_photo_dimensions_unchanged(self, test_user: User):
-        svc = ImageService()
-        data = _jpeg_with_orientation(orientation=1, size=(600, 400))
-
-        paths = await svc.process_and_store(
-            user_id=test_user.id, image_data=data, original_filename="normal.jpg"
-        )
-
-        stored = Image.open(svc.get_image_path(paths["image_path"]))
-        assert stored.size == (600, 400)
+        assert stored.size == expected_size
+        if orientation == 6:
+            assert "exif" not in stored.info or stored.getexif().get(0x0112) in (None, 1)
 
 
 class TestRegenerateThumbnailsScript:
