@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -79,6 +80,7 @@ class AIHandler(BaseHTTPRequestHandler):
     background_hold = False
     background_started = threading.Event()
     product_status = 200
+    decision_replies = []
     port = None
 
     def log_message(self, format, *args):
@@ -127,6 +129,11 @@ class AIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/api/v1/systemone":
+            with self.replies_lock:
+                reply = self.decision_replies.pop(0) if self.decision_replies else {"status": 503}
+            self.respond(reply.get("body", {}), status=reply.get("status", 200))
+            return
         if self.path == "/api/remove-background":
             self.background_started.set()
             if self.background_hold and not self.release_second.wait(timeout=90):
@@ -171,6 +178,11 @@ class AIHandler(BaseHTTPRequestHandler):
             AIHandler.product_status = json.loads(body)["status"]
             self.respond({"ok": True})
             return
+        if self.path == "/control/decision":
+            with self.replies_lock:
+                AIHandler.decision_replies = json.loads(body)
+            self.respond({"ok": True})
+            return
         if self.path == "/control":
             with self.replies_lock:
                 AIHandler.replies = json.loads(body)
@@ -205,6 +217,14 @@ class AIHandler(BaseHTTPRequestHandler):
         if reply.get("hold") and not gate.wait(timeout=90):
             self.respond({"error": "AI stand-in was not released"}, status=503)
             return
+        if "select_types" in reply:
+            prompt = next(message["content"] for message in messages if message["role"] == "user")
+            numbers = [
+                int(number)
+                for number, line in re.findall(r"^\[(\d+)\] (.*)$", prompt, re.MULTILINE)
+                if any(kind in line.lower() for kind in reply["select_types"])
+            ]
+            reply = {"content": json.dumps({"outfits": [{"items": numbers}]})}
         if "error" in reply:
             self.respond({"error": {"message": reply["error"]}})
             return
@@ -328,6 +348,7 @@ def server():
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
             "AI_MAX_RETRIES": "1",
+            "WARDROWBE_OPENROUTER_API_KEY": "nightly-local-only",
             "AI_RETRY_COOLDOWN_SECONDS": "0",
             "BG_REMOVAL_PROVIDER": "http",
             "BG_REMOVAL_URL": f"http://127.0.0.1:{stub.server_port}",
@@ -441,4 +462,5 @@ def local_ai(server):
     httpx.post(
         f"{address}/product", json={"status": 200}, timeout=5, trust_env=False
     ).raise_for_status()
+    httpx.post(f"{address}/decision", json=[], timeout=5, trust_env=False).raise_for_status()
     httpx.post(address, json=[], timeout=5, trust_env=False).raise_for_status()

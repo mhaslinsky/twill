@@ -57,6 +57,8 @@ def send(client, request, *args, **kwargs):
 
 
 async def async_send(client, request, *args, **kwargs):
+    if request.url.host == "openrouter.ai" and request.url.path == "/api/v1/systemone":
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     if request.url.host == shop_address and request.url.port == ai_port:
         request.url = request.url.copy_with(host="127.0.0.1")
     check_http(request)

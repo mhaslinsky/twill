@@ -3,6 +3,7 @@ import json
 import random
 import time
 from io import BytesIO
+from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
@@ -102,6 +103,10 @@ def set_ai_replies(address, replies):
     response.raise_for_status()
 
 
+def set_decision_replies(address, replies):
+    httpx.post(f"{address}/decision", json=replies, timeout=5, trust_env=False).raise_for_status()
+
+
 def wait_for_calls(client, item_id, count):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
@@ -186,7 +191,11 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
         expected=201,
         files={"image": ("analysis.jpg", photo("aqua"), "image/jpeg")},
     )
-    progress = wait_for_progress(account, lambda value: value["analyzing"] == 1)
+    progress = wait_for_progress(
+        account,
+        lambda value: any(entry["item_id"] == analyzing["id"] for entry in value["current"]),
+    )
+    assert progress["analyzing"] == 1
     assert progress["batch_total"] == 1 and progress["batch_failed"] == 0
     assert progress["current"][0]["item_id"] == analyzing["id"]
     httpx.post(
@@ -967,7 +976,92 @@ def test_wishlist_to_wardrobe(account, local_ai):
     httpx.post(f"{local_ai}/release", timeout=5, trust_env=False).raise_for_status()
     wait_for_ready(account, f"/considering/{item_id}")
     wait_for_ready(account, f"/items/{owned['id']}")
-    request(account, "PATCH", f"/items/{item_id}", json={"type": "shirt"})
+    request(
+        account,
+        "PATCH",
+        f"/items/{item_id}",
+        json={
+            "type": "shirt",
+            "brand": "Example",
+            "primary_color": "blue",
+            "notes": "Line: New | Size: M | Doesnt:",
+            "tags": {"fit": "regular", "material_detail": "100% cotton"},
+        },
+    )
+    comparison = add_piece(account, "shirt", label="comparison")
+    buy_pants = add_piece(account, "pants", label="buy check")
+    buy_shoes = add_piece(account, "shoes", label="buy check")
+    for reference, color in ((owned, "green"), (comparison, "red")):
+        request(
+            account,
+            "PATCH",
+            f"/items/{reference['id']}",
+            json={
+                "type": "shirt",
+                "brand": "Example",
+                "primary_color": color,
+                "notes": "Line: Old | Rating: love | Fit: regular | Works: collar stays flat | Fabric: 100% cotton",
+                "tags": {"fit": "regular", "material_detail": "100% cotton"},
+            },
+        )
+    fixture_path = Path(__file__).resolve().parents[1] / "tests/fixtures/buy_check_score.json"
+    decision = json.loads(fixture_path.read_text(encoding="utf-8"))
+    decision["usage"]["cost"] = 0
+    set_decision_replies(local_ai, [{"body": decision}])
+    assessment = request(account, "POST", f"/considering/{item_id}/buy-check")
+    assert assessment["status"] == "scored" and assessment["percentage"] == 98
+    assert assessment["outfits"]["count"] == 3
+    assert not any(reason["kind"] == "few_outfits" for reason in assessment["minuses"])
+    for reference in (buy_pants, buy_shoes):
+        request(account, "DELETE", f"/items/{reference['id']}", expected=204)
+    set_decision_replies(local_ai, [{"body": decision}])
+    assessment = request(account, "POST", f"/considering/{item_id}/buy-check")
+    assert assessment["status"] == "scored" and assessment["outfits"]["count"] == 0
+    assert assessment["pluses"] and assessment["minuses"]
+    few = next(reason for reason in assessment["minuses"] if reason["kind"] == "few_outfits")
+    assert few["citations"][0]["field"] == "closet.outfits_completed.count"
+    assert few["citations"][0]["value"] == assessment["outfits"]["count"]
+    for reason in assessment["pluses"] + assessment["minuses"] + assessment["unknowns"]:
+        assert reason["citations"]
+        assert all(
+            "quote" in citation and "source_id" in citation for citation in reason["citations"]
+        )
+    for reference in (owned, comparison):
+        request(
+            account,
+            "PATCH",
+            f"/items/{reference['id']}",
+            json={"notes": "Rating: love | Fabric: 100% cotton"},
+        )
+    decision["answers"]["feel_and_quality"]["noul"] = 0.9
+    set_decision_replies(local_ai, [{"body": decision}])
+    assessment = request(account, "POST", f"/considering/{item_id}/buy-check")
+    assert assessment["status"] == "scored"
+    assert not any(reason["kind"] == "feel_and_quality" for reason in assessment["pluses"])
+    assert any(reason["kind"] == "feel_and_quality" for reason in assessment["unknowns"])
+    decision["answers"]["fit_and_cut"]["noul"] = 0.2
+    for excerpt in ("   ", "pinches"):
+        for reference in (owned, comparison):
+            request(
+                account,
+                "PATCH",
+                f"/items/{reference['id']}",
+                json={"notes": f"Rating: love | Doesnt: {excerpt}"},
+            )
+        set_decision_replies(local_ai, [{"body": decision}])
+        assessment = request(account, "POST", f"/considering/{item_id}/buy-check")
+        assert assessment["status"] == "scored"
+        assert any(reason["kind"] == "fit_and_cut" for reason in assessment["minuses"]) == bool(
+            excerpt.strip()
+        )
+        assert any(reason["kind"] == "fit_and_cut" for reason in assessment["unknowns"]) == (
+            not excerpt.strip()
+        )
+        for reason in assessment["pluses"] + assessment["minuses"]:
+            for citation in reason["citations"]:
+                if citation["field"].startswith("notes."):
+                    assert isinstance(citation["quote"], str) and citation["quote"].strip()
+    request(account, "DELETE", f"/items/{comparison['id']}", expected=204)
     set_ai_replies(local_ai, [{"content": "", "finish_reason": "length"}] * 2)
     second = request(
         account,
@@ -1009,6 +1103,28 @@ def test_wishlist_to_wardrobe(account, local_ai):
     assert similar_unowned["id"] not in {entry["id"] for entry in similar}
     request(account, "PATCH", f"/items/{underwear_id}", json={"type": "underwear"})
     request(account, "DELETE", f"/items/{boots['id']}", expected=204)
+    request(account, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
+    existing = make_outfit(account, [pants, shoes])
+    request(account, "PATCH", f"/items/{underwear_id}", json={"type": "socks"})
+    today = account.nightly_today.isoformat()
+    dates = {"date_from": today, "date_to": today}
+    before = request(account, "GET", "/suggestions", params=dates)
+    set_ai_replies(local_ai, [{"select_types": ["pants", "shoes"]}])
+    suggested = request(
+        account, "POST", f"/considering/{underwear_id}/suggestions", expected=201, json={}
+    )
+    assert len(suggested) == 1 and suggested[0]["id"] != existing["id"]
+    assert {item["id"] for item in suggested[0]["items"]} == {
+        underwear_id,
+        pants["id"],
+        shoes["id"],
+    }
+    assert suggested[0]["unowned_item_ids"] == [underwear_id]
+    assert request(account, "GET", f"/outfits/{suggested[0]['id']}")["unowned_item_ids"] == [
+        underwear_id
+    ]
+    assert request(account, "GET", "/suggestions", params=dates) == before
+    request(account, "PATCH", f"/items/{underwear_id}", json={"type": "underwear"})
     for selected, companions in (
         (item_id, []),
         (underwear_id, []),
