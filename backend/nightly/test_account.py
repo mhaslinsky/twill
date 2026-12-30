@@ -254,6 +254,8 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
             assert analyzed["ai_error"] is None
             assert analyzed["primary_color"] == "gray"
             assert analyzed["colors"] == ["gray", "tan"]
+            assert analyzed["tagging_status"] == "tagged"
+            assert analyzed["tagged_by"] == "auto" and analyzed["tagged_at"] is not None
             renamed = request(
                 client, "PATCH", f"/items/{unfamiliar['id']}", json={"name": "Culottes"}
             )
@@ -278,6 +280,7 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         request(client, "PATCH", "/users/me", json={"body_measurements": {"inseam": 81.3}})
         detail = request(client, "GET", chinos_path)
         assert detail["leg_length"] == {"value": "cropped", "guessed": True}
+        assert detail["sock_height"] is None
         assert "owner_inseam_cm" not in detail
         listed = request(client, "GET", "/items")["items"]
         assert (
@@ -347,6 +350,7 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         reloaded = state(client, shirt)
         assert reloaded["pattern"] == reloaded["tags"]["pattern"] == "striped"
         assert reloaded["style"] == reloaded["tags"]["style"] == ["casual"]
+        assert reloaded["indoor_only"] is True
         pending = request(client, "GET", "/items", params={"tagging_status": "pending"})
         assert {item["id"] for item in pending["items"]} == {pieces[1]["id"]}
         retagged = request(client, "POST", path + "/retag")
@@ -375,6 +379,8 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         first_wear = wear(client, outfit, day_before(client, 1))
         assert request(client, "GET", "/analytics")["wardrobe"]["total_wears"] == 1
         second_wear = wear(client, outfit, day_before(client, 2))
+        assert second_wear["wear_id"] != first_wear["wear_id"]
+        assert [state(client, piece)["wear_count"] for piece in pieces] == [2, 2]
         assert request(client, "GET", "/analytics")["wardrobe"]["total_wears"] == 2
         archived = request(client, "POST", path + "/archive", json={"reason": "Does not fit"})
         assert archived["is_archived"] is True
@@ -384,13 +390,14 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         assert restored["is_archived"] is False
         assert restored["archive_reason"] is None
         assert state(client, shirt)["name"] == "Blue shirt"
-        for logged in (first_wear, second_wear):
-            request(
-                client,
-                "POST",
-                f"/outfits/{outfit['id']}/undo-wear",
-                json={"wear_id": logged["wear_id"]},
-            )
+        request(
+            client,
+            "POST",
+            f"/outfits/{outfit['id']}/undo-wear",
+            json={"wear_id": first_wear["wear_id"]},
+        )
+        assert request(client, "GET", "/wears")["total"] == 1
+        request(client, "POST", f"/outfits/{outfit['id']}/undo-wear", json={})
         request(client, "DELETE", f"/outfits/{outfit['id']}", expected=204)
         assert request(client, "GET", "/wears")["total"] == 0
         missing_id = str(uuid4())
@@ -569,7 +576,9 @@ def test_update_preferences_and_reset(server, notification_stub):
             "enabled": True,
         }
         configured = request(client, "PATCH", path, json={"ai_endpoints": [endpoint]})
-        assert configured["ai_endpoints"][0]["name"] == "local"
+        assert [saved_endpoint["name"] for saved_endpoint in configured["ai_endpoints"]] == [
+            "local"
+        ]
         connected = request(
             client, "POST", path + "/test-ai-endpoint", json={"url": endpoint["url"]}
         )
@@ -589,6 +598,20 @@ def test_update_preferences_and_reset(server, notification_stub):
         assert reset["active_start_hour"] is None and reset["active_end_hour"] is None
         assert reset["color_avoid"] == [] and reset["color_avoid_scopes"] == {}
         assert reset["wash_intervals"] == {} and reset["laundry_modes"] == {}
+        schedule = request(
+            client,
+            "POST",
+            "/notifications/schedules",
+            expected=201,
+            json={
+                "day_of_week": 0,
+                "notification_time": "07:00",
+                "occasion": reset["default_occasion"],
+                "enabled": False,
+            },
+        )
+        assert schedule["occasion"] == reset["default_occasion"]
+        request(client, "DELETE", f"/notifications/schedules/{schedule['id']}")
 
     with new_account(server, "account_preview_preferences") as client:
         _, outfit = create_outfit(client)
@@ -880,10 +903,10 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
                 "/notifications/schedules",
                 expected=201,
                 json={
-                    "day_of_week": target.weekday(),
+                    "day_of_week": target.weekday() if channel == "email" else send_at.weekday(),
                     "notification_time": send_at.strftime("%H:%M"),
                     "occasion": "casual",
-                    "notify_day_before": True,
+                    "notify_day_before": channel == "email",
                 },
             )
             for other, channel, config in channels
@@ -932,7 +955,7 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
             expo_sent = next(row for row in channel_history[1] if row["status"] == "sent")
             chat_sent = next(row for row in channel_history[2] if row["status"] == "sent")
             assert expo["to"] == "ExponentPushToken[nightly]"
-            assert expo["title"] == "Tomorrow's Casual Outfit - 13°C"
+            assert expo["title"] == "Today's Casual Outfit - 12°C"
             assert expo["body"] == "Light layers • Tip: Roll sleeves"
             assert expo["data"] == {
                 "outfit_id": expo_sent["outfit_id"],
@@ -941,10 +964,10 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
             }
             assert (
                 chat["text"]
-                == "Good evening, Nightly journey! Here's your outfit suggestion for tomorrow:"
+                == "Good morning, Nightly journey! Here's your outfit suggestion for today:"
             )
             [attachment] = chat["attachments"]
-            assert attachment["title"] == "Tomorrow's Outfit: Casual | 13°C sunny"
+            assert attachment["title"] == "Today's Outfit: Casual | 12°C sunny"
             assert attachment["title_link"].endswith(f"/dashboard/outfits/{chat_sent['outfit_id']}")
             assert "Light layers" in attachment["text"]
             mail_rows = httpx.get(f"{notification_stub}/mail", timeout=30, trust_env=False).json()
