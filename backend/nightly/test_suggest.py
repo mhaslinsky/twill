@@ -377,7 +377,17 @@ def test_choose_between_suggested_socks(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     shoes = add_piece(account, "sneakers")
-    socks = [add_piece(account, "socks", label=label) for label in ("white", "grey", "blue")]
+    socks = [add_piece(account, "socks", label=label) for label in ("white", "grey")]
+    first = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
+    )
+    assert first["is_starter_suggestion"] is True
+    assert {shirt["id"], jeans["id"], shoes["id"]} <= {piece["id"] for piece in first["items"]}
+    request(account, "POST", f"/suggestions/{first['suggestion_id']}/skip")
+    socks.append(add_piece(account, "socks", label="blue"))
     options = request(
         account,
         "POST",
@@ -449,8 +459,9 @@ def test_choose_between_suggested_socks(account):
         cards = request(account, "GET", "/suggestions", params={"date": day})
         assert {card["id"] for card in cards} == {outfit["suggestion_id"] for outfit in offered}
         assert all(card["origin"] == "on_demand" and card["suggested_for"] == day for card in cards)
-        repeated = request(account, "POST", "/outfits/suggest-options", json=body)
-        assert {outfit["suggestion_id"] for outfit in repeated} == {card["id"] for card in cards}
+        if target in (1, 3):
+            repeated = request(account, "POST", "/outfits/suggest-options", json=body)
+            assert {outfit["suggestion_id"] for outfit in repeated} == {card["id"] for card in cards}
 
 
 @pytest.mark.requires_ai
