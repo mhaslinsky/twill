@@ -49,8 +49,13 @@ export function parseArgs([mode, ...args]: string[]): Options {
   return { mode, ...common, tag: tag!, allowMigration: flags.has("--allow-migration") };
 }
 
+/** The exit code when another deploy holds the lock, so that a caller can wait instead of reporting a failure. */
+export const lockHeld = 75;
+
 // Thrown only when the command on the host is known to have ended.
-class StepFailed extends Error {}
+class StepFailed extends Error {
+  status = 1;
+}
 
 type Settings = { runner?: Runner; log?: (line: string) => void; devUrl?: string };
 
@@ -78,7 +83,7 @@ export function deploy(args: string[], { runner = run, log = console.log, devUrl
     if (result.status !== 0) {
       // ssh's own 255 means the connection broke, and the command may still be running there.
       const Failure = result.status === 255 ? Error : StepFailed;
-      throw new Failure(`${step} failed on ${host} (exit ${result.status}).`);
+      throw Object.assign(new Failure(`${step} failed on ${host} (exit ${result.status}).`), { status: result.status });
     }
     return result.stdout.trim();
   }
@@ -392,7 +397,7 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
   }
 
   const commit = resolveCommit();
-  remote(`mkdir -p ${state} && mkdir ${state}/lock`, {
+  remote(`mkdir -p ${state}\nmkdir ${state}/lock || exit ${lockHeld}`, {
     step: `taking the lock (another deploy holds it; if none runs, remove ${state}/lock)`,
   });
   const scratch = mkdtempSync(join(tmpdir(), "wardrowbe-deploy-"));
@@ -436,6 +441,6 @@ if (import.meta.main) {
     deploy(process.argv.slice(2), { devUrl: process.env.WARDROWBE_DEV_URL });
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Deploy failed.");
-    process.exitCode = 1;
+    process.exitCode = error instanceof StepFailed && error.status === lockHeld ? lockHeld : 1;
   }
 }

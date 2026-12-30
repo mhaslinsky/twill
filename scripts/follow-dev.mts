@@ -3,13 +3,14 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFile
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { lockHeld } from "./deploy.mts";
 import { run, type Runner } from "./run.mts";
 
 const triesBeforeAlert = 3;
 
 type Count = { failures: number; alerted: boolean };
 // Failed looks are counted apart, so an outage never gives a failing commit new tries.
-type State = { look: Count; deploy: Count & { commit: string } };
+type State = { look: Count; deploy: Count & { commit: string }; locked?: Count };
 export type Parts = {
   runner: Runner;
   deploy: () => number;
@@ -29,15 +30,17 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
     if (result.status !== 0) throw new Error(`${program} ${args[0]} failed (exit ${result.status}).`);
     return result.stdout.trim();
   }
-  function failed(kind: "look" | "deploy", error: unknown) {
-    state[kind].failures += 1;
+  function failed(kind: "look" | "deploy" | "locked", error: unknown) {
+    const count = state[kind] ??= clean();
+    count.failures += 1;
     write(state);
-    log(`FAILED ${kind} ${state[kind].failures}: ${error instanceof Error ? error.message : error}`);
+    log(`${kind === "locked" ? "WAITING" : "FAILED"} ${kind} ${count.failures}: ${error instanceof Error ? error.message : error}`);
   }
-  function alertOnce(kind: "look" | "deploy") {
-    if (state[kind].alerted) return;
-    alert(kind === "deploy" ? state.deploy.commit : "");
-    state[kind].alerted = true;
+  function alertOnce(kind: "look" | "deploy" | "locked") {
+    const count = state[kind] ??= clean();
+    if (count.alerted) return;
+    alert(kind === "look" ? "" : state.deploy.commit);
+    count.alerted = true;
     write(state);
     log("alert sent");
   }
@@ -62,21 +65,38 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
   // Told before a newer commit takes over the record.
   if (state.deploy.failures && current === state.deploy.commit) alertOnce("deploy");
   if (state.deploy.commit !== tip) state.deploy = { ...clean(), commit: tip };
-  if (current === tip) return 0;
+  if (current === tip) {
+    if (state.locked) {
+      delete state.locked;
+      write(state);
+    }
+    return 0;
+  }
+  let waiting = false;
   if (state.deploy.failures < triesBeforeAlert) {
     try {
       log(`updating dev from ${current || "nothing"} to ${tip}`);
       call("git", ["fetch", "--quiet", "origin", "deploy/home"], { showErrors: true });
       call("git", ["checkout", "--quiet", "--detach", tip], { showErrors: true });
       const status = deploy();
-      if (status !== 0) throw new Error(`deploy.mts dev failed (exit ${status}).`);
-      state.deploy = { ...clean(), commit: tip };
-      write(state);
-      log(`dev runs ${tip}`);
-      return 0;
+      waiting = status === lockHeld;
+      if (!waiting) {
+        delete state.locked;
+        if (status !== 0) throw new Error(`deploy.mts dev failed (exit ${status}).`);
+        state.deploy = { ...clean(), commit: tip };
+        write(state);
+        log(`dev runs ${tip}`);
+        return 0;
+      }
     } catch (error) {
       failed("deploy", error);
     }
+  }
+  if (waiting) {
+    failed("locked", "another deploy holds the lock; trying again at the next check.");
+    if (state.locked!.failures < triesBeforeAlert) return 0;
+    alertOnce("locked");
+    return 1;
   }
   if (state.deploy.failures >= triesBeforeAlert) alertOnce("deploy");
   return 1;

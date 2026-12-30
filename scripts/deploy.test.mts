@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { deploy, parseArgs } from "./deploy.mts";
+import { deploy, parseArgs, lockHeld } from "./deploy.mts";
 import { copySignInMaps, createSecrets, devDirectory, devSettings, signInTemplate } from "./dev-site.mts";
 import type { Runner } from "./run.mts";
 
@@ -60,7 +60,7 @@ function fake(world: World = {}) {
     }
     if (script.includes("backend-previous heads") && world.previousUnreadable) return fail;
     if (script.includes("backend-previous heads")) return ok(`${world.previousHead ?? "rev1"} (head)`);
-    if (script.includes("mkdir /opt/wardrowbe-deploy/lock")) return world.lockHeld ? fail : ok();
+    if (script.includes("mkdir /opt/wardrowbe-deploy/lock")) return world.lockHeld ? { status: lockHeld, stdout: "" } : ok();
     if (script.includes("df -Pk")) return ok(String((world.free ?? 20) * 1024 ** 2));
     if (script.includes("index .Config.Labels")) {
       const image = /(wardrowbe-home:\S+)/.exec(script)![1];
@@ -106,7 +106,7 @@ test("arguments", () => {
 test("refusals stop before anything starts", () => {
   const cases: [string[], World, RegExp][] = [
     [["dev"], { free: 1 }, /Not enough disk/],
-    [["dev"], { lockHeld: true }, /lock/],
+    [["dev"], { lockHeld: true }, /another deploy holds it.*exit 75/],
     [["dev"], { filesChanged: true }, /full build \(its build files changed\)/],
     [["dev"], { baseImage: false }, /full build \(no wardrowbe-home:backend-full/],
     [["dev"], { wrongLabel: true }, /is not labelled/],
