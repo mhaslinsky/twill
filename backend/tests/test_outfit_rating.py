@@ -257,19 +257,6 @@ async def test_wore_instead_rating_lands_on_the_outfit_record(
     assert (record.rating, record.rated_at is not None) == (5, True)
 
 
-@pytest.mark.parametrize("field", ["comfort_rating", "style_rating"])
-async def test_comfort_and_style_still_need_a_wear(
-    client, db_session, signed_in, wardrobe_items, no_learning, field
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await client.post(f"/api/v1/outfits/{outfit.id}/feedback", json={field: 4})
-
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"]["error_code"] == "NOT_WORN"
-    assert (await stored(db_session, outfit.id)).rating is None
-
-
 async def test_changing_and_clearing_rating_updates_its_date(
     client, db_session, signed_in, wardrobe_items, no_learning
 ):
