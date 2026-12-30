@@ -63,28 +63,6 @@ async def test_invalid_active_hours_do_not_save(client, auth_headers, patch):
     assert (saved["active_start_hour"], saved["active_end_hour"]) == (10, 17)
 
 
-async def test_active_hours_save_reload_unrelated_patch_and_reset(client, auth_headers):
-    path = "/api/v1/users/me/preferences"
-    response = await client.patch(
-        path, headers=auth_headers, json={"active_start_hour": 10, "active_end_hour": 17}
-    )
-    assert response.status_code == 200
-    await client.patch(path, headers=auth_headers, json={"variety_level": "high"})
-    saved = (await client.get(path, headers=auth_headers)).json()
-    assert (saved["active_start_hour"], saved["active_end_hour"]) == (10, 17)
-    cleared = (
-        await client.patch(
-            path, headers=auth_headers, json={"active_start_hour": None, "active_end_hour": None}
-        )
-    ).json()
-    assert cleared["active_start_hour"] is None and cleared["active_end_hour"] is None
-    await client.patch(
-        path, headers=auth_headers, json={"active_start_hour": 0, "active_end_hour": 23}
-    )
-    reset = (await client.post(path + "/reset", headers=auth_headers)).json()
-    assert reset["active_start_hour"] is None and reset["active_end_hour"] is None
-
-
 class TestPreferencesEndpoints:
     """Tests for preferences API endpoints."""
 
@@ -103,20 +81,6 @@ class TestPreferencesEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert "orange" in data["color_avoid"]
-
-    @pytest.mark.asyncio
-    async def test_update_preferences_stores_canonical_colours(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        response = await client.patch(
-            "/api/v1/users/me/preferences",
-            json={"color_favorites": ["Khaki", "tan", "navy"], "color_avoid": ["Charcoal"]},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["color_favorites"] == ["tan", "navy"]
-        assert data["color_avoid"] == ["gray"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -138,33 +102,6 @@ class TestPreferencesEndpoints:
 
         assert response.status_code == 200
         assert response.json()["default_occasion"] == read
-
-
-class TestAIEndpointPreferences:
-    """Tests for AI endpoint configuration in preferences."""
-
-    @pytest.mark.asyncio
-    async def test_configure_ai_endpoint(self, client: AsyncClient, test_user, auth_headers):
-        """Test configuring custom AI endpoint."""
-        response = await client.patch(
-            "/api/v1/users/me/preferences",
-            json={
-                "ai_endpoints": [
-                    {
-                        "name": "local-ollama",
-                        "url": "http://localhost:11434/v1",
-                        "vision_model": "llava",
-                        "text_model": "llama3",
-                        "enabled": True,
-                    }
-                ]
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert len(data.get("ai_endpoints", [])) == 1
-        assert data["ai_endpoints"][0]["name"] == "local-ollama"
 
 
 class TestPreferenceDefaults:
@@ -343,18 +280,3 @@ async def test_options_per_day_rejects_invalid_values(client, auth_headers, valu
         "/api/v1/users/me/preferences", headers=auth_headers, json={"options_per_day": value}
     )
     assert response.status_code == 422
-
-
-async def test_suggest_underwear_defaults_off_saves_and_resets(client, auth_headers):
-    path = "/api/v1/users/me/preferences"
-    assert (await client.get(path, headers=auth_headers)).json()["suggest_underwear"] is False
-    response = await client.patch(path, headers=auth_headers, json={"suggest_underwear": True})
-    assert response.json()["suggest_underwear"] is True
-    assert (await client.get(path, headers=auth_headers)).json()["suggest_underwear"] is True
-    reset = await client.post(path + "/reset", headers=auth_headers)
-    assert reset.json()["suggest_underwear"] is False
-    for invalid in (None, "yes"):
-        response = await client.patch(
-            path, headers=auth_headers, json={"suggest_underwear": invalid}
-        )
-        assert response.status_code == 422

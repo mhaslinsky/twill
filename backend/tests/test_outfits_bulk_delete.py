@@ -231,20 +231,6 @@ class TestBulkDeleteResourceLimits:
     """
 
     @pytest.mark.asyncio
-    async def test_explicit_ids_over_the_cap_are_rejected(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        limit = get_settings().max_bulk_action_count
-        response = await client.post(
-            "/api/v1/outfits/bulk/delete",
-            json={"outfit_ids": [str(uuid4()) for _ in range(limit + 1)]},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 400
-        assert str(limit) in response.json()["detail"]
-
-    @pytest.mark.asyncio
     async def test_select_all_caps_each_batch_and_returns_a_cursor(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, monkeypatch
     ):

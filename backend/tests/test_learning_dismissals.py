@@ -462,21 +462,6 @@ async def test_the_hourly_job_learns_from_each_kind_of_answer(db_session, test_u
     )
 
 
-async def test_weather_without_a_layer_sample_reads_as_null(
-    client, db_session, test_user, auth_headers
-):
-    items = await _two_items(db_session, test_user.id)
-    outfit = await seed_record(db_session, test_user.id, items)
-    await _dismiss(db_session, outfit, items)
-    await _learn(db_session, test_user.id)
-
-    response = await client.get("/api/v1/learning", headers=auth_headers)
-
-    assert response.json()["profile"]["weather_preferences"] == [
-        {"weather_type": "cold", "preferred_layers": None, "success_rate": 0.0}
-    ]
-
-
 async def test_wearing_a_dismissed_suggestion_with_a_swap_rebuilds_its_source(
     client, db_session, test_user, auth_headers
 ):

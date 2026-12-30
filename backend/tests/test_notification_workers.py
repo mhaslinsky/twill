@@ -515,15 +515,13 @@ class TestWashReminderMessage:
         ],
         ids=["singular", "plural", "summarised", "unnamed"],
     )
-    def test_body_lists_the_items(self, items, body):
-        assert wash_reminder_message(items).body == body
-
-    def test_links_to_the_wardrobe(self, monkeypatch):
+    def test_body_and_wardrobe_link(self, items, body, monkeypatch):
         settings = Settings(_env_file=None, app_url="https://x.com")
         monkeypatch.setattr("app.workers.notifications.get_settings", lambda: settings)
 
-        message = wash_reminder_message(_shirts(1))
+        message = wash_reminder_message(items)
 
+        assert message.body == body
         assert message.title == "Laundry Reminder"
         assert message.url == "https://x.com/dashboard/wardrobe"
         assert message.url_label == "View Wardrobe"

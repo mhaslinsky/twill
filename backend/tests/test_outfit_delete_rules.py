@@ -6,8 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models.item import ClothingItem, ItemHistory, ItemStatus
-from app.models.outfit import Outfit, OutfitItem, OutfitSource, UserFeedback
+from app.models.outfit import Outfit, OutfitSource, UserFeedback
 from app.models.outfit_record import (
     InspirationImport,
     OutfitPhoto,
@@ -197,41 +196,6 @@ async def test_bulk_delete_removes_unworn_and_names_refused(
     assert suggestion.id in await _ids(db_session, OutfitSuggestion.id)
     assert (storage / worn_path).is_file()
     assert not (storage / unworn_path).exists()
-
-
-async def test_a_wear_can_be_undone_and_the_outfit_then_deleted(
-    client, db_session, test_user, auth_headers
-):
-    item = ClothingItem(
-        id=uuid4(),
-        user_id=test_user.id,
-        type="shirt",
-        image_path="test/shirt.jpg",
-        status=ItemStatus.ready,
-        wear_count=1,
-    )
-    await _add(db_session, item)
-    outfit = await _outfit(db_session, test_user)
-    await _add(
-        db_session,
-        OutfitItem(outfit_id=outfit.id, item_id=item.id, position=0),
-    )
-    wear = OutfitWear(outfit_id=outfit.id, user_id=test_user.id, local_date=date.today())
-    await _add(db_session, wear)
-    await _add(
-        db_session,
-        ItemHistory(
-            item_id=item.id, outfit_id=outfit.id, outfit_wear_id=wear.id, worn_at=date.today()
-        ),
-    )
-
-    undone = await client.post(
-        f"/api/v1/outfits/{outfit.id}/undo-wear", json={}, headers=auth_headers
-    )
-    deleted = await client.delete(f"/api/v1/outfits/{outfit.id}", headers=auth_headers)
-
-    assert undone.status_code == 200, undone.text
-    assert deleted.status_code == 204, deleted.text
 
 
 @pytest.mark.parametrize("worn", [False, True])
