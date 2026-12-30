@@ -581,7 +581,7 @@ def test_another_account_cannot_change_your_wear_or_laundry(account, server):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
-def test_suggestion_wear_swap_and_undo(account, ha_headers):
+def test_suggestion_wear_swap_and_undo(account, ha_headers, notification_stub):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     boots = add_piece(account, "boots")
@@ -591,6 +591,27 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     day = day_before(account, 0)
     first_plan_outfit = make_outfit(account, [shirt, jeans])
     second_plan_outfit = make_outfit(account, [shirt, boots])
+    processing = add_piece(account, "hat")
+    httpx.post(f"{notification_stub}/hold", timeout=30, trust_env=False).raise_for_status()
+    try:
+        request(account, "POST", f"/items/{processing['id']}/analyze")
+        assert request(account, "GET", f"/items/{processing['id']}")["status"] == "processing"
+        refused = account.post(
+            "/api/v1/outfits/try", json={"items": [shirt["id"], processing["id"]]}
+        )
+        assert refused.status_code in (403, 422), refused.text
+    finally:
+        httpx.post(f"{notification_stub}/release", timeout=30, trust_env=False).raise_for_status()
+    deadline = time.monotonic() + HANG_CEILING
+    while time.monotonic() < deadline:
+        current = request(account, "GET", f"/items/{processing['id']}")
+        if current["status"] == "ready":
+            break
+        assert current["status"] != "error", current
+        Event().wait(0.1)
+    else:
+        pytest.fail("Clothing analysis did not finish")
+    request(account, "DELETE", f"/items/{processing['id']}", expected=204)
     picture = BytesIO()
     Image.new("RGB", (64, 64), "purple").save(picture, format="JPEG")
     purchase = request(
@@ -614,6 +635,8 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
         pytest.fail("Considering item did not become ready")
 
     wait_for_piece(considering_id)
+    refused = account.post("/api/v1/outfits/try", json={"items": [shirt["id"], considering_id]})
+    assert refused.status_code in (403, 422), refused.text
     request(account, "PATCH", f"/items/{considering_id}", json={"type": "belt"})
     preview = request(
         account,
