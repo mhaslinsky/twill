@@ -247,6 +247,7 @@ describe('a save of a screen of the previous account', () => {
     await release();
     await screen.findByDisplayValue('Town two');
     expect(writes()).toEqual(['PATCH /users/me/preferences as one']);
+    applySessionToken(signedIn('one').data);
     expect(getAccessToken()).toBe('token-two');
 
     act(() => session.set(signedIn('one')));
@@ -255,12 +256,4 @@ describe('a save of a screen of the previous account', () => {
     await waitFor(() => expect(writes()).toContain('PATCH /users/me as one'));
   });
 
-  it('never makes its old session the token again', async () => {
-    render(settings(false));
-    act(() => session.set(signedIn('two')));
-
-    applySessionToken(signedIn('one').data);
-
-    expect(getAccessToken()).toBe('token-two');
-  });
 });

@@ -11,7 +11,7 @@ def garments(*kinds):
 
 
 @pytest.mark.parametrize("excluded_type", ["robe", " RoBe ", "glasses"])
-def test_suggestion_excluded_items_never_become_buying_check_companions(excluded_type):
+def test_suggestion_excluded_items_have_no_buying_check_outfit_ideas(excluded_type):
     shirt, pants, shoes, excluded = garments("shirt", "pants", "shoes", excluded_type)
     pool, eligible_count = outfit_pool([pants, shoes, excluded])
     assert pool == [pants, shoes]
@@ -24,12 +24,8 @@ def test_suggestion_excluded_items_never_become_buying_check_companions(excluded
         str(shoes.id),
     }
 
-
-@pytest.mark.parametrize("excluded_type", ["robe", " RoBe ", "glasses"])
-def test_suggestion_excluded_anchor_has_no_buying_check_outfit_ideas(excluded_type):
-    anchor, shirt, pants, shoes = garments(excluded_type, "shirt", "pants", "shoes")
     pool, eligible_count = outfit_pool([shirt, pants, shoes])
-    result = outfit_ideas(anchor, pool, eligible_count)
+    result = outfit_ideas(excluded, pool, eligible_count)
     assert result["status"] == "not_applicable"
     assert result["count"] == 0
     assert result["ideas"] == []

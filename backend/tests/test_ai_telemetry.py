@@ -380,7 +380,7 @@ async def test_write_deadline_cleans_up_held_write(telemetry, test_user, monkeyp
     assert "write_timeout" in caplog.text
 
 
-async def test_plain_text_privacy_and_fractional_cost_round_trip(telemetry, db_session, test_user):
+async def test_plain_text_privacy_and_reported_cost(telemetry, db_session, test_user):
     context = telemetry.CallContext(test_user.id, "trip_suggestion")
     client = AsyncMock()
     client.post.return_value = httpx.Response(
@@ -396,26 +396,13 @@ async def test_plain_text_privacy_and_fractional_cost_round_trip(telemetry, db_s
     assert row.answer["text"] == [
         {"bytes": 18, "sha256": hashlib.sha256(b"plain private text").hexdigest()}
     ]
-
-
-async def test_nonfinite_cost_is_absent(telemetry, test_user):
-    saved = []
-
-    async def save(record):
-        saved.append(record)
-
-    client = AsyncMock()
+    context = telemetry.CallContext(test_user.id, "trip_suggestion")
     client.post.return_value = httpx.Response(200, json=chat_reply(usage={"cost": "NaN"}))
-    with patch.object(telemetry, "_persist", save):
-        await telemetry.record_ai_call(
-            client,
-            "https://stub.test",
-            context=telemetry.CallContext(test_user.id, "trip_suggestion"),
-            model="model",
-            body={},
-        )
-        await telemetry.drain_recordings()
-    assert saved[0].get("reported_cost") is None
+    await telemetry.record_ai_call(
+        client, "https://stub.test", context=context, model="model", body={}
+    )
+    await telemetry.drain_recordings()
+    assert (await db_session.get(AICall, context.last_call_id)).reported_cost is None
 
 
 async def test_hash_covers_exact_unicode_transport_bytes(telemetry, test_user):

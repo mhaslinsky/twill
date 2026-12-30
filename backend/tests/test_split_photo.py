@@ -51,7 +51,7 @@ EXAMPLE = json.dumps(DETECTION_EXAMPLE)
 
 
 class TestParseDetection:
-    def test_reads_percent_boxes_into_fractions(self):
+    def test_normalizes_detector_box_coordinates(self):
         [shirt] = parse_detection(_reply(_garment_box(10, 20, 60, 80)))
 
         assert shirt.type == "shirt"
@@ -59,24 +59,20 @@ class TestParseDetection:
         assert (shirt.left, shirt.top) == pytest.approx((0.1, 0.2))
         assert (shirt.width, shirt.height) == pytest.approx((0.5, 0.6))
 
-    def test_reads_fraction_boxes_when_every_value_is_at_most_one(self):
         [shirt] = parse_detection(_reply(_garment_box(0.1, 0.2, 0.6, 0.8)))
-
         assert (shirt.left, shirt.width) == pytest.approx((0.1, 0.5))
-
-    def test_a_fraction_box_that_overflows_an_edge_is_clamped_not_dropped(self):
         [shirt] = parse_detection(_reply(_garment_box(0.6, 0.1, 1.03, 0.9)))
-
         assert (shirt.left, shirt.top) == pytest.approx((0.6, 0.1))
         assert (shirt.width, shirt.height) == pytest.approx((0.4, 0.8))
-
-    def test_reads_a_box_given_as_a_list(self):
         reply = json.dumps({"garments": [{"type": "jeans", "box": [10, 10, 50, 90]}]})
-
         [jeans] = parse_detection(reply)
-
         assert jeans.type == "jeans"
         assert jeans.width == pytest.approx(0.4)
+        [shirt] = parse_detection(_reply(_garment_box(-10, -5, 130, 120)))
+        assert (shirt.left, shirt.top, shirt.width, shirt.height) == (0.0, 0.0, 1.0, 1.0)
+        [shirt] = parse_detection(_reply(_garment_box(60, 80, 10, 20)))
+        assert (shirt.left, shirt.top) == pytest.approx((0.1, 0.2))
+        assert (shirt.width, shirt.height) == pytest.approx((0.5, 0.6))
 
     @pytest.mark.parametrize(
         ("reply", "expected"),
@@ -138,17 +134,6 @@ class TestParseDetection:
 
         assert edges == [pytest.approx(edge) for edge in expected]
 
-    def test_clamps_boxes_into_the_photo(self):
-        [shirt] = parse_detection(_reply(_garment_box(-10, -5, 130, 120)))
-
-        assert (shirt.left, shirt.top, shirt.width, shirt.height) == (0.0, 0.0, 1.0, 1.0)
-
-    def test_swaps_inverted_corners(self):
-        [shirt] = parse_detection(_reply(_garment_box(60, 80, 10, 20)))
-
-        assert (shirt.left, shirt.top) == pytest.approx((0.1, 0.2))
-        assert (shirt.width, shirt.height) == pytest.approx((0.5, 0.6))
-
     def test_drops_specks_and_flat_boxes(self):
         reply = _reply(
             _garment_box(10, 10, 12, 50),
@@ -157,16 +142,13 @@ class TestParseDetection:
         )
         assert parse_detection(reply) == []
 
-    def test_drops_a_box_that_is_the_same_garment_again(self):
+    def test_deduplicates_overlapping_boxes_but_keeps_touching_ones(self):
         reply = _reply(
             _garment_box(10, 10, 60, 90), _garment_box(11, 11, 61, 91), _garment_box(65, 10, 95, 90)
         )
 
         assert len(parse_detection(reply)) == 2
-
-    def test_keeps_garments_that_only_touch(self):
         reply = _reply(_garment_box(0, 0, 50, 100), _garment_box(50, 0, 100, 100))
-
         assert len(parse_detection(reply)) == 2
 
     def test_caps_the_list(self):
@@ -216,7 +198,7 @@ class TestCropToJpeg:
         image.save(service.storage_path / path, format="JPEG", quality=95)
         return service, path
 
-    def test_crops_the_box_with_a_little_room_round_it(self):
+    def test_crops_with_padding_within_photo_bounds(self):
         service, path = self._store()
 
         data = service.crop_to_jpeg(path, 0.25, 100 / 600, 0.25, 200 / 600)
@@ -226,9 +208,6 @@ class TestCropToJpeg:
             assert abs(crop.width - 108) <= 2
             assert abs(crop.height - 208) <= 2
             assert crop.getpixel((crop.width // 2, crop.height // 2))[0] > 200
-
-    def test_a_box_at_the_edge_stays_inside_the_photo(self):
-        service, path = self._store()
 
         data = service.crop_to_jpeg(path, 0.0, 0.0, 1.0, 1.0)
 
@@ -271,14 +250,16 @@ def _detects(garments=None, error=None):
 
 class TestDetectGarmentsEndpoint:
     @pytest.mark.asyncio
-    async def test_returns_the_detected_boxes_and_writes_nothing(
+    async def test_detection_returns_boxes_without_changing_the_source(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
     ):
         item = await _make_item(db_session, test_user)
+        user_id, item_id, image_path = test_user.id, item.id, item.image_path
         found = [
             DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.4, 0.3),
             DetectedGarment("jeans", [], 0.1, 0.5, 0.4, 0.4),
         ]
+        files_before = _stored_files(user_id)
 
         with _detects(found):
             response = await client.post(
@@ -297,6 +278,16 @@ class TestDetectGarmentsEndpoint:
             "height": 0.3,
         }
         assert len(await _all_items(db_session, test_user)) == 1
+        with _detects([DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.8, 0.8)]):
+            single = await client.post(
+                f"/api/v1/items/{item_id}/detect-garments", headers=auth_headers
+            )
+        assert single.status_code == 200
+        assert len(single.json()["garments"]) == 1
+        [unchanged] = await _all_items(db_session, user_id)
+        assert unchanged.status == ItemStatus.ready and not unchanged.is_archived
+        assert unchanged.image_path == image_path
+        assert _stored_files(user_id) == files_before
 
     @pytest.mark.asyncio
     async def test_no_garments_found_is_an_empty_list_not_an_error(
@@ -316,29 +307,6 @@ class TestDetectGarmentsEndpoint:
     async def test_unknown_item_is_404(self, client: AsyncClient, auth_headers):
         response = await client.post(
             f"/api/v1/items/{uuid4()}/detect-garments", headers=auth_headers
-        )
-
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
-    async def test_another_users_item_is_404(
-        self, client: AsyncClient, db_session: AsyncSession, auth_headers
-    ):
-        other = User(
-            id=uuid4(),
-            external_id=f"other-{uuid4()}",
-            email=f"other-{uuid4()}@example.com",
-            display_name="Other",
-            timezone="UTC",
-            is_active=True,
-            onboarding_completed=False,
-        )
-        db_session.add(other)
-        await db_session.commit()
-        item = await _make_item(db_session, other)
-
-        response = await client.post(
-            f"/api/v1/items/{item.id}/detect-garments", headers=auth_headers
         )
 
         assert response.status_code == 404
@@ -707,11 +675,26 @@ class TestSplitEndpoint:
     @pytest.mark.parametrize(
         ("action", "body"), [("detect-garments", None), ("split", {"boxes": BOXES})]
     )
-    async def test_a_missing_photo_file_is_404_without_leaking_the_path(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers, action, body
+    @pytest.mark.parametrize("missing", ["file", "path"])
+    async def test_missing_photo_is_404_without_leaking_the_path(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_user,
+        auth_headers,
+        action,
+        body,
+        missing,
     ):
         source = await _make_item(db_session, test_user)
-        (ImageService().storage_path / source.image_path).unlink()
+        image_path = source.image_path
+        if missing == "file":
+            (ImageService().storage_path / image_path).unlink()
+        else:
+            await db_session.execute(
+                update(ClothingItem).where(ClothingItem.id == source.id).values(image_path="")
+            )
+            await db_session.commit()
 
         with patch("app.api.split.settings", _vision(False)), _detects([]) as detect:
             response = await client.post(
@@ -720,7 +703,7 @@ class TestSplitEndpoint:
 
         assert response.status_code == 404
         assert response.json()["detail"] == "Image not found"
-        assert source.image_path not in response.text
+        assert image_path not in response.text
         detect.assert_not_awaited()
         assert len(await _all_items(db_session, test_user)) == 1
 
@@ -780,26 +763,6 @@ def _stored_files(user_id) -> set[str]:
 
 
 class TestSplitInTheFork:
-    @pytest.mark.asyncio
-    async def test_detecting_one_garment_leaves_the_item_unchanged(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        item = await _make_item(db_session, test_user)
-        user_id, item_id, image_path = test_user.id, item.id, item.image_path
-        files_before = _stored_files(user_id)
-
-        with _detects([DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.8, 0.8)]):
-            response = await client.post(
-                f"/api/v1/items/{item_id}/detect-garments", headers=auth_headers
-            )
-
-        assert response.status_code == 200
-        assert len(response.json()["garments"]) == 1
-        [unchanged] = await _all_items(db_session, user_id)
-        assert unchanged.status == ItemStatus.ready and not unchanged.is_archived
-        assert unchanged.image_path == image_path
-        assert _stored_files(user_id) == files_before
-
     @pytest.mark.asyncio
     async def test_a_split_obeys_the_bulk_upload_cap(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
@@ -903,36 +866,19 @@ class TestSourceChecksShared:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("action", ["detect-garments", "split"])
-    async def test_an_empty_image_path_is_404(
+    async def test_another_users_item_cannot_be_detected_or_split(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers, action
-    ):
-        source = await _make_item(db_session, test_user)
-        await db_session.execute(
-            update(ClothingItem).where(ClothingItem.id == source.id).values(image_path="")
-        )
-        await db_session.commit()
-        body = {"boxes": BOXES} if action == "split" else None
-
-        with patch("app.api.split.settings", _vision(False)), _detects([]) as detect:
-            response = await client.post(
-                f"/api/v1/items/{source.id}/{action}", json=body, headers=auth_headers
-            )
-
-        assert response.status_code == 404
-        assert response.json()["detail"] == "Image not found"
-        detect.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_another_users_item_cannot_be_split(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
     ):
         user_id = test_user.id
         item = await _other_users_item(db_session)
         item_id, owner_id = item.id, item.user_id
 
-        response = await client.post(
-            f"/api/v1/items/{item_id}/split", json={"boxes": BOXES}, headers=auth_headers
-        )
+        with _detects([]):
+            response = await client.post(
+                f"/api/v1/items/{item_id}/{action}",
+                json={"boxes": BOXES} if action == "split" else None,
+                headers=auth_headers,
+            )
 
         assert response.status_code == 404
         [untouched] = await _all_items(db_session, owner_id)

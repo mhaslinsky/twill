@@ -89,20 +89,14 @@ async function dismiss(action: 'notToday' | 'never', note?: string) {
   })
 }
 
-it('Not today answers only that suggestion record', async () => {
-  await generate()
-  await dismiss('notToday')
-  expect(posted()).toEqual([['/suggestions/first/not-today']])
-})
-
-it('waits for confirmation and sends a Not today note', async () => {
+it.each([undefined, 'Too warm'])('waits for confirmation and sends the Not today note %s', async (note) => {
   await generate()
   fireEvent.click((await openMore()).getByRole('button', { name: 'notToday' }))
   const dialog = within(screen.getByRole('dialog'))
   expect(posted()).toEqual([])
-  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Too warm' } })
+  if (note) fireEvent.change(dialog.getByRole('textbox'), { target: { value: note } })
   fireEvent.click(dialog.getByRole('button', { name: 'notToday' }))
-  await waitFor(() => expect(posted()).toEqual([['/suggestions/first/not-today', { comment: 'Too warm' }]]))
+  await waitFor(() => expect(posted()).toEqual([note ? ['/suggestions/first/not-today', { comment: note }] : ['/suggestions/first/not-today']]))
 })
 
 it('keeps the note and Suggest Outfit option when Not today fails', async () => {
@@ -148,20 +142,17 @@ it('Not today never answers an inspiration look with the same date and pieces', 
   expect(posted()).toEqual([['/suggestions/first/not-today']])
 })
 
-it('Never posts to the suggestion with the typed note', async () => {
-  await generate()
-  await dismiss('never', 'too warm')
-  expect(posted()).toEqual([['/suggestions/first/never', { comment: 'too warm' }]])
-  expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
-})
-
-it('names the Never outfit and warns before sending', async () => {
+it('warns before Never and posts the typed note to the suggestion', async () => {
   await generate()
   fireEvent.click((await openMore()).getByRole('button', { name: 'never' }))
   const dialog = within(screen.getByRole('dialog'))
   expect(dialog.getByText('blue')).toBeInTheDocument()
   expect(dialog.getByText('neverText')).toBeInTheDocument()
   expect(posted()).toEqual([])
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'too warm' } })
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'never' })) })
+  expect(posted()).toEqual([['/suggestions/first/never', { comment: 'too warm' }]])
+  expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
 })
 
 it('undoes Not today while automatic options are being fetched', async () => {

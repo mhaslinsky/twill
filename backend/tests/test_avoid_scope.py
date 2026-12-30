@@ -56,13 +56,10 @@ def test_scope_decides_which_types_an_avoid_color_counts_against(item_type, near
         ({"notes": "I love it"}, 0.7),
     ],
 )
-def test_a_liked_item_keeps_its_near_face_color(fields, near_face):
+def test_liked_items_respect_avoid_scopes(fields, near_face):
     item = black("t-shirt", **fields)
     assert _preference_score(item, preferences(["black"], ["black"]), None) == near_face
     assert _preference_score(item, preferences(["black"]), None) == 0.7
-
-
-def test_a_liked_item_still_loses_points_for_a_color_avoided_everywhere():
     item = black("t-shirt", favorite=True, colors=["black", "red"])
     assert _preference_score(item, preferences(["black", "red"], ["black"]), None) == 0.7
 

@@ -42,12 +42,11 @@ def _clash(*items: ClothingItem) -> bool:
 
 
 class TestDressinessClash:
-    def test_one_step_apart_is_fine(self):
+    def test_dressiness_clashes_depend_on_the_gap(self):
         assert not _clash(
             _item("t-shirt", "casual"), _item("pants", "smart-casual"), _item("sneakers", "casual")
         )
-
-    def test_a_dressy_outer_layer_over_joggers_clashes(self):
+        assert _clash(_item("suit", "formal"), _item("sneakers", "casual"))
         assert _clash(
             _item("pants", "very-casual"), _item("t-shirt", "casual"), _item("blazer", "formal")
         )
@@ -57,26 +56,18 @@ class TestDressinessClash:
             _item("suit", "formal"), _item("boots", "formal"), _item("coat", "casual")
         )
 
-    def test_a_suit_with_casual_sneakers_clashes(self):
-        assert _clash(_item("suit", "formal"), _item("sneakers", "casual"))
-
     def test_accessories_do_not_count(self):
         assert not _clash(
             _item("t-shirt", "casual"), _item("jeans", "casual"), _item("bag", "very-formal")
         )
 
-    @pytest.mark.parametrize("formality", [None, "", "fancy"])
-    def test_unknown_formality_is_ignored(self, formality):
-        assert not _clash(_item("pants", "very-casual"), _item("boots", formality))
-
-    def test_a_hoodie_worn_as_the_only_top_counts(self):
+    def test_a_hoodie_counts_as_a_top_only_without_a_shirt(self):
         assert _clash(
             _item("hoodie", "very-casual"),
             _item("pants", "smart-casual"),
             _item("boots", "smart-casual"),
         )
 
-    def test_a_casual_hoodie_over_a_shirt_is_only_a_layer(self):
         assert not _clash(
             _item("hoodie", "very-casual"),
             _item("shirt", "smart-casual"),
@@ -84,16 +75,16 @@ class TestDressinessClash:
             _item("boots", "smart-casual"),
         )
 
-    def test_trousers_without_formality_sit_dressier_than_chinos(self):
+    def test_missing_formality_uses_garment_defaults(self):
         assert _clash(_item("trousers", None), _item("t-shirt", "casual"))
         assert not _clash(_item("chinos", None), _item("t-shirt", "casual"))
         assert not _clash(_item("trousers", "casual"), _item("t-shirt", "casual"))
-
-    @pytest.mark.parametrize("item_type", ["joggers", "sweatpants"])
-    def test_joggers_and_sweatpants_without_formality_are_very_casual(self, item_type):
-        assert _clash(_item(item_type, None), _item("shirt", "smart-casual"))
-        assert not _clash(_item(item_type, None), _item("t-shirt", "casual"))
+        for item_type in ("joggers", "sweatpants"):
+            assert _clash(_item(item_type, None), _item("shirt", "smart-casual"))
+            assert not _clash(_item(item_type, None), _item("t-shirt", "casual"))
         assert not _clash(_item("pants", None), _item("shirt", "smart-casual"))
+        for formality in (None, "", "fancy"):
+            assert not _clash(_item("pants", "very-casual"), _item("boots", formality))
 
 
 class TestPreferencesPrompt:
@@ -101,15 +92,13 @@ class TestPreferencesPrompt:
         service = RecommendationService.__new__(RecommendationService)
         return service._format_preferences_for_prompt(None, **kwargs)
 
-    def test_rejected_pairs_use_item_numbers(self):
+    def test_rejected_pairs_use_candidate_numbers(self):
         first, second, third = uuid4(), uuid4(), uuid4()
         text = self._prefs(
             number_map={3: first, 17: second, 5: third},
             rejected_pairs=[frozenset({second, first}), frozenset({third, uuid4()})],
         )
         assert "- Pairings the user rejected (do not put these together): [3, 17]\n" in text + "\n"
-
-    def test_pairs_outside_the_candidates_add_no_line(self):
         text = self._prefs(number_map={1: uuid4()}, rejected_pairs=[frozenset({uuid4(), uuid4()})])
         assert "rejected" not in text
 
@@ -279,41 +268,30 @@ class TestThumbsButtonsReachPairScores:
         assert (feedback.accepted, feedback.rating) == (False, 4)
 
     @pytest.mark.asyncio
-    async def test_a_note_added_later_dates_the_answer(
-        self, client, db_session, test_user, auth_headers
+    @pytest.mark.parametrize(
+        ("comment", "existing", "changed"),
+        [
+            ("too warm by noon", None, True),
+            ("   ", "already said", False),
+            ("already said", "already said", False),
+        ],
+        ids=["new", "blank", "unchanged"],
+    )
+    async def test_only_a_changed_note_updates_the_answer_date(
+        self, client, db_session, test_user, auth_headers, comment, existing, changed
     ):
         outfit = await _two_item_outfit(db_session, test_user.id, status=OutfitStatus.accepted)
         long_ago = datetime.now(UTC) - timedelta(days=90)
-        db_session.add(UserFeedback(outfit_id=outfit.id, accepted=True, rating=4))
+        db_session.add(
+            UserFeedback(
+                outfit_id=outfit.id, accepted=True, rating=4 if changed else None, comment=existing
+            )
+        )
         stored = await db_session.get(Outfit, outfit.id)
         stored.responded_at = long_ago
         await db_session.commit()
         db_session.expunge_all()
         before = datetime.now(UTC)
-
-        response = await client.post(
-            f"/api/v1/outfits/{outfit.id}/feedback",
-            json={"comment": "too warm by noon"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.text
-        db_session.expire_all()
-        responded_at = (await db_session.get(Outfit, outfit.id)).responded_at
-        assert before <= responded_at <= datetime.now(UTC)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("comment", ["   ", "already said"], ids=["blank", "unchanged"])
-    async def test_a_blank_or_unchanged_note_keeps_the_answer_date(
-        self, client, db_session, test_user, auth_headers, comment
-    ):
-        outfit = await _two_item_outfit(db_session, test_user.id, status=OutfitStatus.accepted)
-        long_ago = datetime.now(UTC) - timedelta(days=90)
-        db_session.add(UserFeedback(outfit_id=outfit.id, accepted=True, comment="already said"))
-        stored = await db_session.get(Outfit, outfit.id)
-        stored.responded_at = long_ago
-        await db_session.commit()
-        db_session.expunge_all()
 
         response = await client.post(
             f"/api/v1/outfits/{outfit.id}/feedback",
@@ -323,7 +301,11 @@ class TestThumbsButtonsReachPairScores:
 
         assert response.status_code == 200, response.text
         db_session.expire_all()
-        assert (await db_session.get(Outfit, outfit.id)).responded_at == long_ago
+        responded_at = (await db_session.get(Outfit, outfit.id)).responded_at
+        if changed:
+            assert before <= responded_at <= datetime.now(UTC)
+        else:
+            assert responded_at == long_ago
 
     @pytest.mark.asyncio
     async def test_a_recompute_counts_rejections_made_before_this_change(
@@ -520,12 +502,6 @@ class TestInsightsAfterAnswers:
         )
 
     @pytest.mark.asyncio
-    async def test_insights_run_when_the_answer_already_refreshed_the_profile(
-        self, db_session, test_user
-    ):
-        assert await self._insights_after_worker(db_session, test_user, recent_insight=False) > 0
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "profile_age", [timedelta(0), timedelta(hours=2)], ids=["fresh-profile", "stale-profile"]
     )
@@ -538,15 +514,17 @@ class TestInsightsAfterAnswers:
         assert count == 1
 
     @pytest.mark.asyncio
-    async def test_refreshed_insights_replace_the_ones_showing(self, db_session, test_user):
-        await self._insights_after_worker(
-            db_session, test_user, recent_insight=True, insight_age=timedelta(minutes=30)
+    @pytest.mark.parametrize("recent_insight", [False, True])
+    async def test_insights_refresh_after_feedback(self, db_session, test_user, recent_insight):
+        count = await self._insights_after_worker(
+            db_session, test_user, recent_insight=recent_insight, insight_age=timedelta(minutes=30)
         )
+        assert count > 0
 
-        showing = await LearningService(db_session).get_active_insights(test_user.id)
-
-        titles = [insight.title for insight in showing]
-        assert titles and "Navy suits you" not in titles
+        if recent_insight:
+            showing = await LearningService(db_session).get_active_insights(test_user.id)
+            titles = [insight.title for insight in showing]
+            assert titles and "Navy suits you" not in titles
 
 
 class TestDaySuggestionOrder:

@@ -165,44 +165,33 @@ def test_rotation_usage_includes_capped_items_in_role_mean():
 
 
 class TestWeatherScore:
-    def test_cold_coat_scores_high(self):
-        item = _item(type="coat")
-        assert _weather_score(item, _weather(temp=5), None) == 1.0
-
-    @pytest.mark.parametrize("item_type", ["shorts", "tank-top", "sandals", "camisole"])
-    def test_cold_exposed_type_scores_low(self, item_type):
-        item = _item(type=item_type)
-        assert _weather_score(item, _weather(temp=5), None) == 0.05
-
-    def test_hot_cotton_scores_high(self):
-        item = _item(type="shirt", material="cotton")
-        assert _weather_score(item, _weather(temp=30), None) == 1.0
-
-    def test_moderate_all_pass(self):
-        item = _item(type="shirt")
-        assert _weather_score(item, _weather(temp=18), None) == 1.0
-
-    def test_cold_threshold_sensitivity(self):
-        item = _item(type="shorts")
-        prefs = _prefs(temperature_sensitivity="high")
-        # high sensitivity: cold_threshold=10+5=15, hot_threshold=25-5=20
-        # temp=12 < 15 → cold weather, shorts get 0.05
-        assert _weather_score(item, _weather(temp=12), prefs) == 0.05
-
-    def test_cold_wool_scores_high(self):
-        item = _item(type="shirt", material="wool")
-        assert _weather_score(item, _weather(temp=5), None) == 1.0
-
     @pytest.mark.parametrize(
-        ("item_type", "material"), [("sweater", None), ("sweatshirt", "fleece"), ("boots", None)]
+        ("item_type", "material", "temperature", "expected"),
+        [
+            ("coat", None, 5, 1.0),
+            ("jacket", None, 5, 1.0),
+            ("shorts", None, 5, 0.05),
+            ("tank-top", None, 5, 0.05),
+            ("sandals", None, 5, 0.05),
+            ("camisole", None, 5, 0.05),
+            ("shirt", "wool", 5, 1.0),
+            ("shirt", None, 5, 0.7),
+            ("shirt", None, 18, 1.0),
+            ("shirt", "cotton", 30, 1.0),
+            ("sweater", None, 30, 0.05),
+            ("sweatshirt", "fleece", 30, 0.05),
+            ("boots", None, 30, 0.05),
+        ],
     )
-    def test_hot_heavy_type_scores_low(self, item_type, material):
-        item = _item(type=item_type, material=material)
-        assert _weather_score(item, _weather(temp=30), None) == 0.05
-
-    def test_cold_regular_shirt(self):
-        item = _item(type="shirt")
-        assert _weather_score(item, _weather(temp=5), None) == 0.7
+    def test_weather_scores_garments_by_temperature(
+        self, item_type, material, temperature, expected
+    ):
+        assert (
+            _weather_score(
+                _item(type=item_type, material=material), _weather(temp=temperature), None
+            )
+            == expected
+        )
 
     @pytest.mark.parametrize(
         ("subtype", "material", "cold", "hot"),
@@ -233,11 +222,6 @@ class TestWeatherScoreRange:
         weather = _weather(temp=12, temp_min=5, temp_max=30)
         assert _weather_score(item, weather, None) == 1.0
 
-    def test_window_applies_regardless_of_is_day(self):
-        item = _item(type="sweater", material="wool")
-        weather = _weather(temp=5, window_min=5, window_max=30, is_day=False)
-        assert _weather_score(item, weather, None) == pytest.approx(0.525)
-
     def test_light_jacket_beats_heavy_coat(self):
         weather = _weather(temp=12, window_min=5, window_max=30)
         jacket = _weather_score(_item(type="jacket", material="nylon"), weather, None)
@@ -245,32 +229,26 @@ class TestWeatherScoreRange:
         assert jacket == pytest.approx(0.80)
         assert jacket > coat
 
-    def test_shorts_not_near_zero_on_hot_afternoon(self):
-        item = _item(type="shorts")
-        weather = _weather(temp=12, window_min=5, window_max=30)
-        assert _weather_score(item, weather, None) == pytest.approx(0.425)
-
-    def test_adaptable_shirt_outranks_both_extremes(self):
+    def test_swing_scores_shirt_sweater_and_shorts(self):
         weather = _weather(temp=12, window_min=5, window_max=30)
         shirt = _weather_score(_item(type="shirt", material="cotton"), weather, None)
         sweater = _weather_score(_item(type="sweater", material="wool"), weather, None)
         shorts = _weather_score(_item(type="shorts"), weather, None)
         assert shirt == pytest.approx(0.85)
+        assert shorts == pytest.approx(0.425)
         assert shirt > sweater
         assert shirt > shorts
+        night = _weather(temp=5, window_min=5, window_max=30, is_day=False)
+        assert _weather_score(_item(type="sweater", material="wool"), night, None) == pytest.approx(
+            0.525
+        )
 
-    def test_rain_boost_still_applies_in_range_mode(self):
-        item = _item(type="jacket", material="nylon")
-        weather = _weather(temp=12, window_min=5, window_max=30, precipitation=60)
-        boosted = _weather_score(item, weather, None)
-        no_rain = _weather_score(item, _weather(temp=12, window_min=5, window_max=30), None)
-        assert boosted == pytest.approx(min(1.0, no_rain + 0.1))
-
-    def test_threshold_preferences_feed_both_bucket_evaluations(self):
+    def test_temperature_sensitivity_affects_current_and_swing_scores(self):
         item = _item(type="shirt")
         prefs = _prefs(temperature_sensitivity="high")
         weather = _weather(temp=17, window_min=13, window_max=21)
         assert _weather_score(item, weather, prefs) == pytest.approx(0.75)
+        assert _weather_score(_item(type="shorts"), _weather(temp=12), prefs) == 0.05
 
 
 class TestWeatherScoreHeavyLayers:
@@ -278,32 +256,27 @@ class TestWeatherScoreHeavyLayers:
         weather = _weather(temp=12, window_min=5, window_max=30)
         return _weather_score(_item(**kwargs), weather, None)
 
-    @pytest.mark.parametrize("item_type", ["jacket", "coat", "vest"])
-    def test_puffer_with_unknown_material_is_heavy(self, item_type):
-        assert self._swing(type=item_type, subtype="puffer") == pytest.approx(0.525)
-
-    @pytest.mark.parametrize("material", ["down", "shearling", "wool", "fleece"])
-    def test_heavy_material_jacket_is_heavy(self, material):
-        assert self._swing(type="jacket", material=material) == pytest.approx(0.525)
-
-    def test_parka_with_light_shell_material_is_heavy(self):
-        assert self._swing(type="jacket", subtype="parka", material="nylon") == pytest.approx(0.525)
-
-    def test_coat_with_unknown_material_is_heavy(self):
-        assert self._swing(type="coat") == pytest.approx(0.525)
-
     @pytest.mark.parametrize(
-        ("item_type", "subtype"),
-        [("jacket", "anorak"), ("vest", "waistcoat"), ("vest", "sweater-vest")],
+        ("attributes", "expected"),
+        [
+            ({"type": "jacket", "subtype": "puffer"}, 0.525),
+            ({"type": "coat", "subtype": "puffer"}, 0.525),
+            ({"type": "vest", "subtype": "puffer"}, 0.525),
+            ({"type": "jacket", "material": "down"}, 0.525),
+            ({"type": "jacket", "material": "shearling"}, 0.525),
+            ({"type": "jacket", "material": "wool"}, 0.525),
+            ({"type": "jacket", "material": "fleece"}, 0.525),
+            ({"type": "jacket", "subtype": "parka", "material": "nylon"}, 0.525),
+            ({"type": "coat"}, 0.525),
+            ({"type": "jacket", "subtype": "Puffer"}, 0.525),
+            ({"type": "jacket", "subtype": "anorak"}, 0.80),
+            ({"type": "vest", "subtype": "waistcoat"}, 0.80),
+            ({"type": "vest", "subtype": "sweater-vest"}, 0.80),
+            ({"type": "jacket"}, 0.80),
+        ],
     )
-    def test_light_subtype_with_unknown_material_gets_removable_floor(self, item_type, subtype):
-        assert self._swing(type=item_type, subtype=subtype) == pytest.approx(0.80)
-
-    def test_jacket_with_unknown_material_and_subtype_gets_removable_floor(self):
-        assert self._swing(type="jacket") == pytest.approx(0.80)
-
-    def test_subtype_match_is_case_insensitive(self):
-        assert self._swing(type="jacket", subtype="Puffer") == pytest.approx(0.525)
+    def test_heavy_and_removable_layers_in_a_temperature_swing(self, attributes, expected):
+        assert self._swing(**attributes) == pytest.approx(expected)
 
     def test_light_jacket_outranks_null_material_puffer(self):
         assert self._swing(type="jacket", subtype="windbreaker") > self._swing(
@@ -312,193 +285,131 @@ class TestWeatherScoreHeavyLayers:
 
 
 class TestScoringTempRange:
-    def test_none_below_swing_threshold(self):
+    def test_requires_both_bounds_and_minimum_swing(self):
         assert scoring_temp_range(_weather(temp=18, window_min=15, window_max=20)) is None
-
-    def test_none_when_one_bound_missing(self):
         assert scoring_temp_range(_weather(window_min=5)) is None
         assert scoring_temp_range(_weather(window_max=30)) is None
-
-    def test_returns_bounds_at_threshold(self):
         assert scoring_temp_range(_weather(window_min=10, window_max=18)) == (10, 18)
 
 
 class TestWeatherScoreRealItemTypes:
-    def test_cold_jacket_scores_as_warm_layer(self):
-        item = _item(type="jacket")
-        assert _weather_score(item, _weather(temp=5), None) == 1.0
-
     def test_hot_coat_penalized(self):
         item = _item(type="coat")
         assert _weather_score(item, _weather(temp=30), None) == 0.05
 
-    def test_cardigan_and_vest_get_removable_floor_but_no_rain_boost(self):
+    def test_removable_layers_do_not_get_a_rain_boost(self):
         swing = _weather(temp=12, window_min=5, window_max=30)
         rain = _weather(temp=30, precipitation=60)
-        for item_type in ("cardigan", "vest"):
+        for item_type in ("cardigan", "vest", "overshirt"):
             assert _weather_score(_item(type=item_type), swing, None) == pytest.approx(0.80)
             assert _weather_score(_item(type=item_type), rain, None) == pytest.approx(0.05)
 
-    def test_overshirt_scores_as_a_removable_layer_without_rain_protection(self):
-        item = _item(type="overshirt")
-        swing = _weather(temp=12, window_min=5, window_max=30)
-        assert _weather_score(item, swing, None) == pytest.approx(0.80)
-        assert _weather_score(item, _weather(temp=30, precipitation=60), None) == pytest.approx(
-            0.05
-        )
-
-    def test_rain_boost_fires_for_coat_and_hoodie(self):
+    def test_rain_boost_depends_on_layer_type(self):
         for item_type in ("coat", "hoodie"):
             item = _item(type=item_type)
             assert _weather_score(item, _weather(temp=30, precipitation=60), None) == pytest.approx(
                 0.15
             )
 
-    def test_rain_boosts_a_poncho(self):
         item = _item(type="poncho")
         dry = _weather_score(item, _weather(temp=30), None)
         wet = _weather_score(item, _weather(temp=30, precipitation=60), None)
         assert dry < 1.0
         assert wet > dry
 
-    def test_blazer_gets_no_rain_boost(self):
         item = _item(type="blazer")
         assert _weather_score(item, _weather(temp=30, precipitation=60), None) == pytest.approx(
             0.05
         )
+        jacket = _item(type="jacket", material="nylon")
+        dry = _weather_score(jacket, _weather(temp=12, window_min=5, window_max=30), None)
+        wet = _weather_score(
+            jacket, _weather(temp=12, window_min=5, window_max=30, precipitation=60), None
+        )
+        assert wet == pytest.approx(min(1.0, dry + 0.1))
 
 
 class TestFormalityScore:
-    def test_exact_match(self):
+    def test_formality_matches_and_defaults(self):
         item = _item(formality="casual")
         assert _formality_score(item, "casual") == 1.0
-
-    def test_one_off(self):
-        item = _item(formality="business-casual")
-        assert _formality_score(item, "casual") == 0.5
-
-    def test_two_off(self):
-        item = _item(formality="formal")
-        assert _formality_score(item, "casual") == 0.15
-
-    def test_unknown_occasion_defaults(self):
-        item = _item(formality="casual")
         assert _formality_score(item, "picnic") == 1.0
+        assert _formality_score(_item(formality="business-casual"), "casual") == 0.5
+        assert _formality_score(_item(formality="formal"), "casual") == 0.15
 
 
 class TestSeasonScore:
-    def test_match(self):
+    def test_season_matches_and_untagged_items(self):
         item = _item(season=["summer"])
         assert _season_score(item, "summer") == 1.0
-
-    def test_adjacent(self):
-        item = _item(season=["summer"])
         assert _season_score(item, "spring") == 0.6
-
-    def test_opposite(self):
-        item = _item(season=["summer"])
         assert _season_score(item, "winter") == 0.2
-
-    def test_no_tags(self):
-        item = _item(season=[])
-        assert _season_score(item, "winter") == 1.0
-
-    def test_all_season(self):
+        assert _season_score(_item(season=[]), "winter") == 1.0
         item = _item(season=["all-season"])
         assert _season_score(item, "winter") == 1.0
         assert _season_score(item, "summer") == 1.0
         assert _season_score(item, "spring") == 1.0
         assert _season_score(item, "fall") == 1.0
 
-    def test_summer_item_in_fall_with_hot_weather(self):
+    def test_summer_item_in_fall_tracks_weather(self):
         item = _item(season=["summer"])
         hot_weather = _weather(temp=28)
         assert _season_score(item, "fall", hot_weather) == 1.0
-
-    def test_summer_item_in_fall_with_cool_weather(self):
-        item = _item(season=["summer"])
         cool_weather = _weather(temp=18)
         assert _season_score(item, "fall", cool_weather) == 0.6
 
-    def test_winter_item_in_spring_with_cold_weather(self):
-        item = _item(season=["winter"])
-        cold_weather = _weather(temp=5)
-        assert _season_score(item, "spring", cold_weather) == 1.0
-
 
 class TestGetSeason:
-    def test_northern_hemisphere(self):
+    def test_seasons_by_latitude(self):
         assert get_season(1, 40.0) == "winter"
         assert get_season(7, 40.0) == "summer"
-
-    def test_southern_hemisphere(self):
         assert get_season(1, -33.0) == "summer"
         assert get_season(7, -33.0) == "winter"
-
-    def test_equator_defaults_north(self):
         assert get_season(1, 0.0) == "winter"
-
-    def test_none_latitude_defaults_north(self):
         assert get_season(7, None) == "summer"
 
 
 class TestRecencyScore:
-    def test_never_worn(self):
-        item = _item()
-        assert _recency_score(item, date(2026, 3, 8), 7, {}) == 1.0
-
-    def test_worn_today(self):
+    def test_recency_by_wear_date(self):
         item = _item()
         today = date(2026, 3, 8)
         assert _recency_score(item, today, 7, {item.id: today}) == 0.1
-
-    def test_beyond_avoid_days(self):
-        item = _item()
-        today = date(2026, 3, 8)
+        assert _recency_score(item, today, 7, {}) == 1.0
         worn = date(2026, 2, 20)
         assert _recency_score(item, today, 7, {item.id: worn}) == 1.0
 
 
 class TestPreferenceScore:
-    def test_fav_color_boost(self):
-        item = _item(primary_color="blue")
-        prefs = _prefs(color_favorites=["blue"])
-        assert _preference_score(item, prefs, None) == 1.1
-
-    def test_avoid_color_penalty(self):
-        item = _item(primary_color="orange")
-        prefs = _prefs(color_avoid=["orange"])
-        assert _preference_score(item, prefs, None) == 0.7
-
-    def test_learned_fav_boost(self):
-        item = _item(primary_color="blue")
-        learned = {"learned_favorite_colors": ["blue"]}
-        assert _preference_score(item, None, learned) == 1.05
-
-    def test_secondary_color_counts_as_a_favourite(self):
+    def test_favourite_colors_include_primary_and_secondary(self):
         item = _item(primary_color="white", colors=["white", "navy"])
         prefs = _prefs(color_favorites=["navy"])
         assert _preference_score(item, prefs, None) == 1.1
+        assert (
+            _preference_score(_item(primary_color="blue"), _prefs(color_favorites=["blue"]), None)
+            == 1.1
+        )
+        item = _item(primary_color="navy", colors=["navy", "blue"])
+        assert _preference_score(item, _prefs(color_favorites=["navy", "blue"]), None) == 1.1
 
-    def test_secondary_color_counts_as_an_avoided_colour(self):
+    def test_avoided_colors_include_primary_and_secondary(self):
         item = _item(primary_color="navy", colors=["navy", "orange"])
         prefs = _prefs(color_avoid=["orange"])
         assert _preference_score(item, prefs, None) == 0.7
+        assert _preference_score(_item(primary_color="orange"), prefs, None) == 0.7
+        item = _item(primary_color="Navy", colors=["White"])
+        prefs = _prefs(color_favorites=["navy"], color_avoid=["WHITE"])
+        assert _preference_score(item, prefs, None) == pytest.approx(0.8)
 
     def test_learned_preferences_look_at_every_colour(self):
         item = _item(primary_color="white", colors=["white", "navy"])
         assert _preference_score(item, None, {"learned_favorite_colors": ["navy"]}) == 1.05
         assert _preference_score(item, None, {"learned_avoid_colors": ["navy"]}) == 0.85
-
-    def test_several_matching_colours_count_once(self):
-        item = _item(primary_color="navy", colors=["navy", "blue"])
-        prefs = _prefs(color_favorites=["navy", "blue"])
-        assert _preference_score(item, prefs, None) == 1.1
-
-    def test_colour_names_match_regardless_of_case(self):
-        item = _item(primary_color="Navy", colors=["White"])
-        prefs = _prefs(color_favorites=["navy"], color_avoid=["WHITE"])
-        assert _preference_score(item, prefs, None) == pytest.approx(0.8)
+        assert (
+            _preference_score(
+                _item(primary_color="blue"), None, {"learned_favorite_colors": ["blue"]}
+            )
+            == 1.05
+        )
 
     def test_learned_style_match(self):
         item = _item(style=["casual", "minimal"])
@@ -508,20 +419,14 @@ class TestPreferenceScore:
 
 
 class TestPairBonus:
-    def test_good_pairs(self):
-        items = [_item() for _ in range(3)]
+    def test_good_pairs_bonus_is_capped(self):
+        items = [_item() for _ in range(5)]
         pairs = {items[0].id: [items[1].id, items[2].id]}
         bonus = _pair_bonus(items[0], items, pairs)
         assert bonus == 0.1
-
-    def test_capped_at_015(self):
-        items = [_item() for _ in range(5)]
-        pairs = {items[0].id: [i.id for i in items[1:]]}
+        pairs = {items[0].id: [item.id for item in items[1:]]}
         bonus = _pair_bonus(items[0], items, pairs)
         assert bonus == 0.15
-
-    def test_no_pairs(self):
-        items = [_item() for _ in range(3)]
         assert _pair_bonus(items[0], items, {}) == 0.0
 
 
@@ -602,13 +507,18 @@ class TestScoreItems:
         )
         assert all(s.score < 0.1 for s in result)
 
-    def test_big_swing_day_shirt_outranks_sweater(self):
+    @pytest.mark.parametrize(
+        ("weather", "shirt_first"),
+        [(_weather(temp=12, window_min=5, window_max=30), True), (_weather(temp=5), False)],
+        ids=["swing", "steady-cold"],
+    )
+    def test_weather_changes_shirt_and_sweater_ranking(self, weather, shirt_first):
         shirt = _item(type="shirt", material="cotton")
         sweater = _item(type="sweater", material="wool")
         filler = [_item() for _ in range(MIN_ITEMS_FOR_SCORING - 2)]
         result = score_items(
             items=[shirt, sweater] + filler,
-            weather=_weather(temp=12, window_min=5, window_max=30),
+            weather=weather,
             occasion="casual",
             preferences=None,
             user_today=date(2026, 3, 8),
@@ -619,45 +529,24 @@ class TestScoreItems:
         )
         shirt_pos = next(i for i, s in enumerate(result) if s.item.id == shirt.id)
         sweater_pos = next(i for i, s in enumerate(result) if s.item.id == sweater.id)
-        assert shirt_pos < sweater_pos
-
-    def test_without_range_data_sweater_still_beats_shirt(self):
-        shirt = _item(type="shirt", material="cotton")
-        sweater = _item(type="sweater", material="wool")
-        filler = [_item() for _ in range(MIN_ITEMS_FOR_SCORING - 2)]
-        result = score_items(
-            items=[shirt, sweater] + filler,
-            weather=_weather(temp=5),
-            occasion="casual",
-            preferences=None,
-            user_today=date(2026, 3, 8),
-            current_season="spring",
-            learned_prefs=None,
-            good_pairs={},
-            recently_worn_dates={},
-        )
-        shirt_pos = next(i for i, s in enumerate(result) if s.item.id == shirt.id)
-        sweater_pos = next(i for i, s in enumerate(result) if s.item.id == sweater.id)
-        assert sweater_pos < shirt_pos
+        assert (shirt_pos < sweater_pos) is shirt_first
 
 
 class TestSeasonScoreThresholds:
-    def test_high_sensitivity_lowers_the_hot_threshold(self):
+    def test_temperature_thresholds_adjust_season_scores(self):
         item = _item(season=["summer"])
         weather = _weather(temp=21)
         assert _season_score(item, "fall", weather) == 0.6
         sensitive = _prefs(temperature_sensitivity="high")
         assert _season_score(item, "fall", weather, sensitive) == 1.0
 
-    def test_low_sensitivity_raises_the_hot_threshold(self):
-        item = _item(season=["summer"])
         weather = _weather(temp=27)
         assert _season_score(item, "fall", weather) == 1.0
         tolerant = _prefs(temperature_sensitivity="low")
         assert _season_score(item, "fall", weather, tolerant) == 0.6
 
-    def test_custom_cold_threshold_is_honoured(self):
         item = _item(season=["winter"])
+        assert _season_score(item, "spring", _weather(temp=5)) == 1.0
         weather = _weather(temp=14)
         assert _season_score(item, "spring", weather) == 0.6
         assert _season_score(item, "spring", weather, _prefs(cold_threshold=15)) == 1.0
@@ -684,17 +573,13 @@ class TestRoleDiversity:
             **kwargs,
         )
 
-    def test_keeps_bottoms_as_well_as_footwear(self):
-        shirts, bottoms, shoes = self._wardrobe()
+    @pytest.mark.parametrize("footwear_type", ["sneakers", "Sneakers"])
+    def test_keeps_bottoms_and_footwear_regardless_of_case(self, footwear_type):
+        shirts, bottoms, shoes = self._wardrobe(footwear_type=footwear_type)
         result = self._score(shirts + bottoms + shoes)
         result_ids = {s.item.id for s in result}
         assert {b.id for b in bottoms} <= result_ids
         assert {s.id for s in shoes} <= result_ids
-
-    def test_matches_role_regardless_of_type_casing(self):
-        shirts, bottoms, shoes = self._wardrobe(footwear_type="Sneakers")
-        result = self._score(shirts + bottoms + shoes)
-        assert {s.id for s in shoes} <= {s.item.id for s in result}
 
     def test_promotion_never_evicts_a_mandatory_item(self):
         shirts, bottoms, shoes = self._wardrobe()

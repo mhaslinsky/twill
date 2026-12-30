@@ -111,5 +111,9 @@ describe('outfit search', () => {
         params: expect.objectContaining({ search: 'Lounge', occasions: 'lounge' }),
       }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'filters.all' }))
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/outfit-records', {
+      params: { view: 'collection', page: '1', page_size: '30', search: 'Lounge', occasions: 'lounge' },
+    }))
   })
 })

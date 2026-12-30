@@ -66,10 +66,15 @@ it('makes no request before a click or on a shelf refetch; shows loading and blo
   expect(checks()[0][1]?.method).toBe('POST');
   finish?.(); await screen.findByText(key('scored'));
 });
-it('shows the score, cited dimension and outfits without rendering note HTML or model metadata', async () => {
+it('shows the score, warning, citations and outfits without rendering note HTML or model metadata', async () => {
+  result.near_duplicate = true;
+  result.minuses = [{ kind: 'few_outfits', citations: [{ source_id: 'closet:outfits', item_id: 'candidate', field: 'closet.outfits_completed.count', value: 1 }] }];
   await open(); await check();
   expect(await screen.findByText(key('scored'))).toBeInTheDocument();
+  expect(screen.getByText(key('nearDuplicate')).compareDocumentPosition(screen.getByText(key('scored'))) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByText(key('fit_and_cut'))).toBeInTheDocument();
+  expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === 'Linen shirt: 1')).toBeInTheDocument();
+  expect(document.querySelector('a[href="/dashboard/wardrobe?item=candidate"]')).toBeNull();
   expect(screen.getByText(/<b>collar stays flat<\/b>/)).toBeInTheDocument();
   expect(screen.getAllByRole('link', { name: 'Buck Mason tee' })[0]).toHaveAttribute('href', '/dashboard/wardrobe?item=owned-shirt');
   expect(screen.getByText(key('outfits'))).toBeInTheDocument();
@@ -81,11 +86,6 @@ it.each(['insufficient', 'skip', 'wrong_size', 'duplicate'])('shows %s instead o
   await open(); await check();
   expect(await screen.findByText(key(status), { selector: 'p' })).toBeInTheDocument();
   expect(screen.queryByText(key('scored'))).toBeNull();
-});
-it('shows a near duplicate warning above the percentage', async () => {
-  result.near_duplicate = true; await open(); await check();
-  const warning = await screen.findByText(key('nearDuplicate'));
-  expect(warning.compareDocumentPosition(screen.getByText(key('scored'))) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it.each(['missing_key', 'disabled', 'unavailable'])('shows the %s error beside Check', async (error) => {
   result = { ...result, status: 'error', error };
@@ -143,51 +143,42 @@ it.each(['scored'])('names a color you avoid under Against (%s)', async (status)
   await open(); await check(); await screen.findByText(key('avoid_color'));
   expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === 'Linen shirt: “constants.colors.black”')).toBeInTheDocument();
 });
-it('renders anchor citations as plain item names and outfit entries as owned-item links', async () => {
-  result.minuses = [{ kind: 'few_outfits', citations: [{ source_id: 'closet:outfits', item_id: 'candidate', field: 'closet.outfits_completed.count', value: 1 }] }];
-  await open(); await check(); await screen.findByText(key('few_outfits'));
-  expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === 'Linen shirt: 1')).toBeInTheDocument();
-  expect(document.querySelector('a[href="/dashboard/wardrobe?item=candidate"]')).toBeNull();
-  expect(screen.getAllByRole('link', { name: 'Buck Mason tee' }).length).toBeGreaterThan(0);
-});
-it('lists three outfit ideas without the candidate until Show all is pressed', async () => {
+it('shows sampled outfit ideas and expands a long list', async () => {
   const ideas = Array.from({ length: 5 }, (_, index) => ({ item_ids: ['candidate', `owned-${index}`] }));
-  result.outfits = { status: 'known', count: 5, ideas };
+  result.outfits = { status: 'known', count: 5, ideas, pool_truncated: true };
   await open(); await check();
   const list = await screen.findByRole('list', { name: key('outfits') });
   expect(within(list).getAllByRole('listitem')).toHaveLength(3);
   expect(within(list).queryByText('Linen shirt')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: key('showAllOutfits') }));
-  expect(within(list).getAllByRole('listitem')).toHaveLength(5);
-  fireEvent.click(screen.getByRole('button', { name: key('showFewerOutfits') }));
-  expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-});
-it('shows the sample note for a short sampled list and only after Show all for a long one', async () => {
-  result.outfits = { status: 'known', count: 2, ideas: [{ item_ids: ['candidate', 'owned-0'] }, { item_ids: ['candidate', 'owned-1'] }], pool_truncated: true };
-  await open(); await check();
-  expect(await screen.findByText(key('sampled'))).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: key('showAllOutfits') })).toBeNull();
-  result.outfits = { status: 'known', count: 5, ideas: Array.from({ length: 5 }, (_, index) => ({ item_ids: ['candidate', `owned-${index}`] })), pool_truncated: true };
-  await check(); await screen.findByRole('button', { name: key('showAllOutfits') });
   expect(screen.queryByText(key('sampled'))).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: key('showAllOutfits') }));
+  expect(within(list).getAllByRole('listitem')).toHaveLength(5);
   expect(screen.getByText(key('sampled'))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: key('showFewerOutfits') }));
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+  result.outfits = { status: 'known', count: 2, ideas: [{ item_ids: ['candidate', 'owned-0'] }, { item_ids: ['candidate', 'owned-1'] }], pool_truncated: true };
+  await check();
+  expect(await screen.findByText(key('sampled'))).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: key('showAllOutfits') })).toBeNull();
 });
 it('names the Check button with its item while keeping the visible label short', async () => {
   await open();
   expect(screen.getByRole('button', { name: 'Check: Linen shirt' })).toHaveTextContent(key('check'));
 });
-it('keeps a paid answer when the piece actions are closed and opened again', async () => {
+it('keeps a paid answer through menu and note or price changes', async () => {
   await open(); await check(); await screen.findByText(key('scored'));
   const menu = screen.getByRole('button', { name: 'wardrobe.considering.pieceMenu' });
+  for (const action of ['wearWith', 'preview', 'bought', 'pass', 'edit']) {
+    expect(screen.getByRole('button', { name: action === 'edit' ? 'common.edit' : `wardrobe.considering.${action}` })).toBeVisible();
+  }
+  expect(screen.getByRole('button', { name: 'Check: Linen shirt' })).toBeVisible();
+  expect(menu).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(menu);
+  expect(menu).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'wardrobe.considering.bought' })).not.toBeInTheDocument();
   fireEvent.click(menu);
   expect(screen.getByText(key('scored'))).toBeVisible();
   expect(checks()).toHaveLength(1);
-});
-
-it('keeps the answer when only the note or the price changes', async () => {
-  await open(); await check(); await screen.findByText(key('scored'));
   entry = { ...entry, price: '12', item: { ...entry.item, notes: 'New note', updated_at: 'later' } } as unknown as typeof entry;
   await client.refetchQueries({ queryKey: ['considering'] });
   await screen.findByText((words) => words.includes('12.00'));

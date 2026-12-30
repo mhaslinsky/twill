@@ -85,15 +85,6 @@ describe('outfit record list', () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it('keeps the default All view for an empty inventory', async () => {
-    vi.mocked(api.get).mockResolvedValue({ outfits: [], total: 0, page: 1, has_more: false })
-    render(<OutfitsPage />, { wrapper })
-    expect(await screen.findByText('empty.all')).toBeInTheDocument()
-    expect(api.get).toHaveBeenCalledWith('/outfit-records', {
-      params: expect.objectContaining({ view: 'collection' }),
-    })
-  })
-
   it.each(['unknown', 'constructor'])('normalizes filter=%s to All and disables bulk actions', async (filter) => {
     at(`filter=${filter}`)
     vi.mocked(api.get).mockResolvedValue({ outfits: [savedRecord], total: 1, page: 1, has_more: false })

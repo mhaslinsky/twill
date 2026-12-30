@@ -340,6 +340,11 @@ describe('where a wear is logged', () => {
   })
 
   it('does not ask on Today about a wear that was not logged here', async () => {
+    const { result } = renderHook(() => useLoggedWear('/dashboard'))
+    act(() => result.current.logged({ wear_id: 'wear-1', already_logged: true }, TODAY))
+    expect(result.current.wear).toBeNull()
+    act(() => result.current.logged({ wear_id: null }, TODAY))
+    expect(result.current.wear).toBeNull()
     logs(TODAY)
     render(<Today />, { wrapper })
     await screen.findByRole('heading', { name: 'Look' })
@@ -360,15 +365,6 @@ describe('where a wear is logged', () => {
     render(<OutfitPage />, { wrapper })
     await press('detail.wearToday')
     expect(await asks('Gray tee')).toBeInTheDocument()
-  })
-
-  it.each([
-    ['a wear that was already logged', { wear_id: 'wear-1', already_logged: true }, null],
-    ['a reply without a wear', { wear_id: null }, null],
-  ])('takes up %s as it should', (_name, reply, expected) => {
-    const { result } = renderHook(() => useLoggedWear('/dashboard'))
-    act(() => result.current.logged(reply, TODAY))
-    expect(result.current.wear).toEqual(expected)
   })
 
   it('asks on the next page when the wear opens another outfit, and only there', async () => {

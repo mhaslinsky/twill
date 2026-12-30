@@ -67,6 +67,14 @@ async def test_item_filter_selects_outfits_that_contain_the_item(
     expected = {"dated", "lookbook"}
 
     if entry_point == "list":
+        unused = _item(user_id, "coat")
+        db_session.add(unused)
+        await db_session.commit()
+        empty = await client.get(
+            "/api/v1/outfits", params={"item_id": str(unused.id)}, headers=auth_headers
+        )
+        assert empty.status_code == 200
+        assert empty.json()["total"] == 0
         response = await client.get("/api/v1/outfits", params=filters, headers=auth_headers)
         assert response.status_code == 200
         body = response.json()
@@ -84,22 +92,6 @@ async def test_item_filter_selects_outfits_that_contain_the_item(
         matched = set(keys_by_id) - {str(outfit_id) for outfit_id in remaining}
 
     assert {keys_by_id[outfit_id] for outfit_id in matched} == expected
-
-
-async def test_an_item_in_no_outfit_lists_nothing(
-    client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-):
-    await _seed(db_session, test_user.id)
-    unused = _item(test_user.id, "coat")
-    db_session.add(unused)
-    await db_session.commit()
-
-    response = await client.get(
-        "/api/v1/outfits", params={"item_id": str(unused.id)}, headers=auth_headers
-    )
-
-    assert response.status_code == 200
-    assert response.json()["total"] == 0
 
 
 async def test_another_users_item_lists_none_of_their_outfits(

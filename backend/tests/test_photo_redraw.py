@@ -1434,6 +1434,14 @@ def test_footwear_background_contrasts_with_white_shoes():
     assert "including gaps between and within" in prompt
     assert "never a transparent image or transparency preview" in prompt
     assert "No checkerboard" in prompt
+    for primary in ("white", "cream", "off-white", "ivory", "light gray", "light-grey", "beige"):
+        service.recorded_colors = {"primary_color": primary}
+        assert "#B8D8F0" in service.prompt("photo_redraw"), primary
+    for primary in (None, "", 123, "unknown", "blue", "navy", "black", "gray", "dark gray"):
+        service.recorded_colors = {"primary_color": primary}
+        assert "Use a plain white background" in service.prompt("photo_redraw"), primary
+        assert not service.uses_blue_background(), primary
+    service.recorded_colors = {"primary_color": "white"}
     service.is_footwear = False
     assert "Use a plain white background" in service.prompt("photo_redraw")
 
@@ -1464,34 +1472,6 @@ def test_white_shoe_checkerboard_guard(background):
     reject_checkerboard(source, removed)
 
 
-@pytest.mark.parametrize(
-    "primary", ["white", "cream", "off-white", "ivory", "light gray", "light-grey", "beige"]
-)
-def test_light_footwear_background_aliases(primary):
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    service = PhotoRedrawService()
-    service.is_footwear = True
-    service.recorded_colors = {"primary_color": primary}
-    assert "#B8D8F0" in service.prompt("photo_redraw")
-    service.recorded_colors = {"primary_color": "black"}
-    assert "Use a plain white background" in service.prompt("photo_redraw")
-    assert not service.uses_blue_background()
-
-
-@pytest.mark.parametrize(
-    "primary", [None, "", 123, "unknown", "blue", "navy", "black", "gray", "dark gray"]
-)
-def test_other_footwear_keeps_white_background(primary):
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    service = PhotoRedrawService()
-    service.is_footwear = True
-    service.recorded_colors = {"primary_color": primary}
-    assert "Use a plain white background" in service.prompt("photo_redraw")
-    assert not service.uses_blue_background()
-
-
 def test_blue_spill_removed_only_at_white_shoe_boundary():
     from app.services.photo_redraw_service import suppress_blue_spill
 
@@ -1507,12 +1487,7 @@ def test_blue_spill_removed_only_at_white_shoe_boundary():
     assert result.getpixel((10, 10)) == cutout.getpixel((10, 10))
     assert result.getpixel((5, 10)) == cutout.getpixel((5, 10))
     assert result.getchannel("A").tobytes() == cutout.getchannel("A").tobytes()
-
-
-@pytest.mark.parametrize("color", [(25, 70, 220, 128), (220, 220, 220, 128), (240, 210, 180, 255)])
-def test_spill_suppression_preserves_other_edge_hues(color):
-    from app.services.photo_redraw_service import suppress_blue_spill
-
-    cutout = Image.new("RGBA", (20, 20))
-    cutout.paste(color, (3, 3, 17, 17))
-    assert suppress_blue_spill(cutout).tobytes() == cutout.tobytes()
+    for color in ((25, 70, 220, 128), (220, 220, 220, 128), (240, 210, 180, 255)):
+        other = Image.new("RGBA", (20, 20))
+        other.paste(color, (3, 3, 17, 17))
+        assert suppress_blue_spill(other).tobytes() == other.tobytes(), color

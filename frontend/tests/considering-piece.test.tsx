@@ -162,16 +162,7 @@ it('says a bought piece is bought and offers only what is still possible', async
   }
 });
 
-it('says why a piece was passed and moves it back', async () => {
-  Object.assign(entry!, { state: 'passed', passed_reason: 'Too wide' });
-  open();
-  expect(await screen.findByText('Too wide')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: label('bought') })).not.toBeInTheDocument();
-  fireEvent.click(button('restore'));
-  expect(await screen.findByRole('button', { name: label('bought') })).toBeInTheDocument();
-});
-
-it('passes with a reason, then says it was passed', async () => {
+it('passes with a reason and restores the piece', async () => {
   open();
   await heading();
   fireEvent.click(button('pass'));
@@ -182,6 +173,10 @@ it('passes with a reason, then says it was passed', async () => {
   fireEvent.change(dialog.getByLabelText(label('reason')), { target: { value: 'Too wide' } });
   fireEvent.click(dialog.getByRole('button', { name: 'common.save' }));
   expect(await screen.findByText(label('page.passedState'))).toBeInTheDocument();
+  expect(screen.getByText('Too wide')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: label('bought') })).not.toBeInTheDocument();
+  fireEvent.click(button('restore'));
+  expect(await screen.findByRole('button', { name: label('bought') })).toBeInTheDocument();
 });
 
 it('asks before buying, then says it was bought', async () => {

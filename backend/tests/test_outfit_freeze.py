@@ -159,20 +159,26 @@ async def test_counting_and_ride_along_swap_updates_the_matching_outfit(
     assert {link.item_id for link in original.items} == {shirt.id, shoes.id, socks.id}
 
 
-async def test_rated_rename_with_full_item_list_after_identity_setting_change(
-    client, db_session, test_user, auth_headers, pieces
+@pytest.mark.parametrize(
+    "sends_items", [False, True], ids=["name-only", "items-and-setting-change"]
+)
+async def test_rated_rename_preserves_rating_and_identity(
+    client, db_session, test_user, auth_headers, pieces, sends_items
 ):
     shirt, shoes, _spare_shoes, socks, _spare_socks = pieces
     selected = [shirt, shoes, socks]
     outfit_id = await _outfit(db_session, test_user, selected, rating=4)
     before = (await _stored(db_session, outfit_id)).identity_key
-    db_session.add(UserPreference(user_id=test_user.id, outfit_identity_types={"socks": True}))
-    await db_session.commit()
+    changes = {"name": "Office"}
+    if sends_items:
+        db_session.add(UserPreference(user_id=test_user.id, outfit_identity_types={"socks": True}))
+        await db_session.commit()
+        changes["items"] = [str(piece.id) for piece in selected]
 
     response = await client.patch(
         f"/api/v1/outfits/{outfit_id}",
         headers=auth_headers,
-        json={"name": "Office", "items": [str(piece.id) for piece in selected]},
+        json=changes,
     )
 
     assert response.status_code == 200, response.text
@@ -461,20 +467,6 @@ async def test_stale_key_on_another_outfit_returns_structured_conflict(
     }
     match = await _stored(db_session, match_id)
     assert {link.item_id for link in match.items} == {shirt.id, new_shoes.id, socks.id}
-
-
-async def test_rated_outfit_can_be_renamed(client, db_session, test_user, auth_headers, pieces):
-    outfit_id = await _outfit(db_session, test_user, pieces[:2], rating=4)
-
-    response = await client.patch(
-        f"/api/v1/outfits/{outfit_id}", headers=auth_headers, json={"name": "Office"}
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["id"] == str(outfit_id)
-    stored = await _stored(db_session, outfit_id)
-    assert stored.name == "Office"
-    assert stored.rating == 4
 
 
 async def test_rated_counting_swap_keeps_original_rating(

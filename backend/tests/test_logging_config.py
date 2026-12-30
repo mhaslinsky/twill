@@ -25,23 +25,10 @@ def test_unknown_log_level_is_rejected():
         Settings(log_level="loud")
 
 
-def test_configure_logging_applies_the_level_to_app_loggers(app_logger):
-    configure_logging(Settings(log_level="WARNING"))
-
-    child = logging.getLogger("app.workers.notifications")
-    assert not child.isEnabledFor(logging.INFO)
-    assert child.isEnabledFor(logging.WARNING)
-
-
-def test_configure_logging_emits_app_info_records(app_logger):
-    configure_logging(Settings(log_level="INFO"))
-
-    assert logging.getLogger("app.workers.worker").isEnabledFor(logging.INFO)
-    assert len(app_logger.handlers) == 1
-
-
 def test_configure_logging_twice_keeps_one_handler(app_logger):
     configure_logging(Settings(log_level="INFO"))
+    assert logging.getLogger("app.workers.worker").isEnabledFor(logging.INFO)
+    assert len(app_logger.handlers) == 1
     configure_logging(Settings(log_level="DEBUG"))
 
     assert len(app_logger.handlers) == 1
@@ -82,3 +69,6 @@ async def test_every_entrypoint_configures_app_logging(app_logger, monkeypatch, 
 
     assert app_logger.level == logging.WARNING
     assert len(app_logger.handlers) == 1
+    child = logging.getLogger("app.workers.notifications")
+    assert not child.isEnabledFor(logging.INFO)
+    assert child.isEnabledFor(logging.WARNING)

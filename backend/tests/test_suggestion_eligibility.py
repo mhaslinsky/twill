@@ -85,22 +85,6 @@ async def test_never_suggest_excludes_an_outfit_even_with_new_socks(
     assert await db_session.scalar(select(func.count()).where(Outfit.user_id == test_user.id)) == 2
 
 
-@pytest.mark.parametrize("rating", [1, 2])
-async def test_low_rated_outfit_is_excluded(db_session, test_user, items, rating):
-    outfit = await previous_outfit(db_session, test_user, items, [1, 2, 3])
-    outfit.rating = rating
-    await db_session.commit()
-
-    with pytest.raises(AIRecommendationError):
-        await generate(db_session, test_user, items, [[1, 2, 3]])
-    assert (
-        await db_session.scalar(
-            select(func.count()).where(OutfitSuggestion.user_id == test_user.id)
-        )
-        == 1
-    )
-
-
 @pytest.mark.parametrize("higher_rating", [None, 4, 5])
 async def test_three_stars_are_only_used_when_no_preferred_option_fits(
     db_session, test_user, items, higher_rating
@@ -117,13 +101,22 @@ async def test_three_stars_are_only_used_when_no_preferred_option_fits(
     assert await generate(db_session, test_user, items, [[1, 2, 3]]) == []
 
 
-async def test_clearing_one_star_makes_the_outfit_eligible_again(db_session, test_user, items):
+@pytest.mark.parametrize("rating", [1, 2])
+async def test_clearing_a_low_rating_makes_the_outfit_eligible_again(
+    db_session, test_user, items, rating
+):
     outfit = await previous_outfit(db_session, test_user, items, [1, 2, 3])
     ratings = OutfitRatingService(db_session)
-    await ratings.set_rating(outfit, 1)
+    await ratings.set_rating(outfit, rating)
     await db_session.commit()
     with pytest.raises(AIRecommendationError):
         await generate(db_session, test_user, items, [[1, 2, 3]])
+    assert (
+        await db_session.scalar(
+            select(func.count()).where(OutfitSuggestion.user_id == test_user.id)
+        )
+        == 1
+    )
 
     await ratings.set_rating(outfit, None)
     await db_session.commit()

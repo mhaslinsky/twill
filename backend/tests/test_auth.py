@@ -239,24 +239,13 @@ class TestAuthSync:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_sync_null_email_dev_mode_returns_400(self, client: AsyncClient):
+    @pytest.mark.parametrize("email_field", [{"email": None}, {}], ids=["null", "omitted"])
+    async def test_sync_missing_email_dev_mode_returns_400(self, client: AsyncClient, email_field):
         response = await client.post(
             "/api/v1/auth/sync",
             json={
                 "external_id": "test-123",
-                "email": None,
-                "display_name": "Test User",
-            },
-        )
-        assert response.status_code == 400
-        assert "email" in response.json()["detail"].lower()
-
-    @pytest.mark.asyncio
-    async def test_sync_omitted_email_dev_mode_returns_400(self, client: AsyncClient):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={
-                "external_id": "test-123",
+                **email_field,
                 "display_name": "Test User",
             },
         )
@@ -265,48 +254,43 @@ class TestAuthSync:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "email", ["admin@nas.local", "alice@fae2e.test", "me@pi.localhost", "bob@home.arpa"]
+        ("email", "expected"),
+        [
+            ("admin@nas.local", "admin@nas.local"),
+            ("alice@fae2e.test", "alice@fae2e.test"),
+            ("me@pi.localhost", "me@pi.localhost"),
+            ("bob@home.arpa", "bob@home.arpa"),
+            ("  Admin@NAS.Local ", "admin@nas.local"),
+            ("not-an-email", None),
+            ("x@nowhere.invalid", None),
+            ("x@hidden.onion", None),
+        ],
     )
-    async def test_sync_then_session_accepts_special_use_domains(
-        self, client: AsyncClient, email: str
+    async def test_sync_validates_and_normalizes_email(
+        self, client: AsyncClient, email: str, expected: str | None
     ):
         synced = await client.post(
             "/api/v1/auth/sync",
             json={"external_id": f"nas-{email}", "email": email, "display_name": "NAS User"},
         )
-        assert synced.status_code == 200
+        assert synced.status_code == (200 if expected is not None else 422)
+        if expected is None:
+            return
+        assert synced.json()["email"] == expected
         token = synced.json()["access_token"]
 
         session = await client.get(
             "/api/v1/auth/session", headers={"Authorization": f"Bearer {token}"}
         )
         assert session.status_code == 200
-        assert session.json()["email"] == email
-
-    @pytest.mark.asyncio
-    async def test_sync_normalises_email_case_and_whitespace(self, client: AsyncClient):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={"external_id": "nas-upper", "email": "  Admin@NAS.Local ", "display_name": "A"},
-        )
-        assert response.status_code == 200
-        assert response.json()["email"] == "admin@nas.local"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("email", ["not-an-email", "x@nowhere.invalid", "x@hidden.onion"])
-    async def test_sync_rejects_malformed_or_non_lan_reserved_email(
-        self, client: AsyncClient, email: str
-    ):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={"external_id": f"garbage-{email}", "email": email, "display_name": "G"},
-        )
-        assert response.status_code == 422
+        assert session.json()["email"] == expected
 
 
 class TestMobileCallback:
     @pytest.mark.asyncio
-    async def test_mobile_callback_redirects_with_params(self, client: AsyncClient):
+    async def test_mobile_callback_redirects_with_success_error_or_no_params(
+        self, client: AsyncClient
+    ):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             params={"code": "test-auth-code", "state": "test-state"},
@@ -317,18 +301,12 @@ class TestMobileCallback:
         assert location.startswith("wardrowbe://auth/callback?")
         assert "code=test-auth-code" in location
         assert "state=test-state" in location
-
-    @pytest.mark.asyncio
-    async def test_mobile_callback_redirects_without_params(self, client: AsyncClient):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             follow_redirects=False,
         )
         assert response.status_code == 302
         assert response.headers["location"] == "wardrowbe://auth/callback"
-
-    @pytest.mark.asyncio
-    async def test_mobile_callback_preserves_error_params(self, client: AsyncClient):
         response = await client.get(
             "/api/v1/auth/mobile-callback",
             params={"error": "access_denied", "error_description": "User cancelled"},

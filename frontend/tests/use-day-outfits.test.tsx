@@ -14,9 +14,11 @@ vi.mock('@/lib/api', async (original) => ({
 }))
 beforeEach(() => vi.clearAllMocks())
 
-it('sends the date and corrected items, then invalidates every wear cache including learning', async () => {
+it('logs corrected and unchanged outfits and refreshes wear and day caches', async () => {
   vi.mocked(api.post).mockResolvedValue({ id: 'wear' })
   const client = new QueryClient()
+  const dayKey = queryKeys.daySuggestions.forDate('2026-10-23')
+  client.setQueryData(dayKey, [])
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   const { result } = renderHook(useLogDayWear, { wrapper })
@@ -27,11 +29,7 @@ it('sends the date and corrected items, then invalidates every wear cache includ
     expect(keys).toContainEqual([key])
   }
   expect(keys).toContainEqual(['outfit'])
-})
-it('omits optional items for an unchanged outfit', async () => {
-  vi.mocked(api.post).mockResolvedValue({ id: 'source' })
-  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
-  const { result } = renderHook(useLogDayWear, { wrapper })
+  expect(client.getQueryState(dayKey)?.isInvalidated).toBe(true)
   await act(() => result.current.mutateAsync({ outfitId: 'source', date: '2026-10-24' }))
   expect(api.post).toHaveBeenCalledWith('/outfits/source/wore', { date: '2026-10-24' })
 })
@@ -46,7 +44,7 @@ it.each([new Error('offline'), new ApiError('other', 409, {}), new ApiError('bad
   expect(api.get).not.toHaveBeenCalled()
 })
 
-it.each(['generate', 'preview', 'deletePreview', 'wearToday', 'delete'] as const)('refreshes day caches after %s', async (operation) => {
+it.each(['generate', 'preview', 'deletePreview', 'delete'] as const)('refreshes day caches after %s', async (operation) => {
   vi.mocked(api.post).mockResolvedValue({ image_url: '/preview' })
   vi.mocked(api.get).mockResolvedValue(null)
   const client = new QueryClient()
@@ -56,7 +54,7 @@ it.each(['generate', 'preview', 'deletePreview', 'wearToday', 'delete'] as const
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   const { result } = renderHook(() => ({
     generate: useGenerateDayOptions(), preview: useOutfitPreview('source'),
-    wearToday: useLogDayWear(), delete: useDeleteOutfit(),
+    delete: useDeleteOutfit(),
   }), { wrapper })
   await act(async () => {
     if (operation === 'generate') {
@@ -67,8 +65,6 @@ it.each(['generate', 'preview', 'deletePreview', 'wearToday', 'delete'] as const
     } else if (operation === 'deletePreview') {
       expect(await result.current.preview.remove()).toBe(true)
       expect(api.delete).toHaveBeenCalledWith('/outfits/source/preview')
-    } else if (operation === 'wearToday') {
-      await result.current.wearToday.mutateAsync({ outfitId: 'source', date: '2026-10-25' })
     } else {
       await result.current.delete.mutateAsync({ outfitId: 'source', undoWears: false })
     }

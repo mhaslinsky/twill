@@ -70,14 +70,27 @@ describe('the Outfits page', () => {
     ['filters.lookbook', { view: 'all', is_lookbook: 'true' }, 'filter=my-looks'],
     ['filters.worn', { view: 'all', worn: 'true' }, 'filter=worn'],
   ])('asks for %s alone', async (word, params, query) => {
+    if (word === 'filters.readyToWear') {
+      vi.mocked(api.get).mockImplementation(async (_path, options) => {
+        const ready = (options as { params: Record<string, string> }).params.ready_to_wear
+        const outfits = ready ? [record('Blue day')] : [record('Blue day'), record('dirty')]
+        return { outfits, total: outfits.length, page: 1, has_more: false }
+      })
+    }
     render(<OutfitsPage />, { wrapper })
     await screen.findByText('Blue day')
+    if (word === 'filters.readyToWear') expect(await screen.findByText('dirty')).toBeInTheDocument()
     fireEvent.click(row(word))
     await waitFor(() => expect(lastAsked()).toEqual({ ...base, ...params }))
+    if (word === 'filters.readyToWear') {
+      await waitFor(() => expect(screen.queryByText('dirty')).not.toBeInTheDocument())
+      expect(screen.getByText('Blue day')).toBeInTheDocument()
+    }
     expect(window.location.search).toBe(`?${query}`)
     expect(row(word)).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(row('filters.all'))
     expect(window.location.search).toBe('')
+    if (word === 'filters.readyToWear') expect(await screen.findByText('dirty')).toBeInTheDocument()
   })
 
   it.each([
@@ -127,23 +140,19 @@ describe('the Outfits page', () => {
     expect(asked()).toContainEqual({ ...base, view: 'all', worn: 'true', source: 'scheduled,on_demand' })
   })
 
-  it('shows the pieces of an outfit that has no picture, and links the name to its page', async () => {
-    records = [record('Blue day', { rating: 4, wears: [{}, {}] })]
-    const { container } = render(<OutfitsPage />, { wrapper })
+  it('shows the outfit picture or pieces and links the name to its page', async () => {
+    records = [record('Blue day', { rating: 4, wears: [{}, {}] }), record('Photo look', { card_image_url: '/own.jpg' })]
+    render(<OutfitsPage />, { wrapper })
     expect(await screen.findByRole('link', { name: 'Blue day' })).toHaveAttribute('href', '/dashboard/outfits/Blue day')
-    expect(container.querySelector('li img')?.getAttribute('src')).toContain('tee.jpg')
+    const pieces = screen.getByRole('link', { name: 'Blue day' }).closest('li')!
+    expect(pieces.querySelector('img')?.getAttribute('src')).toContain('tee.jpg')
     expect(screen.getByRole('img', { name: 'ratedStars' })).toBeInTheDocument()
     expect(screen.getByText('wearCount 2')).toBeInTheDocument()
-  })
-
-  it('shows the outfit picture in place of the pieces', async () => {
-    records = [record('Blue day', { card_image_url: '/own.jpg' })]
-    const { container } = render(<OutfitsPage />, { wrapper })
-    await screen.findByText('Blue day')
-    const images = Array.from(container.querySelectorAll('li img'), (image) => image.getAttribute('src'))
+    const photo = screen.getByRole('link', { name: 'Photo look' }).closest('li')!
+    const images = Array.from(photo.querySelectorAll('img'), (image) => image.getAttribute('src'))
     expect(images).toEqual(['/own.jpg'])
-    expect(container.querySelector('li img')).toHaveClass('object-contain')
-    expect(container.querySelector('li img')).not.toHaveClass('object-cover')
+    expect(photo.querySelector('img')).toHaveClass('object-contain')
+    expect(photo.querySelector('img')).not.toHaveClass('object-cover')
   })
 
   it('tells apart two outfits that differ only in the shirt under a layer', async () => {
@@ -174,6 +183,7 @@ describe('the Outfits page', () => {
     render(<OutfitsPage />, { wrapper })
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    if (!query) expect(api.get).toHaveBeenCalledWith('/outfit-records', { params: expect.objectContaining({ view: 'collection' }) })
   })
 
   it('counts what the list holds', async () => {
@@ -191,14 +201,6 @@ describe('the Outfits page', () => {
     expect(within(openFilter()).getByRole('button', { name: 'list.show 1' })).toBeInTheDocument()
   })
 
-  it('searches under any word, by name or occasion', async () => {
-    render(<OutfitsPage />, { wrapper })
-    fireEvent.click(screen.getByRole('button', { name: 'search' }))
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Lounge' } })
-    await waitFor(() =>
-      expect(lastAsked()).toEqual({ ...base, view: 'collection', search: 'Lounge', occasions: 'lounge' }),
-    )
-  })
 })
 
 describe('a delete that does not go through', () => {

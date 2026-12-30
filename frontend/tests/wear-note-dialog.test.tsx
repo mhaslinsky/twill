@@ -31,9 +31,13 @@ it('keeps what was typed when the record refreshes under the open dialog', () =>
 it('sends the ID of the wear whose Add note button was used', async () => {
   const two = { ...record(0), wears: [
     { id: 'newer', local_date: '2026-10-05', note: null, items: [], photos: [] },
-    { id: 'older', local_date: '2026-10-02', note: null, items: [], photos: [] },
+    { id: 'older', local_date: '2026-10-02', note: 'Old note', items: [], photos: [] },
   ] } as unknown as OutfitRecordDetail
   render(<QueryClientProvider client={new QueryClient()}><OutfitRecordSections record={two} outfitId="look" /></QueryClientProvider>)
+  fireEvent.click(screen.getAllByRole('button', { name: /addNote/ })[1])
+  expect(screen.getByRole('textbox')).toHaveValue('Old note')
+  fireEvent.click(screen.getByRole('button', { name: /submit/ }))
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/look/feedback', { wear_id: 'older', comment: 'Old note' }))
   fireEvent.click(screen.getAllByRole('button', { name: /addNote/ })[1])
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Too warm' } })
   fireEvent.click(screen.getByRole('button', { name: /submit/ }))

@@ -38,9 +38,13 @@ class TestRecoverStaleProcessingItems:
             image_path="test/stale.jpg",
             status=ItemStatus.processing,
         )
-        db_session.add(item)
+        ready = ClothingItem(
+            user_id=test_user.id, type="shirt", image_path="test/ready.jpg", status=ItemStatus.ready
+        )
+        db_session.add_all([item, ready])
         await db_session.commit()
         item_id = item.id
+        ready_id = ready.id
 
         # Pretend it's 3 hours in the future so the item looks stale
         future = datetime.now(UTC) + timedelta(hours=3)
@@ -63,6 +67,7 @@ class TestRecoverStaleProcessingItems:
         # Drives the retry-cooldown gate (issue #153) - a stale-swept item is
         # exactly the kind of "just failed" item a user might immediately retry.
         assert updated.ai_failed_at is not None
+        assert (await db_session.get(ClothingItem, ready_id)).status == ItemStatus.ready
 
     @pytest.mark.asyncio
     async def test_does_not_touch_recent_processing(
@@ -90,36 +95,6 @@ class TestRecoverStaleProcessingItems:
         result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
         updated = result.scalar_one()
         assert updated.status == ItemStatus.processing
-
-    @pytest.mark.asyncio
-    async def test_does_not_touch_ready_items(
-        self, db_session: AsyncSession, test_user, monkeypatch
-    ):
-        monkeypatch.setattr(worker_module, "Job", _DefaultNotFoundJob)
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/ready.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        item_id = item.id
-
-        # Even if we pretend it's the future, ready items should not be touched
-        future = datetime.now(UTC) + timedelta(hours=3)
-        with (
-            patch("app.workers.worker.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-            patch("app.workers.worker.datetime") as mock_dt,
-        ):
-            mock_dt.now.return_value = future
-            mock_dt.side_effect = lambda *a, **k: datetime(*a, **k)
-            await recover_stale_processing_items({"redis": _FAKE_REDIS})
-
-        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        updated = result.scalar_one()
-        assert updated.status == ItemStatus.ready
 
     @pytest.mark.asyncio
     async def test_no_op_without_redis_in_ctx(self, db_session: AsyncSession, test_user):
@@ -162,10 +137,11 @@ class TestRecoverStaleProcessingItemsJobStatus:
         return _FakeJob
 
     @pytest.mark.asyncio
-    async def test_never_started_condemned_when_job_not_found(
-        self, db_session: AsyncSession, test_user, monkeypatch
+    @pytest.mark.parametrize("job_status", [JobStatus.not_found, JobStatus.complete])
+    async def test_never_started_condemned_when_job_is_finished_or_missing(
+        self, db_session: AsyncSession, test_user, monkeypatch, job_status
     ):
-        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.not_found))
+        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(job_status))
         item = ClothingItem(
             user_id=test_user.id,
             type="shirt",
@@ -190,38 +166,11 @@ class TestRecoverStaleProcessingItemsJobStatus:
         assert updated.status == ItemStatus.error
 
     @pytest.mark.asyncio
-    async def test_never_started_condemned_when_job_complete(
-        self, db_session: AsyncSession, test_user, monkeypatch
+    @pytest.mark.parametrize("job_status", [JobStatus.queued, JobStatus.deferred])
+    async def test_never_started_left_alone_when_queued_or_deferred(
+        self, db_session: AsyncSession, test_user, monkeypatch, job_status
     ):
-        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.complete))
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/complete-but-processing.jpg",
-            status=ItemStatus.processing,
-            ai_job_id="fake-job-id",
-            updated_at=datetime.now(UTC) - timedelta(hours=2),
-        )
-        db_session.add(item)
-        await db_session.commit()
-        item_id = item.id
-
-        with (
-            patch("app.workers.worker.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await recover_stale_processing_items({"redis": _FAKE_REDIS})
-
-        db_session.expire_all()
-        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        updated = result.scalar_one()
-        assert updated.status == ItemStatus.error
-
-    @pytest.mark.asyncio
-    async def test_never_started_left_alone_when_still_queued(
-        self, db_session: AsyncSession, test_user, monkeypatch
-    ):
-        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.queued))
+        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(job_status))
         item = ClothingItem(
             user_id=test_user.id,
             type="shirt",
@@ -230,33 +179,6 @@ class TestRecoverStaleProcessingItemsJobStatus:
             ai_job_id="fake-job-id",
             # Old enough that a blind time-based condemn would have killed this -
             # a huge batch can legitimately queue this long.
-            updated_at=datetime.now(UTC) - timedelta(hours=2),
-        )
-        db_session.add(item)
-        await db_session.commit()
-        item_id = item.id
-
-        with (
-            patch("app.workers.worker.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await recover_stale_processing_items({"redis": _FAKE_REDIS})
-
-        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        updated = result.scalar_one()
-        assert updated.status == ItemStatus.processing
-
-    @pytest.mark.asyncio
-    async def test_never_started_left_alone_when_deferred(
-        self, db_session: AsyncSession, test_user, monkeypatch
-    ):
-        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.deferred))
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/retry-backoff.jpg",
-            status=ItemStatus.processing,
-            ai_job_id="fake-job-id",
             updated_at=datetime.now(UTC) - timedelta(hours=2),
         )
         db_session.add(item)

@@ -63,28 +63,6 @@ def test_vocabulary_entries_are_unique():
     assert len(set(ROLES)) == len(ROLES)
 
 
-def test_every_type_has_a_known_role_and_a_positive_wash_interval():
-    assert set(ITEM_ROLE.values()) <= set(ROLES)
-    assert all(interval > 0 for interval in DEFAULT_WASH_INTERVALS.values())
-
-
-def test_prompt_template_tokens_are_all_rendered():
-    template = load_prompt("clothing_analysis")
-    for token in (
-        "<<TYPES>>",
-        "<<SUBTYPES>>",
-        "<<MATERIALS>>",
-        "<<FORMALITY>>",
-        "<<COLORS>>",
-        "<<PATTERNS>>",
-        "<<STYLES>>",
-        "<<SEASONS>>",
-        "<<FITS>>",
-    ):
-        assert token in template
-    assert "<<" not in render_tagging_prompt(template)
-
-
 def test_prompt_suggests_exactly_the_vocabulary_subtypes():
     match = re.search(r"^SUBTYPE \([^)]*\):[^\n]*\n((?:- .+\n)+)", TAGGING_PROMPT, re.MULTILINE)
     assert match, "SUBTYPE examples not found in clothing_analysis prompt"
@@ -126,19 +104,32 @@ def test_tag_lists_in_the_prompt_come_from_the_vocabulary(heading, values):
     assert all(value == value.strip().lower() for value in values)
 
 
-def test_type_lists_agree():
+def test_tagging_prompt_uses_garment_vocabulary():
     prompt_types = _prompt_options("TYPE")
     assert prompt_types == VALID_TYPES
     assert prompt_types == set(ITEM_ROLE)
     assert prompt_types == set(DEFAULT_WASH_INTERVALS)
-
-
-def test_outfit_prompt_template_tokens_are_all_rendered():
-    assert "<<" not in render_outfit_prompt(load_prompt("recommendation"))
+    assert set(ITEM_ROLE.values()) <= set(ROLES)
+    assert all(interval > 0 for interval in DEFAULT_WASH_INTERVALS.values())
+    template = load_prompt("clothing_analysis")
+    for token in (
+        "<<TYPES>>",
+        "<<SUBTYPES>>",
+        "<<MATERIALS>>",
+        "<<FORMALITY>>",
+        "<<COLORS>>",
+        "<<PATTERNS>>",
+        "<<STYLES>>",
+        "<<SEASONS>>",
+        "<<FITS>>",
+    ):
+        assert token in template
+    assert "<<" not in render_tagging_prompt(template)
 
 
 def test_the_outfit_prompt_lists_the_vocabulary_for_each_silhouette_role():
     prompt = render_outfit_prompt(load_prompt("recommendation"))
+    assert "<<" not in prompt
     for role in ("base_top", "bottom", "full_body", "suit", "footwear", "legwear"):
         assert f"({', '.join(types_for_role(role))})" in prompt, role
 
@@ -153,12 +144,6 @@ def test_the_outfit_prompt_lists_the_vocabulary_for_each_silhouette_role():
 )
 def test_prompt_offers_exactly_the_validated_vocabulary(heading, vocabulary):
     assert _prompt_options(heading) == vocabulary
-
-
-def test_scorer_formality_scale_is_the_validated_vocabulary():
-    assert set(FORMALITY_ORDER) == VALID_FORMALITY
-    for occasion, formalities in OCCASION_FORMALITY.items():
-        assert set(formalities) <= VALID_FORMALITY, occasion
 
 
 def test_scorer_layer_types_are_real_types():
@@ -190,9 +175,12 @@ def test_occasions_are_the_union_every_validator_accepted():
 
 
 # Without a range the scorer treats an occasion as casual, which ranked jeans first for interviews.
-def test_every_occasion_has_a_formality_range():
+def test_every_occasion_has_a_valid_formality_range():
     assert set(OCCASION_FORMALITY) == PRE_VOCABULARY_OCCASIONS
     assert all(OCCASION_FORMALITY.values())
+    assert set(FORMALITY_ORDER) == VALID_FORMALITY
+    for occasion, formalities in OCCASION_FORMALITY.items():
+        assert set(formalities) <= VALID_FORMALITY, occasion
 
 
 # The colours the tagger validated before the vocabulary owned them. Dropping one would orphan the
@@ -203,11 +191,8 @@ PRE_VOCABULARY_COLORS = {
 }  # fmt: skip
 
 
-def test_stored_colors_are_the_set_the_tagger_validated():
+def test_stored_colors_and_aliases_are_valid():
     assert set(COLORS) == PRE_VOCABULARY_COLORS
-
-
-def test_color_aliases_are_lowercase_names_for_stored_colors():
     assert set(COLOR_ALIASES) == {alias.strip().lower() for alias in COLOR_ALIASES}
     assert set(COLOR_ALIASES).isdisjoint(PRE_VOCABULARY_COLORS)
     assert set(COLOR_ALIASES.values()) <= PRE_VOCABULARY_COLORS

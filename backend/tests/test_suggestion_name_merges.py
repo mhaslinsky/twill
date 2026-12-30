@@ -71,20 +71,16 @@ async def regroup_path(db, user, survivor, edited_last):
     return kept
 
 
-async def test_deleting_an_item_keeps_the_typed_name_over_the_survivors_ai_title(
-    client, auth_headers, db_session, test_user
+@pytest.mark.parametrize("path", ["delete", "regroup"])
+async def test_merging_keeps_the_typed_name_over_an_ai_title(
+    client, auth_headers, db_session, test_user, path
 ):
-    kept = await delete_path(
-        client, auth_headers, db_session, test_user, (TITLE, HEADLINE), ("Mine", None)
-    )
-
-    assert await name_of(db_session, kept) == "Mine"
-
-
-async def test_a_type_change_keeps_the_typed_name_over_a_later_edited_ai_title(
-    db_session, test_user
-):
-    kept = await regroup_path(db_session, test_user, ("Mine", None), (TITLE, HEADLINE))
+    if path == "delete":
+        kept = await delete_path(
+            client, auth_headers, db_session, test_user, (TITLE, HEADLINE), ("Mine", None)
+        )
+    else:
+        kept = await regroup_path(db_session, test_user, ("Mine", None), (TITLE, HEADLINE))
 
     assert await name_of(db_session, kept) == "Mine"
 

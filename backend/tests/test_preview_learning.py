@@ -166,13 +166,7 @@ async def test_a_note_about_every_shirt_sets_the_shirts_choice(closet):
     assert learned["learning"]["added"] == 0
 
 
-async def test_a_note_about_one_outfit_changes_nothing(closet):
-    before = await closet.save("Eyes relaxed")
-    after = await closet.learn(plan())
-    assert after == before
-
-
-async def test_a_deleted_line_returns_only_when_asked_for(closet, model):
+async def test_deleted_lines_return_only_when_asked_for_or_typed_again(closet, model):
     await closet.save("Eyes relaxed", "Look happy")
     await closet.save("Look happy")
 
@@ -184,14 +178,10 @@ async def test_a_deleted_line_returns_only_when_asked_for(closet, model):
     assert model.calls[-1]["removed"] == [{"line": 1, "text": "Eyes relaxed"}]
     assert asked["lines"] == ["Look happy", "Eyes relaxed"]
     assert asked["learning"] == {"added": 1, "failed": False, "waiting": False}
-
-
-async def test_a_deleted_line_typed_again_is_no_longer_removed(closet, model):
-    await closet.save("Eyes relaxed")
-    await closet.save()
-    await closet.save("Eyes relaxed")
+    await closet.save("Look happy")
+    await closet.save("Look happy", "Eyes relaxed")
     await closet.learn(plan())
-    assert model.calls[0]["removed"] == []
+    assert model.calls[-1]["removed"] == []
 
 
 @pytest.mark.parametrize(
@@ -538,9 +528,9 @@ async def test_a_merge_that_changes_nothing_keeps_pictures_current(
     client, auth_headers, preview_setup, provider, closet
 ):
     await shared.upload(client, auth_headers)
-    await closet.save("Eyes relaxed")
+    before = await closet.save("Eyes relaxed")
     await client.post(preview_setup["url"], headers=auth_headers)
-    await closet.learn(plan())
+    assert await closet.learn(plan()) == before
     saved = await client.get(preview_setup["url"], headers=auth_headers)
     assert saved.json()["stale"] is False
 

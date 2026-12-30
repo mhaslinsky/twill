@@ -220,46 +220,34 @@ async def test_a_saved_outfit_worn_without_a_piece_that_counts_is_a_replacement(
     assert bool(listed["outfits"]) is replacement
 
 
-async def test_a_suggestion_worn_without_a_piece_that_counts_is_a_replacement(
-    client, db_session, test_user, auth_headers, clothes
-):
-    pieces = [clothes["t-shirt"], clothes["jeans"], clothes["sneakers"]]
-    suggestion = await suggest(db_session, test_user, pieces, get_user_today(test_user))
-
-    response = await client.post(
-        f"/api/v1/suggestions/{suggestion.id}/wear",
-        json={"item_ids": [str(item.id) for item in pieces[:2]]},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200, response.text
-    wear = await db_session.get(OutfitWear, UUID(response.json()["wear_id"]))
-    await db_session.refresh(suggestion)
-    # The swapped suggestion already marks it, without the left-out-piece rule.
-    assert (wear.suggestion_id, suggestion.status) == (suggestion.id, "swapped")
-    listed = await list_records(client, auth_headers, view="all", is_replacement="true")
-    assert [row["id"] for row in listed["outfits"]] == [response.json()["outfit_id"]]
-
-
-async def test_socks_left_off_a_suggestion_are_not_a_replacement_when_the_outfit_lacks_them(
-    client, db_session, test_user, auth_headers, clothes
+@pytest.mark.parametrize("left_out", ["sneakers", "socks"])
+async def test_a_suggestion_worn_without_a_piece_reflects_its_identity_role(
+    client, db_session, test_user, auth_headers, clothes, left_out
 ):
     today = get_user_today(test_user)
     main = [clothes["t-shirt"], clothes["jeans"], clothes["sneakers"]]
-    await suggest(db_session, test_user, main, today - timedelta(days=1))
-    suggestion = await suggest(db_session, test_user, [*main, clothes["socks"]], today)
+    if left_out == "socks":
+        await suggest(db_session, test_user, main, today - timedelta(days=1))
+    pieces = [*main, clothes["socks"]] if left_out == "socks" else main
+    kept = main if left_out == "socks" else main[:2]
+    suggestion = await suggest(db_session, test_user, pieces, today)
 
     response = await client.post(
         f"/api/v1/suggestions/{suggestion.id}/wear",
-        json={"item_ids": [str(item.id) for item in main]},
+        json={"item_ids": [str(item.id) for item in kept]},
         headers=auth_headers,
     )
 
     assert response.status_code == 200, response.text
     wear = await db_session.get(OutfitWear, UUID(response.json()["wear_id"]))
-    assert wear.worn_with_modifications
     listed = await list_records(client, auth_headers, view="all", is_replacement="true")
-    assert listed["outfits"] == []
+    if left_out == "socks":
+        assert wear.worn_with_modifications
+        assert listed["outfits"] == []
+    else:
+        await db_session.refresh(suggestion)
+        assert (wear.suggestion_id, suggestion.status) == (suggestion.id, "swapped")
+        assert [row["id"] for row in listed["outfits"]] == [response.json()["outfit_id"]]
 
 
 async def ha_suggestion(db, user, outfit, pieces, **fields):
