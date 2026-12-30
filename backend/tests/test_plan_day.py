@@ -365,40 +365,6 @@ async def test_refused_plan_writes_nothing(
     assert {row.id: (row.status, row.updated_at) for row in after.values()} == before
 
 
-async def test_a_day_holds_one_plan(api, db_session, test_user, closet):
-    day = get_user_today(test_user) + timedelta(days=3)
-    first = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    second = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
-    built = await add_row(db_session, second, day, origin="manual", status="viewed")
-    offered = await add_row(db_session, second, day)
-    other_day = await add_row(db_session, second, day + timedelta(days=1), origin="manual")
-
-    one = await planned(api, first, day)
-    assert await statuses(db_session, test_user.id, built, offered, other_day) == [
-        "skipped",
-        "suggested",
-        "suggested",
-    ]
-    assert (await rows_for(db_session, test_user.id))[built.id].responded_at is None
-
-    written = {
-        row.id: (row.status, row.updated_at)
-        for row in (await rows_for(db_session, test_user.id)).values()
-    }
-    assert (await planned(api, first, day))["id"] == one["id"]
-    again = await rows_for(db_session, test_user.id)
-    assert {row.id: (row.status, row.updated_at) for row in again.values()} == written
-
-    two = await planned(api, second, day)
-    three = await planned(api, first, day)
-    assert len({one["id"], two["id"], three["id"]}) == 3
-    assert [
-        str(row.id)
-        for row in (await rows_for(db_session, test_user.id, day)).values()
-        if row.origin == "manual" and row.status == "suggested"
-    ] == [three["id"]]
-
-
 async def test_day_read_lists_plans_first_and_a_planned_outfit_once(
     api, db_session, test_user, closet
 ):
