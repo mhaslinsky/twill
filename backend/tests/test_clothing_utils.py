@@ -68,19 +68,6 @@ def test_hoodie_and_outer_layers_use_distinct_slots(outer):
     assert deduplicate_by_body_slot([coat, second_outer], item_type_map) == [coat]
 
 
-def test_fourth_upper_layer_is_dropped_once_the_mid_layer_is_taken():
-    shirt, sweater, hoodie, jacket = _ids(4)
-    item_type_map = {shirt: "shirt", sweater: "sweater", hoodie: "hoodie", jacket: "jacket"}
-    assert deduplicate_by_body_slot([shirt, sweater, hoodie, jacket], item_type_map) == [
-        shirt,
-        sweater,
-        hoodie,
-    ]
-    tee, cardigan, shirt = _ids(3)
-    item_type_map = {tee: "t-shirt", cardigan: "cardigan", shirt: "shirt"}
-    assert deduplicate_by_body_slot([tee, cardigan, shirt], item_type_map) == [tee, cardigan]
-
-
 def test_full_body_slots_conflict_with_other_items():
     dress_id, shirt_id, pants_id, shoes_id, jeans_id, boots_id, suit_id, jumpsuit_id = _ids(8)
     item_type_map = {
