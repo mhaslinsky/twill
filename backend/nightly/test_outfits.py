@@ -879,8 +879,9 @@ def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
         )
     ]
     stub_post(picture_stub, "/reply", {"content": json.dumps({"outfits": options}), "failures": 0})
-    first = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
-    second = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
+    suggestion_request = {"occasion": "work"}
+    first = request(account, "POST", "/outfits/suggest", json=suggestion_request)
+    second = request(account, "POST", "/outfits/suggest", json=suggestion_request)
     events = httpx.get(f"{picture_stub}/ai-events", timeout=30, trust_env=False).json()
     assert events == [200]
     assert first["id"] != second["id"]
@@ -897,8 +898,26 @@ def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
     stub_post(
         picture_stub, "/reply", {"content": json.dumps({"outfits": fresh_options}), "failures": 0}
     )
-    refreshed = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
+    refreshed = request(account, "POST", "/outfits/suggest", json=suggestion_request)
     assert refreshed["items"]
     assert refreshed["reasoning"] == "Fresh work look"
     events = httpx.get(f"{picture_stub}/ai-events", timeout=30, trust_env=False).json()
     assert events == [200]
+    shirt_look = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={"occasion": "work", "include_items": [pieces[0]["id"]]},
+    )
+    assert any(piece["id"] == pieces[0]["id"] for piece in shirt_look["items"])
+    reference = BytesIO()
+    Image.new("RGB", (600, 800), "red").save(reference, format="JPEG")
+    request(
+        account,
+        "PUT",
+        "/users/me/preview-photo",
+        files={"image": ("reference.jpg", reference.getvalue(), "image/jpeg")},
+    )
+    drawing = request(account, "POST", f"/outfits/{shirt_look['id']}/preview", json={})
+    assert drawing["image_url"]
+    assert block(picture_requests(picture_stub)[0]["prompt"], "style_notes") == "Tuck the shirt in"
