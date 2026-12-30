@@ -114,6 +114,9 @@ class AIHandler(BaseHTTPRequestHandler):
         if self.path == "/ai-events":
             self.respond(self.server.ai_events)
             return
+        if self.path == "/ai-requests":
+            self.respond(self.server.ai_requests)
+            return
         if self.path == "/picture-requests":
             self.respond(self.server.picture_requests)
             return
@@ -161,6 +164,7 @@ class AIHandler(BaseHTTPRequestHandler):
             self.server.ai_reply = config["content"]
             self.server.ai_failures = config["failures"]
             self.server.ai_events = []
+            self.server.ai_requests = []
             self.respond({"ok": True})
             return
         if self.path == "/hold":
@@ -231,6 +235,7 @@ class AIHandler(BaseHTTPRequestHandler):
                 self.send_error(503, "Temporary stand-in failure")
                 return
             self.server.ai_events.append(200)
+            self.server.ai_requests.append(json.loads(body))
         self.respond(
             {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
         )
@@ -354,6 +359,7 @@ def server():
         stub.ai_reply = "{}"
         stub.ai_failures = 0
         stub.ai_events = []
+        stub.ai_requests = []
         stub.picture_requests = []
         stub.picture_reply = None
         stub.picture_text = None

@@ -965,6 +965,8 @@ def test_draw_with_a_dressed_reference_and_preferences(account, picture_stub):
 def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
     request(account, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
     pieces = [add_piece(account, kind) for kind in ("shirt", "t-shirt", "jeans", "chinos", "boots")]
+    for piece, color in ((pieces[0], "blue"), (pieces[2], "gray")):
+        request(account, "PATCH", f"/items/{piece['id']}", json={"primary_color": color})
     casual = request(
         account,
         "POST",
@@ -973,6 +975,21 @@ def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
         json={"items": [piece["id"] for piece in pieces[:3]], "occasion": "casual"},
     )
     assert casual["occasion"] == "casual"
+    for indexes, rating in (((0, 2, 4), 5), ((0, 3, 4), 1), ((1, 2, 4), 1)):
+        look = request(
+            account,
+            "POST",
+            "/outfits/studio",
+            expected=201,
+            json={"items": [pieces[index]["id"] for index in indexes], "occasion": "work"},
+        )
+        request(account, "PUT", f"/outfits/{look['id']}/rating", json={"rating": rating})
+    [work] = request(account, "GET", "/learning")["profile"]["occasion_patterns"]
+    assert (work["occasion"], work["preferred_colors"], work["success_rate"]) == (
+        "work",
+        ["blue", "gray"],
+        0.33,
+    )
     options = [
         {"items": numbers, "headline": name, "highlights": [], "styling_tip": "Tuck the shirt in"}
         for numbers, name in (
@@ -984,6 +1001,10 @@ def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
     stub_post(picture_stub, "/reply", {"content": json.dumps({"outfits": options}), "failures": 0})
     suggestion_request = {"occasion": "work"}
     first = request(account, "POST", "/outfits/suggest", json=suggestion_request)
+    [sent] = httpx.get(f"{picture_stub}/ai-requests", timeout=30, trust_env=False).json()
+    prompt = sent["messages"][-1]["content"]
+    assert "For work, user prefers: blue, gray" in prompt
+    assert "Low success rate for work outfits" in prompt
     second = request(account, "POST", "/outfits/suggest", json=suggestion_request)
     events = httpx.get(f"{picture_stub}/ai-events", timeout=30, trust_env=False).json()
     assert events == [200]
