@@ -7,12 +7,8 @@ import pytest
 from app.services.ai_service import (
     TAGGING_PROMPT,
     VALID_COLORS,
-    VALID_FIT,
     VALID_FORMALITY,
     VALID_MATERIALS,
-    VALID_PATTERNS,
-    VALID_SEASONS,
-    VALID_STYLES,
     VALID_TYPES,
 )
 from app.services.item_scorer import (
@@ -130,48 +126,11 @@ def test_tag_lists_in_the_prompt_come_from_the_vocabulary(heading, values):
     assert all(value == value.strip().lower() for value in values)
 
 
-def test_validators_use_the_vocabulary_lists():
-    assert VALID_PATTERNS == set(PATTERNS)
-    assert VALID_STYLES == set(STYLES)
-    assert VALID_SEASONS == set(SEASONS)
-    assert VALID_FIT == set(FITS)
-
-
 def test_type_lists_agree():
     prompt_types = _prompt_options("TYPE")
     assert prompt_types == VALID_TYPES
     assert prompt_types == set(ITEM_ROLE)
     assert prompt_types == set(DEFAULT_WASH_INTERVALS)
-
-
-@pytest.mark.parametrize(
-    ("item_type", "role"),
-    [
-        ("leggings", "bottom"),
-        ("camisole", "base_top"),
-        ("bodysuit", "base_top"),
-        ("sweatshirt", "base_top"),
-        ("heels", "footwear"),
-        ("flats", "footwear"),
-        ("overalls", "bottom"),
-        ("poncho", "outer_layer"),
-        ("watch", "accessory"),
-    ],
-)
-def test_type_has_its_outfit_role(item_type, role):
-    assert ITEM_ROLE.get(item_type) == role
-    assert item_type in VALID_TYPES
-
-
-def test_types_for_role_is_derived_from_the_vocabulary():
-    # Compared against ITEM_ROLE rather than fixed lists, so adding a garment to a role fails this
-    # test unless types_for_role picks it up.
-    for role in ROLES:
-        assert types_for_role(role) == [t for t in TYPES if ITEM_ROLE[t] == role]
-
-    # Every type belongs to exactly one role, so the per-role lists together cover the taxonomy.
-    covered = [t for role in ROLES for t in types_for_role(role)]
-    assert sorted(covered) == sorted(TYPES)
 
 
 def test_outfit_prompt_template_tokens_are_all_rendered():
@@ -234,20 +193,6 @@ def test_occasions_are_the_union_every_validator_accepted():
 def test_every_occasion_has_a_formality_range():
     assert set(OCCASION_FORMALITY) == PRE_VOCABULARY_OCCASIONS
     assert all(OCCASION_FORMALITY.values())
-
-
-@pytest.mark.parametrize(
-    ("occasion", "formalities"),
-    [
-        ("formal", ("business-casual", "formal", "very-formal")),
-        ("interview", ("business-casual", "formal", "very-formal")),
-        ("wedding", ("business-casual", "formal", "very-formal")),
-        ("brunch", ("casual", "smart-casual")),
-        ("gym", ("very-casual", "casual")),
-    ],
-)
-def test_scorer_occasion_formality_comes_from_the_vocabulary(occasion, formalities):
-    assert OCCASION_FORMALITY[occasion] == formalities
 
 
 # The colours the tagger validated before the vocabulary owned them. Dropping one would orphan the

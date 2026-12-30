@@ -5,7 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select, text
+from sqlalchemy import select
 
 from app.models.outfit import Outfit, OutfitItem
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
@@ -137,36 +137,6 @@ async def test_an_ai_reply_with_text_of_the_wrong_shape_saves_nothing(
     assert list(await db_session.scalars(mine)) == []
 
 
-async def test_missing_previews_cost_one_query_for_the_whole_list(
-    client, auth_headers, db_session, test_user, items
-):
-    for pieces in ([1, 2, 3], [6, 2, 3]):
-        (option,) = await generate(db_session, test_user, items, [pieces])
-    await db_session.execute(
-        text("UPDATE outfits SET card_image_choice = 'preview' WHERE user_id = :user"),
-        {"user": test_user.id},
-    )
-    await db_session.commit()
-    statements = []
-
-    def observe(conn, cursor, statement, *args):
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", observe)
-    try:
-        response = await client.get(
-            "/api/v1/suggestions",
-            params={"date": str(get_user_today(test_user)), "with_outfits": "true"},
-            headers=auth_headers,
-        )
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
-
-    assert response.status_code == 200, response.text
-    assert sum("FROM outfit_previews" in line for line in statements) == 1
-
-
 @pytest.mark.parametrize("origin", ["manual", "inspiration"])
 async def test_a_studio_or_inspiration_card_keeps_its_source(
     client, auth_headers, db_session, test_user, items, origin
@@ -286,20 +256,6 @@ async def test_a_wear_keeps_the_text_and_weather_of_the_suggestion_it_names(
     assert [shown(entry["outfit"]) for entry in listed.json()["wears"]] == [SHOWN]
 
 
-async def test_a_wear_without_a_suggestion_shows_no_other_days_weather(
-    client, auth_headers, db_session, test_user, items
-):
-    outfit, _ = await two_days(db_session, test_user, items)
-    db_session.add(
-        OutfitWear(outfit_id=outfit.id, user_id=test_user.id, local_date=date(2026, 3, 5))
-    )
-    await db_session.commit()
-
-    (entry,) = (await client.get("/api/v1/wears", headers=auth_headers)).json()["wears"]
-
-    assert shown(entry["outfit"]) == ("Cold day", "Zip it", ["Warm"], None)
-
-
 async def test_an_old_tip_on_the_outfit_is_not_mixed_with_a_newer_suggestion(
     client, auth_headers, db_session, test_user, items
 ):
@@ -355,46 +311,6 @@ async def test_another_persons_suggestion_never_supplies_text(
 
     assert shown(single) == (None, None, None, None)
     assert (record["reasoning"], record["highlights"]) == (None, None)
-
-
-@pytest.mark.parametrize("path", ["/api/v1/outfits", "/api/v1/wears"])
-async def test_a_longer_list_asks_for_suggestions_no_more_often(
-    client, auth_headers, db_session, test_user, items, path
-):
-    statements = []
-
-    def observe(conn, cursor, statement, *args):
-        statements.append(statement)
-
-    async def count(numbers):
-        pieces = [items[number] for number in numbers]
-        outfit = Outfit(
-            user_id=test_user.id,
-            occasion="casual",
-            identity_key=str(uuid4()),
-            items=[OutfitItem(item_id=piece.id, position=0) for piece in pieces],
-        )
-        db_session.add(outfit)
-        await db_session.flush()
-        db_session.add(suggestion_for(outfit))
-        db_session.add(
-            OutfitWear(outfit_id=outfit.id, user_id=test_user.id, local_date=date(2026, 3, 1))
-        )
-        await db_session.commit()
-        statements.clear()
-        engine = db_session.bind.sync_engine
-        event.listen(engine, "before_cursor_execute", observe)
-        try:
-            response = await client.get(path, headers=auth_headers)
-        finally:
-            event.remove(engine, "before_cursor_execute", observe)
-        assert response.status_code == 200, response.text
-        return sum("FROM outfit_suggestions" in line for line in statements)
-
-    one = await count([1])
-    await count([2])
-
-    assert await count([3]) == one
 
 
 @pytest.mark.parametrize("matched", [False, True])

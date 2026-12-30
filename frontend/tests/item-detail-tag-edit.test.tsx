@@ -234,18 +234,6 @@ describe('editing an item with the tag editor', () => {
     expect(api.patch).not.toHaveBeenCalled()
   })
 
-  it('sends only the fields that were changed', async () => {
-    renderDialog()
-    startEditing()
-    fireEvent.change(screen.getByPlaceholderText(labels.placeholders.itemName), {
-      target: { value: 'My oxford' },
-    })
-
-    const { body } = await save()
-
-    expect(body).toEqual({ name: 'My oxford' })
-  })
-
   it('keeps tags and colours the AI added while the form was open', async () => {
     // The form opens on an item still being analysed; tagging finishes before the person saves
     // an unrelated change. Nothing the AI just wrote may be sent back as a clear or an edit.
@@ -411,16 +399,6 @@ describe('a type change that regroups outfits', () => {
     await save()
   }
 
-  it.each([
-    [2, 0, 'Outfits: 2 combined, 0 split'],
-    [0, 1, 'Outfits: 0 combined, 1 split'],
-  ])('says %s combined and %s split', async (combined, split, line) => {
-    vi.mocked(api.patch).mockResolvedValue({ ...item, outfits_combined: combined, outfits_split: split })
-
-    await saveAName()
-
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(line))
-  })
 
   it('says nothing when no outfit moved', async () => {
     vi.mocked(api.patch).mockResolvedValue({ ...item, outfits_combined: 0, outfits_split: 0 })

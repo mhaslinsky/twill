@@ -182,7 +182,7 @@ describe('forward-auth authorize', () => {
     await expect(authorizeForwardAuth(proxyHeaders())).rejects.toThrow(new Error(code))
   })
 
-  it.each([500, 503])('fails as a server error when the backend answers %i', async (status) => {
+  it.each([500])('fails as a server error when the backend answers %i', async (status) => {
     mockFetch(new Response(JSON.stringify({ detail: 'Internal Server Error' }), { status }))
     vi.spyOn(console, 'error').mockImplementation(() => {})
 

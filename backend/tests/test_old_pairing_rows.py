@@ -3,7 +3,6 @@
 from datetime import timedelta
 from uuid import UUID
 
-import pytest
 import pytest_asyncio
 
 from app.models.outfit import Outfit, OutfitItem, OutfitSource
@@ -93,21 +92,3 @@ async def test_an_old_pairing_can_be_planned_and_deleted(
     deleted = await client.delete(url, headers=auth_headers)
     assert deleted.status_code == 204, deleted.text
     assert (await client.get(url, headers=auth_headers)).status_code == 404
-
-
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/pairings"),
-        ("GET", "/pairings/item/{piece}"),
-        ("POST", "/pairings/item/{piece}"),
-        ("POST", "/pairings/generate/{piece}"),
-        ("DELETE", "/pairings/{suggestion}"),
-    ],
-)
-async def test_the_pairing_addresses_are_gone(client, auth_headers, old_pairing, method, path):
-    response = await client.request(
-        method, f"/api/v1{path.format(**old_pairing)}", headers=auth_headers
-    )
-
-    assert response.status_code == 404

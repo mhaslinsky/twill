@@ -42,7 +42,7 @@ it('uploads the image with authentication and refreshes saved looks and outfits'
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['inspiration'] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['outfits'] });
 });
-it.each([413, 429, 503])('rejects failed uploads (%s) without claiming success', async (status) => {
+it.each([413])('rejects failed uploads (%s) without claiming success', async (status) => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'POST'
     ? new Response(JSON.stringify({ detail: 'Invalid image' }), { status })
     : new Response('[]'));

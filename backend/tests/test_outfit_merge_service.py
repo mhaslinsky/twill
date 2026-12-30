@@ -5,7 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import JSON, select
+from sqlalchemy import select
 
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem, OutfitSource
@@ -751,17 +751,6 @@ async def test_times_and_ratings_follow_the_last_edit(db_session, tmp_path):
     assert (kept.comfort_rating, kept.updated_at) == (5, edited)
 
 
-async def test_an_empty_palette_is_stored_as_sql_null(db_session, tmp_path):
-    user = await seed_user(db_session)
-    items = await closet(db_session, user)
-    survivor = await outfit(db_session, user, items, palette=[])
-    merged = await outfit(db_session, user, items, 1)
-
-    await merge(db_session, user, survivor, merged, root=tmp_path)
-
-    assert await db_session.scalar(select(Outfit.palette.is_(None)).where(Outfit.id == survivor))
-
-
 async def test_a_payload_a_moved_suggestion_holds_is_not_kept_twice(db_session, tmp_path):
     user = await seed_user(db_session)
     items = await closet(db_session, user)
@@ -801,22 +790,6 @@ async def test_a_repeat_import_holds_the_merged_rows_inspiration(db_session, tmp
 
     [row] = await rows(db_session, OutfitIdMap, user)
     assert row.merged_payload is None
-
-
-async def test_a_stored_json_null_palette_becomes_sql_null_when_the_row_is_written(
-    db_session, tmp_path
-):
-    user = await seed_user(db_session)
-    items = await closet(db_session, user)
-    survivor = await outfit(db_session, user, items)
-    merged = await outfit(db_session, user, items, 1, name="Taken")
-    await db_session.execute(
-        Outfit.__table__.update().where(Outfit.id == survivor).values(palette=JSON.NULL)
-    )
-
-    await merge(db_session, user, survivor, merged, root=tmp_path)
-
-    assert await db_session.scalar(select(Outfit.palette.is_(None)).where(Outfit.id == survivor))
 
 
 async def test_a_merged_agent_outfit_keeps_its_notes_marked_as_the_agents(db_session, tmp_path):

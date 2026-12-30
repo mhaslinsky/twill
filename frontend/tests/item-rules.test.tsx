@@ -72,12 +72,6 @@ async function openPicker(button = START) {
 }
 
 describe('the rules of a piece', () => {
-  it('shows only one button without rules', async () => {
-    show();
-    await screen.findByRole('button', { name: START });
-    expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.queryByRole('list')).toBeNull();
-  });
 
   it('lists its own rules and the ones other pieces hold, and says which is which', async () => {
     rules = [

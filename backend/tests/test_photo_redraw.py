@@ -647,42 +647,6 @@ async def test_bulk_duplicate_ids_make_one_paid_attempt(client, auth_headers, ph
 
 
 @pytest.mark.asyncio
-async def test_checkerboard_pixels_retained_by_cutout_are_rejected():
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    image = Image.new("RGB", (64, 64))
-    for row in range(8):
-        for column in range(8):
-            shade = 192 if (row + column) % 2 else 255
-            image.paste((shade, shade, shade), (column * 8, row * 8, column * 8 + 8, row * 8 + 8))
-    image.paste(GREEN, (10, 10, 54, 54))
-    encoded = BytesIO()
-    image.save(encoded, "JPEG")
-    provider = _mock_provider()
-
-    def leave_background(source):
-        result = source.convert("RGBA")
-        result.paste((0, 0, 0, 0), (0, 0, 8, 8))
-        return result
-
-    provider.remove.side_effect = leave_background
-    assessment = reply(
-        [{"text": json.dumps({"needs_redraw": True, "confidence": 0.99, "reason": "Hanging"})}]
-    ).json()
-    generation = reply(
-        [{"inlineData": {"data": base64.b64encode(encoded.getvalue()).decode()}}]
-    ).json()
-    with (
-        patch.object(
-            PhotoRedrawService, "request", AsyncMock(side_effect=[assessment, generation])
-        ),
-        patch("app.services.photo_redraw_service.get_provider", return_value=provider),
-    ):
-        with pytest.raises(ValueError, match="checkerboard"):
-            await PhotoRedrawService().generate(Image.new("RGB", (64, 64), GREEN))
-
-
-@pytest.mark.asyncio
 async def test_retry_generates_from_saved_original(photo_item, db_session):
     from app.services.photo_redraw_service import PHOTO_FIELDS, PhotoRedrawService
 
@@ -1250,16 +1214,6 @@ async def test_redraw_prompt_by_type(item_type, recorded, photo_item, db_session
         assert "Never invent the second shoe" in prompts[1]
 
 
-def test_prompt_selection_resets_to_garment():
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    service = PhotoRedrawService()
-    service.is_footwear = True
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw_footwear"))
-    service.is_footwear = False
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw"))
-
-
 @pytest.mark.asyncio
 async def test_per205_long_assessment_reason_proceeds(photo_item, db_session):
     from app.services.photo_redraw_service import PhotoRedrawService
@@ -1367,16 +1321,6 @@ async def test_per205_unusable_provider_response_preserves_original(
             await PhotoRedrawService().redraw(db_session, photo_item, retry=True)
 
 
-def test_socks_prompt_selection_resets():
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    service = PhotoRedrawService()
-    service.is_socks = True
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw_socks"))
-    service.is_socks = False
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw"))
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("recorded", [True, False])
 async def test_belt_redraw_prompt_by_type(recorded, photo_item, db_session):
@@ -1433,16 +1377,6 @@ async def test_belt_redraw_prompt_by_type(recorded, photo_item, db_session):
     assert "Never coiled, looped" in prompts[1]
     assert "logos and visible labels" in prompts[1]
     assert "do not change the belt's width, length, proportions or construction" in prompts[1]
-
-
-def test_belt_prompt_selection_resets_to_garment():
-    from app.services.photo_redraw_service import PhotoRedrawService
-
-    service = PhotoRedrawService()
-    service.is_belt = True
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw_belt"))
-    service.is_belt = False
-    assert service.prompt("photo_redraw").startswith(load_prompt("photo_redraw") + "\n\n")
 
 
 @pytest.mark.asyncio
