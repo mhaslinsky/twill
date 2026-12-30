@@ -3,17 +3,9 @@ import { garmentImageUrl } from '@/lib/garment-image'
 
 describe('garment image size', () => {
   const images = { image_url: '/original', medium_url: '/medium', thumbnail_url: '/thumb' }
-  it('falls back from medium to thumb and from thumb to medium', () => {
+  it('falls back to an available image for each size', () => {
     expect(garmentImageUrl({ ...images, medium_url: null }, 'card')).toBe('/thumb')
     expect(garmentImageUrl({ ...images, thumbnail_url: null }, 'small')).toBe('/medium')
-  })
-  it('returns null for missing or empty images without retaining state', () => {
-    expect(garmentImageUrl(images, 'card')).toBe('/medium')
-    for (const empty of [null, undefined, {}, { image_url: '', medium_url: '', thumbnail_url: '' }]) {
-      expect(garmentImageUrl(empty, 'card')).toBeNull()
-    }
-  })
-  it('returns an available URL for every nonempty combination and size', () => {
     for (let mask = 1; mask < 8; mask++) {
       const available = {
         image_url: mask & 1 ? '/original' : null,
@@ -24,6 +16,12 @@ describe('garment image size', () => {
         expect(Object.values(available)).toContain(garmentImageUrl(available, size))
         expect(garmentImageUrl(available, size)).not.toBeNull()
       }
+    }
+  })
+  it('returns null for missing or empty images without retaining state', () => {
+    expect(garmentImageUrl(images, 'card')).toBe('/medium')
+    for (const empty of [null, undefined, {}, { image_url: '', medium_url: '', thumbnail_url: '' }]) {
+      expect(garmentImageUrl(empty, 'card')).toBeNull()
     }
   })
 })

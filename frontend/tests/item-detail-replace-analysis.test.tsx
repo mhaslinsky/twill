@@ -94,13 +94,17 @@ describe('re-analyse and replace', () => {
     expect(api.post).toHaveBeenCalledWith('/items/i1/analyze')
   })
 
-  it('tells the user when the item is cooling down after a failure', async () => {
-    vi.mocked(api.post).mockResolvedValue({ status: 'cooldown', retry_after_seconds: 42 })
+  it.each(['cooldown', 'refused'])('reports a %s response to a replacing analysis', async (result) => {
+    if (result === 'cooldown') vi.mocked(api.post).mockResolvedValue({ status: 'cooldown', retry_after_seconds: 42 })
+    else vi.mocked(api.post).mockRejectedValue(new Error('Item is archived'))
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     renderDialog()
     fireEvent.click(replaceButton())
     fireEvent.click(screen.getByRole('button', { name: itemDetail.replaceAnalysis.confirm }))
-
-    await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1))
+    const notice = result === 'cooldown' ? toast.info : toast.error
+    await waitFor(() => expect(notice).toHaveBeenCalledTimes(1))
+    if (result === 'refused') expect(toast.error).toHaveBeenCalledWith(itemDetail.actions.reanalyzeError)
+    quiet.mockRestore()
   })
 
   it('tells the user when a plain analysis already queued keeps the replace from running', async () => {
@@ -120,17 +124,6 @@ describe('re-analyse and replace', () => {
     reanalyse()
 
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith(itemDetail.actions.reanalyzeOff))
-  })
-
-  it('shows an error when the server refuses, for example an item archived in another tab', async () => {
-    vi.mocked(api.post).mockRejectedValue(new Error('Item is archived'))
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
-    renderDialog()
-    fireEvent.click(replaceButton())
-    fireEvent.click(screen.getByRole('button', { name: itemDetail.replaceAnalysis.confirm }))
-
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(itemDetail.actions.reanalyzeError))
-    quiet.mockRestore()
   })
 
   it('is disabled while the item is being analysed', () => {

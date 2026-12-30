@@ -72,17 +72,13 @@ describe('AnalysisQueuePanel', () => {
     vi.useRealTimers()
   })
 
-  it('says the queue is empty when nothing has run', () => {
-    renderPanel(progress())
-    expect(screen.getByText('idle')).toBeInTheDocument()
-    expect(screen.queryByText('nowAnalyzing')).not.toBeInTheDocument()
-  })
-
-  it('shows a queued run as waiting with no estimate yet', () => {
-    renderPanel(progress({ processing: 90, queued: 90, batch_total: 90 }))
-
-    expect(screen.getByText('batchProgress')).toBeInTheDocument()
-    expect(screen.getByText('waitingToStart')).toBeInTheDocument()
+  it.each([
+    ['idle', {}, 'idle'],
+    ['queued', { processing: 90, queued: 90, batch_total: 90 }, 'waitingToStart'],
+  ])('shows a %s queue before analysis begins', (state, values, label) => {
+    renderPanel(progress(values))
+    if (state === 'queued') expect(screen.getByText('batchProgress')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.queryByText('nowAnalyzing')).not.toBeInTheDocument()
   })
 

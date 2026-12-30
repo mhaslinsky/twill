@@ -24,7 +24,7 @@ function progress(overrides: Partial<TaggingProgress> = {}): TaggingProgress {
 }
 
 describe('deriveQueueSummary', () => {
-  it('measures the running import, not the whole wardrobe', () => {
+  it('measures batch progress, counting failures as finished', () => {
     // The reported bug: 90 new items dropped into a 200-item wardrobe. Divided
     // wardrobe-wide the run opens at 72% and moves a third of a point per item,
     // which is true and tells the user nothing.
@@ -44,25 +44,18 @@ describe('deriveQueueSummary', () => {
     expect(summary.batchDone).toBe(3)
     expect(summary.batchTotal).toBe(90)
     expect(summary.remaining).toBe(87)
-  })
-
-  it('counts failures as finished so the bar reaches the end of a partly failed run', () => {
-    const summary = deriveQueueSummary(
+    const failed = deriveQueueSummary(
       progress({ batch_total: 10, batch_completed: 7, batch_failed: 3 })
     )
-
-    expect(summary.percentComplete).toBe(100)
-    expect(summary.batchDone).toBe(7)
-    expect(summary.batchFailed).toBe(3)
+    expect(failed.percentComplete).toBe(100)
+    expect(failed.batchDone).toBe(7)
+    expect(failed.batchFailed).toBe(3)
   })
 
-  it('reports an empty run rather than dividing by zero', () => {
+  it('reports zero progress for an empty or fully queued run', () => {
     expect(deriveQueueSummary(progress()).percentComplete).toBe(0)
     expect(deriveQueueSummary(undefined).percentComplete).toBe(0)
     expect(deriveQueueSummary(undefined).batchTotal).toBe(0)
-  })
-
-  it('holds at zero while every item is still queued', () => {
     const summary = deriveQueueSummary(
       progress({ batch_total: 90, queued: 90, processing: 90 })
     )

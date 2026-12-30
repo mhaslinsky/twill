@@ -335,7 +335,7 @@ const saved = async () => {
 
 const closeSheet = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 
-it('fills the name box, and asks about the same pieces once', async () => {
+it('reuses a suggested name for the same pieces and refreshes it after a change', async () => {
   state.naming = () => Promise.resolve({ name: 'Rust city layers' });
   open();
   await ready();
@@ -345,22 +345,14 @@ it('fills the name box, and asks about the same pieces once', async () => {
   ({ sheet, box } = await openSheet());
   expect(box).toHaveValue('Rust city layers');
   expect(state.named).toEqual([['boots', 'jacket', 'jeans', 'tee']]);
-  saveFrom(sheet);
-  expect(await saved()).toMatchObject({ name: 'Rust city layers', name_is_suggestion: true });
-});
-
-it('asks again for other pieces at the next opening', async () => {
-  state.naming = () => Promise.resolve({ name: 'First look' });
-  open();
-  await ready();
-  const { box } = await openSheet();
-  await waitFor(() => expect(box).toHaveValue('First look'));
   closeSheet();
   state.naming = () => Promise.resolve({ name: 'Second look' });
   swipeTo('top', 'Polo');
-  const again = await openSheet();
-  await waitFor(() => expect(again.box).toHaveValue('Second look'));
+  ({ sheet, box } = await openSheet());
+  await waitFor(() => expect(box).toHaveValue('Second look'));
   expect(state.named).toHaveLength(2);
+  saveFrom(sheet);
+  expect(await saved()).toMatchObject({ name: 'Second look', name_is_suggestion: true });
 });
 
 it('asks for the new pieces when AI adds one behind the open sheet', async () => {
@@ -502,10 +494,15 @@ describe('what is saved is what is on screen', () => {
   });
 
   it.each([
-    ['with the top pinned', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: tee }, { type: 'PIN', row: 'top' }, { type: 'PICK', piece: dress })],
-    ['a suit over a coat', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: coat }, { type: 'PICK', piece: CLOSET[5] })],
-  ])('empties the bottom row when a one-piece is chosen %s', (_, board) => {
+    ['empties and restores the bottom around a dress with the top pinned', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: tee }, { type: 'PIN', row: 'top' }, { type: 'PICK', piece: dress }), true],
+    ['empties the bottom for a suit over a coat', run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: coat }, { type: 'PICK', piece: CLOSET[5] }), false],
+  ])('%s', (_scenario, board, restores) => {
     expect(savedIds(board)).not.toContain('jeans');
+    if (restores) {
+      const restored = boardReducer(board, { type: 'REMOVE', id: 'dress' });
+      expect(restored.held.bottom).toBe('jeans');
+      expect(savedIds(restored)).toEqual(['jeans', 'tee']);
+    }
   });
 
   it('holds in every state a few actions can reach', () => {
@@ -749,13 +746,6 @@ it('says nothing about a deleted drafted piece, under the app query settings', a
   await waitFor(() => expect(shown('top')).toBe('Old shirt'));
   await act(async () => {});
   expect(state.toast).not.toHaveBeenCalled();
-});
-
-it('brings the bottom back when a one-piece is removed from below the rows', () => {
-  const dressed = run({ type: 'PICK', piece: jeans }, { type: 'PICK', piece: tee }, { type: 'PIN', row: 'top' }, { type: 'PICK', piece: dress });
-  const board = boardReducer(dressed, { type: 'REMOVE', id: 'dress' });
-  expect(board.held.bottom).toBe('jeans');
-  expect(savedIds(board)).toEqual(['jeans', 'tee']);
 });
 
 it('shows a restored piece as it is now, not as it was loaded', async () => {

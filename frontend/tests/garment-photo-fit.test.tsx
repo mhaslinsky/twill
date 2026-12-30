@@ -108,14 +108,8 @@ describe('whole garment photos', () => {
     expect(photo).not.toHaveClass('object-cover')
     expect(photo.getAttribute('src')).toMatch(/^\/original\?signature=test/)
   })
-  it('renders the wardrobe grid photo uncropped at medium resolution', () => {
-    mount(<WardrobePage />)
-    const photo = screen.getByRole('img', { name: 'Whole garment' })
-    expect(photo).toHaveClass('object-contain')
-    expect(photo).not.toHaveClass('object-cover')
-    expect(photo).toHaveAttribute('src', '/medium')
-  })
   const views = [
+    { name: 'wardrobe grid', src: '/medium', render: () => <WardrobePage /> },
     { name: 'outfit card', src: '/medium', render: () => <OutfitCard outfit={outfit as unknown as Outfit} /> },
     { name: 'outfit history', src: '/thumb', render: () => <OutfitHistoryCard
       outfit={{ id: outfit.id, name: outfit.name, rating: null, wears: [] }}
@@ -130,13 +124,14 @@ describe('whole garment photos', () => {
     const photo = screen.getAllByRole('img', { name: 'Whole garment' })[0]
     expect(photo).toHaveClass('object-contain')
     expect(photo).not.toHaveClass('object-cover')
-    expect(photo).not.toHaveClass('group-hover:scale-105')
-    expect(photo.getAttribute('src')).toMatch(new RegExp(`^${src.replace('?', '\\?')}`))
+    if (name !== 'wardrobe grid') expect(photo).not.toHaveClass('group-hover:scale-105')
+    if (name === 'wardrobe grid') expect(photo).toHaveAttribute('src', src)
+    else expect(photo.getAttribute('src')).toMatch(new RegExp(`^${src.replace('?', '\\?')}`))
     if (name === 'outfit preview') {
       expect(screen.getAllByRole('img', { name: 'Whole garment' }).map((image) => image.getAttribute('src'))).toContain('/thumb')
     }
   })
-  it.each(views.filter((view) => view.src === '/medium'))('uses a thumbnail in $name when medium is missing', ({ render: view }) => {
+  it.each(views.filter((view) => view.src === '/medium' && view.name !== 'wardrobe grid'))('uses a thumbnail in $name when medium is missing', ({ render: view }) => {
     item.medium_url = null as unknown as string
     mount(view())
     const photo = screen.getByRole('img', { name: 'Whole garment' })

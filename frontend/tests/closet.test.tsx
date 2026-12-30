@@ -277,7 +277,7 @@ describe('the closet list', () => {
     await waitFor(() => expect(window.scrollTo).toHaveBeenCalledWith(0, 0))
   })
 
-  it('puts the controls before the pieces, and moves focus with the Filter panel', async () => {
+  it('moves focus with the Filter panel, including after clearing filters', async () => {
     open()
     const tile = await screen.findByText('Shirt i1')
     const before = (one: Element) => one.compareDocumentPosition(tile) & Node.DOCUMENT_POSITION_FOLLOWING
@@ -287,8 +287,12 @@ describe('the closet list', () => {
     const panel = screen.getByRole('region', { name: 'Filter' })
     expect(panel).toHaveFocus()
     expect(before(panel)).toBeTruthy()
-
+    fireEvent.click(button('Navy'))
+    button('Clear').focus()
+    fireEvent.click(button('Clear'))
+    expect(panel).toHaveFocus()
     fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(screen.queryByRole('region', { name: 'Filter' })).not.toBeInTheDocument()
     expect(button('Filter')).toHaveFocus()
 
     await menu('Select')
@@ -312,7 +316,7 @@ describe('the closet list', () => {
     expect(asked().search).toBeUndefined()
   })
 
-  it('takes the Closet link to the top as its own entry, and Back to the earlier place', async () => {
+  it('ends selection and keeps each history entry its filters and place through the Closet link', async () => {
     stored = Array.from({ length: 31 }, (_, index) => item(`p${index}`))
     newEntry()
     open()
@@ -321,28 +325,12 @@ describe('the closet list', () => {
     fireEvent.click(button('Load More'))
     await screen.findByText('Shirt p30')
     scrollTo(1200)
-
-    const followed = fireEvent.click(screen.getByRole('link', { name: 'bar link' }))
-
-    expect(followed).toBe(false)
+    await menu('Select')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Shirt p0' }))
+    expect(fireEvent.click(screen.getByRole('link', { name: 'bar link' }))).toBe(false)
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(window.scrollTo).toHaveBeenLastCalledWith(0, 0)
     await waitFor(() => expect(screen.queryByText('Shirt p30')).not.toBeInTheDocument())
-    scrollTo(0)
-    await act(back)
-    await screen.findByText('Shirt p30')
-    await waitFor(() => expect(window.scrollTo).toHaveBeenLastCalledWith(0, 1200))
-  })
-
-  it('keeps each history entry its own filters and place through the Closet link', async () => {
-    stored = Array.from({ length: 31 }, (_, index) => item(`p${index}`))
-    newEntry()
-    open()
-    render(<a href="/dashboard/wardrobe">bar link</a>)
-    await screen.findByText('Shirt p0')
-    fireEvent.click(button('Load More'))
-    await screen.findByText('Shirt p30')
-    scrollTo(1200)
-    fireEvent.click(screen.getByRole('link', { name: 'bar link' }))
     scrollTo(0)
     fireEvent.click(button('Tops'))
     await waitFor(() => expect(asked().group).toBe('tops'))
@@ -353,18 +341,6 @@ describe('the closet list', () => {
     expect(window.location.search).not.toContain('group')
     await screen.findByText('Shirt p30')
     await waitFor(() => expect(window.scrollTo).toHaveBeenLastCalledWith(0, 1200))
-  })
-
-  it('ends a selection when the Closet link is pressed', async () => {
-    open()
-    render(<a href="/dashboard/wardrobe">bar link</a>)
-    await screen.findByText('Shirt i1')
-    await menu('Select')
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Shirt i1' }))
-
-    fireEvent.click(screen.getByRole('link', { name: 'bar link' }))
-
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -544,21 +520,6 @@ describe('selecting several', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('Shirt i1')
   })
 
-  it('selects all matching with the group in the filters', async () => {
-    stored = Array.from({ length: 31 }, (_, index) => item(`p${index}`))
-    at('group=tops')
-    vi.mocked(api.post).mockResolvedValue({ queued: 31, skipped: 0, cooldown: 0, failed: 0, errors: [] })
-    open()
-    await screen.findByText('Shirt p0')
-    await menu('Select')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
-    fireEvent.click(button('Select all 31 matching'))
-    fireEvent.click(button('Re-analyze'))
-
-    await waitFor(() => expect(api.post).toHaveBeenCalled())
-    expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ select_all: true, filters: { group: 'tops' } })
-  })
 })
 
 describe('a delete that is running or half done', () => {
@@ -833,20 +794,6 @@ describe('filtering the closet', () => {
     expect(short).toEqual([])
   })
 
-  it('keeps focus in the sheet after Clear, so Escape still closes it', async () => {
-    await openFilters()
-    fireEvent.click(button('Navy'))
-    button('Clear').focus()
-
-    fireEvent.click(button('Clear'))
-
-    const panel = screen.getByRole('region', { name: 'Filter' })
-    // A browser drops focus from a button that turns disabled; the sheet must already hold it.
-    expect(panel).toHaveFocus()
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    expect(screen.queryByRole('region', { name: 'Filter' })).not.toBeInTheDocument()
-  })
-
   it('puts the bars under the sheet out of reach while it is open', async () => {
     render(<nav aria-label="places" />)
     await openFilters()
@@ -941,7 +888,7 @@ describe('filtering the closet', () => {
 
   it('sends a bulk action on all matching the same filters', async () => {
     stored = Array.from({ length: 31 }, (_, index) => item(`p${index}`))
-    at('colors=navy,olive&season=fall')
+    at('group=tops&colors=navy,olive&season=fall')
     vi.mocked(api.post).mockReset()
     vi.mocked(api.post).mockResolvedValue({ queued: 31, skipped: 0, cooldown: 0, failed: 0, errors: [] })
     open()
@@ -954,7 +901,7 @@ describe('filtering the closet', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalled())
     expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
-      select_all: true, filters: { colors: ['olive', 'navy'], seasons: ['fall'] },
+      select_all: true, filters: { group: 'tops', colors: ['olive', 'navy'], seasons: ['fall'] },
     })
   })
 
@@ -979,14 +926,15 @@ describe('filtering the closet', () => {
 })
 
 describe('the state of a piece', () => {
-  it.each<[string, Partial<Item>, string[]]>([
+  it.each<[string, Partial<Item>, string[], boolean?]>([
     ['needing a wash', { needs_wash: true }, ['Needs wash']],
     ['a favorite', { favorite: true }, ['Favorite']],
     ['with copies', { quantity: 3, clean_count: 2 }, ['2 of 3 clean']],
     ['waiting for analysis', { status: 'processing' }, ['Queued', 'Cancel']],
     ['failed analysis', { status: 'error', ai_error: 'timed out' }, ['Analysis Failed', 'timed out', 'Retry', 'Dismiss']],
+    ['a dismissed failure', { status: 'error' }, ['Analysis Failed'], true],
     ['failed rotation', { status: 'error', processing_kind: 'rotate' }, ['Rotation failed', 'Dismiss']],
-  ])('says so for %s', async (_, extra, lines) => {
+  ])('says so for %s', async (_, extra, lines, dismiss) => {
     stored = [item('i1', extra)]
     open()
     const tile = (await screen.findByText('Shirt i1')).closest('li') as HTMLElement
@@ -995,16 +943,10 @@ describe('the state of a piece', () => {
     if (extra.processing_kind === 'rotate') {
       expect(within(tile).queryByText('Retry')).not.toBeInTheDocument()
     }
-  })
-
-  it('hides a dismissed failure', async () => {
-    stored = [item('i1', { status: 'error' })]
-    open()
-    await screen.findByText('Analysis Failed')
-
-    fireEvent.click(button('Dismiss'))
-
-    expect(screen.queryByText('Analysis Failed')).not.toBeInTheDocument()
+    if (dismiss) {
+      fireEvent.click(button('Dismiss'))
+      expect(screen.queryByText('Analysis Failed')).not.toBeInTheDocument()
+    }
   })
 
   it.each([['sell', 'Sell'], ['donate', 'Donate'], ['split', 'Archived']])('marks a piece archived with the reason %s', async (reason, label) => {
