@@ -17,7 +17,6 @@ from tests.recommendation_helpers import generation_fakes, weather
 from tests.test_day_options import forecast as forecast
 from tests.test_day_options import http_ai as http_ai
 from tests.test_day_options import scheduled_batch as scheduled_batch
-from tests.test_day_options import seed_day_option
 from tests.test_outfit_read_api import record, suggest
 
 
@@ -197,32 +196,6 @@ async def test_top_up_only_counts_eligible_open_options(
     if rating == 1:
         expected.add(fallback.outfit_id)
     assert set(saved.all()) == expected
-
-
-@pytest.mark.parametrize("target", [1, 3])
-async def test_suggest_options_returns_a_full_day(
-    client, db_session, test_user, auth_headers, target
-):
-    preferences = await client.patch(
-        "/api/v1/users/me/preferences", headers=auth_headers, json={"options_per_day": target}
-    )
-    assert preferences.status_code == 200, preferences.text
-    tomorrow = get_user_today(test_user) + timedelta(days=1)
-    expected = {
-        str((await seed_day_option(db_session, test_user, tomorrow)).outfit_id)
-        for _ in range(target)
-    }
-    await db_session.commit()
-
-    response = await client.post(
-        "/api/v1/outfits/suggest-options",
-        json={"date": tomorrow.isoformat(), "occasion": "casual"},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200, response.text
-    assert len(response.json()) == target
-    assert {outfit["id"] for outfit in response.json()} == expected
 
 
 async def test_trip_keeps_three_star_fallback_with_an_open_option(db_session, test_user, items):

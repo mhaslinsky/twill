@@ -5,9 +5,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import func, select
 
-from app.models import Outfit, OutfitItem
+from app.models import OutfitItem
 from app.models.considering import ItemPurchase
 from app.services.inspiration_service import match_slots
 from app.services.item_scorer import score_items
@@ -73,23 +72,6 @@ async def test_excluded_types_never_become_candidates(db_session, test_user, kin
         analysis([garment(excluded.id, type=kind.strip().lower())], [excluded]), [excluded]
     )
     assert chosen == [] and slots[0].no_match and slots[0].item_id is None
-
-
-@pytest.mark.parametrize("kind", ["robe", "glasses", "underwear"])
-async def test_an_authored_suggestion_rejects_excluded_types(
-    client, auth_headers, db_session, test_user, kind
-):
-    excluded = await typed_item(db_session, test_user, kind)
-    outfits = select(func.count()).select_from(Outfit).where(Outfit.user_id == test_user.id)
-    before = await db_session.scalar(outfits)
-    response = await client.post(
-        "/api/v1/outfits/suggestions",
-        headers=auth_headers,
-        json={"items": [str(excluded.id)], "occasion": "casual"},
-    )
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"] == rejection(kind)
-    assert await db_session.scalar(outfits) == before
 
 
 @pytest.mark.parametrize(

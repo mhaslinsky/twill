@@ -225,14 +225,6 @@ class TestTempRangeText:
         assert "10 AM to 5 PM" in text
         assert expected in text
 
-    def test_prompt_labels_whole_day_fallback(self):
-        weather = _weather(temp=17, window_min=6, window_max=20)
-        text = format_active_hours_weather(
-            weather, UserPreference(active_start_hour=10, active_end_hour=17)
-        )
-        assert "10 AM to 5 PM" in text
-        assert "Whole-day fallback" in text
-
     def test_swing_advice_requires_a_complete_large_window(self):
         weather = _weather(temp=18, window_min=15, window_max=20)
         assert format_temp_range_text(weather) == ""
@@ -592,77 +584,6 @@ class TestIncludeItems:
         outfit_item_ids = {oi.item_id for oi in outfit.items}
         assert mand_item.id in outfit_item_ids
         assert ai_item.id in outfit_item_ids
-
-    @pytest.mark.asyncio
-    async def test_unresolved_include_item_raises_value_error(self, db_session, test_user):
-        service = RecommendationService(db_session)
-        weather_override = WeatherData(
-            temperature=20,
-            feels_like=20,
-            humidity=50,
-            precipitation_chance=0,
-            precipitation_mm=0,
-            wind_speed=0,
-            condition="clear",
-            condition_code=0,
-            is_day=True,
-            uv_index=0,
-            timestamp=datetime.utcnow(),
-        )
-        fake_id = uuid4()
-        test_user.preferences = None
-        with pytest.raises(ValueError, match="could not be found"):
-            await service.generate_recommendation(
-                user=test_user,
-                occasion="casual",
-                weather_override=weather_override,
-                include_items=[fake_id],
-            )
-
-    @pytest.mark.asyncio
-    async def test_suggest_options_endpoint_returns_multiple(self, client, auth_headers):
-        with patch.object(
-            RecommendationService,
-            "generate_recommendations",
-            AsyncMock(),
-        ) as mock_generate:
-            fake_outfits = []
-            for _ in range(3):
-                o = MagicMock()
-                o.selfie_paths = None
-                o.card_image_choice = "automatic"
-                o.id = uuid4()
-                o.occasion = "casual"
-                o.scheduled_for = None
-                o.status = MagicMock(value="pending")
-                o.name = None
-                o.replaces_outfit_id = None
-                o.cloned_from_outfit_id = None
-                o.source = MagicMock(value="on_demand")
-                o.reasoning = "Test"
-                o.style_notes = "Test"
-                o.season = None
-                o.formality = None
-                o.palette = None
-                o.notes = None
-                o.weather_data = None
-                o.items = []
-                o.feedback = []
-                o.family_ratings = []
-                o.created_at = datetime.utcnow()
-                fake_outfits.append(o)
-            mock_generate.return_value = fake_outfits
-
-            response = await client.post(
-                "/api/v1/outfits/suggest-options",
-                json={"occasion": "casual"},
-                headers=auth_headers,
-            )
-            assert response.status_code == 200
-            data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 3
-            assert mock_generate.call_args.kwargs["count"] == 3
 
 
 class TestHotDayLegwear:

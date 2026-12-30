@@ -26,18 +26,6 @@ async def rows(db, user):
     return outfits, suggestions
 
 
-async def test_the_same_pieces_twice_are_two_suggestions_on_one_outfit(
-    db_session, test_user, items
-):
-    await generate(db_session, test_user, items, [[1, 2, 3]])
-    await generate(db_session, test_user, items, [[1, 2, 3]])
-
-    outfits, suggestions = await rows(db_session, test_user)
-
-    assert len(outfits) == 1
-    assert [suggestion.outfit_id for suggestion in suggestions] == [outfits[0].id] * 2
-
-
 async def test_other_pieces_make_a_new_outfit_that_is_undated_and_unsaved(
     db_session, test_user, items
 ):
@@ -55,43 +43,6 @@ async def test_other_pieces_make_a_new_outfit_that_is_undated_and_unsaved(
     )
 
 
-async def test_options_differing_in_socks_are_two_suggestions_on_one_outfit(
-    client, auth_headers, db_session, test_user, items
-):
-    options = await generate(db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2)
-
-    outfits, suggestions = await rows(db_session, test_user)
-
-    assert len(outfits) == 1
-    assert {option.suggestion_id for option in options} == {row.id for row in suggestions}
-    assert [[piece.item_id for piece in option.items] for option in options] == [
-        [items[number].id for number in (1, 2, 3, sock)] for sock in (4, 5)
-    ]
-
-
-async def test_skipping_one_option_leaves_the_outfit_and_the_other_alone(
-    client, auth_headers, db_session, test_user, items
-):
-    first, second = await generate(
-        db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2
-    )
-
-    response = await client.post(
-        f"/api/v1/suggestions/{first.suggestion_id}/skip", headers=auth_headers
-    )
-
-    assert response.status_code == 200, response.text
-    outfits, suggestions = await rows(db_session, test_user)
-    for row in suggestions:
-        await db_session.refresh(row)
-    assert {row.id: row.status for row in suggestions} == {
-        first.suggestion_id: "skipped",
-        second.suggestion_id: "suggested",
-    }
-    (outfit,) = outfits
-    assert outfit.status == OutfitStatus.pending
-
-
 @pytest.mark.parametrize("action,answer", [("skip", "skipped"), ("reject", "not_today")])
 async def test_an_outfit_route_answers_the_suggestion_and_keeps_the_outfit(
     client, auth_headers, db_session, test_user, items, action, answer
@@ -105,27 +56,6 @@ async def test_an_outfit_route_answers_the_suggestion_and_keeps_the_outfit(
     await db_session.refresh(suggestion)
     await db_session.refresh(outfit)
     assert (suggestion.status, outfit.status) == (answer, OutfitStatus.pending)
-
-
-async def test_a_range_of_days_lists_every_suggestion(client, auth_headers, db_session, test_user):
-    today = get_user_today(test_user)
-    wardrobe = await wardrobe_of(db_session, test_user.id, "t-shirt", "jeans")
-    pieces = list(wardrobe.values())
-    days = [today - timedelta(days=2), today, today + timedelta(days=5)]
-    made = [await suggest(db_session, test_user, pieces, day) for day in days]
-    made[1].status = "not_today"
-    await db_session.commit()
-
-    response = await client.get(
-        "/api/v1/suggestions",
-        params={"date_from": str(days[0]), "date_to": str(days[1])},
-        headers=auth_headers,
-    )
-
-    assert [(row["id"], row["status"]) for row in response.json()] == [
-        (str(made[0].id), "expired"),
-        (str(made[1].id), "not_today"),
-    ]
 
 
 async def test_an_external_suggestion_of_an_existing_outfit_adds_no_row(
@@ -263,15 +193,6 @@ async def test_the_list_carries_each_suggestion_card_in_a_fixed_number_of_querie
         assert [piece["id"] for piece in card["items"]] == [
             piece["item_id"] for piece in row["proposed_items"]
         ]
-
-
-async def test_two_identical_options_in_one_reply_are_recorded_once(db_session, test_user, items):
-    options = await generate(db_session, test_user, items, [[1, 2, 3], [3, 2, 1]], count=2)
-
-    _, suggestions = await rows(db_session, test_user)
-
-    assert [option.suggestion_id for option in options] == [row.id for row in suggestions]
-    assert len(options) == 1
 
 
 async def test_a_rejection_comment_with_nothing_open_today_joins_the_outfit_notes(

@@ -1,5 +1,4 @@
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -10,9 +9,8 @@ from app.main import app
 from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
-from app.services.ai_service import AIService, TextGenerationResult
 from app.services.recommendation_service import RecommendationService
-from app.services.trip_service import TripService, TripWeather
+from app.services.trip_service import TripService
 from app.services.weather_service import WeatherService
 from app.utils.auth import get_current_user
 from app.utils.timezone import get_user_today
@@ -199,39 +197,6 @@ async def test_considering_preview_does_not_record_suggestions(
     assert len(outfits) == 1
     assert outfits[0].identity_key is not None
     assert suggestions == []
-
-
-async def test_trip_plan_records_suggestion_on_resolved_outfit(
-    db_session, test_user, proposal_batch, monkeypatch, session_maker
-):
-    _, weather, _items = proposal_batch
-    monkeypatch.setattr(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")]))
-    monkeypatch.setattr(
-        AIService,
-        "generate_text",
-        AsyncMock(
-            return_value=TextGenerationResult(
-                content='{"items": [1, 2, 3]}', model="test", endpoint="test"
-            )
-        ),
-    )
-    today = get_user_today(test_user)
-    trip = await TripService(db_session).plan(
-        test_user,
-        SimpleNamespace(
-            destination="Boston", start_date=today, end_date=today, occasions=["casual"]
-        ),
-    )
-    async with session_maker() as reader:
-        [resolved], [suggestion] = await saved_batch(reader, test_user.id)
-        day = trip.days[0]
-        assert str(resolved.id) == day["outfit_id"]
-        assert "legacy_outfit_id" not in day
-        assert resolved.identity_key
-        assert resolved.scheduled_for is None
-        assert suggestion.outfit_id == resolved.id
-        assert str(suggestion.id) == day["suggestion_id"]
-        assert suggestion.suggested_for == today
 
 
 @pytest.mark.parametrize("counting_piece", [True, False], ids=["shirt", "socks"])

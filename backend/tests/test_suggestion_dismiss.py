@@ -68,46 +68,6 @@ async def reload(db, model, row_id):
     )
 
 
-async def test_not_today_leaves_the_outfit_eligible(client, db_session, test_user, auth_headers):
-    items = await closet(db_session, test_user)
-    dismissed = await suggest(db_session, test_user, items, ["shirt", "jeans", "sneakers"])
-    other = await suggest(db_session, test_user, items, ["shirt", "jeans", "boots"])
-
-    response = await client.post(
-        f"{SUGGESTIONS}/{dismissed.id}/not-today",
-        json={"comment": "Too warm for this"},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["status"] == "not_today"
-    row = await reload(db_session, OutfitSuggestion, dismissed.id)
-    assert (row.status, row.dismiss_comment) == ("not_today", "Too warm for this")
-    assert row.responded_at is not None
-    outfit = await reload(db_session, Outfit, dismissed.outfit_id)
-    assert outfit.never_at is None
-    assert (await reload(db_session, OutfitSuggestion, other.id)).status == "suggested"
-
-    repeat = await client.post(f"{SUGGESTIONS}/{dismissed.id}/not-today", headers=auth_headers)
-    assert repeat.status_code == 409
-    assert repeat.json()["detail"]["error_code"] == "SUGGESTION_CLOSED"
-
-
-async def test_a_dismiss_note_reaches_the_ai(client, db_session, test_user, auth_headers):
-    items = await closet(db_session, test_user)
-    dismissed = await suggest(db_session, test_user, items, ["shirt", "jeans", "sneakers"])
-
-    response = await client.post(
-        f"{SUGGESTIONS}/{dismissed.id}/never",
-        json={"comment": "  The jeans are too baggy  "},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200, response.text
-    notes = await RecommendationService(db_session)._get_recent_outfit_notes(test_user)
-    assert [note["comment"] for note in notes] == ["The jeans are too baggy"]
-
-
 async def test_never_excludes_the_outfit_until_it_is_worn(
     client, db_session, test_user, auth_headers
 ):

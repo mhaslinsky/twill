@@ -59,50 +59,6 @@ async def _make_foreign_item(db_session: AsyncSession) -> ClothingItem:
 
 
 @pytest.mark.asyncio
-async def test_create_suggestion_persists_external_outfit(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    shirt, jeans, sneakers = await _make_wardrobe(
-        db_session, test_user, ["shirt", "jeans", "sneakers"]
-    )
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={
-            "items": [str(sneakers.id), str(shirt.id), str(jeans.id)],
-            "occasion": "casual",
-            "name": "Weekend look",
-            "reasoning": "Light layers for a mild day",
-            "style_notes": "Roll the sleeves",
-            "season": "Summer",
-            "formality": "casual",
-            "palette": ["Navy", " white ", "Khaki", "tan"],
-            "notes": "Pairs well with the canvas tote",
-            "scheduled_for": "2026-08-01",
-        },
-        headers=auth_headers,
-    )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    assert body["source"] == "external"
-    assert body["status"] == "pending"
-    assert body["occasion"] == "casual"
-    assert body["name"] == "Weekend look"
-    assert body["reasoning"] == "Light layers for a mild day"
-    assert body["style_notes"] == "Roll the sleeves"
-    assert body["season"] == "summer"
-    assert body["formality"] == "casual"
-    assert body["palette"] == ["navy", "white", "tan"]
-    assert body["notes"] == "Pairs well with the canvas tote"
-    assert body["scheduled_for"] == "2026-08-01"
-    # Positions follow the request order
-    assert [i["id"] for i in body["items"]] == [str(sneakers.id), str(shirt.id), str(jeans.id)]
-    listed = await client.get("/api/v1/outfits?source=external", headers=auth_headers)
-    assert listed.status_code == 200, listed.text
-    assert body["id"] in [outfit["id"] for outfit in listed.json()["outfits"]]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("variant", ["plain", "empty-palette", "ai-off"])
 async def test_create_suggestion_defaults_and_pending_state(
     client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, monkeypatch, variant

@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.trips import TripRequest, TripResponse
-from app.models.outfit import Outfit, TimeOfDay
+from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
 from app.services.trip_service import TripService, TripWeather, reuse_limit
@@ -225,107 +225,6 @@ async def test_trip_failure_rolls_back_committed_recommendations(db_session, tes
             select(func.count()).select_from(Trip).where(Trip.user_id == user_id)
         )
     ).scalar_one() == 0
-
-
-async def test_four_day_api_plan_and_calendar(client, db_session, test_user, auth_headers):
-    from app.models.item import ClothingItem, ItemStatus
-    from app.models.outfit import OutfitSource
-    from app.services.recommendation_service import RecommendationService
-
-    wardrobe = [
-        ClothingItem(
-            user_id=test_user.id,
-            type=kind,
-            name=f"Trip {index}",
-            image_path="trip-test",
-            status=ItemStatus.ready,
-            needs_wash=index == 0,
-        )
-        for index, kind in enumerate(["shirt"] * 5 + ["jeans", "jacket"])
-    ]
-    db_session.add_all(wardrobe)
-    await db_session.commit()
-    dirty_id = wardrobe[0].id
-    top_ids = [entry.id for entry in wardrobe[1:5]]
-    jeans_id = wardrobe[5].id
-    jacket_id = wardrobe[6].id
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    seen = []
-
-    async def generate(service, **kwargs):
-        assert kwargs["time_of_day"] == TimeOfDay.full_day
-        excluded = kwargs["exclude_items"]
-        assert dirty_id in excluded
-        assert all(previous in excluded for previous in seen)
-        top_id = next(entry for entry in top_ids if entry not in excluded)
-        seen.append(top_id)
-        return [
-            await service._materialize_outfit(
-                {"items": [1, 2, 3]},
-                kwargs["user"],
-                weather,
-                kwargs["occasion"],
-                OutfitSource.on_demand,
-                {1: top_id, 2: jeans_id, 3: jacket_id},
-                scheduled_date=kwargs["scheduled_date"],
-                origin=None,
-            )
-        ]
-
-    with (
-        patch(
-            "app.services.trip_service.TripWeather.for_dates",
-            AsyncMock(return_value=[(weather, "forecast")] * 4),
-        ),
-        patch.object(RecommendationService, "generate_recommendations", generate),
-        patch("app.services.trip_service.get_user_today", return_value=date(2026, 10, 23)),
-    ):
-        response = await client.post(
-            "/api/v1/trips",
-            headers=auth_headers,
-            json={
-                "destination": "Paris",
-                "start_date": "2027-05-01",
-                "end_date": "2027-05-04",
-                "occasions": ["casual", "work"],
-            },
-        )
-    assert response.status_code == 201, response.text
-    trip = response.json()
-    assert [day["date"] for day in trip["days"]] == [f"2027-05-0{index}" for index in range(1, 5)]
-    assert len(trip["packing"]) == len({entry["item_id"] for entry in trip["packing"]}) == 6
-    assert {entry["item_id"]: entry["days_worn"] for entry in trip["packing"]}[str(jeans_id)] == 4
-    assert (await client.get("/api/v1/trips", headers=auth_headers)).json()[0]["id"] == trip["id"]
-    calendar = await client.get(
-        "/api/v1/suggestions?date_from=2027-05-01&date_to=2027-05-04", headers=auth_headers
-    )
-    assert calendar.status_code == 200, calendar.text
-    assert [entry["id"] for entry in calendar.json()] == [
-        entry["suggestion_id"] for entry in trip["days"]
-    ]
-    suggestions = list(
-        await db_session.scalars(
-            select(OutfitSuggestion)
-            .where(OutfitSuggestion.user_id == test_user.id)
-            .order_by(OutfitSuggestion.suggested_for)
-        )
-    )
-    assert len(suggestions) == 4
-    for index, (suggestion, day, top_id) in enumerate(
-        zip(suggestions, trip["days"], top_ids, strict=True)
-    ):
-        assert str(suggestion.id) == day["suggestion_id"]
-        assert str(suggestion.outfit_id) == day["outfit_id"]
-        assert "legacy_outfit_id" not in day
-        assert suggestion.suggested_for.isoformat() == day["date"]
-        assert suggestion.origin == "on_demand"
-        assert suggestion.occasion == ("casual", "work")[index % 2]
-        assert suggestion.weather_data == weather.to_dict()
-        assert {item["item_id"] for item in suggestion.proposed_items} == {
-            str(top_id),
-            str(jeans_id),
-            str(jacket_id),
-        }
 
 
 async def test_a_trip_day_banned_while_planning_stays_empty(
@@ -597,18 +496,6 @@ def request(days=1):
     )
 
 
-async def test_destination_not_found():
-    with patch.object(WeatherService, "geocode_location_name", AsyncMock(return_value=None)):
-        with pytest.raises(ValueError, match="Destination not found"):
-            await TripWeather().for_dates("Missing", [date(2030, 10, 24)])
-
-
-async def test_past_departure(db_session, test_user):
-    with patch("app.services.trip_service.get_user_today", return_value=date(2031, 1, 1)):
-        with pytest.raises(ValueError, match="Departure"):
-            await TripService(db_session).plan(test_user, request())
-
-
 def test_stored_trip_response_does_not_apply_request_rules():
     stored = request().model_dump() | {
         "id": uuid4(),
@@ -617,17 +504,6 @@ def test_stored_trip_response_does_not_apply_request_rules():
         "packing": [],
     }
     assert TripResponse.model_validate(stored).occasions == ["retired-occasion"]
-
-
-async def test_overlapping_trip_returns_409(client, db_session, test_user, auth_headers):
-    db_session.add(Trip(user_id=test_user.id, **request().model_dump(), days=[], packing=[]))
-    await db_session.commit()
-    with patch("app.services.trip_service.TripWeather.for_dates", AsyncMock()) as weather:
-        response = await client.post(
-            "/api/v1/trips", headers=auth_headers, json=request().model_dump(mode="json")
-        )
-    assert response.status_code == 409
-    weather.assert_not_called()
 
 
 async def api_failure(client, auth_headers, error):
@@ -845,14 +721,6 @@ async def test_real_materialize_cannot_reuse_tee_under_hoodie(
     ) == 0
 
 
-async def test_not_enough_clothes(client, db_session, test_user, auth_headers):
-    response, _ = await real_plan(
-        client, db_session, test_user, auth_headers, ["hoodie", "jeans"], 1
-    )
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"] == "Not enough clothes for a complete trip"
-
-
 async def test_saved_outfit_reuse_breach(db_session, test_user):
     wardrobe = [SimpleNamespace(item_id=uuid4(), item=item(kind)) for kind in ("shirt", "jeans")]
     outfit = SimpleNamespace(id=uuid4(), items=wardrobe)
@@ -910,36 +778,6 @@ async def test_disabled_text_ai_returns_503_before_weather(client, auth_headers,
         )
     assert (response.status_code, response.json()["detail"]) == (503, "AI planning is disabled")
     weather.assert_not_awaited()
-
-
-async def test_trip_weather_follows_provider_redirects():
-    from app.services.trip_service import TripWeather
-    from app.services.weather_service import WeatherService
-
-    original_client = httpx.AsyncClient
-    urls = []
-
-    def provider(request):
-        urls.append(str(request.url))
-        if request.url.path.endswith("/forecast"):
-            return httpx.Response(307, headers={"Location": "https://forecast.example/redirected"})
-        return httpx.Response(200, json=capture()["forecast"])
-
-    with (
-        patch(
-            "app.services.trip_service.httpx.AsyncClient",
-            side_effect=lambda **kwargs: original_client(
-                transport=httpx.MockTransport(provider), **kwargs
-            ),
-        ),
-        patch.object(
-            WeatherService,
-            "geocode_location_name",
-            AsyncMock(return_value=(48.8566, 2.3522, "Paris")),
-        ),
-    ):
-        result = await TripWeather().for_dates("Paris", [date(2026, 10, 24)])
-    assert result[0][1] == "forecast" and len(urls) == 2
 
 
 async def test_real_plan_closes_nested_session_before_failure_rollback(

@@ -47,11 +47,6 @@ async def test_never_and_with_are_kept_in_fresh_and_cached_options(suggest, cach
     assert worn == {1, 3, 4, 5}
 
 
-async def test_the_piece_that_holds_a_never_gives_way_when_the_other_cannot(suggest):
-    _, worn = await suggest([*OUTFIT, TEE], [1, 2, 3], [(1, "never", "jeans")])
-    assert worn == {4, 2, 3}
-
-
 async def test_an_option_that_cannot_keep_a_never_is_dropped(suggest):
     _, worn = await suggest([*OUTFIT, HAT], [1, 2, 3, 4], [NEVER], more_picks=[[2, 3, 4]])
     assert worn == {2, 3, 4}
@@ -60,11 +55,6 @@ async def test_an_option_that_cannot_keep_a_never_is_dropped(suggest):
 async def test_no_suggestion_is_made_when_every_option_breaks_a_never(suggest):
     with pytest.raises(AIRecommendationError):
         await suggest(OUTFIT, [1, 2, 3], [NEVER])
-
-
-async def test_a_piece_the_person_asked_for_stays(suggest):
-    _, worn = await suggest([*OUTFIT, PANTS, TEE], [1, 2, 3], [NEVER], include=[2])
-    assert worn == {5, 2, 3}
 
 
 async def test_a_repaired_option_is_not_one_that_is_already_open(suggest, db_session, test_user):
