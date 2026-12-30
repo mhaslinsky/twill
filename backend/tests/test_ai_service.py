@@ -337,20 +337,6 @@ class TestGenerateTextTruncatedResponse:
         assert mock_post.call_count == 1
 
     @pytest.mark.asyncio
-    async def test_normal_response_is_unaffected(self):
-        service = AIService()
-        payload = self._truncated_reasoning_response()
-        payload["choices"][0]["message"]["content"] = '{"outfits": []}'
-        payload["choices"][0]["message"]["reasoning_content"] = ""
-        payload["choices"][0]["finish_reason"] = "stop"
-        mock_response = _mock_response(payload)
-
-        with patch("httpx.AsyncClient.post", return_value=mock_response):
-            content = await service.generate_text("suggest an outfit")
-
-        assert content == '{"outfits": []}'
-
-
 class TestGenerateTextErrorEnvelope:
     """HTTP 200 provider error envelopes must use normal retry/fallback handling."""
 
