@@ -137,9 +137,12 @@ class TestRecoverStaleProcessingItemsJobStatus:
         return _FakeJob
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("job_status", [JobStatus.not_found, JobStatus.complete])
-    async def test_never_started_condemned_when_job_is_finished_or_missing(
-        self, db_session: AsyncSession, test_user, monkeypatch, job_status
+    @pytest.mark.parametrize(
+        ("job_status", "started"),
+        [(JobStatus.not_found, False), (JobStatus.complete, False), (JobStatus.not_found, True)],
+    )
+    async def test_missing_or_finished_jobs_are_marked_as_error(
+        self, db_session: AsyncSession, test_user, monkeypatch, job_status, started
     ):
         monkeypatch.setattr(worker_module, "Job", self._fake_job_class(job_status))
         item = ClothingItem(
@@ -148,7 +151,8 @@ class TestRecoverStaleProcessingItemsJobStatus:
             image_path="test/lost.jpg",
             status=ItemStatus.processing,
             ai_job_id="fake-job-id",
-            updated_at=datetime.now(UTC) - timedelta(hours=2),
+            updated_at=datetime.now(UTC) if started else datetime.now(UTC) - timedelta(hours=2),
+            ai_started_at=datetime.now(UTC) - timedelta(hours=2) if started else None,
         )
         db_session.add(item)
         await db_session.commit()
@@ -223,34 +227,6 @@ class TestRecoverStaleProcessingItemsJobStatus:
         result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
         updated = result.scalar_one()
         assert updated.status == ItemStatus.processing
-
-    @pytest.mark.asyncio
-    async def test_started_past_cutoff_condemned_when_job_not_found(
-        self, db_session: AsyncSession, test_user, monkeypatch
-    ):
-        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.not_found))
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/crashed-worker.jpg",
-            status=ItemStatus.processing,
-            ai_job_id="fake-job-id",
-            ai_started_at=datetime.now(UTC) - timedelta(hours=2),
-        )
-        db_session.add(item)
-        await db_session.commit()
-        item_id = item.id
-
-        with (
-            patch("app.workers.worker.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await recover_stale_processing_items({"redis": _FAKE_REDIS})
-
-        db_session.expire_all()
-        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        updated = result.scalar_one()
-        assert updated.status == ItemStatus.error
 
 
 class TestRecoverStaleProcessingItemsBackgroundRemoval:
