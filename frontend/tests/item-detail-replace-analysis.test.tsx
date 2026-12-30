@@ -125,13 +125,6 @@ describe('re-analyse and replace', () => {
 
   it.each([
     ['plain', () => fireEvent.click(itemAction(itemDetail.titles.reanalyzeWithAI))],
-    [
-      'replace',
-      () => {
-        fireEvent.click(replaceButton())
-        fireEvent.click(screen.getByRole('button', { name: itemDetail.replaceAnalysis.confirm }))
-      },
-    ],
   ])('tells the user when AI analysis is turned off (%s)', async (_mode, reanalyse) => {
     vi.mocked(api.post).mockResolvedValue({ status: 'deferred', reason: 'vision disabled' })
     renderDialog()

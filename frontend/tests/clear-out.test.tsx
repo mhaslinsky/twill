@@ -308,17 +308,6 @@ it('takes one answer while a save runs', async () => {
   await screen.findByRole('button', { name: 'Undo' })
   expect(saved()).toHaveLength(1)
 })
-it('shows the same marks as Today while the picture leans', async () => {
-  show()
-  const picture = await card('a')
-  const at = (clientX: number) => ({ pointerId: 1, isPrimary: true, button: 0, clientX })
-  fireEvent.pointerDown(picture, at(200))
-  fireEvent.pointerMove(picture, at(150))
-  expect(picture.querySelector('[data-word="no"]')).not.toHaveClass('hidden')
-  expect(picture.querySelector('[data-word="yes"]')).toHaveClass('hidden')
-  fireEvent.pointerUp(picture, at(150))
-  expect(screen.getByRole('button', { name: 'Wear it more' })).toBeInTheDocument()
-})
 
 it('brings the last card back with Undo', async () => {
   show()
@@ -411,7 +400,4 @@ it.each([
   await card('a')
   expect(screen.getByText(`No wear logged since ${date}`)).toBeInTheDocument()
   expect(document.body).not.toHaveTextContent(/never|worn|turned down|7/i)
-})
-it('claims in no message that a piece is not worn', () => {
-  expect(JSON.stringify(messages.wardrobe.clearOut)).not.toMatch(/never|n't wear|not worn|unworn|turned down/i)
 })

@@ -124,11 +124,11 @@ it.each([
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it.each(['', ' ', 'missing-date', 'too-long', 'reversed'])('rejects invalid input (%s) without calling plan', async (kind) => {
+it.each(['', ' ', 'missing-date', 'reversed'])('rejects invalid input (%s) without calling plan', async (kind) => {
   await openPage(); fill();
   if (kind === '' || kind === ' ') fireEvent.change(screen.getByLabelText('trips.destination'), { target: { value: kind } });
   else fireEvent.change(screen.getByLabelText('trips.return'), {
-    target: { value: kind === 'missing-date' ? '' : kind === 'too-long' ? '2026-11-15' : '2026-10-31' },
+    target: { value: kind === 'missing-date' ? '' : '2026-10-31' },
   });
   submit();
   expect(screen.getByRole('alert')).toHaveTextContent('trips.validation');

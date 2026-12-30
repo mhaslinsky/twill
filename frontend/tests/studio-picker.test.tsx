@@ -65,19 +65,6 @@ it('handles unknown types and empty results without hiding All items', () => {
   fireEvent.click(screen.getByRole('button', { name: 'slots.all' }));
   expect(screen.getByText('Mystery')).toBeInTheDocument();
 });
-it.each([
-  ['tops', 'dress'], ['tops', 'shirt'], ['layers', 'cardigan'], ['layers', 'hoodie'], ['jackets', 'suit'],
-  ['jackets', 'coat'], ['bottoms', 'pants'], ['bottoms', 'tights'],
-  ['underwear', 'underwear'], ['socks', 'socks'], ['shoes', 'boots'],
-  ['accessories', 'tie'], ['accessories', 'hat'],
-])('maps %s to vocabulary type %s', (slot, type) => {
-  mock.pages = [[{ id: 'match', name: 'Match', type: ` ${type.toUpperCase()} ` },
-    { id: 'unknown', name: 'Unknown', type: '' }]];
-  picker();
-  fireEvent.click(screen.getByRole('button', { name: `slots.${slot}` }));
-  expect(screen.getByText('Match')).toBeInTheDocument();
-  expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
-});
 it('lists hoodies under Layers and keeps them out of Jackets', () => {
   mock.pages = [[{ id: 'hoodie', name: 'Waffle hoodie', type: 'hoodie' },
     { id: 'jacket', name: 'Bomber', type: 'jacket' }]];

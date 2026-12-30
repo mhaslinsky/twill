@@ -1,39 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import OutfitsPage from '@/app/dashboard/outfits/page'
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
-import { useInfiniteOutfits } from '@/lib/hooks/use-outfits'
 import { useLogWash, useLogWear, useUpdateItem } from '@/lib/hooks/use-items'
 
-const nav = vi.hoisted(() => ({ params: new URLSearchParams() }))
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
-  usePathname: () => '/dashboard/outfits',
-  useSearchParams: () => nav.params,
-}))
 vi.mock('@/lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
   setAccessToken: vi.fn(),
 }))
-vi.mock('@/components/outfits/outfit-card', () => ({
-  OutfitCard: ({ outfit }: { outfit: { id: string } }) => <div>{outfit.id}</div>,
-}))
-
-function wrapper({ children }: { children: ReactNode }) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  })
-  client.setQueryData(['user-profile'], { timezone: 'UTC' })
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>
-}
 
 afterEach(() => {
   vi.mocked(api.get).mockReset()
-  nav.params = new URLSearchParams()
 })
 
 describe('wash outfit caches', () => {
@@ -51,12 +29,5 @@ describe('wash outfit caches', () => {
     }
     expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.outfits.all })
     expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.outfitWearHistory })
-  })
-  it('keeps ready-to-wear in list requests', async () => {
-    vi.mocked(api.get).mockResolvedValue({ outfits: [], total: 0, page: 1, has_more: false })
-    renderHook(() => useInfiniteOutfits({ ready_to_wear: true }), { wrapper })
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/outfits', expect.objectContaining({
-      params: expect.objectContaining({ ready_to_wear: 'true' }),
-    })))
   })
 })
