@@ -14,7 +14,7 @@ function fake() {
     runner: (program, args) => {
       seen.calls.push(`${program} ${args.join(" ")}`);
       if (program === "ssh") return { status: host.reachable ? 0 : 255, stdout: host.dev };
-      return { status: 0, stdout: args[0] === "ls-remote" && host.tip ? `${host.tip}\trefs/heads/deploy/home` : "" };
+      return { status: 0, stdout: args.join(" ") === "ls-remote origin refs/heads/main" && host.tip ? `${host.tip}\trefs/heads/main` : "" };
     },
     deploy: () => {
       seen.deploys += 1;

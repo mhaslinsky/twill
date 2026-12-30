@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copySignInMaps, createSecrets, devDirectory, devSettings, scrubSql, signInTemplate } from "./dev-site.mts";
-import { lockHeld, run, type RunOptions, type Runner } from "./run.mts";
+import { liveBranch, lockHeld, run, workBranch, type RunOptions, type Runner } from "./run.mts";
 
 const usage = "Usage: deploy.mts dev [--if-changed] [--refresh-data] | live --tag <vYYYY.MM.DD[.n]> [--allow-migration]; both take [--full-build] [--dry-run]";
 const host = "wardrobe-ct";
@@ -91,7 +91,7 @@ export function deploy(args: string[], { runner = run, log = console.log, devUrl
 
   function resolveCommit() {
     if (options.mode === "dev") {
-      git("fetch", "--quiet", "origin", "deploy/home");
+      git("fetch", "--quiet", "origin", workBranch);
       return git("rev-parse", "--verify", "FETCH_HEAD^{commit}");
     }
     const ref = `refs/tags/${options.tag}`;
@@ -393,6 +393,15 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
     log("site answers");
   }
 
+  // Forced, because going back to an older release moves the branch back as well.
+  function moveLiveBranch() {
+    const push = ["push", "--quiet", "--force", "origin", `${commit}:refs/heads/${liveBranch}`];
+    if (options.dryRun) return log(`[local] git ${push.join(" ")}`);
+    if (runner("git", push, { showErrors: true }).status !== 0) {
+      throw new Error(`Live runs ${commit}, but the branch ${liveBranch} was not moved to it. Run: git ${push.join(" ")}`);
+    }
+  }
+
   const commit = resolveCommit();
   remote(`mkdir -p ${state}\nmkdir ${state}/lock || exit ${lockHeld}`, {
     step: `taking the lock (another deploy holds it; if none runs, remove ${state}/lock)`,
@@ -409,6 +418,7 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
     if (options.mode === "live") {
       startLive(commit, build(commit, scratch), options.tag, options.allowMigration);
       prune();
+      moveLiveBranch();
       return true;
     }
     const before = snapshot();

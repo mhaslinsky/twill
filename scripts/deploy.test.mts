@@ -17,7 +17,7 @@ type World = {
   free?: number; lockHeld?: boolean; heads?: string; wrongLabel?: boolean; noTag?: boolean;
   filesChanged?: boolean; baseImage?: boolean; healthFails?: number; liveChanges?: boolean; images?: string;
   migrationFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
-  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean;
+  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean; pushFails?: boolean;
 };
 
 function fake(world: World = {}) {
@@ -34,6 +34,7 @@ function fake(world: World = {}) {
     const fail = { status: 1, stdout: "" };
     if (program === "git") {
       if (args.includes("ls-remote")) return ok(world.noTag ? "" : `${commit}\trefs/tags/v2026.12.23`);
+      if (args.includes("push")) return world.pushFails ? fail : ok();
       if (args.includes("rev-parse")) return ok(commit);
       if (args.includes("diff")) return world.filesChanged ? fail : ok();
       if (args.includes("show")) return ok(line.endsWith(".template") ? template : "events {}");
@@ -182,6 +183,29 @@ test("live dumps, switches and checks in that order", () => {
   assert.deepEqual(order, [...order].sort((first, second) => first - second));
   assert.ok(order.every(position => position >= 0));
   assert.doesNotMatch(all, /alembic upgrade|docker compose.* down/);
+});
+
+const pushed = (host: { calls: string[] }) => host.calls.filter(call => call.startsWith("git push"));
+
+test("prod moves to the commit that live runs, and only then", () => {
+  const released = start(live);
+  released.go();
+  assert.deepEqual(pushed(released), [`git push --quiet --force origin ${commit}:refs/heads/prod`]);
+
+  const failed = start(live, { healthFails: 99 });
+  assert.throws(failed.go);
+  const dev = start(["dev"]);
+  dev.go();
+  const dry = start([...live, "--dry-run"]);
+  dry.go();
+  assert.deepEqual([failed, dev, dry].flatMap(pushed), []);
+});
+
+test("a prod branch that could not be moved is reported, and live stays up", () => {
+  const host = start(live, { pushFails: true });
+  assert.throws(host.go, /Live runs a{40}, but the branch prod was not moved/);
+  assert.doesNotMatch(host.output.join("\n"), /Going back/);
+  assert.match(host.all(), /rmdir \/opt\/wardrowbe-deploy\/lock/);
 });
 
 test("live goes back when the site does not answer", () => {

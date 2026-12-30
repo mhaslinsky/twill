@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, deploy/home]
+    branches: [main]
   pull_request:
-    branches: [main, master, deploy/home]
+    branches: [main]
 
 permissions:
   contents: read
@@ -34,7 +34,6 @@ jobs:
       - name: Classify changed files
         id: diff
         env:
-          BEFORE: ${{ github.event.before }}
         run: node scripts/ci-route.mts
 
   actionlint:

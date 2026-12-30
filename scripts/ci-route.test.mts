@@ -20,20 +20,16 @@ test('classifies the actual Git diff, including deleted image inputs and empty c
 
   git('init', '-q')
   writeFileSync(join(cwd, 'Dockerfile'), 'FROM scratch\n')
-  const base = commit('base')
+  commit('base')
   const pr = { GITHUB_EVENT_NAME: 'pull_request' }
-  const push = { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'main' }
-  assert.deepEqual(routeChanges({ ...push, BEFORE: '0'.repeat(40) }, cwd), { 'docs-only': false, docker: true })
   mkdirSync(join(cwd, 'docs'))
   writeFileSync(join(cwd, 'docs', 'guide.json'), '{}')
   writeFileSync(join(cwd, 'README.md'), 'docs')
-  const docs = commit('docs')
+  commit('docs')
   assert.deepEqual(routeChanges(pr, cwd), { 'docs-only': true, docker: false })
-  assert.deepEqual(routeChanges({ ...push, BEFORE: base }, cwd), { 'docs-only': false, docker: false })
   rmSync(join(cwd, 'Dockerfile'))
   commit('delete Dockerfile')
   assert.deepEqual(routeChanges(pr, cwd), { 'docs-only': false, docker: true })
-  assert.deepEqual(routeChanges({ ...push, BEFORE: docs }, cwd), { 'docs-only': false, docker: true })
   mkdirSync(join(cwd, 'backend'))
   writeFileSync(join(cwd, 'backend', 'docker-entrypoint.sh'), '#!/bin/sh\n')
   commit('entrypoint')
@@ -42,9 +38,9 @@ test('classifies the actual Git diff, including deleted image inputs and empty c
   assert.deepEqual(routeChanges(pr, cwd), { 'docs-only': false, docker: false })
 })
 
-test('deploy pushes always build, and missing or unreadable diffs fail', () => {
-  assert.deepEqual(routeChanges({ GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'deploy/home' }),
+test('pushes to main always build, and missing or unreadable diffs fail', () => {
+  assert.deepEqual(routeChanges({ GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'main' }),
     { 'docs-only': false, docker: true })
-  assert.throws(() => routeChanges({ GITHUB_EVENT_NAME: 'push' }), /base revision/u)
-  assert.throws(() => routeChanges({ GITHUB_EVENT_NAME: 'push', BEFORE: 'f'.repeat(40) }), /git diff/u)
+  assert.throws(() => routeChanges({}), /GitHub event/u)
+  assert.throws(() => routeChanges({ GITHUB_EVENT_NAME: 'pull_request' }, tmpdir()), /git diff/u)
 })

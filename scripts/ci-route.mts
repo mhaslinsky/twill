@@ -4,23 +4,14 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 export function routeChanges(env: NodeJS.ProcessEnv, cwd = process.cwd()) {
-  const { GITHUB_EVENT_NAME: event, GITHUB_REF_NAME: branch, BEFORE: before } = env
-  if (event === 'push' && branch === 'deploy/home') return { 'docs-only': false, docker: true }
+  const event = env.GITHUB_EVENT_NAME
+  if (event === 'push') return { 'docs-only': false, docker: true }
+  if (event !== 'pull_request') throw new Error('No valid GitHub event for CI routing')
 
-  let args: string[]
-  if (event === 'pull_request') {
-    args = ['diff', '--no-renames', '--name-only', '-z', 'HEAD^1', 'HEAD', '--']
-  } else if (event === 'push' && before && /^[a-f0-9]{40}$/u.test(before)) {
-    args = /^0+$/u.test(before)
-      ? ['ls-tree', '-r', '--name-only', '-z', 'HEAD']
-      : ['diff', '--no-renames', '--name-only', '-z', before, 'HEAD', '--']
-  } else {
-    throw new Error('No valid GitHub event or base revision for CI routing')
-  }
-
+  const args = ['diff', '--no-renames', '--name-only', '-z', 'HEAD^1', 'HEAD', '--']
   const paths = execFileSync('git', args, { cwd, encoding: 'utf8' }).split('\0').filter(Boolean)
   return {
-    'docs-only': event === 'pull_request' && paths.length > 0 &&
+    'docs-only': paths.length > 0 &&
       paths.every(path => path.endsWith('.md') || path.startsWith('docs/')),
     docker: paths.some(path => path.startsWith('frontend/patches/') ||
       /^(Dockerfile(?:\..+)?|\.dockerignore|docker-entrypoint\.sh|check_rembg_image\.sh|requirements.*\.txt|package(?:-lock)?\.json)$/u

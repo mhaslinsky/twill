@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-import { run, type RunOptions, type Runner } from "./run.mts";
+import { run, workBranch as branch, type RunOptions, type Runner } from "./run.mts";
 
 const repo = "mhaslinsky/wardrowbe";
-const branch = "deploy/home";
 const releaseName = /^v20\d{2}\.\d{2}\.\d{2}(\.\d+)?$/;
 const listedWithoutTag = 200;
 
