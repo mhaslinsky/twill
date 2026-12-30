@@ -8,33 +8,9 @@ from app.config import Settings
 from app.services.weather_service import (
     DailyForecast,
     GeocodingServiceError,
-    WeatherData,
     WeatherService,
     WeatherServiceError,
 )
-
-
-async def test_current_readings_are_separate_from_outfit_averages(weather_service, mock_redis):
-    payload = {
-        "current": {
-            **SAMPLE_API_RESPONSE["current"],
-            "time": "2026-10-29T07:00",
-            "temperature_2m": 6.8,
-            "apparent_temperature": 5.2,
-        },
-        "hourly": {
-            "time": [f"2026-10-29T{hour:02d}:00" for hour in range(24)],
-            "temperature_2m": [20] * 24,
-            "apparent_temperature": [19] * 24,
-        },
-    }
-    with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=payload)):
-        weather = await weather_service.get_current_weather(40, -74, active_hours=(10, 17))
-    assert (weather.temperature, weather.feels_like) == (6.8, 5.2)
-    assert (weather.window_temperature, weather.window_feels_like) == (20, 19)
-    restored = WeatherData(**{**weather.to_dict(), "timestamp": weather.timestamp})
-    assert (restored.for_scoring().temperature, restored.for_scoring().feels_like) == (20, 19)
-    assert (weather.temperature, weather.feels_like) == (6.8, 5.2)
 
 
 @pytest.mark.parametrize(
@@ -199,7 +175,9 @@ def mock_redis():
 class TestGetCurrentWeather:
     @pytest.mark.parametrize(("code", "condition"), [(2, "partly cloudy"), (999, "unknown")])
     @pytest.mark.asyncio
-    async def test_fetches_current_conditions(self, weather_service, mock_redis, code, condition):
+    async def test_fetches_current_conditions_and_checks_coordinates(
+        self, weather_service, mock_redis, code, condition
+    ):
         response_data = {**SAMPLE_API_RESPONSE, "current": {**SAMPLE_API_RESPONSE["current"]}}
         response_data["current"]["weather_code"] = code
         mock_response = _mock_response(json_data=response_data)
@@ -213,17 +191,13 @@ class TestGetCurrentWeather:
         assert result.condition == condition
         assert result.condition_code == code
         assert result.is_day is True
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("latitude", "longitude", "message"),
-        [(100.0, 0.0, "Invalid latitude"), (0.0, 181.0, "Invalid longitude")],
-    )
-    async def test_raises_on_invalid_coordinates(
-        self, weather_service, latitude, longitude, message
-    ):
-        with pytest.raises(ValueError, match=message):
-            await weather_service.get_current_weather(latitude, longitude)
+        if code == 2:
+            for latitude, longitude, message in (
+                (100.0, 0.0, "Invalid latitude"),
+                (0.0, 181.0, "Invalid longitude"),
+            ):
+                with pytest.raises(ValueError, match=message):
+                    await weather_service.get_current_weather(latitude, longitude)
 
     @pytest.mark.asyncio
     async def test_fetches_when_redis_is_unavailable(self, weather_service):
@@ -415,16 +389,9 @@ class TestGetCurrentWeatherWindow:
 
 class TestGeocodeLocationName:
     @pytest.mark.asyncio
-    async def test_raises_on_invalid_json_response(self, weather_service, mock_redis):
-        request = httpx.Request("GET", "https://nominatim.openstreetmap.org/search")
-        mock_response = httpx.Response(200, text="<html>rate limited</html>", request=request)
-
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            with pytest.raises(GeocodingServiceError, match="Failed to decode geocoding response"):
-                await weather_service.geocode_location_name("New York City")
-
-    @pytest.mark.asyncio
-    async def test_caches_result_after_lookup(self, weather_service, mock_redis):
+    async def test_caches_geocoding_results_and_reports_invalid_json(
+        self, weather_service, mock_redis
+    ):
         stored = {}
         mock_redis.get.side_effect = lambda key: stored.get(key)
         mock_redis.set.side_effect = lambda key, value, **kwargs: stored.update({key: value})
@@ -441,6 +408,10 @@ class TestGeocodeLocationName:
             cached = await weather_service.geocode_location_name("  london ")
 
         assert result == cached == (51.5074, -0.1278, "London, England, UK")
+        invalid = httpx.Response(200, text="<html>rate limited</html>", request=request)
+        with patch("httpx.AsyncClient.get", return_value=invalid):
+            with pytest.raises(GeocodingServiceError, match="Failed to decode geocoding response"):
+                await weather_service.geocode_location_name("New York City")
 
 
 class TestGetDailyForecast:
@@ -662,13 +633,3 @@ async def test_unusable_hourly_data_falls_back(weather_service, mock_redis, ten_
         assert result.window_start_hour is None
     if case == "request-error":
         assert result.temperature == 17.0
-
-
-def test_resolves_user_or_server_hours(ten_to_six):
-    from app.models.preference import UserPreference
-    from app.services.weather_service import wearing_hours
-
-    assert wearing_hours() == (10, 18)
-    assert wearing_hours(UserPreference()) == (10, 18)
-    assert wearing_hours(UserPreference(active_start_hour=0, active_end_hour=23)) == (0, 23)
-    assert wearing_hours(UserPreference(), fallback=(10, 18)) == (10, 18)

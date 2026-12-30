@@ -16,12 +16,9 @@ def app_logger():
     return logger
 
 
-def test_unknown_log_level_is_rejected():
+def test_configure_logging_validates_level_and_keeps_one_handler(app_logger):
     with pytest.raises(ValidationError):
         Settings(log_level="loud")
-
-
-def test_configure_logging_twice_keeps_one_handler(app_logger):
     configure_logging(Settings(log_level="INFO"))
     assert logging.getLogger("app.workers.worker").isEnabledFor(logging.INFO)
     assert len(app_logger.handlers) == 1
