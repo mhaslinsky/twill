@@ -46,10 +46,6 @@ class TestCleanCutout:
         assert clean_cutout(photo, cleaned).tobytes() == cleaned.tobytes()
         assert (photo.tobytes(), cutout.tobytes()) == original_bytes
 
-    def test_fully_transparent_result_is_rejected(self):
-        with pytest.raises(NoGarmentFound):
-            clean_cutout(_photo(), _cutout(shapes=[]))
-
     def test_keeps_a_large_opening(self):
         # A bag handle: the gap inside is a real opening, not fabric.
         cut = _cutout(shapes=[(20, 20, 180, 180)], holes=[(50, 50, 150, 150)])
@@ -134,15 +130,6 @@ class TestCleanCutout:
 
         assert result.getpixel((100, 100))[3] == 255
 
-    def test_an_empty_result_keeps_the_original(self):
-        with pytest.raises(NoGarmentFound):
-            clean_cutout(_photo(), _cutout(shapes=[(0, 0, 3, 3)]))
-
-    def test_only_sub_floor_components_are_rejected_after_filtering(self):
-        cutout = _cutout(shapes=[(10, 10, 19, 19), (40, 40, 49, 49)])
-        with pytest.raises(NoGarmentFound):
-            clean_cutout(_photo(), cutout)
-
     def test_a_result_of_another_size_is_scaled_to_the_photo(self):
         result = clean_cutout(_photo(), _cutout(size=(100, 100), shapes=[(20, 20, 80, 80)]))
 
@@ -187,30 +174,19 @@ class TestRedoFromOriginal:
             assert saved.size == (1800, 2400)
 
     @pytest.mark.asyncio
-    async def test_failed_removal_leaves_no_backup(self, item_with_image: ClothingItem):
-        svc = ImageService()
-        provider = MagicMock()
-        provider.remove.side_effect = lambda img: Image.new("RGBA", img.size, (0, 0, 0, 0))
-        with (
-            patch("app.services.background_removal.get_provider", return_value=provider),
-            pytest.raises(NoGarmentFound),
-        ):
-            svc.remove_background(item_with_image.image_path)
-
-        directory = svc.get_image_path(item_with_image.image_path).parent
-        assert not list(directory.glob("*_orig.jpg")) and not list(directory.glob("*.png"))
-
-    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "shapes",
+        [[], [(0, 0, 3, 3)], [(10, 10, 19, 19), (40, 40, 49, 49)]],
+        ids=["transparent", "tiny", "filtered-components"],
+    )
     async def test_filtered_empty_mask_preserves_all_stored_images(
-        self, item_with_image: ClothingItem
+        self, item_with_image: ClothingItem, shapes
     ):
         service = ImageService()
         paths = service._save_all_sizes(_photo(), item_with_image.image_path)
         before = {name: service.get_image_path(path).read_bytes() for name, path in paths.items()}
         provider = _mock_provider()
-        provider.remove.side_effect = lambda image: _cutout(
-            shapes=[(10, 10, 19, 19), (40, 40, 49, 49)]
-        )
+        provider.remove.side_effect = lambda image: _cutout(shapes=shapes)
         with (
             patch("app.services.background_removal.get_provider", return_value=provider),
             pytest.raises(NoGarmentFound),

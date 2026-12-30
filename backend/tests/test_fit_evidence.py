@@ -264,6 +264,8 @@ async def test_matching_precedence(brand, notes, required, expected):
         (["overshirt", "t-shirt", "pants", "shoes"], True),
         (["overshirt", "shirt", "pants", "shoes"], False),
         (["overshirt", "dress", "shoes"], False),
+        (["overshirt", "hoodie", "t-shirt", "pants", "shoes"], False),
+        (["hoodie", "overshirt", "t-shirt", "pants", "shoes"], False),
         (["cardigan", "dress", "shoes"], True),
         (["hoodie", "shirt", "pants", "boots"], True),
         (["shirt", "pants", "shoes", "boots"], False),
@@ -425,22 +427,6 @@ async def test_fabric_detail_uses_real_parser_sources(stored):
     result = compare(*records, "fabric_detail")
     assert result["status"] == "match"
     assert result["candidate_source_ids"] and result["reference_source_ids"]
-
-
-@pytest.mark.parametrize("anchor_type", ["overshirt", "hoodie"])
-async def test_overshirt_hoodie_combination_needs_layer_repair(anchor_type):
-    from app.services.fit_evidence_outfits import valid_outfit
-
-    user_id = uuid4()
-    garments = [
-        ClothingItem(
-            id=uuid4(), user_id=user_id, type=kind, status=ItemStatus.ready, is_archived=False
-        )
-        for kind in ("overshirt", "hoodie", "t-shirt", "pants", "shoes")
-    ]
-    anchor = next(item for item in garments if item.type == anchor_type)
-    ids = [anchor.id, *(item.id for item in garments if item != anchor)]
-    assert not valid_outfit(ids, anchor.id, {item.id: item for item in garments})
 
 
 @pytest.mark.parametrize(

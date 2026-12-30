@@ -62,9 +62,21 @@ def shown(reply):
 async def test_the_outfit_list_wear_and_record_replies_read_the_suggestion(
     client, auth_headers, db_session, test_user, items
 ):
-    outfit = await bare_outfit(db_session, test_user, items, saved_at=datetime.now(UTC))
+    outfit = await bare_outfit(
+        db_session,
+        test_user,
+        items,
+        saved_at=datetime.now(UTC),
+        reasoning="Its own",
+        style_notes="Own tip",
+    )
     db_session.add(suggestion_for(outfit, day=1, tip="Old tip"))
     db_session.add(suggestion_for(outfit, day=2))
+    db_session.add(
+        suggestion_for(
+            outfit, day=9, origin="manual", reasoning=None, ai_raw_response=None, weather_data=None
+        )
+    )
     db_session.add(
         OutfitWear(outfit_id=outfit.id, user_id=test_user.id, local_date=date(2026, 3, 2))
     )
@@ -80,20 +92,6 @@ async def test_the_outfit_list_wear_and_record_replies_read_the_suggestion(
     # The wear names no suggestion, so no day's weather is its own.
     assert [shown(entry["outfit"]) for entry in wears.json()["wears"]] == [(*SHOWN[:3], None)]
     assert (record.json()["reasoning"], record.json()["highlights"]) == ("Mild day", ["Soft"])
-
-
-async def test_a_suggestions_text_is_used_over_the_outfits_own(
-    client, auth_headers, db_session, test_user, items
-):
-    outfit = await bare_outfit(
-        db_session, test_user, items, reasoning="Its own", style_notes="Own tip"
-    )
-    db_session.add(suggestion_for(outfit))
-    await db_session.commit()
-
-    reply = (await client.get(f"/api/v1/outfits/{outfit.id}", headers=auth_headers)).json()
-
-    assert shown(reply) == SHOWN
 
 
 async def test_a_stored_tip_that_is_not_text_is_left_out(
@@ -202,24 +200,6 @@ async def replies(client, headers, outfit_id):
     single = await client.get(f"/api/v1/outfits/{outfit_id}", headers=headers)
     record = await client.get(f"/api/v1/outfit-records/{outfit_id}", headers=headers)
     return single.json(), record.json()
-
-
-async def test_a_later_suggestion_without_text_hides_nothing(
-    client, auth_headers, db_session, test_user, items
-):
-    outfit = await bare_outfit(db_session, test_user, items)
-    db_session.add(suggestion_for(outfit, day=1))
-    db_session.add(
-        suggestion_for(
-            outfit, day=9, origin="manual", reasoning=None, ai_raw_response=None, weather_data=None
-        )
-    )
-    await db_session.commit()
-
-    single, record = await replies(client, auth_headers, outfit.id)
-
-    assert shown(single) == SHOWN
-    assert record["highlights"] == ["Soft"]
 
 
 async def two_days(db, user, items):

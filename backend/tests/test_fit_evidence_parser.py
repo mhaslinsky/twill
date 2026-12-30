@@ -39,18 +39,21 @@ def test_real_keys_and_citations(key, value, kind):
 
 
 @pytest.mark.parametrize(
-    "raw,status",
+    "raw,status,check_composition",
     [
-        ("cotton 80%", "unknown"),
-        ("NaN% cotton", "unknown"),
-        ("101% cotton", "unknown"),
-        ("-10% cotton", "unknown"),
-        ("80% cotton + 30% wool", "conflict"),
-        ("cotton", "known"),
-        ("99.5% cotton, 0.5% wool", "known"),
+        ("cotton 80%", "unknown", False),
+        ("NaN% cotton", "unknown", False),
+        ("101% cotton", "unknown", False),
+        ("-10% cotton", "unknown", False),
+        ("80% cotton + 30% wool", "conflict", False),
+        ("cotton", "known", False),
+        ("99.5% cotton, 0.5% wool", "known", False),
+        ("100% cotton, 0% wool", "unknown", True),
+        ("100% cotton / wool", "conflict", True),
+        ("50.000000000000000000000000001% cotton, 50% wool", "unknown", True),
     ],
 )
-def test_compositions_and_malformed_percentages(raw, status):
+def test_compositions_and_malformed_percentages(raw, status, check_composition):
     record = parse_item(item(notes=f"Fabric: {raw}"))
     assert {fact.status for fact in record.of_kind("fiber")} == {status}
     if raw == "cotton":
@@ -58,6 +61,8 @@ def test_compositions_and_malformed_percentages(raw, status):
         assert record.composition() is None
     if raw == "99.5% cotton, 0.5% wool":
         assert record.composition() == [("cotton", "99.5"), ("wool", "0.5")]
+    if check_composition:
+        assert record.composition() is None
 
 
 def test_conflicts_and_equal_values():
@@ -74,6 +79,13 @@ def test_conflicts_and_equal_values():
     assert all(
         fact.status == "conflict" for kind in ("fiber", "size") for fact in record.of_kind(kind)
     )
+    record = parse_item(item(notes="Rating: love | Rating: great"))
+    assert all(fact.status == "conflict" and fact.conflict_ids for fact in record.of_kind("rating"))
+    garment = item(notes="Color: Light Blue")
+    garment.primary_color = "light-blue"
+    record = parse_item(garment)
+    assert record.values("color") == {"light-blue"}
+    assert all(fact.status == "known" for fact in record.of_kind("color"))
 
 
 def test_unknown_keys_labels_and_reset():
@@ -84,17 +96,6 @@ def test_unknown_keys_labels_and_reset():
     assert record.of_kind("rating")[0].value is None
     assert record.of_kind("feel") == []
     assert not parse_item(item(notes=None)).of_kind("rating")
-
-
-def test_bounds_do_not_turn_clipped_fields_into_known_facts():
-    record = parse_item(item(notes="Works: " + "x" * 301 + " | Size: " + "a" * 33))
-    assert all(fact.value is None for kind in ("feel", "size") for fact in record.of_kind(kind))
-    assert any(source.truncated and source.excerpt is None for source in record.sources.values())
-    record = parse_item(item(notes="x" * 4080 + " | Size: M" + "x" * 30))
-    assert record.notes_truncated and record.of_kind("size") == []
-    assert all(
-        source.excerpt is None or len(source.excerpt) <= 300 for source in record.sources.values()
-    )
 
 
 def test_profile_row_locators():
@@ -137,30 +138,23 @@ def test_material_detail_has_one_meaning_and_real_source(detail, kind):
 
 
 @pytest.mark.parametrize(
-    "first,second",
+    "first,second,material",
     [
-        ("80% cotton, 10% wool", "80% cotton, 10% polyester"),
-        ("60% cotton, 20% wool", "60% cotton, 20% linen"),
-        ("80% cotton", "20% wool"),
+        ("80% cotton, 10% wool", "80% cotton, 10% polyester", None),
+        ("60% cotton, 20% wool", "60% cotton, 20% linen", None),
+        ("80% cotton", "20% wool", None),
+        ("cotton", "80% wool / 20% polyester", "denim"),
+        ("100% cotton", "cotton 80%", "denim"),
+        ("cotton", "100% cotton", "denim"),
     ],
 )
-def test_fiber_sources_cannot_be_stitched(first, second):
-    record = parse_item(item(notes=f"Fabric: {first} | Fabric: {second}"))
-    assert all(fact.status == "conflict" for fact in record.of_kind("fiber"))
-    assert record.composition() is None
-
-
-@pytest.mark.parametrize(
-    "raw,status",
-    [
-        ("100% cotton, 0% wool", "unknown"),
-        ("100% cotton / wool", "conflict"),
-        ("50.000000000000000000000000001% cotton, 50% wool", "unknown"),
-    ],
-)
-def test_impossible_or_overprecise_fiber_source(raw, status):
-    record = parse_item(item(notes=f"Fabric: {raw}"))
-    assert {fact.status for fact in record.of_kind("fiber")} == {status}
+def test_distinct_fiber_sources_must_agree(first, second, material):
+    record = parse_item(item(material=material, notes=f"Fabric: {first} | Fabric: {second}"))
+    explicit = [fact for fact in record.of_kind("fiber") if fact.origin == "explicit_note"]
+    assert explicit and all(fact.status == "conflict" for fact in explicit)
+    if material:
+        assert all(fact.conflict_ids for fact in explicit)
+        assert record.of_kind("fiber")[0].status == "known"
     assert record.composition() is None
 
 
@@ -181,6 +175,14 @@ def test_cut_keeps_complete_entry_and_discards_partial_entry():
     oversized = parse_item(item(notes="Size: " + "M" * 4088 + " | Rating: dislike"))
     assert oversized.notes_truncated and oversized.of_kind("rating") == []
     assert all(fact.value is None for fact in oversized.of_kind("size"))
+    record = parse_item(item(notes="Works: " + "x" * 301 + " | Size: " + "a" * 33))
+    assert all(fact.value is None for kind in ("feel", "size") for fact in record.of_kind(kind))
+    assert any(source.truncated and source.excerpt is None for source in record.sources.values())
+    record = parse_item(item(notes="x" * 4080 + " | Size: M" + "x" * 30))
+    assert record.notes_truncated and record.of_kind("size") == []
+    assert all(
+        source.excerpt is None or len(source.excerpt) <= 300 for source in record.sources.values()
+    )
 
 
 def test_skip_reasons_and_measurements_are_sources_only():
@@ -194,19 +196,6 @@ def test_skip_reasons_and_measurements_are_sources_only():
     )
     assert [fact.kind for fact in record.facts] == ["brand"]
     assert {source.field for source in record.sources.values()} == {"brand", "reason", "neck"}
-
-
-def test_colors_use_existing_canonical_names():
-    garment = item(notes="Color: Light Blue")
-    garment.primary_color = "light-blue"
-    record = parse_item(garment)
-    assert record.values("color") == {"light-blue"}
-    assert all(fact.status == "known" for fact in record.of_kind("color"))
-
-
-def test_unreadable_repeat_conflicts_with_known_value():
-    record = parse_item(item(notes="Rating: love | Rating: great"))
-    assert all(fact.status == "conflict" and fact.conflict_ids for fact in record.of_kind("rating"))
 
 
 def test_producers_follow_user_owned_fields():
@@ -262,22 +251,6 @@ def test_stored_material_is_read_once(column, tag, field):
     fact = record.of_kind("fiber")[0]
     assert fact.value == {"name": "cotton", "percent": None} and fact.status == "known"
     assert record.sources[fact.source_id].field == field
-    assert record.composition() is None
-
-
-@pytest.mark.parametrize(
-    "first,second",
-    [
-        ("cotton", "80% wool / 20% polyester"),
-        ("100% cotton", "cotton 80%"),
-        ("cotton", "100% cotton"),
-    ],
-)
-def test_explicit_compositions_must_agree_exactly(first, second):
-    record = parse_item(item(material="denim", notes=f"Fabric: {first} | Fabric: {second}"))
-    explicit = [fact for fact in record.of_kind("fiber") if fact.origin == "explicit_note"]
-    assert explicit and all(fact.status == "conflict" and fact.conflict_ids for fact in explicit)
-    assert record.of_kind("fiber")[0].status == "known"
     assert record.composition() is None
 
 

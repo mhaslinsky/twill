@@ -21,37 +21,27 @@ def _jpeg() -> bytes:
 
 
 class TestParseMatches:
-    def test_reads_json_and_ignores_numbers_outside_the_list(self):
-        assert parse_matches('Sure! {"matches": [2, 9, 2, 1]}', 3) == [1, 0]
-
     def test_falls_back_to_a_bare_list_of_numbers(self):
         assert parse_matches("3, 1", 3) == [2, 0]
         assert parse_matches("matches: [3, 1]", 3) == [2, 0]
         assert parse_matches("[3, 1]", 3) == [2, 0]
         assert parse_matches("matches: 3, 1", 3) == [2, 0]
 
-    @pytest.mark.parametrize("answer", ["matches: [1, 2", "matches: 1, 2]", "[1, 2", "1, 2]"])
-    def test_unpaired_fallback_brackets_are_rejected(self, answer):
-        with pytest.raises(ValueError):
-            parse_matches(answer, 2)
-
-    def test_numbers_in_prose_are_not_matches(self):
-        with pytest.raises(ValueError):
-            parse_matches("It is 2 pm and I see 1 shirt", 3)
-
-    def test_an_empty_json_answer_is_final(self):
-        assert parse_matches('Item 2 looks close, but {"matches": []}', 5) == []
-
     @pytest.mark.parametrize(
-        "answer",
-        ['{"matches": 3}', '{"matches": [true, 1.5, "x", null]}'],
+        ("answer", "limit"),
+        [
+            ("matches: [1, 2", 2),
+            ("matches: 1, 2]", 2),
+            ("[1, 2", 2),
+            ("1, 2]", 2),
+            ("It is 2 pm and I see 1 shirt", 3),
+            ('{"matches": 3}', 5),
+            ('{"matches": [true, 1.5, "x", null]}', 5),
+        ],
     )
-    def test_malformed_matches_are_ignored(self, answer):
+    def test_invalid_matches_are_rejected(self, answer, limit):
         with pytest.raises(ValueError):
-            parse_matches(answer, 5)
-
-    def test_numeric_strings_still_count(self):
-        assert parse_matches('{"matches": ["2", 3]}', 5) == [1, 2]
+            parse_matches(answer, limit)
 
 
 class TestSelfieApi:
@@ -95,33 +85,6 @@ class TestSelfieApi:
         data = response.json()
         assert data["considered"] == 3
         assert sorted(item["type"] for item in data["matches"]) == ["jeans", "t-shirt"]
-
-    @pytest.mark.asyncio
-    async def test_ai_failure_is_a_clear_error(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        db_session.add(
-            ClothingItem(
-                user_id=test_user.id, type="jeans", image_path="j.jpg", status=ItemStatus.ready
-            )
-        )
-        await db_session.commit()
-        with (
-            patch(
-                "app.services.ai_service.AIService._call_with_fallback",
-                AsyncMock(return_value=(None, RuntimeError("down"), None)),
-            ),
-            patch("app.services.ai_service.AIService._preprocess_image", return_value="aGk="),
-        ):
-            response = await client.post(
-                "/api/v1/selfie",
-                files={"image": ("me.jpg", _jpeg(), "image/jpeg")},
-                headers=auth_headers,
-            )
-        assert response.status_code == 502
-        assert (
-            response.json()["detail"] == "The AI could not read the photo. Try again in a moment."
-        )
 
     @pytest.mark.asyncio
     async def test_no_photo_is_sent_while_vision_is_off(
@@ -308,8 +271,14 @@ async def test_authentication_required(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answer", ['{"matches": [1', ""], ids=["truncated-json", "empty"])
-async def test_invalid_model_reply_is_502(client, test_user, auth_headers, db_session, answer):
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [('{"matches": [1', None), ("", None), (None, RuntimeError("down"))],
+    ids=["truncated-json", "empty", "model-error"],
+)
+async def test_invalid_model_reply_is_502(
+    client, test_user, auth_headers, db_session, answer, error
+):
     db_session.add(
         ClothingItem(
             user_id=test_user.id, type="shirt", image_path="shirt.jpg", status=ItemStatus.ready
@@ -319,7 +288,7 @@ async def test_invalid_model_reply_is_502(client, test_user, auth_headers, db_se
     with (
         patch(
             "app.services.ai_service.AIService._call_with_fallback",
-            AsyncMock(return_value=(answer, None, None)),
+            AsyncMock(return_value=(answer, error, None)),
         ),
         patch("app.services.ai_service.AIService._preprocess_image", return_value="aGk="),
     ):
@@ -329,6 +298,10 @@ async def test_invalid_model_reply_is_502(client, test_user, auth_headers, db_se
             files={"image": ("me.jpg", _jpeg(), "image/jpeg")},
         )
     assert response.status_code == 502, response.text
+    if error:
+        assert (
+            response.json()["detail"] == "The AI could not read the photo. Try again in a moment."
+        )
 
 
 @pytest.mark.asyncio
@@ -454,3 +427,6 @@ async def test_prompt_treats_photo_and_wardrobe_instructions_as_data(tmp_path):
 def test_fenced_json_and_explicit_empty_matches():
     assert parse_matches('```json\n{"matches": [2, 1, 2, 99]}\n```', 2) == [1, 0]
     assert parse_matches('{"matches": []}', 2) == []
+    assert parse_matches('Sure! {"matches": [2, 9, 2, 1]}', 3) == [1, 0]
+    assert parse_matches('Item 2 looks close, but {"matches": []}', 5) == []
+    assert parse_matches('{"matches": ["2", 3]}', 5) == [1, 2]

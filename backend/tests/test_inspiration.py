@@ -89,7 +89,7 @@ def test_no_wardrobe_and_rule_exclusions_are_gaps():
         assert not chosen and slots[0].no_match
 
 
-def test_layering_adds_base_and_prevents_reuse():
+def test_layering_adds_a_base_and_marks_removed_matches_as_gaps():
     sweater, base = item("sweater"), item("t-shirt")
     slots, chosen = match_slots(
         analysis(
@@ -100,9 +100,6 @@ def test_layering_adds_base_and_prevents_reuse():
     )
     assert set(chosen) == {sweater.id, base.id}
     assert slots[1].no_match
-
-
-def test_removed_layer_match_becomes_a_gap():
     jeans, pants = item("jeans"), item("pants")
     slots, chosen = match_slots(
         analysis(
@@ -212,25 +209,6 @@ async def test_import_writes_explicit_image_and_inspiration_suggestion(inspirati
     assert suggestion.proposed_items == [
         {"item_id": str(shirt.id), "position": 0, "layer_type": None}
     ]
-
-
-async def test_same_pieces_resolve_to_one_outfit_and_two_imports(inspiration, db_session):
-    await match_shirt(inspiration, db_session)
-    first = await upload_look(inspiration)
-    second = await upload_look(inspiration)
-    assert first["id"] != second["id"]
-    assert first["outfit_id"] == second["outfit_id"]
-    outfit_ids = await db_session.scalars(
-        select(Outfit.id).where(Outfit.user_id == inspiration.user.id)
-    )
-    assert list(outfit_ids) == [UUID(first["outfit_id"])]
-    imports = list(
-        await db_session.scalars(
-            select(InspirationImport).where(InspirationImport.outfit_id == UUID(first["outfit_id"]))
-        )
-    )
-    assert {str(look.id) for look in imports} == {first["id"], second["id"]}
-    assert len({look.image_path for look in imports}) == 2
 
 
 @pytest.mark.usefixtures("before_cutover")
@@ -435,7 +413,19 @@ async def test_deleting_one_import_keeps_other_import_image(
     await match_shirt(inspiration, db_session)
     first = await upload_look(inspiration)
     second = await upload_look(inspiration)
+    assert first["id"] != second["id"]
     assert first["outfit_id"] == second["outfit_id"]
+    outfit_ids = await db_session.scalars(
+        select(Outfit.id).where(Outfit.user_id == inspiration.user.id)
+    )
+    assert list(outfit_ids) == [UUID(first["outfit_id"])]
+    imports = list(
+        await db_session.scalars(
+            select(InspirationImport).where(InspirationImport.outfit_id == UUID(first["outfit_id"]))
+        )
+    )
+    assert {str(look.id) for look in imports} == {first["id"], second["id"]}
+    assert len({look.image_path for look in imports}) == 2
     first_import = await db_session.get(InspirationImport, UUID(first["id"]))
     first_path = inspiration.path / first_import.image_path
     assert first_path.is_file()
@@ -625,18 +615,16 @@ async def test_generic_delete_removes_inspiration_image(
     assert not path.exists()
 
 
-async def test_weather_failure_returns_502(inspiration):
-    inspiration.weather.side_effect = WeatherServiceError("unavailable")
+@pytest.mark.parametrize("failure", ["missing", "malformed", "weather"])
+async def test_failed_analysis_returns_502_and_cleans_upload(inspiration, failure):
+    if failure == "weather":
+        inspiration.weather.side_effect = WeatherServiceError("unavailable")
+    else:
+        inspiration.text = None if failure == "missing" else "```"
     response = await inspiration.upload()
     assert response.status_code == 502
-
-
-@pytest.mark.parametrize("text", [None, "```"])
-async def test_failed_analysis_returns_502_and_cleans_upload(inspiration, text):
-    inspiration.text = text
-    response = await inspiration.upload()
-    assert response.status_code == 502
-    assert not list(inspiration.path.rglob("*.jpg"))
+    if failure != "weather":
+        assert not list(inspiration.path.rglob("*.jpg"))
 
 
 async def test_foreign_item_and_nonowner_access_are_rejected(

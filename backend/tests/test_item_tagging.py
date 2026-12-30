@@ -9,7 +9,7 @@ reverting a manual origin back to auto when a queued job lands after a write-bac
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from arq import Retry
@@ -38,20 +38,6 @@ async def _get_item(db_session: AsyncSession, item_id) -> ClothingItem:
     return result.scalar_one()
 
 
-class TestTaggingDefaults:
-    @pytest.mark.asyncio
-    async def test_new_item_defaults_to_pending(self, db_session: AsyncSession, test_user):
-        service = ItemService(db_session)
-        item = await service.create(
-            user_id=test_user.id,
-            item_data=ItemCreate(type="shirt"),
-            image_paths={"image_path": "test/defaults.jpg"},
-        )
-        assert item.tagging_status == TaggingStatus.pending
-        assert item.tagged_by is None
-        assert item.tagged_at is None
-
-
 class TestCreateGating:
     @pytest.mark.asyncio
     async def test_default_enqueues_and_stays_pending(self, client: AsyncClient, auth_headers):
@@ -69,17 +55,24 @@ class TestCreateGating:
         data = response.json()
         assert data["status"] == "processing"
         assert data["tagging_status"] == "pending"
+        assert data["tagged_by"] is None
+        assert data["tagged_at"] is None
         mock_redis.enqueue_job.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_skip_ai_marks_ready_and_pending(self, client: AsyncClient, auth_headers):
+    @pytest.mark.parametrize("vision_disabled", [False, True], ids=["skip-ai", "vision-disabled"])
+    async def test_no_analysis_marks_ready_and_pending(
+        self, client: AsyncClient, auth_headers, monkeypatch, vision_disabled
+    ):
+        if vision_disabled:
+            monkeypatch.setattr("app.api.items.settings", Settings(ai_vision_enabled=False))
         with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
             mock_redis = AsyncMock()
             mock_create_pool.return_value = mock_redis
             response = await client.post(
                 "/api/v1/items",
                 files={"image": ("shirt.jpg", _make_test_image_bytes(), "image/jpeg")},
-                data={"skip_ai": "true"},
+                data={} if vision_disabled else {"skip_ai": "true"},
                 headers=auth_headers,
             )
 
@@ -88,37 +81,24 @@ class TestCreateGating:
         assert data["status"] == "ready"
         assert data["tagging_status"] == "pending"
         mock_redis.enqueue_job.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_vision_disabled_marks_ready_and_pending(
-        self, client: AsyncClient, auth_headers, monkeypatch
-    ):
-        monkeypatch.setattr("app.api.items.settings", Settings(ai_vision_enabled=False))
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            response = await client.post(
-                "/api/v1/items",
-                files={"image": ("shirt.jpg", _make_test_image_bytes(), "image/jpeg")},
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201, response.json()
-        data = response.json()
-        assert data["status"] == "ready"
-        assert data["tagging_status"] == "pending"
-        mock_create_pool.assert_not_called()
+        if vision_disabled:
+            mock_create_pool.assert_not_called()
 
 
 class TestBulkCreateGating:
     @pytest.mark.asyncio
-    async def test_skip_ai_marks_ready_and_pending_without_pool(
-        self, client: AsyncClient, auth_headers
+    @pytest.mark.parametrize("vision_disabled", [False, True], ids=["skip-ai", "vision-disabled"])
+    async def test_no_analysis_marks_ready_and_pending_without_pool(
+        self, client: AsyncClient, auth_headers, monkeypatch, vision_disabled
     ):
+        if vision_disabled:
+            monkeypatch.setattr("app.api.items.settings", Settings(ai_vision_enabled=False))
         files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
         with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
             response = await client.post(
                 "/api/v1/items/bulk",
                 files=files,
-                data={"skip_ai": "true"},
+                data={} if vision_disabled else {"skip_ai": "true"},
                 headers=auth_headers,
             )
 
@@ -129,26 +109,9 @@ class TestBulkCreateGating:
         mock_create_pool.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_vision_disabled_marks_ready_and_pending_without_pool(
-        self, client: AsyncClient, auth_headers, monkeypatch
+    async def test_default_queues_and_stays_pending(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession
     ):
-        monkeypatch.setattr("app.api.items.settings", Settings(ai_vision_enabled=False))
-        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=files,
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201, response.json()
-        data = response.json()
-        assert data["results"][0]["item"]["status"] == "ready"
-        assert data["results"][0]["item"]["tagging_status"] == "pending"
-        mock_create_pool.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_default_queues_and_stays_pending(self, client: AsyncClient, auth_headers):
         files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
         with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
             mock_redis = AsyncMock()
@@ -162,8 +125,14 @@ class TestBulkCreateGating:
 
         assert response.status_code == 201, response.json()
         data = response.json()
-        assert data["results"][0]["item"]["status"] == "processing"
-        assert data["results"][0]["item"]["tagging_status"] == "pending"
+        result = data["results"][0]
+        assert result["success"] is True
+        assert result["duplicate"] is False
+        assert result["existing_item_id"] is None
+        assert result["item"]["status"] == "processing"
+        assert result["item"]["tagging_status"] == "pending"
+        item = await db_session.get(ClothingItem, UUID(result["item"]["id"]))
+        assert item.ai_job_id == "job-1"
         mock_redis.enqueue_job.assert_called_once()
 
 
@@ -266,37 +235,17 @@ class TestWriteBack:
         assert data["colors"] == ["blue"]
 
     @pytest.mark.asyncio
-    async def test_flat_empty_values_stay_pending(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="test/writeback-empty.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"colors": []},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.json()
-        data = response.json()
-        assert data["tagging_status"] == "pending"
-        assert data["tagged_by"] is None
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "tags",
-        [{"colors": []}, {"size": "M", "care_instructions": "Hand wash"}],
-        ids=["empty", "user-owned-keys-only"],
+        "payload",
+        [
+            {"colors": []},
+            {"tags": {"colors": []}},
+            {"tags": {"size": "M", "care_instructions": "Hand wash"}},
+        ],
+        ids=["flat-empty", "nested-empty", "user-owned-keys-only"],
     )
-    async def test_nested_tags_without_tag_content_stay_pending(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, tags
+    async def test_updates_without_tag_content_stay_pending(
+        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession, payload
     ):
         item = ClothingItem(
             user_id=test_user.id,
@@ -309,7 +258,7 @@ class TestWriteBack:
 
         response = await client.patch(
             f"/api/v1/items/{item.id}",
-            json={"tags": tags},
+            json=payload,
             headers=auth_headers,
         )
 

@@ -101,6 +101,7 @@ def test_leg_length_guess(bottom, inseam_cm, expected):
         (piece("socks", subtype="ankle"), "ankle"),
         (piece("socks", notes="Ankle height, white"), "ankle"),
         (piece("socks", subtype="crew"), "crew"),
+        (socks("huge", subtype="crew"), "crew"),
         (piece("socks", notes="Crew, grey heel"), "crew"),
         (piece("socks", subtype="knee-high"), "long"),
         (piece("socks", notes="Navy, over the calf"), "long"),
@@ -138,10 +139,6 @@ def test_the_persons_own_answer_wins():
     pair = piece("socks", name="No-show socks", tags={"sock_height": "long"})
     assert leg_length(chinos, INSEAM_32_CM) == PieceLength("full", guessed=False)
     assert sock_height(pair) == PieceLength("long", guessed=False)
-
-
-def test_a_stored_value_off_the_list_is_ignored():
-    assert sock_height(socks("huge", subtype="crew")) == PieceLength("crew", guessed=True)
 
 
 @pytest.mark.parametrize("kind", ["shirt", "skirt", "dress", "boots", "tights"])
@@ -287,17 +284,15 @@ def test_never_is_broken_by_the_two_together_whichever_holds_the_rule(target):
     clash = [("never_with", SHIRT.id, JEANS.id)]
     assert person_codes([SHIRT, JEANS], never) == person_codes([JEANS, SHIRT], never) == clash
     assert person_codes([SHIRT, HAT], never) == person_codes([JEANS, HAT], never) == []
+    assert person_codes(
+        [SHIRT, JEANS], [rule(SHIRT, "never", JEANS), rule(JEANS, "never", "shirt")]
+    ) == [("never_with", SHIRT.id, JEANS.id)]
 
 
 def test_never_with_its_own_type_means_the_other_pieces_of_it():
     never = [rule(SHIRT, "never", "shirt")]
     assert person_codes([SHIRT, JEANS], never) == []
     assert person_codes([SHIRT, SECOND_SHIRT], never) == [("never_with", SHIRT.id, SECOND_SHIRT.id)]
-
-
-def test_one_clash_is_told_once_however_many_rules_say_it():
-    never = [rule(SHIRT, "never", JEANS), rule(JEANS, "never", "shirt")]
-    assert person_codes([SHIRT, JEANS], never) == [("never_with", SHIRT.id, JEANS.id)]
 
 
 @pytest.mark.parametrize("target", [JEANS, "jeans"], ids=["piece", "type"])
@@ -333,9 +328,6 @@ def test_a_persons_with_wins_over_a_sock_rule():
         broken.code for broken in broken_rules([CROPPED, low], None, [rule(CROPPED, "with", crew)])
     ]
     assert codes == ["wear_with", "cropped_bottom"]
-
-
-def test_socks_put_with_the_sneakers_win_over_the_shorts():
     outfit = [SHORTS, LOW_SNEAKERS, crew := socks("crew")]
     assert [broken.code for broken in broken_rules(outfit, None)] == ["shorts_low_sneakers"]
     for target in (LOW_SNEAKERS, "sneakers", SHORTS):

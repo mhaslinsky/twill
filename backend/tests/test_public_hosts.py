@@ -31,7 +31,7 @@ def configured(**kwargs):
     )
 
 
-def test_background_links_use_recipient_host_and_fallback():
+def test_background_links_use_recipient_host_and_fallback(monkeypatch):
     config = configured()
     assert config.app_link("/dashboard", email=EMAIL) == "https://christina.haslinsky.net/dashboard"
     assert (
@@ -39,6 +39,13 @@ def test_background_links_use_recipient_host_and_fallback():
         == "https://wardrobe.haslinsky.net/dashboard"
     )
     assert config.app_link("/dashboard") == "https://wardrobe.haslinsky.net/dashboard"
+    monkeypatch.setenv("PUBLIC_HOSTS", HOSTS)
+    monkeypatch.setenv("PUBLIC_HOST_BY_EMAIL", '{" SECOND@EXAMPLE.COM ":"CHRISTINA.HASLINSKY.NET"}')
+    config = Settings(_env_file=None)
+    assert (
+        config.app_link("test", email="second@example.com")
+        == "https://christina.haslinsky.net/test"
+    )
 
 
 def test_email_footer_and_invite_use_recipient_host():
@@ -107,21 +114,6 @@ def test_outfit_and_laundry_links_use_the_owners_email():
         assert laundry.url == "https://christina.haslinsky.net/dashboard/wardrobe"
 
 
-def test_invalid_public_host_configuration_is_refused():
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, public_hosts="example.com:443")
-
-
-def test_mapping_normalizes_email_and_host_case(monkeypatch):
-    monkeypatch.setenv("PUBLIC_HOSTS", HOSTS)
-    monkeypatch.setenv("PUBLIC_HOST_BY_EMAIL", '{" SECOND@EXAMPLE.COM ":"CHRISTINA.HASLINSKY.NET"}')
-    config = Settings(_env_file=None)
-    assert (
-        config.app_link("test", email="second@example.com")
-        == "https://christina.haslinsky.net/test"
-    )
-
-
 async def test_missing_and_duplicate_hosts_are_refused(monkeypatch):
     monkeypatch.setattr(settings, "public_hosts", HOSTS)
     async with AsyncClient(
@@ -138,7 +130,7 @@ async def test_missing_and_duplicate_hosts_are_refused(monkeypatch):
         ).status_code == 400
 
 
-@pytest.mark.parametrize("hosts", [" , ", "https://invalid.example, /invalid"])
+@pytest.mark.parametrize("hosts", [" , ", "https://invalid.example, /invalid", "example.com:443"])
 def test_nonempty_invalid_host_list_fails_settings_startup(hosts):
     with pytest.raises(ValidationError, match="PUBLIC_HOSTS"):
         Settings(_env_file=None, public_hosts=hosts)
