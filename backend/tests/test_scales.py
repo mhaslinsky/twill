@@ -80,19 +80,17 @@ def test_avoid_repeat_days_bounds_are_inclusive(schema):
         schema(avoid_repeat_days=AVOID_REPEAT_DAYS_MAX + 1)
 
 
-@pytest.mark.parametrize("rating", [RATING_MIN, RATING_MAX])
-def test_rating_requests_accept_the_scale_ends(rating):
-    assert FamilyRatingRequest(rating=rating).rating == rating
-    assert FeedbackRequest(rating=rating, comfort_rating=rating, style_rating=rating)
+def test_rating_requests_enforce_the_scale_bounds():
+    for rating in (RATING_MIN, RATING_MAX):
+        assert FamilyRatingRequest(rating=rating).rating == rating
+        assert FeedbackRequest(rating=rating, comfort_rating=rating, style_rating=rating)
 
-
-@pytest.mark.parametrize("rating", [RATING_MIN - 1, RATING_MAX + 1])
-def test_rating_requests_reject_values_off_the_scale(rating):
-    with pytest.raises(ValidationError):
-        FamilyRatingRequest(rating=rating)
-    for field in ("rating", "comfort_rating", "style_rating"):
+    for rating in (RATING_MIN - 1, RATING_MAX + 1):
         with pytest.raises(ValidationError):
-            FeedbackRequest(**{field: rating})
+            FamilyRatingRequest(rating=rating)
+        for field in ("rating", "comfort_rating", "style_rating"):
+            with pytest.raises(ValidationError):
+                FeedbackRequest(**{field: rating})
 
 
 @pytest.mark.parametrize("schema", [PreferenceBase, PreferenceUpdate])
