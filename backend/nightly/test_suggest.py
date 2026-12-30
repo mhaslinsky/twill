@@ -107,6 +107,23 @@ def test_suggestion_dismiss_and_undo(account):
     assert [
         card["outfit_id"] for card in request(account, "GET", "/suggestions", params={"date": day})
     ] == [second["id"]]
+    repeated = account.post(f"/api/v1/suggestions/{first_card['id']}/not-today", json={})
+    assert repeated.status_code == 409
+    assert repeated.json()["detail"]["error_code"] == "SUGGESTION_CLOSED"
+    still_allowed = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={
+            "items": [shirt["id"], jeans["id"]],
+            "occasion": "casual",
+            "scheduled_for": day,
+            "style_notes": "Tuck it",
+        },
+    )
+    assert still_allowed["id"] == first["id"]
+    assert still_allowed["style_notes"] == "Tuck it"
     restored = request(account, "POST", f"/suggestions/{first_card['id']}/not-today/undo")
     assert restored["status"] in {"suggested", "viewed"}
     assert {
