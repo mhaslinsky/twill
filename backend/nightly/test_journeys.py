@@ -483,6 +483,7 @@ def test_another_account_cannot_change_your_wear_or_laundry(account, server):
         assert state(owner, shirt)["wear_count"] == 1
 
 
+@pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_suggestion_wear_swap_and_undo(account, ha_headers):
     shirt = add_piece(account, "t-shirt")

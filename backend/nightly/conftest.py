@@ -37,10 +37,10 @@ def pytest_configure(config):
 def pytest_collection_modifyitems(items):
     if os.environ.get("NIGHTLY_SERVER_URL"):
         for item in items:
-            if item.get_closest_marker("local_only"):
-                item.add_marker(pytest.mark.skip(reason="Runs only against an isolated server"))
-            elif item.get_closest_marker("requires_ai"):
+            if item.get_closest_marker("requires_ai"):
                 item.add_marker(pytest.mark.skip(reason="Needs the local AI stand-in"))
+            elif item.get_closest_marker("local_only"):
+                item.add_marker(pytest.mark.skip(reason="Runs only against an isolated server"))
             elif not item.get_closest_marker("no_ai"):
                 item.add_marker(pytest.mark.skip(reason="Not marked no_ai for a supplied server"))
 
