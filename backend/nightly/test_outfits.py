@@ -213,6 +213,17 @@ def test_draw_choose_and_remove_a_picture(account):
     assert (
         request(account, "GET", f"/outfit-records/{outfit_id}")["card_image_choice"] == "automatic"
     )
+    for filename, content, media_type in (
+        ("wrong.txt", b"text", "text/plain"),
+        ("broken.jpg", b"broken", "image/jpeg"),
+        ("empty.jpg", b"", "image/jpeg"),
+        ("large.jpg", b"x" * (20 * 1024 * 1024 + 1), "image/jpeg"),
+    ):
+        invalid = account.put(
+            "/api/v1/users/me/preview-photo", files={"image": (filename, content, media_type)}
+        )
+        assert invalid.status_code == 400, invalid.text
+        assert account.get("/api/v1/users/me/preview-photo").status_code == 404
     request(
         account,
         "PUT",
@@ -274,18 +285,26 @@ def test_draw_choose_and_remove_a_picture(account):
     assert feedback["comment"] == "Good fit"
     assert request(account, "GET", preview_path)["comment"] == "Good fit"
     wait_for_preference(account, "Good fit")
-    for note in ("", "", " \t\n ", " \t\n "):
-        cleared = request(
+    for note in ("", " \t\n "):
+        request(
             account,
             "POST",
             f"{preview_path}/feedback",
-            json={"kind": "comment", "note": note, "preview_created_at": drawn["created_at"]},
+            json={"kind": "comment", "note": "Good fit", "preview_created_at": drawn["created_at"]},
         )
-        assert cleared["comment"] == ""
-        kept = request(account, "GET", preview_path)
-        assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
-        image_url = drawn["image_url"].replace("/photos/", "/api/v1/", 1)
-        assert account.get(image_url).status_code == 200
+        for _attempt in range(2):
+            cleared = request(
+                account,
+                "POST",
+                f"{preview_path}/feedback",
+                json={"kind": "comment", "note": note, "preview_created_at": drawn["created_at"]},
+            )
+            assert cleared["comment"] == ""
+            kept = request(account, "GET", preview_path)
+            assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
+            for image_key in ("image_url", "medium_url"):
+                image_url = drawn[image_key].replace("/photos/", "/api/v1/", 1)
+                assert account.get(image_url).status_code == 200
     request(
         account,
         "PUT",
