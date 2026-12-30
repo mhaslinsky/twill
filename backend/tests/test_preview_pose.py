@@ -15,7 +15,7 @@ from tests.test_preview_learning import clock as clock
 from tests.test_preview_learning import closet as closet
 from tests.test_preview_learning import model as model
 from tests.test_preview_learning import plan
-from tests.test_preview_standing_wishes import POWER_STANCE, draw
+from tests.test_preview_standing_wishes import POWER_STANCE
 
 URL = "/api/v1/users/me/preferences"
 
@@ -50,49 +50,63 @@ def picks(monkeypatch):
     return offered
 
 
-@pytest.mark.parametrize("last", [None, "retired-pose", *POSES])
-def test_surprise_offers_every_pose_but_the_last(last, picks):
-    assert pose_to_draw("surprise", last) != last
-    assert picks == [[pose for pose in POSES if pose != last]]
-
-
-def test_a_chosen_pose_may_repeat(picks):
-    assert pose_to_draw("casual", "casual") == "casual"
-    assert picks == []
-
-
 @pytest.mark.parametrize("stored", [None, "retired-pose", 7, ["casual"], "surprise"])
 def test_an_unknown_stored_pose_reads_as_surprise(stored):
     assert stored_pose(stored) == "surprise"
 
 
-@pytest.mark.parametrize("lines", [[], [POWER_STANCE]], ids=["no-wishes", "wishes"])
+@pytest.mark.parametrize(
+    ("lines", "pose", "note", "layered"),
+    [
+        ([], "walking", None, True),
+        ([POWER_STANCE], "walking", None, True),
+        (["Arms crossed", "Look thinner"], "surprise", "Longer hem", False),
+    ],
+    ids=["no-wishes", "wishes", "pose-wish"],
+)
 async def test_the_pose_is_an_instruction_in_the_base_drawing_only(
     lines,
+    pose,
+    note,
+    layered,
     client,
     auth_headers,
     preview_setup,
     db_session,
     layer_transport,
     test_user_with_preferences,
+    picks,
 ):
     outfit = await configure_layers(
-        db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")]
+        db_session,
+        preview_setup,
+        [("t-shirt", "base"), ("jacket", "outer")] if layered else [("t-shirt", "base")],
     )
-    await save_setting(client, auth_headers, lines=lines, pose="walking")
+    await save_setting(client, auth_headers, lines=lines, pose=pose)
     await upload(client, auth_headers)
-    await PreviewService(db_session).generate(outfit.id, preview_setup["user"], False)
-    base, layer = [request_prompt(body) for body in layer_transport.requests]
-    assert drawn(base) == ["walking"]
-    assert "whole person is in the picture from head to feet" in base
-    assert "Draw the person in this pose" not in layer
-    wins = "which wins over any wish about pose or stance."
-    assert base.count(wins) == len(lines)
-    if lines:
-        assert base.index("</preview_preferences>") < base.index(sentence("walking"))
+    await PreviewService(db_session).generate(
+        outfit.id, preview_setup["user"], bool(note), note=note
+    )
+    prompts = [request_prompt(body) for body in layer_transport.requests]
+    assert len(prompts) == (2 if layered else 1)
+    base = prompts[0]
+    drawn_pose = "walking" if pose == "walking" else "casual"
+    assert drawn(base) == [drawn_pose]
+    if layered:
+        assert "whole person is in the picture from head to feet" in base
+        assert "Draw the person in this pose" not in prompts[1]
+        wins = "which wins over any wish about pose or stance."
+        assert base.count(wins) == len(lines)
+        if lines:
+            assert base.index("</preview_preferences>") < base.index(sentence(drawn_pose))
+    if note:
+        assert "Show every wish about build so clearly" in base
+        assert "Follow them for expression, gaze, framing and how the clothes are worn." in base
+        wishes = base.split("<preview_preferences>\n")[1].split("\n</preview_preferences>")[0]
+        assert json.loads(wishes) == lines
 
 
-async def test_surprise_never_repeats_an_outfits_last_pose(
+async def test_surprise_avoids_the_outfits_last_successful_pose(
     client,
     auth_headers,
     preview_setup,
@@ -100,6 +114,11 @@ async def test_surprise_never_repeats_an_outfits_last_pose(
     picks,
     db_session,
 ):
+    for last in (None, "retired-pose", *POSES):
+        picks.clear()
+        assert pose_to_draw("surprise", last) != last
+        assert picks == [[pose for pose in POSES if pose != last]], last
+    picks.clear()
     await upload(client, auth_headers)
     url = preview_setup["url"]
     poses = []
@@ -109,28 +128,17 @@ async def test_surprise_never_repeats_an_outfits_last_pose(
         poses += drawn(provider.call_args.args[1])
         saved = await db_session.get(OutfitPreview, preview_setup["outfit"], populate_existing=True)
         assert saved.usage["_pose"] == poses[-1]
+        if len(poses) == 1:
+            provider.side_effect = RuntimeError("down")
+            failed = await client.post(url + "?regenerate=true", headers=auth_headers)
+            assert failed.status_code == 502
+            provider.side_effect = None
+        elif len(poses) == 2:
+            assert "casual" not in picks[-1] and "pockets" in picks[-1]
     assert poses == ["casual", "pockets", "casual", "pockets"]
 
 
-async def test_a_failed_redraw_does_not_count_as_the_last_pose(
-    client,
-    auth_headers,
-    preview_setup,
-    provider,
-    picks,
-):
-    await upload(client, auth_headers)
-    url = preview_setup["url"]
-    assert (await client.post(url, headers=auth_headers)).status_code == 200
-    provider.side_effect = RuntimeError("down")
-    failed = await client.post(url + "?regenerate=true", headers=auth_headers)
-    assert failed.status_code == 502
-    provider.side_effect = None
-    assert (await client.post(url + "?regenerate=true", headers=auth_headers)).status_code == 200
-    assert "casual" not in picks[-1] and "pockets" in picks[-1]
-
-
-async def test_a_redraw_pose_is_for_one_drawing(
+async def test_redraw_pose_is_temporary_and_a_chosen_pose_may_repeat(
     client,
     auth_headers,
     preview_setup,
@@ -141,10 +149,11 @@ async def test_a_redraw_pose_is_for_one_drawing(
     before = await save_setting(client, auth_headers, pose="relaxed")
     url = preview_setup["url"] + "?regenerate=true"
     seen = []
-    for body in ({"pose": "power"}, {"note": ""}, {"pose": "surprise"}):
+    for body in ({"pose": "power"}, {"note": ""}, {"pose": "surprise"}, {"pose": "casual"}):
         assert (await client.post(url, headers=auth_headers, json=body)).status_code == 200
         seen += drawn(provider.call_args.args[1])
-    assert seen == ["power", "relaxed", "casual"]
+    assert seen == ["power", "relaxed", "casual", "casual"]
+    assert len(picks) == 1
     after = (await client.get(URL, headers=auth_headers)).json()["preview_preferences"]
     assert after == before
 
@@ -245,30 +254,3 @@ async def test_a_save_that_leaves_the_pose_out_keeps_it(client, test_user, auth_
         URL, headers=auth_headers, json={"preview_preferences": older_client}
     )
     assert response.json()["preview_preferences"]["pose"] == "power"
-
-
-async def test_a_pose_wish_does_not_change_the_drawn_pose(
-    client,
-    auth_headers,
-    preview_setup,
-    db_session,
-    layer_transport,
-    test_user_with_preferences,
-    picks,
-):
-    await draw(
-        client,
-        auth_headers,
-        preview_setup,
-        db_session,
-        test_user_with_preferences,
-        [("t-shirt", "base")],
-        ["Arms crossed", "Look thinner"],
-        "Longer hem",
-    )
-    prompt = request_prompt(layer_transport.requests[0])
-    assert drawn(prompt) == ["casual"]
-    assert "Show every wish about build so clearly" in prompt
-    assert "Follow them for expression, gaze, framing and how the clothes are worn." in prompt
-    wishes = prompt.split("<preview_preferences>\n")[1].split("\n</preview_preferences>")[0]
-    assert json.loads(wishes) == ["Arms crossed", "Look thinner"]

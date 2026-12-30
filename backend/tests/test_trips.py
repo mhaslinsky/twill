@@ -167,12 +167,6 @@ async def test_null_or_short_forecast_series_falls_back(field, value):
     assert [source for _, source in await weather_request(forecast)] == ["climate", "climate"]
 
 
-@pytest.mark.parametrize("payload", [{}, {"hourly": {}}, {"hourly": {"time": ["malformed"]}}])
-async def test_malformed_weather_is_provider_error(payload):
-    with pytest.raises(WeatherServiceError):
-        await weather_request(payload)
-
-
 async def test_trip_failure_rolls_back_committed_recommendations(db_session, test_user):
     request = TripRequest(
         destination="Paris",
@@ -877,8 +871,13 @@ async def test_saved_outfit_reuse_breach(db_session, test_user):
             await TripService(db_session).plan(test_user, request(2))
 
 
-@pytest.mark.parametrize("content", [b"not json", b"{}", b'{"hourly": {}}'])
-async def test_invalid_json_weather_maps_to_503(client, auth_headers, content):
+@pytest.mark.parametrize(
+    "content", [b"not json", b"{}", b'{"hourly": {}}', b'{"hourly": {"time": ["malformed"]}}']
+)
+async def test_unusable_weather_response_maps_to_503(client, auth_headers, content):
+    if content != b"not json":
+        with pytest.raises(WeatherServiceError):
+            await weather_request(json.loads(content))
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=content))
     provider = httpx.AsyncClient(transport=transport)
     with (
