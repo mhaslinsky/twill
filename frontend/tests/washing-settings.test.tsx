@@ -94,9 +94,9 @@ it.each([{ types: [] }, { types: [{ type: 'unknown', count: 1 }] }])('shows an e
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
 });
 
-it('shows role defaults and saves an override without changing laundry settings', () => {
+it('shows role defaults and preserves other types when saving overrides', () => {
   state.types = [{ type: 'socks', count: 2 }, { type: 'hat', count: 1 }];
-  render(<WashingSettings {...modeProps} values={{}} defaults={defaults} onChange={change} />);
+  const view = render(<WashingSettings {...modeProps} values={{}} defaults={defaults} onChange={change} />);
   const [socks, hat] = screen.getAllByRole('switch', { name: 'washing.countsTowardOutfitForType' });
   expect(socks).not.toBeChecked();
   expect(hat).not.toBeChecked();
@@ -104,12 +104,7 @@ it('shows role defaults and saves an override without changing laundry settings'
   expect(changeIdentity).toHaveBeenCalledWith({ socks: true });
   expect(change).not.toHaveBeenCalled();
   expect(changeMode).not.toHaveBeenCalled();
-});
-
-it('honors explicit false and preserves other types when toggling', () => {
-  state.types = [{ type: 'socks', count: 2 }, { type: 'hat', count: 1 }];
-  render(<WashingSettings {...modeProps} identityTypes={{ socks: true, hat: false }} values={{}} defaults={defaults} onChange={change} />);
-  const [socks, hat] = screen.getAllByRole('switch', { name: 'washing.countsTowardOutfitForType' });
+  view.rerender(<WashingSettings {...modeProps} identityTypes={{ socks: true, hat: false }} values={{}} defaults={defaults} onChange={change} />);
   expect(socks).toBeChecked();
   expect(hat).not.toBeChecked();
   fireEvent.click(socks);

@@ -90,23 +90,15 @@ describe('refreshing photo views when a listed photo job finishes', () => {
     }
   )
 
-  it('leaves the views alone when nothing was processing', async () => {
+  it.each([
+    ['nothing was processing', 'ready'],
+    ['a tagging analysis was processing', 'processing'],
+  ])('leaves the views alone when %s', async (_case, initialStatus) => {
     vi.mocked(api.get)
-      .mockResolvedValueOnce(listResponse(listItem('ready', null)))
+      .mockResolvedValueOnce(listResponse(listItem(initialStatus, null)))
       .mockResolvedValueOnce(listResponse(listItem('ready', null)))
     const { result, timesInvalidated, refetch } = setup()
-    await waitFor(() => expect(result.current.data?.items[0].status).toBe('ready'))
-    await refetch()
-
-    for (const key of PHOTO_VIEW_KEYS) expect(timesInvalidated(key)).toBe(0)
-  })
-
-  it('ignores an item that finishes a tagging analysis', async () => {
-    vi.mocked(api.get)
-      .mockResolvedValueOnce(listResponse(listItem('processing', null)))
-      .mockResolvedValueOnce(listResponse(listItem('ready', null)))
-    const { result, timesInvalidated, refetch } = setup()
-    await waitFor(() => expect(result.current.data?.items[0].status).toBe('processing'))
+    await waitFor(() => expect(result.current.data?.items[0].status).toBe(initialStatus))
     await refetch()
     await waitFor(() => expect(result.current.data?.items[0].status).toBe('ready'))
 

@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,23 +87,14 @@ describe("ProfileLocaleSync", () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it("does not ask for a profile before sign-in", async () => {
-    session.status = "unauthenticated";
+  it.each(["before sign-in", "after backend sync fails"])("does not ask for a profile %s", async (condition) => {
+    if (condition === "before sign-in") session.status = "unauthenticated";
+    else session.token = null;
 
     renderSync();
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {});
     expect(api.get).not.toHaveBeenCalled();
-    expect(api.patch).not.toHaveBeenCalled();
-  });
-
-  it("does not ask for a profile when the backend sync failed", async () => {
-    session.token = null;
-
-    renderSync();
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(api.get).not.toHaveBeenCalled();
+    if (condition === "before sign-in") expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("does not write back the language of a tab another tab has since switched away from", async () => {

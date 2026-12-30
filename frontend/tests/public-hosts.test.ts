@@ -23,9 +23,15 @@ beforeEach(() => {
 afterEach(() => { process.env = { ...originalEnv }; global.fetch = originalFetch; });
 
 describe('public hostname routing', () => {
-  it.each(HOSTS)('keeps logout on %s and uses HTTPS', async (host) => {
+  it.each(HOSTS)('routes logout from %s using the host list or fallback', async (host) => {
     const response = await logout(request(host, '/auth/logout'));
     expect(response.headers.get('location')).toBe(`https://${host}/login?loggedOut=1`);
+    if (host === HOSTS[1]) {
+      delete process.env.PUBLIC_HOSTS;
+      expect((await logout(request(host, '/auth/logout'))).headers.get('location')).toBe(`https://${HOSTS[0]}/login?loggedOut=1`);
+      process.env.PUBLIC_HOSTS = '';
+      expect((await logout(request(host, '/auth/logout'))).headers.get('location')).toBe(`https://${HOSTS[0]}/login?loggedOut=1`);
+    }
   });
   it.each(['/login', '/dashboard', '/api/auth/session', '/asset.jpg', '/auth/logout'])('refuses an unknown host on %s', async (path) => {
     expect((await middleware(request('attacker.example', path))).status).toBe(400);
@@ -50,12 +56,6 @@ describe('public hostname routing', () => {
   });
   it('leaves the localhost root health check working', async () => {
     expect((await middleware(request('localhost:3000', '/'))).status).toBe(200);
-  });
-  it('keeps the canonical logout fallback when the host list is unset or reset', async () => {
-    delete process.env.PUBLIC_HOSTS;
-    expect((await logout(request(HOSTS[1], '/auth/logout'))).headers.get('location')).toBe(`https://${HOSTS[0]}/login?loggedOut=1`);
-    process.env.PUBLIC_HOSTS = '';
-    expect((await logout(request(HOSTS[1], '/auth/logout'))).headers.get('location')).toBe(`https://${HOSTS[0]}/login?loggedOut=1`);
   });
   it('refuses missing and malformed public hosts instead of trusting forwarded headers', async () => {
     const missing = request(HOSTS[0]); missing.headers.delete('host');

@@ -84,54 +84,30 @@ describe('login page in forward-auth mode', () => {
     expect(auth.signIn).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the missing-headers error when the proxy sign-in fails', async () => {
-    auth.signIn.mockResolvedValue({ ok: false, error: 'CredentialsSignin', status: 401, url: null })
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.headersMissing')).toBeInTheDocument()
-  })
-
-  it('shows a server error instead of blaming the proxy when the backend fails', async () => {
-    auth.signIn.mockResolvedValue({ ok: false, error: FORWARD_AUTH_SERVER_ERROR, status: 401, url: null })
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.serverError')).toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.headersMissing')).not.toBeInTheDocument()
-  })
-
   it.each([
-    [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict'],
-    [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict'],
-  ])('shows the %s conflict instead of a server error', async (error, message) => {
+    ['CredentialsSignin', 'forwardAuth.headersMissing', []],
+    [FORWARD_AUTH_SERVER_ERROR, 'forwardAuth.serverError', ['forwardAuth.headersMissing']],
+    [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict', ['forwardAuth.serverError', 'forwardAuth.headersMissing']],
+    [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict', ['forwardAuth.serverError', 'forwardAuth.headersMissing']],
+  ])('shows the matching error for %s', async (error, message, absent) => {
     auth.signIn.mockResolvedValue({ ok: false, error, status: 401, url: null })
 
     renderLogin()
 
     expect(await screen.findByText(message)).toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.serverError')).not.toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.headersMissing')).not.toBeInTheDocument()
+    for (const otherMessage of absent) expect(screen.queryByText(otherMessage)).not.toBeInTheDocument()
   })
 
   it.each([
     [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict'],
     [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict'],
-  ])('shows the %s conflict carried in the error query parameter', async (error, message) => {
+    [FORWARD_AUTH_SERVER_ERROR, 'forwardAuth.serverError'],
+  ])('shows the %s error carried in the query parameter', async (error, message) => {
     nav.params = new URLSearchParams(`error=${error}`)
 
     renderLogin()
 
     expect(await screen.findByText(message)).toBeInTheDocument()
-    expect(auth.signIn).not.toHaveBeenCalled()
-  })
-
-  it('shows the server error carried in the error query parameter', async () => {
-    nav.params = new URLSearchParams(`error=${FORWARD_AUTH_SERVER_ERROR}`)
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.serverError')).toBeInTheDocument()
     expect(auth.signIn).not.toHaveBeenCalled()
   })
 

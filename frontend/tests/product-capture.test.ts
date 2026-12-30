@@ -71,19 +71,23 @@ describe('saved public product pages', () => {
 
 describe('confirmed considering payload', () => {
   const capture = { source_url: 'https://store.example/shirt', name: 'Shirt', images: ['https://store.example/front.jpg'], sizes: ['L', 'XL'], colors: ['blue'], selected_size: 'XL', selected_color: 'blue', material_detail: '80% cotton, 20% linen', material: 'cotton', care: 'Machine wash cold', fit: 'Relaxed fit', size_chart: 'Chest 44' };
-  it('separates purchase fields from confirmed tags and notes', () => {
+  it('validates the capture and separates purchase fields from tags and notes', () => {
     expect(confirmedPayload(capture)).toEqual({
       create: { image_urls: capture.images, source_url: capture.source_url, name: 'Shirt', brand: undefined, price: undefined, currency: undefined, planned_size: 'XL' },
       update: { tags: { material_detail: '80% cotton, 20% linen', material: 'cotton', size: 'XL', care_instructions: 'Machine wash cold', colors: ['blue'] }, notes: 'Relaxed fit\nChest 44\nAvailable sizes: L, XL\nAvailable colors: blue' },
     });
-  });
-  it('requires one to five images and supported metadata, with missing fields left out', () => {
     for (const images of [[], Array(6).fill(capture.images[0])]) expect(() => confirmedPayload({ ...capture, images })).toThrow('images');
     expect(() => confirmedPayload({ ...capture, material: 'plastic' })).toThrow('material');
     expect(confirmedPayload({ ...capture, selected_color: 'Moonlight Blue' }).update.tags.colors).toBeUndefined();
     expect(() => confirmedPayload({ ...capture, price: '$20' })).toThrow('price');
     expect(() => confirmedPayload({ ...capture, currency: 'usd' })).toThrow('currency');
     expect(JSON.parse(JSON.stringify(confirmedPayload({ source_url: capture.source_url, images: capture.images, sizes: [], colors: [] })))).toEqual({ create: { image_urls: capture.images, source_url: capture.source_url }, update: { tags: {} } });
+    const base = { source_url: capture.source_url, images: capture.images, sizes: [], colors: [] };
+    for (const key of ['name', 'brand', 'price', 'currency', 'selected_size', 'selected_color', 'material_detail', 'care', 'fit', 'size_chart']) expect(() => validateCapture({ ...base, [key]: '  ' })).toThrow();
+    expect(() => validateCapture({ ...base, sizes: [' '] })).toThrow();
+    expect(validateCapture({ ...base, name: ' Shirt ' }).name).toBe('Shirt');
+    expect(() => confirmedPayload({ ...base, material: ' ' })).toThrow('material');
+    expect(JSON.parse(JSON.stringify(confirmedPayload(base))).update).toEqual({ tags: {} });
   });
 });
 
@@ -120,14 +124,21 @@ describe('reviewed capture and confirmation contracts', () => {
     const variants = [{ '@type': 'Product', size: 'M', color: 'Blue', offers: { price: '10', priceCurrency: 'USD' }, image: 'https://store.example/blue.jpg' }, { '@type': 'Product', size: 'L', color: 'Red', offers: { price: '20', priceCurrency: 'GBP' }, image: 'https://store.example/red.jpg' }];
     const result = page(`<main><select name="size"><option selected>L</option></select><select name="color"><option selected>Red</option></select><script type="application/ld+json">${JSON.stringify({ '@type': 'ProductGroup', name: 'Shirt', offers: { price: '10', priceCurrency: 'USD' }, image: 'https://store.example/blue.jpg', hasVariant: variants })}</script></main>`);
     expect(result).toMatchObject({ selected_size: 'L', selected_color: 'Red', price: '20', currency: 'GBP', images: ['https://store.example/red.jpg'] });
+    const variant = { '@type': 'Product', size: 'L', color: 'Red', image: 'https://store.example/red.jpg', offers: { price: '20', priceCurrency: 'GBP' } };
+    const group = { '@type': 'ProductGroup', name: 'Shirt', hasVariant: variant, image: 'https://store.example/blue.jpg', offers: { price: '10', priceCurrency: 'USD' } };
+    expect(page(`<main><select name="size"><option selected>L</option></select><select name="color"><option selected>Red</option></select><script type="application/ld+json">${JSON.stringify(group)}</script></main>`)).toMatchObject({ price: '20', currency: 'GBP', images: ['https://store.example/red.jpg'], sizes: ['L'], colors: ['Red'] });
   });
-  it('reads a price and currency from the same specification and rejects malformed currencies', () => {
+  it('pairs prices and currencies in structured and visible offers', () => {
     const product = (offers: unknown) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Shirt', offers })}</script>`;
     expect(page(product({ priceSpecification: [{ price: 50, priceCurrency: 'gbp' }] }))).toMatchObject({ price: '50', currency: 'GBP' });
     for (const offers of [{ price: 50 }, { price: 50, priceCurrency: 'USDX' }, { price: {}, priceCurrency: 'USD' }, { price: '$10 - $20', priceCurrency: 'USD' }]) {
       const result = page(product(offers)); expect(result.price).toBeUndefined(); expect(result.currency).toBeUndefined();
     }
     expect(() => confirmedPayload({ ...base, price: '50' })).toThrow('currency');
+    const visibleProduct = (offers: string) => `<main><h1>Shirt</h1><img itemprop="image" src="/front.jpg">${offers}</main>`;
+    expect(page(visibleProduct('<div itemprop="offers"><span itemprop="price">80</span></div><div itemprop="offers"><span itemprop="price">20</span><meta itemprop="priceCurrency" content="EUR"></div>'))).toMatchObject({ price: '20', currency: 'EUR' });
+    const unpaired = page(visibleProduct('<div itemprop="offers"><span itemprop="price">80</span></div><div itemprop="offers"><span itemprop="priceCurrency">EUR</span></div>'));
+    expect(unpaired.price).toBeUndefined(); expect(unpaired.currency).toBeUndefined();
   });
   it('ignores recommendation prices, fabric, fit and selected variants outside the product container', () => {
     const result = page('<aside><span itemprop="price">199</span><span itemprop="priceCurrency">EUR</span><p>Fabric: polyester</p><p>Regular fit</p><select name="size"><option selected>L</option></select></aside><main data-product-id="shirt"><h1>Shirt</h1><img itemprop="image" src="/front.jpg"></main>');
@@ -141,13 +152,6 @@ describe('reviewed capture and confirmation contracts', () => {
     const unmapped = confirmedPayload({ ...base, selected_color: 'moon dust' });
     expect(unmapped.update.tags.colors).toBeUndefined();
     expect(unmapped.update.notes).toBe('Selected color: moon dust');
-  });
-  it('rejects blank scalar and list fields, trims values and omits empty notes', () => {
-    for (const key of ['name', 'brand', 'price', 'currency', 'selected_size', 'selected_color', 'material_detail', 'care', 'fit', 'size_chart']) expect(() => validateCapture({ ...base, [key]: '  ' })).toThrow();
-    expect(() => validateCapture({ ...base, sizes: [' '] })).toThrow();
-    expect(validateCapture({ ...base, name: ' Shirt ' }).name).toBe('Shirt');
-    expect(() => confirmedPayload({ ...base, material: ' ' })).toThrow('material');
-    expect(JSON.parse(JSON.stringify(confirmedPayload(base))).update).toEqual({ tags: {} });
   });
   it('does not treat disabled or implicit first options as selected sizes', () => {
     for (const options of ['<option selected disabled value="-1">Select size</option><option>L</option>', '<option>S</option><option>M</option>']) {
@@ -182,17 +186,6 @@ describe('page product and DOM offer resolution', () => {
     const contained = { ...main, '@id': undefined };
     const containedPage = `<script type="application/ld+json">${JSON.stringify(group)}</script><main><h1>Page shirt</h1><script type="application/ld+json">${JSON.stringify(contained)}</script></main>`;
     for (const html of [...graphPages, containedPage]) expect(capture(html)).toMatchObject({ name: 'Page shirt', price: '30', currency: 'USD', images: ['https://store.example/page.jpg'] });
-  });
-  it('resolves a single-object hasVariant without requiring a back-reference', () => {
-    const variant = { '@type': 'Product', size: 'L', color: 'Red', image: 'https://store.example/red.jpg', offers: { price: '20', priceCurrency: 'GBP' } };
-    const group = { '@type': 'ProductGroup', name: 'Shirt', hasVariant: variant, image: 'https://store.example/blue.jpg', offers: { price: '10', priceCurrency: 'USD' } };
-    expect(capture(`<main><select name="size"><option selected>L</option></select><select name="color"><option selected>Red</option></select><script type="application/ld+json">${JSON.stringify(group)}</script></main>`)).toMatchObject({ price: '20', currency: 'GBP', images: ['https://store.example/red.jpg'], sizes: ['L'], colors: ['Red'] });
-  });
-  it('pairs DOM price and currency within one offer and omits unpaired offers', () => {
-    const product = (offers: string) => `<main><h1>Shirt</h1><img itemprop="image" src="/front.jpg">${offers}</main>`;
-    expect(capture(product('<div itemprop="offers"><span itemprop="price">80</span></div><div itemprop="offers"><span itemprop="price">20</span><meta itemprop="priceCurrency" content="EUR"></div>'))).toMatchObject({ price: '20', currency: 'EUR' });
-    const unpaired = capture(product('<div itemprop="offers"><span itemprop="price">80</span></div><div itemprop="offers"><span itemprop="priceCurrency">EUR</span></div>'));
-    expect(unpaired.price).toBeUndefined(); expect(unpaired.currency).toBeUndefined();
   });
   it('reads fabric, care and fit from a leaf product description', () => {
     const description = 'Composition: 80% cotton, 20% linen. Machine wash cold. Relaxed fit.';

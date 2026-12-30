@@ -78,8 +78,8 @@ describe.each([
 });
 
 describe('analytics numbers', () => {
-  it('shows totals, insights, lists and weekly suggestion counts', () => {
-    render(<AnalyticsPage />);
+  it('shows analytics values and empty states', () => {
+    const { rerender } = render(<AnalyticsPage />);
     for (const total of ['141', '62', '77']) expect(screen.getByText(total)).toBeInTheDocument();
     expect(part('insights.title').getByText('Wear more navy')).toBeInTheDocument();
     expect(part('insights.itemTypes.title').getByText('30')).toBeInTheDocument();
@@ -88,6 +88,13 @@ describe('analytics numbers', () => {
     const [quiet, busy] = part('insights.acceptanceTrend.title').getAllByRole('listitem');
     expect(quiet).toHaveTextContent('Dec 70');
     expect(busy).toHaveTextContent('Dec 1412 · percent');
+    state.analytics = { data: { ...analytics, color_distribution: [], type_distribution: [], most_worn: [], least_worn: [], never_worn: [], acceptance_trend: [], insights: [] }, isLoading: false, isError: false };
+    rerender(<AnalyticsPage />);
+    for (const list of ['colorDistribution', 'itemTypes', 'mostWorn', 'leastWorn', 'neverWorn']) {
+      expect(screen.getByText(`insights.${list}.noData`)).toBeInTheDocument();
+    }
+    expect(screen.queryByText('insights.title')).not.toBeInTheDocument();
+    expect(screen.queryByText('insights.acceptanceTrend.title')).not.toBeInTheDocument();
   });
 
   it('leads from the line about pieces without a wear to Clear out, and from no other', () => {
@@ -97,15 +104,6 @@ describe('analytics numbers', () => {
     expect(part('insights.title').getByRole('link')).toHaveAttribute('href', '/dashboard/clear-out');
   });
 
-  it('says what is missing when the closet is empty', () => {
-    state.analytics = { data: { ...analytics, color_distribution: [], type_distribution: [], most_worn: [], least_worn: [], never_worn: [], acceptance_trend: [], insights: [] }, isLoading: false, isError: false };
-    render(<AnalyticsPage />);
-    for (const list of ['colorDistribution', 'itemTypes', 'mostWorn', 'leastWorn', 'neverWorn']) {
-      expect(screen.getByText(`insights.${list}.noData`)).toBeInTheDocument();
-    }
-    expect(screen.queryByText('insights.title')).not.toBeInTheDocument();
-    expect(screen.queryByText('insights.acceptanceTrend.title')).not.toBeInTheDocument();
-  });
 });
 
 describe('what the AI learned', () => {

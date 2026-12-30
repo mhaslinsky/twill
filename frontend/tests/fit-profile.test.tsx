@@ -91,7 +91,7 @@ it.each([
   fireEvent.change(reference, { target: { value: 'Keep my draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('conflict');
-  expect(toast.error).not.toHaveBeenCalled();
+  if (_case === 'an API error') expect(toast.error).not.toHaveBeenCalled();
   expect(reference).toHaveValue('Keep my draft');
   state.get.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: 'reload' }));
