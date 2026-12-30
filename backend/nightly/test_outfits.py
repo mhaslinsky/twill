@@ -283,6 +283,25 @@ def test_follow_a_personal_outfit_rule(account):
         )["hints"]
         assert (hint["code"], hint["asked_by"]) == (code, asking["id"])
 
+    for old_shirt in (shirt, other_shirt, third_shirt):
+        request(account, "POST", f"/items/{old_shirt['id']}/in-the-wash")
+    sweater = add_piece(account, "sweater", label="worn")
+    spare_sweater = add_piece(account, "sweater", label="spare")
+    tee = add_piece(account, "t-shirt", label="worn")
+    spare_tee = add_piece(account, "t-shirt", label="spare")
+    for worn, replacement in ((sweater, spare_sweater), (tee, spare_tee)):
+        request(
+            account,
+            "POST",
+            f"/items/{jeans['id']}/rules",
+            expected=201,
+            json={"kind": "never", "target_item_id": worn["id"]},
+        )
+        [hint] = request(
+            account, "GET", "/outfit-hints", params={"items": [jeans["id"], worn["id"]]}
+        )["hints"]
+        assert [piece["id"] for piece in hint["fixes"]] == [replacement["id"]]
+
 
 @pytest.mark.local_only
 def test_rate_a_look_before_and_after_wearing_it(account):
