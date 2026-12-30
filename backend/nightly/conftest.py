@@ -247,6 +247,11 @@ class AIHandler(BaseHTTPRequestHandler):
         entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
         numbers = [int(number) for number, _ in entries]
         socks = [int(number) for number, name in entries if name == "socks"]
+        named_socks = {name: int(number) for number, name in entries if name.startswith("socks ")}
+        if {"socks white", "socks grey"} <= named_socks.keys():
+            socks = [named_socks[name] for name in ("socks white", "socks grey")]
+            if "socks blue" in named_socks:
+                socks.append(named_socks["socks blue"])
         mood_match = re.search(r"<BEGIN_MOOD>\s*(.*?)\s*<END_MOOD>", prompt, re.S)
         mood = json.loads(mood_match.group(1))["mood"] if mood_match else ""
         if mood == "Whole day weather":

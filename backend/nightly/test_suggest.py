@@ -438,6 +438,8 @@ def test_choose_between_suggested_socks(account):
     jeans = add_piece(account, "jeans")
     shoes = add_piece(account, "sneakers")
     socks = [add_piece(account, "socks", label=label) for label in ("white", "grey")]
+    for label, pair in zip(("white", "grey"), socks, strict=True):
+        request(account, "PATCH", f"/items/{pair['id']}", json={"name": f"Nightly socks {label}"})
     first = request(
         account,
         "POST",
@@ -460,6 +462,7 @@ def test_choose_between_suggested_socks(account):
     assert repeated_starter["suggestion_id"] != first["suggestion_id"]
     request(account, "POST", f"/suggestions/{repeated_starter['suggestion_id']}/skip")
     socks.append(add_piece(account, "socks", label="blue"))
+    request(account, "PATCH", f"/items/{socks[-1]['id']}", json={"name": "Nightly socks blue"})
     options = request(
         account,
         "POST",
