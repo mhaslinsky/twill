@@ -81,25 +81,19 @@ function pageTitle() {
 }
 
 describe('outfit title', () => {
-  it('uses the translated occasion in the wore-instead fallback', () => {
+  it('gives the card and detail page the same fallback title', () => {
     outfit.is_replacement = true
     const expected = `${de.constants.occasions.casual} (stattdessen getragen)`
     expect(cardTitle()).toBe(expected)
     expect(pageTitle()).toBe(expected)
     outfit.is_replacement = false
-  })
-
-  it('gives the card and the detail page the same title when only highlights exist', () => {
     outfit.highlights = ['Gute Farbkombination']
     expect(cardTitle()).toBe('Gute Farbkombination')
     expect(pageTitle()).toBe('Gute Farbkombination')
     outfit.highlights = []
-  })
-
-  it('falls back to the translated occasion outfit title', () => {
-    const expected = `${de.constants.occasions.casual}-Outfit`
-    expect(cardTitle()).toBe(expected)
-    expect(pageTitle()).toBe(expected)
+    const occasionTitle = `${de.constants.occasions.casual}-Outfit`
+    expect(cardTitle()).toBe(occasionTitle)
+    expect(pageTitle()).toBe(occasionTitle)
   })
 })
 

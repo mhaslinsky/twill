@@ -119,32 +119,22 @@ describe('ItemTagsEditor', () => {
     expect(last().season).toEqual([])
   })
 
-  it('does not offer the primary colour as a secondary colour', () => {
-    renderEditor()
+  it('offers additional colours only once and excludes selected colours', () => {
+    const { last } = renderEditor({ ...tags, colors: ['navy'] })
+    expect(screen.queryByLabelText('Tertiary color')).not.toBeInTheDocument()
     fireEvent.keyDown(screen.getByLabelText('Secondary color'), { key: 'Enter' })
     const options = screen.getAllByRole('option').map((option) => option.textContent)
     expect(options).not.toContain('Navy')
     expect(options).toContain('White')
-  })
-
-  it('asks for a tertiary colour only once there is a secondary one', () => {
-    const { last } = renderEditor({ ...tags, colors: ['navy'] })
-    expect(screen.queryByLabelText('Tertiary color')).not.toBeInTheDocument()
-
-    pick('Secondary color', 'Red')
+    fireEvent.click(screen.getByRole('option', { name: 'Red' }))
     expect(last().extraColors).toEqual(['red'])
     expect(screen.getByLabelText('Tertiary color')).toBeInTheDocument()
-
-    pick('Tertiary color', 'Gray')
-    expect(last().extraColors).toEqual(['red', 'gray'])
-  })
-
-  it('does not offer the secondary colour again as the tertiary one', () => {
-    renderEditor({ ...tags, colors: ['navy', 'red'] })
     fireEvent.keyDown(screen.getByLabelText('Tertiary color'), { key: 'Enter' })
-    const options = screen.getAllByRole('option').map((option) => option.textContent)
-    expect(options).not.toContain('Red')
-    expect(options).not.toContain('Navy')
+    const tertiaryOptions = screen.getAllByRole('option').map((option) => option.textContent)
+    expect(tertiaryOptions).not.toContain('Red')
+    expect(tertiaryOptions).not.toContain('Navy')
+    fireEvent.click(screen.getByRole('option', { name: 'Gray' }))
+    expect(last().extraColors).toEqual(['red', 'gray'])
   })
 
   it('moves the tertiary colour up when the secondary one is removed', () => {

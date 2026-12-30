@@ -101,15 +101,11 @@ describe('API Client', () => {
       }
     })
 
-    it('should throw NetworkError when offline', async () => {
+    it('should throw NetworkError when offline or a connection fails', async () => {
       Object.defineProperty(navigator, 'onLine', { value: false, writable: true })
       vi.mocked(global.fetch).mockRejectedValueOnce(new Error('Network error'))
 
       await expect(api.get('/test')).rejects.toThrow(NetworkError)
-      Object.defineProperty(navigator, 'onLine', { value: true, writable: true })
-    })
-
-    it('should throw NetworkError for connection failures', async () => {
       Object.defineProperty(navigator, 'onLine', { value: true, writable: true })
       vi.mocked(global.fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
 

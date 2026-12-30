@@ -126,7 +126,12 @@ describe('purgeAbandoned', () => {
 })
 
 describe('storage persistence', () => {
-  it('caches the persist() grant and getStoragePersisted reads it back', async () => {
+  it('handles unsupported storage and caches a persist() grant', async () => {
+    Object.defineProperty(globalThis.navigator, 'storage', {
+      configurable: true,
+      value: {},
+    })
+    expect(await requestPersistedStorage()).toBe(false)
     Object.defineProperty(globalThis.navigator, 'storage', {
       configurable: true,
       value: { persist: vi.fn().mockResolvedValue(true) },
@@ -138,11 +143,4 @@ describe('storage persistence', () => {
     expect(await getStoragePersisted()).toBe(true)
   })
 
-  it('returns false without throwing when storage.persist is unsupported', async () => {
-    Object.defineProperty(globalThis.navigator, 'storage', {
-      configurable: true,
-      value: {},
-    })
-    expect(await requestPersistedStorage()).toBe(false)
-  })
 })

@@ -31,15 +31,12 @@ const piece = (id: string, type: string, primary_color: string | null, subtype?:
   { id, type, name: 'private', primary_color, subtype }
 );
 
-it('names two visible colors and the main piece', async () => {
+it('names the main piece with two, one or no visible colors', async () => {
   expect(await plainName(
     piece('1', 'shoes', 'white'),
     piece('2', 'chinos', 'navy'),
     piece('3', 'jacket', 'brown'),
   )).toBe('Brown and navy with chinos');
-});
-
-it('makes do with one color, or none', async () => {
   expect(await plainName(piece('1', 'jeans', 'blue'))).toBe('Blue jeans');
   expect(await plainName(piece('1', 'dress', null))).toBe('Dress');
 });

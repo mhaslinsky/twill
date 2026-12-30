@@ -21,12 +21,9 @@ const readData = (name: string) => JSON.parse(readFileSync(join(DATA_DIR, name),
 describe('locale codes', () => {
   const locales = readData('locales.json') as { default: string; supported: string[] };
 
-  it('come from the backend locales file in picker order', () => {
+  it('match the backend picker order, metadata and message directories', () => {
     expect([...SUPPORTED_LOCALES]).toEqual(locales.supported);
     expect(DEFAULT_LOCALE).toBe(locales.default);
-  });
-
-  it('each have metadata and a messages directory', () => {
     const dirs = readdirSync(MESSAGES_DIR).filter((d) => statSync(join(MESSAGES_DIR, d)).isDirectory());
     expect(Object.keys(LOCALE_METADATA).sort()).toEqual([...SUPPORTED_LOCALES].sort());
     expect(dirs.sort()).toEqual([...SUPPORTED_LOCALES].sort());
@@ -59,11 +56,8 @@ describe('preview poses', () => {
 });
 
 describe('preference defaults', () => {
-  it('come from the backend preference defaults file', () => {
+  it('match the backend defaults and start every style at the default score', () => {
     expect(PREFERENCE_DEFAULTS).toEqual(readData('preference_defaults.json'));
-  });
-
-  it('start every style dimension at the style scale default', () => {
     expect(Object.values(DEFAULT_STYLE_PROFILE)).toEqual(
       Array(5).fill(readData('scales.json').style_score.default),
     );

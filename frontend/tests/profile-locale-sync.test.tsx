@@ -49,14 +49,21 @@ describe("ProfileLocaleSync", () => {
     document.cookie = "NEXT_LOCALE=; path=/; max-age=0";
   });
 
-  it("saves the language the UI renders in when the profile differs", async () => {
+  it("saves the UI language when it differs and after switching", async () => {
     vi.mocked(api.get).mockResolvedValue({ locale: "en" });
     vi.mocked(api.patch).mockResolvedValue({ locale: "fr" });
 
-    renderSync();
+    const { client, view } = renderSync();
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "fr" }));
     expect(api.patch).toHaveBeenCalledTimes(1);
+    session.locale = "de";
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <ProfileLocaleSync />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
   });
 
   it("saves the language just picked in the switcher", async () => {
@@ -123,20 +130,4 @@ describe("ProfileLocaleSync", () => {
     expect(api.patch).toHaveBeenCalledTimes(1);
   });
 
-  it("saves again when the user switches language", async () => {
-    vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({});
-
-    const { client, view } = renderSync();
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "fr" }));
-
-    session.locale = "de";
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <ProfileLocaleSync />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
-  });
 });

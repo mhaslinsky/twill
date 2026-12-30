@@ -33,7 +33,7 @@ describe("AddChannelDialog ntfy defaults", () => {
     );
   });
 
-  it("says the server token is used when the operator configured one", () => {
+  it("shows the server token hint until a token is entered", () => {
     defaults.data = { server: "https://ntfy.example.com/", has_token: true };
     openDialog();
     fireEvent.change(document.getElementById("server")!, {
@@ -43,6 +43,10 @@ describe("AddChannelDialog ntfy defaults", () => {
     expect(
       screen.getByText("channels.helpers.accessTokenServerDefault"),
     ).toBeTruthy();
+    fireEvent.change(document.getElementById("token")!, {
+      target: { value: "tk_mine" },
+    });
+    expect(screen.queryByText("channels.helpers.accessTokenServerDefault")).toBeNull();
   });
 
   it.each([
@@ -73,32 +77,13 @@ describe("AddChannelDialog ntfy defaults", () => {
     ).toBeNull();
   });
 
-  it("keeps the generic hint once a token is typed", () => {
-    defaults.data = { server: "https://ntfy.example.com", has_token: true };
-    openDialog();
-    fireEvent.change(document.getElementById("token")!, {
-      target: { value: "tk_mine" },
-    });
-
-    expect(
-      screen.queryByText("channels.helpers.accessTokenServerDefault"),
-    ).toBeNull();
-  });
 });
 
 describe("AddChannelDialog keeps credentials out of session replay", () => {
-  it("marks the ntfy access token as a secret", () => {
+  it("marks ntfy fields as secrets", () => {
     openDialog();
     expect(document.getElementById("token")!.matches(secretSelector)).toBe(true);
-  });
-
-  it("marks the ntfy server URL as a secret", () => {
-    openDialog();
     expect(document.getElementById("server")!.matches(secretSelector)).toBe(true);
-  });
-
-  it("marks the ntfy topic as a secret", () => {
-    openDialog();
     expect(document.getElementById("topic")!.matches(secretSelector)).toBe(true);
   });
 
