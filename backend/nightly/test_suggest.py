@@ -339,6 +339,17 @@ def test_change_a_planned_card_and_undo(account):
     request(account, "POST", f"/suggestions/{chosen['id']}/not-today/undo")
     assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 0
 
+    stored = request(account, "GET", f"/outfits/{first['id']}")
+    from_outfit = request(
+        account,
+        "POST",
+        "/suggestions/plan",
+        expected=201,
+        json={"outfit_id": first["id"], "date": day},
+    )
+    assert [piece["item_id"] for piece in from_outfit["proposed_items"]] == [
+        piece["id"] for piece in stored["items"]
+    ]
     edited = request(
         account,
         "PATCH",
@@ -366,7 +377,7 @@ def test_choose_between_suggested_socks(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     shoes = add_piece(account, "sneakers")
-    socks = [add_piece(account, "socks", label=label) for label in ("white", "grey")]
+    socks = [add_piece(account, "socks", label=label) for label in ("white", "grey", "blue")]
     options = request(
         account,
         "POST",
@@ -377,9 +388,14 @@ def test_choose_between_suggested_socks(account):
     assert len({option["id"] for option in options}) == 1
     assert len({option["suggestion_id"] for option in options}) == 3
     assert {frozenset(piece["id"] for piece in option["items"]) for option in options} == {
-        *(frozenset({shirt["id"], jeans["id"], shoes["id"], pair["id"]}) for pair in socks),
+        *(frozenset({shirt["id"], jeans["id"], shoes["id"], pair["id"]}) for pair in socks[:2]),
         frozenset({shirt["id"], jeans["id"], shoes["id"]}),
     }
+    assert [[piece["id"] for piece in option["items"]] for option in options] == [
+        [shirt["id"], jeans["id"], shoes["id"], socks[0]["id"]],
+        [shirt["id"], jeans["id"], shoes["id"], socks[1]["id"]],
+        [shirt["id"], jeans["id"], shoes["id"]],
+    ]
     skipped = request(account, "POST", f"/suggestions/{options[0]['suggestion_id']}/skip")
     assert skipped["status"] == "skipped"
     cards = request(
@@ -507,6 +523,68 @@ def test_pairing_rules_change_a_suggestion(account):
     assert request(account, "GET", f"/items/{tee['id']}/rules") == []
     ordinary = request(account, "POST", "/outfits/suggest-options", json=body)
     assert {item["id"] for item in ordinary[0]["items"]} == {tee["id"], jeans["id"], shoes["id"]}
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
+def test_choose_layers_for_the_day(account):
+    kinds = {
+        "dress": "dress",
+        "jumpsuit": "jumpsuit",
+        "cardigan": "cardigan",
+        "hoodie": "hoodie",
+        "tee": "t-shirt",
+        "overalls": "overalls",
+        "overshirt": "overshirt",
+        "coat": "coat",
+        "jeans": "jeans",
+        "shoes": "sneakers",
+        "hat": "hat",
+        "scarf": "scarf",
+        "belt": "belt",
+        "watch": "watch",
+        "leggings": "leggings",
+        "tights": "tights",
+        "extra tights": "tights",
+        "skirt": "skirt",
+        "socks": "socks",
+    }
+    pieces = {}
+    for label, kind in kinds.items():
+        made = add_piece(account, kind, label=label)
+        pieces[label] = request(
+            account, "PATCH", f"/items/{made['id']}", json={"name": f"Nightly layer {label}"}
+        )["id"]
+
+    def choose(selected, expected, temperature=20):
+        options = request(
+            account,
+            "POST",
+            "/outfits/suggest-options",
+            json={
+                "occasion": "casual",
+                "mood": "Choose layers " + ",".join(selected),
+                "weather_override": {"temperature": temperature, "condition": "clear"},
+            },
+        )
+        assert len(options) == 1
+        assert {item["id"] for item in options[0]["items"]} == {pieces[label] for label in expected}
+
+    for garment in ("dress", "jumpsuit"):
+        for layer in ("cardigan", "hoodie"):
+            choose([garment, layer, "shoes"], [garment, layer, "shoes"])
+    choose(["overalls", "tee", "shoes"], ["overalls", "tee", "shoes"])
+    choose(["overshirt", "tee", "jeans", "coat"], ["overshirt", "tee", "jeans", "coat"])
+    choose(
+        ["tee", "jeans", "hat", "scarf", "belt", "watch"],
+        ["tee", "jeans", "hat", "scarf", "belt", "watch"],
+    )
+    choose(["tee", "leggings", "shoes", "tights"], ["tee", "leggings", "shoes"], 30)
+    choose(
+        ["skirt", "tights", "extra tights", "socks", "shoes"],
+        ["skirt", "tights", "socks", "shoes"],
+    )
+    choose(["dress", "tights", "shoes"], ["dress", "tights", "shoes"])
 
 
 @pytest.mark.requires_ai

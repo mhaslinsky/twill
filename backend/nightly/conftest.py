@@ -139,7 +139,13 @@ class AIHandler(BaseHTTPRequestHandler):
         entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
         numbers = [int(number) for number, _ in entries]
         socks = [int(number) for number, name in entries if name == "socks"]
-        if "Pair my outfit" in prompt:
+        mood_match = re.search(r"<BEGIN_MOOD>\s*(.*?)\s*<END_MOOD>", prompt, re.S)
+        mood = json.loads(mood_match.group(1))["mood"] if mood_match else ""
+        if mood.startswith("Choose layers "):
+            number_for = {name: int(number) for number, name in entries}
+            choices = mood.removeprefix("Choose layers ").split(",")
+            content = json.dumps({"items": [number_for[f"layer {choice}"] for choice in choices]})
+        elif "Pair my outfit" in prompt:
             number_for = {name: int(number) for number, name in entries}
             content = json.dumps(
                 {
@@ -190,15 +196,19 @@ class AIHandler(BaseHTTPRequestHandler):
                 }
             )
         elif len(socks) >= 2 and re.search(r"exactly \d+ distinct", prompt):
-            base = [number for number in numbers if number not in socks]
+            named = {name: int(number) for number, name in entries if name != "socks"}
+            base = [named[kind] for kind in ("t-shirt", "jeans", "sneakers")]
+            base.extend(number for number in numbers if number not in socks and number not in base)
+            extra = [{"items": [*base, socks[2]]}] if len(socks) > 2 else []
             content = json.dumps(
                 {
                     "outfits": [
                         {"items": [*base, socks[0]]},
-                        {"items": [*base, socks[0]]},
+                        {"items": list(reversed([*base, socks[0]]))},
                         {"items": [*base, socks[1]]},
                         {"items": base},
-                    ]
+                        *extra,
+                    ],
                 }
             )
         else:
