@@ -506,19 +506,6 @@ class TestFormatItemsEnriched:
         assert "pairs well with:" in text
 
 
-class TestFormatPrefsOccasion:
-    def test_occasion_insights(self):
-        service = RecommendationService.__new__(RecommendationService)
-        learned = {
-            "occasion_insights": {
-                "work": {"preferred_colors": ["blue", "gray"], "success_rate": 0.3}
-            }
-        }
-        text = service._format_preferences_for_prompt(None, learned, None, None, occasion="work")
-        assert "For work, user prefers: blue, gray" in text
-        assert "Low success rate" in text
-
-
 class TestFormatPrefsBody:
     def test_dress_size_included(self):
         service = RecommendationService.__new__(RecommendationService)

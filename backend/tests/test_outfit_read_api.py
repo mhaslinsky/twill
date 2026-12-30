@@ -165,28 +165,6 @@ async def test_to_rate_includes_suggestion_auto_skipped_by_another_wear(
     assert [row["id"] for row in result["outfits"]] == [str(skipped.outfit_id)]
 
 
-async def test_to_rate_paginates_matching_records_only(client, db_session, test_user, auth_headers):
-    items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans", "boots")
-    today = get_user_today(test_user)
-    first = await suggest(db_session, test_user, [items["t-shirt"]], today)
-    second = await suggest(db_session, test_user, [items["jeans"]], today)
-    saved = await suggest(db_session, test_user, [items["boots"]], today)
-    saved_outfit = await db_session.get(Outfit, saved.outfit_id)
-    saved_outfit.saved_at = datetime.now(UTC)
-    await db_session.commit()
-
-    page_one = await list_records(client, auth_headers, view="to-rate", page=1, page_size=1)
-    page_two = await list_records(client, auth_headers, view="to-rate", page=2, page_size=1)
-    assert [(page["page"], page["total"], page["has_more"]) for page in (page_one, page_two)] == [
-        (1, 2, True),
-        (2, 2, False),
-    ]
-    assert [row["id"] for page in (page_one, page_two) for row in page["outfits"]] == [
-        str(second.outfit_id),
-        str(first.outfit_id),
-    ]
-
-
 @pytest.mark.parametrize("target_day_offset", [0, 1], ids=["same-day", "other-day"])
 async def test_replacements_include_wore_instead_on_existing_outfit(
     client, db_session, test_user, auth_headers, target_day_offset

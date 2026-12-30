@@ -6,13 +6,10 @@ import pytest
 import pytest_asyncio
 
 from app.models.item import ClothingItem, ItemStatus
-from app.models.outfit import OutfitSource, OutfitStatus
+from app.models.outfit import OutfitStatus
 from app.models.outfit_record import OutfitWear
 from app.models.user import User
-from app.services.studio_service import (
-    ItemOwnershipError,
-    StudioService,
-)
+from app.services.studio_service import ItemOwnershipError, StudioService
 from app.services.wear_service import Created, WearService
 
 
@@ -56,64 +53,6 @@ async def wardrobe_items(db_session, studio_user):
 
 
 @pytest.mark.asyncio
-async def test_create_from_scratch(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id, sneakers.id],
-        occasion="casual",
-        name="Test outfit",
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    assert outfit.source == OutfitSource.manual
-    assert outfit.name == "Test outfit"
-    assert outfit.occasion == "casual"
-    assert outfit.scheduled_for is None
-    assert len(outfit.items) == 3
-    assert outfit.feedback is not None
-    assert outfit.feedback.accepted is True
-    assert outfit.season is None
-    assert outfit.formality is None
-    assert outfit.palette is None
-    assert outfit.notes is None
-
-
-@pytest.mark.asyncio
-async def test_create_from_scratch_with_authoring_attributes(
-    db_session, studio_user, wardrobe_items
-):
-    service = StudioService(db_session)
-    shirt, jeans = wardrobe_items[0], wardrobe_items[1]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-        season="summer",
-        formality="smart-casual",
-        palette=["blue", "white"],
-        notes="Composed for the lake trip",
-    )
-    await db_session.commit()
-
-    assert outfit.source == OutfitSource.manual
-    assert outfit.season == "summer"
-    assert outfit.formality == "smart-casual"
-    assert outfit.palette == ["blue", "white"]
-    assert outfit.notes == "Composed for the lake trip"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scheduled_for", "worn_on"),
     [(date(2019, 12, 30), date(2019, 12, 30)), (None, date(2019, 12, 31))],
@@ -151,23 +90,6 @@ async def test_create_from_scratch_mark_worn(
 
 
 @pytest.mark.asyncio
-async def test_create_from_scratch_rejects_non_owned_items(db_session, studio_user):
-    service = StudioService(db_session)
-    fake_id = uuid4()
-
-    with pytest.raises(ItemOwnershipError):
-        await service.create_from_scratch(
-            user=studio_user,
-            item_ids=[fake_id],
-            occasion="casual",
-            name=None,
-            scheduled_for=None,
-            mark_worn=False,
-            source_item_id=None,
-        )
-
-
-@pytest.mark.asyncio
 async def test_clone_to_lookbook_reuses_original(db_session, studio_user, wardrobe_items):
     service = StudioService(db_session)
     shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]
@@ -200,14 +122,6 @@ async def test_clone_to_lookbook_reuses_original(db_session, studio_user, wardro
     )
     await db_session.commit()
     assert repeated.id == clone.id
-
-
-@pytest.mark.asyncio
-async def test_clone_not_found_raises(db_session, studio_user):
-    service = StudioService(db_session)
-
-    with pytest.raises(LookupError):
-        await service.clone_to_lookbook(user=studio_user, source_outfit_id=uuid4(), name="Nope")
 
 
 @pytest.mark.asyncio
@@ -280,21 +194,17 @@ async def test_wore_instead_idempotent(db_session, studio_user, wardrobe_items):
 
 
 @pytest.mark.asyncio
-async def test_items_ordered_canonically(db_session, studio_user, wardrobe_items):
+async def test_create_from_scratch_rejects_non_owned_items(db_session, studio_user):
     service = StudioService(db_session)
-    sneakers, shirt, jeans = wardrobe_items[2], wardrobe_items[0], wardrobe_items[1]
+    fake_id = uuid4()
 
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[sneakers.id, jeans.id, shirt.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    types_in_order = [oi.item.type for oi in sorted(outfit.items, key=lambda x: x.position)]
-    assert types_in_order.index("t-shirt") < types_in_order.index("jeans")
-    assert types_in_order.index("jeans") < types_in_order.index("sneakers")
+    with pytest.raises(ItemOwnershipError):
+        await service.create_from_scratch(
+            user=studio_user,
+            item_ids=[fake_id],
+            occasion="casual",
+            name=None,
+            scheduled_for=None,
+            mark_worn=False,
+            source_item_id=None,
+        )

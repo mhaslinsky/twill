@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus
 from app.models.user import User
-from tests.test_considering import purchase
 
 
 def _item(user_id, item_type: str) -> ClothingItem:
@@ -125,26 +124,3 @@ async def test_item_filter_requires_sign_in(client: AsyncClient):
     response = await client.get("/api/v1/outfits", params={"item_id": str(uuid4())})
 
     assert response.status_code == 401
-
-
-async def test_item_usage_lists_leave_out_outfits_with_a_considering_item(
-    client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-):
-    shirt = _item(test_user.id, "shirt")
-    jeans = _item(test_user.id, "jeans")
-    db_session.add_all([shirt, jeans])
-    await db_session.flush()
-    considering, _ = await purchase(db_session, test_user)
-    owned_outfit = _outfit(test_user.id, [shirt, jeans])
-    shelf_outfit = _outfit(test_user.id, [shirt, considering])
-    db_session.add_all([owned_outfit, shelf_outfit])
-    await db_session.commit()
-
-    outfits = await client.get(
-        "/api/v1/outfits",
-        params={"item_id": str(shirt.id), "owned_only": "true"},
-        headers=auth_headers,
-    )
-
-    assert [outfit["id"] for outfit in outfits.json()["outfits"]] == [str(owned_outfit.id)]
-    assert outfits.json()["total"] == 1

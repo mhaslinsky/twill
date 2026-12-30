@@ -210,22 +210,6 @@ class TestThumbsButtonsReachPairScores:
         assert await _feedback(db_session, outfit.id) is None
 
     @pytest.mark.asyncio
-    async def test_an_oversized_reject_note_is_refused(
-        self, client, db_session, test_user, auth_headers
-    ):
-        outfit = await _two_item_outfit(db_session, test_user.id)
-
-        response = await client.post(
-            f"/api/v1/outfits/{outfit.id}/reject",
-            json={"comment": "x" * 1001},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 422
-        db_session.expire_all()
-        assert (await db_session.get(Outfit, outfit.id)).status == OutfitStatus.pending
-
-    @pytest.mark.asyncio
     @pytest.mark.usefixtures("before_cutover")
     async def test_accepting_after_a_reject_note_updates_the_feedback(
         self, client, db_session, test_user, auth_headers

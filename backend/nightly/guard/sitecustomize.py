@@ -5,6 +5,7 @@ import httpx
 
 allowed_ports = {int(port) for port in os.environ["NIGHTLY_ALLOWED_PORTS"].split(",")}
 ai_port = int(os.environ["NIGHTLY_AI_PORT"])
+shop_address = "8.8.8.8"
 original_connect = socket.socket.connect
 original_connect_ex = socket.socket.connect_ex
 original_resolve = socket.getaddrinfo
@@ -36,6 +37,9 @@ def connect_ex(sock, address):
 
 
 def resolve(host, port, *args, **kwargs):
+    if host in ("shop.nightly.test", b"shop.nightly.test") and port == ai_port:
+        entries = original_resolve("127.0.0.1", port, *args, **kwargs)
+        return [(*entry[:4], (shop_address, *entry[4][1:])) for entry in entries]
     if host not in ("127.0.0.1", b"127.0.0.1", None):
         reject((host, port))
     return original_resolve(host, port, *args, **kwargs)
@@ -47,24 +51,24 @@ def check_http(request):
         reject((url.host, url.port))
 
 
-def route_weather(request):
+def route_place_search(request):
     url = request.url
-    if (url.scheme, url.host, url.path) in {
-        ("https", "nominatim.openstreetmap.org", "/search"),
-        ("https", "api.open-meteo.com", "/v1/forecast"),
-    }:
-        path = "/forecast" if url.path == "/v1/forecast" else url.path
-        request.url = url.copy_with(scheme="http", host="127.0.0.1", port=ai_port, path=path)
+    if (url.host, url.path) == ("nominatim.openstreetmap.org", "/search"):
+        request.url = url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
 
 
 def send(client, request, *args, **kwargs):
-    route_weather(request)
+    route_place_search(request)
     check_http(request)
     return original_send(client, request, *args, **kwargs)
 
 
 async def async_send(client, request, *args, **kwargs):
-    route_weather(request)
+    route_place_search(request)
+    if request.url.host == "openrouter.ai" and request.url.path == "/api/v1/systemone":
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
+    if request.url.host == shop_address and request.url.port == ai_port:
+        request.url = request.url.copy_with(host="127.0.0.1")
     if request.url.host in {"nightly.invalid", "exp.host", "generativelanguage.googleapis.com"}:
         request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     check_http(request)

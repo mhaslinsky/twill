@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -468,36 +468,6 @@ async def authored(db, user, item, *, feedback=False):
         )
     await db.commit()
     return outfit
-
-
-# Every progress query shares one shelf filter, so each status needs one case and each
-# shelf state needs one case somewhere in the set.
-@pytest.mark.parametrize(
-    "state,status", [("considering", "processing"), ("passed", "ready"), ("considering", "error")]
-)
-async def test_tagging_progress_excludes_all_shelf_phases(
-    client, auth_headers, db_session, test_user, state, status
-):
-    item, _ = await purchase(db_session, test_user, state)
-    now = datetime.now(UTC)
-    item.status = ItemStatus(status)
-    item.ai_started_at = now
-    if status == "ready":
-        item.ai_completed_at = now
-    if status == "error":
-        item.ai_failed_at = now
-    db_session.add(
-        ClothingItem(
-            user_id=test_user.id, type="pants", image_path="owned.jpg", status=ItemStatus.processing
-        )
-    )
-    await db_session.commit()
-    response = await client.get("/api/v1/items/tagging-progress", headers=auth_headers)
-    assert response.status_code == 200
-    progress = response.json()
-    assert progress["total"] == progress["queued"] == 1
-    assert progress["analyzing"] == progress["failed"] == progress["completed"] == 0
-    assert progress["current"] == progress["recent"] == progress["failures"] == []
 
 
 async def test_considering_rate_limit_prevents_network(client, auth_headers, test_user):

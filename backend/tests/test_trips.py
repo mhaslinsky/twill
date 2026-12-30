@@ -227,6 +227,107 @@ async def test_trip_failure_rolls_back_committed_recommendations(db_session, tes
     ).scalar_one() == 0
 
 
+async def test_four_day_api_plan_and_calendar(client, db_session, test_user, auth_headers):
+    from app.models.item import ClothingItem, ItemStatus
+    from app.models.outfit import OutfitSource
+    from app.services.recommendation_service import RecommendationService
+
+    wardrobe = [
+        ClothingItem(
+            user_id=test_user.id,
+            type=kind,
+            name=f"Trip {index}",
+            image_path="trip-test",
+            status=ItemStatus.ready,
+            needs_wash=index == 0,
+        )
+        for index, kind in enumerate(["shirt"] * 5 + ["jeans", "jacket"])
+    ]
+    db_session.add_all(wardrobe)
+    await db_session.commit()
+    dirty_id = wardrobe[0].id
+    top_ids = [entry.id for entry in wardrobe[1:5]]
+    jeans_id = wardrobe[5].id
+    jacket_id = wardrobe[6].id
+    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
+    seen = []
+
+    async def generate(service, **kwargs):
+        assert kwargs["time_of_day"] == TimeOfDay.full_day
+        excluded = kwargs["exclude_items"]
+        assert dirty_id in excluded
+        assert all(previous in excluded for previous in seen)
+        top_id = next(entry for entry in top_ids if entry not in excluded)
+        seen.append(top_id)
+        return [
+            await service._materialize_outfit(
+                {"items": [1, 2, 3]},
+                kwargs["user"],
+                weather,
+                kwargs["occasion"],
+                OutfitSource.on_demand,
+                {1: top_id, 2: jeans_id, 3: jacket_id},
+                scheduled_date=kwargs["scheduled_date"],
+                origin=None,
+            )
+        ]
+
+    with (
+        patch(
+            "app.services.trip_service.TripWeather.for_dates",
+            AsyncMock(return_value=[(weather, "forecast")] * 4),
+        ),
+        patch.object(RecommendationService, "generate_recommendations", generate),
+        patch("app.services.trip_service.get_user_today", return_value=date(2026, 10, 23)),
+    ):
+        response = await client.post(
+            "/api/v1/trips",
+            headers=auth_headers,
+            json={
+                "destination": "Paris",
+                "start_date": "2027-05-01",
+                "end_date": "2027-05-04",
+                "occasions": ["casual", "work"],
+            },
+        )
+    assert response.status_code == 201, response.text
+    trip = response.json()
+    assert [day["date"] for day in trip["days"]] == [f"2027-05-0{index}" for index in range(1, 5)]
+    assert len(trip["packing"]) == len({entry["item_id"] for entry in trip["packing"]}) == 6
+    assert {entry["item_id"]: entry["days_worn"] for entry in trip["packing"]}[str(jeans_id)] == 4
+    assert (await client.get("/api/v1/trips", headers=auth_headers)).json()[0]["id"] == trip["id"]
+    calendar = await client.get(
+        "/api/v1/suggestions?date_from=2027-05-01&date_to=2027-05-04", headers=auth_headers
+    )
+    assert calendar.status_code == 200, calendar.text
+    assert [entry["id"] for entry in calendar.json()] == [
+        entry["suggestion_id"] for entry in trip["days"]
+    ]
+    suggestions = list(
+        await db_session.scalars(
+            select(OutfitSuggestion)
+            .where(OutfitSuggestion.user_id == test_user.id)
+            .order_by(OutfitSuggestion.suggested_for)
+        )
+    )
+    assert len(suggestions) == 4
+    for index, (suggestion, day, top_id) in enumerate(
+        zip(suggestions, trip["days"], top_ids, strict=True)
+    ):
+        assert str(suggestion.id) == day["suggestion_id"]
+        assert str(suggestion.outfit_id) == day["outfit_id"]
+        assert "legacy_outfit_id" not in day
+        assert suggestion.suggested_for.isoformat() == day["date"]
+        assert suggestion.origin == "on_demand"
+        assert suggestion.occasion == ("casual", "work")[index % 2]
+        assert suggestion.weather_data == weather.to_dict()
+        assert {item["item_id"] for item in suggestion.proposed_items} == {
+            str(top_id),
+            str(jeans_id),
+            str(jacket_id),
+        }
+
+
 async def test_a_trip_day_banned_while_planning_stays_empty(
     client, db_session, test_user, auth_headers
 ):
@@ -295,6 +396,36 @@ async def test_a_trip_day_banned_while_planning_stays_empty(
         )
         == 1
     )
+
+
+async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
+    client, db_session, test_user, auth_headers
+):
+    await seed_trip_wardrobe(db_session, test_user)
+    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
+    with (
+        patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
+        patch(
+            "app.services.recommendation_service.AIService.generate_text",
+            AsyncMock(side_effect=ai_reply),
+        ),
+        patch("app.services.trip_service.reuse_limit", return_value=2),
+    ):
+        response = await client.post(
+            "/api/v1/trips", headers=auth_headers, json=request(2).model_dump(mode="json")
+        )
+    assert response.status_code == 201, response.text
+    first, second = response.json()["days"]
+    assert first["outfit_id"] == second["outfit_id"]
+    assert first["suggestion_id"] != second["suggestion_id"]
+    assert "legacy_outfit_id" not in first
+    assert "legacy_outfit_id" not in second
+    (record,) = list(
+        await db_session.scalars(
+            select(Outfit).where(Outfit.user_id == test_user.id, Outfit.identity_key.is_not(None))
+        )
+    )
+    assert str(record.id) == first["outfit_id"]
 
 
 async def test_trip_plan_stays_out_of_my_looks_and_deletion_keeps_shared_outfit(
@@ -971,134 +1102,3 @@ async def test_a_trip_days_outfit_link_shows_the_styling_tip_and_highlights(
     linked = await client.get(f"/api/v1/outfits/{day['outfit_id']}", headers=auth_headers)
 
     assert (linked.json()["style_notes"], linked.json()["highlights"]) == ("Cuff it", ["Soft"])
-
-
-async def test_four_day_api_plan_and_calendar(client, db_session, test_user, auth_headers):
-    from app.models.item import ClothingItem, ItemStatus
-    from app.models.outfit import OutfitSource
-    from app.services.recommendation_service import RecommendationService
-
-    wardrobe = [
-        ClothingItem(
-            user_id=test_user.id,
-            type=kind,
-            name=f"Trip {index}",
-            image_path="trip-test",
-            status=ItemStatus.ready,
-            needs_wash=index == 0,
-        )
-        for index, kind in enumerate(["shirt"] * 5 + ["jeans", "jacket"])
-    ]
-    db_session.add_all(wardrobe)
-    await db_session.commit()
-    dirty_id = wardrobe[0].id
-    top_ids = [entry.id for entry in wardrobe[1:5]]
-    jeans_id = wardrobe[5].id
-    jacket_id = wardrobe[6].id
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    seen = []
-
-    async def generate(service, **kwargs):
-        assert kwargs["time_of_day"] == TimeOfDay.full_day
-        excluded = kwargs["exclude_items"]
-        assert dirty_id in excluded
-        assert all(previous in excluded for previous in seen)
-        top_id = next(entry for entry in top_ids if entry not in excluded)
-        seen.append(top_id)
-        return [
-            await service._materialize_outfit(
-                {"items": [1, 2, 3]},
-                kwargs["user"],
-                weather,
-                kwargs["occasion"],
-                OutfitSource.on_demand,
-                {1: top_id, 2: jeans_id, 3: jacket_id},
-                scheduled_date=kwargs["scheduled_date"],
-                origin=None,
-            )
-        ]
-
-    with (
-        patch(
-            "app.services.trip_service.TripWeather.for_dates",
-            AsyncMock(return_value=[(weather, "forecast")] * 4),
-        ),
-        patch.object(RecommendationService, "generate_recommendations", generate),
-        patch("app.services.trip_service.get_user_today", return_value=date(2026, 10, 23)),
-    ):
-        response = await client.post(
-            "/api/v1/trips",
-            headers=auth_headers,
-            json={
-                "destination": "Paris",
-                "start_date": "2027-05-01",
-                "end_date": "2027-05-04",
-                "occasions": ["casual", "work"],
-            },
-        )
-    assert response.status_code == 201, response.text
-    trip = response.json()
-    assert [day["date"] for day in trip["days"]] == [f"2027-05-0{index}" for index in range(1, 5)]
-    assert len(trip["packing"]) == len({entry["item_id"] for entry in trip["packing"]}) == 6
-    assert {entry["item_id"]: entry["days_worn"] for entry in trip["packing"]}[str(jeans_id)] == 4
-    assert (await client.get("/api/v1/trips", headers=auth_headers)).json()[0]["id"] == trip["id"]
-    calendar = await client.get(
-        "/api/v1/suggestions?date_from=2027-05-01&date_to=2027-05-04", headers=auth_headers
-    )
-    assert calendar.status_code == 200, calendar.text
-    assert [entry["id"] for entry in calendar.json()] == [
-        entry["suggestion_id"] for entry in trip["days"]
-    ]
-    suggestions = list(
-        await db_session.scalars(
-            select(OutfitSuggestion)
-            .where(OutfitSuggestion.user_id == test_user.id)
-            .order_by(OutfitSuggestion.suggested_for)
-        )
-    )
-    assert len(suggestions) == 4
-    for index, (suggestion, day, top_id) in enumerate(
-        zip(suggestions, trip["days"], top_ids, strict=True)
-    ):
-        assert str(suggestion.id) == day["suggestion_id"]
-        assert str(suggestion.outfit_id) == day["outfit_id"]
-        assert "legacy_outfit_id" not in day
-        assert suggestion.suggested_for.isoformat() == day["date"]
-        assert suggestion.origin == "on_demand"
-        assert suggestion.occasion == ("casual", "work")[index % 2]
-        assert suggestion.weather_data == weather.to_dict()
-        assert {item["item_id"] for item in suggestion.proposed_items} == {
-            str(top_id),
-            str(jeans_id),
-            str(jacket_id),
-        }
-
-
-async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
-    client, db_session, test_user, auth_headers
-):
-    await seed_trip_wardrobe(db_session, test_user)
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    with (
-        patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
-        patch(
-            "app.services.recommendation_service.AIService.generate_text",
-            AsyncMock(side_effect=ai_reply),
-        ),
-        patch("app.services.trip_service.reuse_limit", return_value=2),
-    ):
-        response = await client.post(
-            "/api/v1/trips", headers=auth_headers, json=request(2).model_dump(mode="json")
-        )
-    assert response.status_code == 201, response.text
-    first, second = response.json()["days"]
-    assert first["outfit_id"] == second["outfit_id"]
-    assert first["suggestion_id"] != second["suggestion_id"]
-    assert "legacy_outfit_id" not in first
-    assert "legacy_outfit_id" not in second
-    (record,) = list(
-        await db_session.scalars(
-            select(Outfit).where(Outfit.user_id == test_user.id, Outfit.identity_key.is_not(None))
-        )
-    )
-    assert str(record.id) == first["outfit_id"]

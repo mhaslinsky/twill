@@ -22,6 +22,18 @@ async def rows(db, user):
     return outfits, suggestions
 
 
+async def test_the_same_pieces_twice_are_two_suggestions_on_one_outfit(
+    db_session, test_user, items
+):
+    await generate(db_session, test_user, items, [[1, 2, 3]])
+    await generate(db_session, test_user, items, [[1, 2, 3]])
+
+    outfits, suggestions = await rows(db_session, test_user)
+
+    assert len(outfits) == 1
+    assert [suggestion.outfit_id for suggestion in suggestions] == [outfits[0].id] * 2
+
+
 async def test_other_pieces_make_a_new_outfit_that_is_undated_and_unsaved(
     db_session, test_user, items
 ):
@@ -37,6 +49,43 @@ async def test_other_pieces_make_a_new_outfit_that_is_undated_and_unsaved(
         == (None, None, None, None)
         for outfit in outfits
     )
+
+
+async def test_options_differing_in_socks_are_two_suggestions_on_one_outfit(
+    client, auth_headers, db_session, test_user, items
+):
+    options = await generate(db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2)
+
+    outfits, suggestions = await rows(db_session, test_user)
+
+    assert len(outfits) == 1
+    assert {option.suggestion_id for option in options} == {row.id for row in suggestions}
+    assert [[piece.item_id for piece in option.items] for option in options] == [
+        [items[number].id for number in (1, 2, 3, sock)] for sock in (4, 5)
+    ]
+
+
+async def test_skipping_one_option_leaves_the_outfit_and_the_other_alone(
+    client, auth_headers, db_session, test_user, items
+):
+    first, second = await generate(
+        db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2
+    )
+
+    response = await client.post(
+        f"/api/v1/suggestions/{first.suggestion_id}/skip", headers=auth_headers
+    )
+
+    assert response.status_code == 200, response.text
+    outfits, suggestions = await rows(db_session, test_user)
+    for row in suggestions:
+        await db_session.refresh(row)
+    assert {row.id: row.status for row in suggestions} == {
+        first.suggestion_id: "skipped",
+        second.suggestion_id: "suggested",
+    }
+    (outfit,) = outfits
+    assert outfit.status == OutfitStatus.pending
 
 
 @pytest.mark.parametrize("action,answer", [("skip", "skipped"), ("reject", "not_today")])
@@ -150,6 +199,15 @@ async def test_the_list_carries_each_suggestion_card_in_a_fixed_number_of_querie
         ]
 
 
+async def test_two_identical_options_in_one_reply_are_recorded_once(db_session, test_user, items):
+    options = await generate(db_session, test_user, items, [[1, 2, 3], [3, 2, 1]], count=2)
+
+    _, suggestions = await rows(db_session, test_user)
+
+    assert [option.suggestion_id for option in options] == [row.id for row in suggestions]
+    assert len(options) == 1
+
+
 async def test_a_rejection_comment_with_nothing_open_today_joins_the_outfit_notes(
     client, auth_headers, db_session, test_user, items
 ):
@@ -197,61 +255,3 @@ async def test_two_requests_recording_the_same_new_pieces_share_one_outfit(
 
     (outfit,), suggestions = await rows(db_session, test_user)
     assert [suggestion.outfit_id for suggestion in suggestions] == [outfit.id] * 2
-
-
-async def test_the_same_pieces_twice_are_two_suggestions_on_one_outfit(
-    db_session, test_user, items
-):
-    await generate(db_session, test_user, items, [[1, 2, 3]])
-    await generate(db_session, test_user, items, [[1, 2, 3]])
-
-    outfits, suggestions = await rows(db_session, test_user)
-
-    assert len(outfits) == 1
-    assert [suggestion.outfit_id for suggestion in suggestions] == [outfits[0].id] * 2
-
-
-async def test_options_differing_in_socks_are_two_suggestions_on_one_outfit(
-    client, auth_headers, db_session, test_user, items
-):
-    options = await generate(db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2)
-
-    outfits, suggestions = await rows(db_session, test_user)
-
-    assert len(outfits) == 1
-    assert {option.suggestion_id for option in options} == {row.id for row in suggestions}
-    assert [[piece.item_id for piece in option.items] for option in options] == [
-        [items[number].id for number in (1, 2, 3, sock)] for sock in (4, 5)
-    ]
-
-
-async def test_skipping_one_option_leaves_the_outfit_and_the_other_alone(
-    client, auth_headers, db_session, test_user, items
-):
-    first, second = await generate(
-        db_session, test_user, items, [[1, 2, 3, 4], [1, 2, 3, 5]], count=2
-    )
-
-    response = await client.post(
-        f"/api/v1/suggestions/{first.suggestion_id}/skip", headers=auth_headers
-    )
-
-    assert response.status_code == 200, response.text
-    outfits, suggestions = await rows(db_session, test_user)
-    for row in suggestions:
-        await db_session.refresh(row)
-    assert {row.id: row.status for row in suggestions} == {
-        first.suggestion_id: "skipped",
-        second.suggestion_id: "suggested",
-    }
-    (outfit,) = outfits
-    assert outfit.status == OutfitStatus.pending
-
-
-async def test_two_identical_options_in_one_reply_are_recorded_once(db_session, test_user, items):
-    options = await generate(db_session, test_user, items, [[1, 2, 3], [3, 2, 1]], count=2)
-
-    _, suggestions = await rows(db_session, test_user)
-
-    assert [option.suggestion_id for option in options] == [row.id for row in suggestions]
-    assert len(options) == 1

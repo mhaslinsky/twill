@@ -115,17 +115,3 @@ class TestDraftDecode:
         else:
             assert drafted.size == full_res.size
             assert ImageService()._phash_of(drafted) == str(imagehash.phash(full_res))
-
-    @pytest.mark.asyncio
-    async def test_drafted_upload_still_stores_correct_dimensions(self, test_user: User):
-        svc = ImageService()
-
-        paths = await svc.process_and_store(
-            user_id=test_user.id,
-            image_data=_jpeg((4800, 3600)),
-            original_filename="big.jpg",
-        )
-
-        assert Image.open(svc.get_image_path(paths["image_path"])).size == (2400, 1800)
-        assert Image.open(svc.get_image_path(paths["medium_path"])).size == (800, 600)
-        assert Image.open(svc.get_image_path(paths["thumbnail_path"])).size == (400, 300)

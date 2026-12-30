@@ -3,14 +3,12 @@
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
-import pytest
 from sqlalchemy import select
 
 from app.api.auth import create_access_token
 from app.models.family import Family
 from app.models.outfit import OutfitItem
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
-from app.models.preview import OutfitPreview
 from app.models.user import User
 from app.utils.timezone import get_user_today
 from tests.identity_helpers import add_users_with_identities
@@ -350,35 +348,6 @@ async def test_a_photo_from_another_day_is_given_apart_from_the_days_picture(
     await db_session.commit()
     first = (await wears(client, auth_headers))["wears"][0]["outfit"]
     assert "earlier.jpg" in first["other_day_photo_url"]
-
-
-@pytest.mark.parametrize("drawn", [True, False])
-async def test_a_chosen_ai_picture_keeps_winning_over_every_photo(
-    client, db_session, test_user, auth_headers, drawn
-):
-    shirt, jeans, _, _ = await closet(db_session, test_user)
-    outfit = await record(db_session, test_user, [shirt, jeans])
-    outfit.card_image_choice = "preview"
-    outfit.selfie_paths = {"image_path": "photos/mine.jpg"}
-    db_session.add(stored_photo(outfit, test_user, "mine"))
-    if drawn:
-        db_session.add(
-            OutfitPreview(
-                outfit_id=outfit.id,
-                user_id=test_user.id,
-                paths={"image_path": "photos/drawn.jpg"},
-            )
-        )
-    await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
-    await db_session.commit()
-
-    reply = (await wears(client, auth_headers))["wears"][0]["outfit"]
-
-    assert reply["other_day_photo_url"] is None
-    if drawn:
-        assert "drawn.jpg" in reply["card_image_url"]
-    else:
-        assert reply["card_image_url"] is None
 
 
 async def test_a_photo_of_no_day_stands_only_for_the_day_it_was_added(

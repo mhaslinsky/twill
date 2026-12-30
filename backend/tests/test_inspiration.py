@@ -320,11 +320,24 @@ async def test_external_suggestion_endpoint_resolves_outfit_without_overwriting_
     assert suggestion.proposed_items[0]["item_id"] == str(shirt.id)
 
 
-async def test_import_does_not_appear_in_pending_outfits(inspiration, client, auth_headers):
+async def test_external_suggestion_lists_on_its_date_after_resolving_existing_outfit(
+    inspiration, client, auth_headers, db_session
+):
+    shirt = await match_shirt(inspiration, db_session)
     look = await upload_look(inspiration)
-    listed = await client.get("/api/v1/outfits", headers=auth_headers, params={"status": "pending"})
+    day = (get_user_today(inspiration.user) + timedelta(days=1)).isoformat()
+    created = await client.post(
+        "/api/v1/outfits/suggestions",
+        headers=auth_headers,
+        json={"items": [str(shirt.id)], "occasion": "dinner", "scheduled_for": day},
+    )
+    assert created.status_code == 201, created.text
+    listed = await client.get("/api/v1/suggestions", headers=auth_headers, params={"date": day})
     assert listed.status_code == 200, listed.text
-    assert look["outfit_id"] not in {outfit["id"] for outfit in listed.json()["outfits"]}
+    (dated,) = listed.json()
+    assert dated["outfit_id"] == created.json()["id"]
+    assert dated["outfit_id"] == look["outfit_id"]
+    assert dated["occasion"] == "dinner"
 
 
 async def test_matched_external_outfit_stays_pending_after_import_and_delete(
@@ -651,23 +664,3 @@ async def test_unsupported_format_is_rejected(inspiration, db_session, content_t
     assert response.status_code == status
     assert inspiration.prompts == []
     assert not list(inspiration.path.rglob("*.jpg"))
-
-
-async def test_external_suggestion_lists_on_its_date_after_resolving_existing_outfit(
-    inspiration, client, auth_headers, db_session
-):
-    shirt = await match_shirt(inspiration, db_session)
-    look = await upload_look(inspiration)
-    day = (get_user_today(inspiration.user) + timedelta(days=1)).isoformat()
-    created = await client.post(
-        "/api/v1/outfits/suggestions",
-        headers=auth_headers,
-        json={"items": [str(shirt.id)], "occasion": "dinner", "scheduled_for": day},
-    )
-    assert created.status_code == 201, created.text
-    listed = await client.get("/api/v1/suggestions", headers=auth_headers, params={"date": day})
-    assert listed.status_code == 200, listed.text
-    (dated,) = listed.json()
-    assert dated["outfit_id"] == created.json()["id"]
-    assert dated["outfit_id"] == look["outfit_id"]
-    assert dated["occasion"] == "dinner"

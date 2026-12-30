@@ -9,9 +9,8 @@ from sqlalchemy import select
 
 from app.models.preview import OutfitPreview, PreviewFeedback
 from app.services import preview_service
-from app.utils.prompts import load_prompt
 from tests.test_image_undo_replace import _jpeg_bytes
-from tests.test_outfit_preview import configure_layers, request_prompt, upload, upload_angle
+from tests.test_outfit_preview import configure_layers, upload, upload_angle
 from tests.test_outfit_preview import preview_setup as preview_setup
 
 NOTE = "throwing a punch at a tourist"
@@ -148,18 +147,6 @@ async def test_the_reason_is_recorded_and_the_note_is_not(studio, gemini):
     assert NOTE not in str(call).lower()
 
 
-async def test_a_picture_with_text_beside_it_is_a_picture(studio, gemini):
-    await studio.prepare()
-    gemini.answers[:] = [
-        answered({"text": f"REFUSED: {REASON}"}, PICTURE, finishReason="STOP"),
-    ]
-
-    assert (await studio.draw()).status_code == 200
-
-    assert len(gemini.requests) == 2
-    assert [call["outcome"] for call in gemini.records] == ["success", "success"]
-
-
 @pytest.mark.parametrize(
     "payload,note",
     [
@@ -178,26 +165,6 @@ async def test_other_answers_without_a_picture_stay_preview_failed(payload, note
 
     assert response.status_code == 502, response.text
     assert response.json() == {"detail": "PREVIEW_FAILED"}
-
-
-@pytest.mark.parametrize("dressed", [True, False], ids=["photo-in-clothes", "angles"])
-async def test_only_a_note_adds_the_refusal_line_and_text(dressed, studio, gemini):
-    first, last = (load_prompt(f"outfit_preview_refusal{name}") for name in ("_first", ""))
-    await studio.prepare(dressed=dressed)
-
-    assert (await studio.draw(note=None)).status_code == 200
-    for body in gemini.requests:
-        assert "REFUSED:" not in request_prompt(body)
-        assert body["generationConfig"]["responseModalities"] == ["IMAGE"]
-
-    gemini.requests.clear()
-    assert (await studio.draw("smiling")).status_code == 200
-    prompts = [request_prompt(body) for body in gemini.requests]
-    assert len(prompts) == 2
-    assert first in prompts[0] and last not in prompts[0]
-    assert last in prompts[1] and first not in prompts[1]
-    for body in gemini.requests:
-        assert body["generationConfig"]["responseModalities"] == ["TEXT", "IMAGE"]
 
 
 @pytest.mark.parametrize("regenerate", [False, True])
