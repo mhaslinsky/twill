@@ -527,8 +527,17 @@ def test_draw_with_a_dressed_reference_and_preferences(account):
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [shirt["id"], underwear["id"]], "occasion": "casual"},
+        json={"items": [shirt["id"], jeans["id"], underwear["id"]], "occasion": "casual"},
     )
+    assert (dressed["source"], dressed["name"], dressed["occasion"], dressed["scheduled_for"]) == (
+        "manual",
+        None,
+        "casual",
+        None,
+    )
+    assert len(dressed["items"]) == 3
+    assert all(dressed[field] is None for field in ("season", "formality", "palette", "notes"))
+    assert request(account, "GET", f"/outfits/{dressed['id']}/feedback")["accepted"] is True
     photo = BytesIO()
     Image.new("RGB", (600, 800), "red").save(photo, format="JPEG")
     request(
