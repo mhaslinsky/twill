@@ -448,6 +448,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     )
     progress = wait_for_progress(account, lambda value: value["processing"] == 2)
     assert (progress["queued"], progress["analyzing"], progress["batch_total"]) == (1, 1, 2)
+    assert [entry["item_id"] for entry in progress["current"]] == [first["id"]]
     released = httpx.post(f"{local_ai}/release", timeout=5, trust_env=False)
     released.raise_for_status()
     wait_for_ready(account, f"/items/{first['id']}")
@@ -776,6 +777,39 @@ def test_import_photos_and_complete_analysis(account, local_ai):
 def test_wishlist_to_wardrobe(account, local_ai):
     for body in ({}, {"url": ""}, {"url": "broken"}, {"url": "file:///tmp/a"}):
         request(account, "POST", "/considering/extract", expected=422, json=body)
+    shop = f"http://shop.nightly.test:{httpx.URL(local_ai).port}"
+    httpx.post(
+        f"{local_ai}/product", json={"status": 503}, timeout=5, trust_env=False
+    ).raise_for_status()
+    request(account, "POST", "/considering/extract", expected=422, json={"url": f"{shop}/product"})
+    httpx.post(
+        f"{local_ai}/product", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    capture = request(account, "POST", "/considering/extract", json={"url": f"{shop}/product"})
+    assert capture["name"] == "Linen shirt"
+    assert capture["images"] == [f"{shop}/shirt.jpg"]
+    assert capture["selected_size"] == "L" and capture["price"] == "20"
+    assert request(account, "GET", "/considering") == []
+    set_ai_replies(local_ai, [{"content": '{"type":"shirt"}'}, {"content": "A linen shirt"}])
+    product = request(
+        account,
+        "POST",
+        "/considering",
+        expected=201,
+        json={
+            "image_urls": capture["images"],
+            "source_url": capture["source_url"],
+            "name": capture["name"],
+            "price": capture["price"],
+            "currency": capture["currency"],
+            "planned_size": capture["selected_size"],
+        },
+    )
+    product_id = product["item"]["id"]
+    imported = wait_for_ready(account, f"/considering/{product_id}")
+    assert imported["name"] == "Linen shirt" and imported["type"] == "shirt"
+    assert photo_size(account, imported) == (80, 120)
+    request(account, "DELETE", f"/items/{product_id}", expected=204)
     set_ai_replies(local_ai, [{"hold": True, "content": "{}"}])
     saved = request(
         account,

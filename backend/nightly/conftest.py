@@ -76,6 +76,7 @@ class AIHandler(BaseHTTPRequestHandler):
     release = threading.Event()
     release_second = threading.Event()
     background_status = 200
+    product_status = 200
     port = None
 
     def log_message(self, format, *args):
@@ -88,6 +89,34 @@ class AIHandler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/forecast?"):
             self.respond({"current": {"temperature_2m": 20, "apparent_temperature": 20}})
+            return
+        if self.path == "/product":
+            if self.product_status != 200:
+                self.respond({"error": "Shop unavailable"}, status=self.product_status)
+                return
+            html = b"""<html><head><meta property="og:title" content="Linen shirt"></head>
+            <body><h1>Shop</h1><script type="application/ld+json">
+            {"@type":"ProductGroup","name":"Linen shirt","image":["/shirt.jpg"],
+            "hasVariant":[{"@type":"Product","size":"L",
+            "offers":{"price":"20","priceCurrency":"USD"}}]}
+            </script><select name="size"><option selected value="L">L</option></select></body></html>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
+        if self.path == "/shirt.jpg":
+            image = Image.new("RGB", (80, 120), "white")
+            ImageDraw.Draw(image).rectangle((10, 20, 60, 90), fill="navy")
+            output = BytesIO()
+            image.save(output, format="JPEG")
+            data = output.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
         self.respond({"data": [{"id": "nightly"}]})
 
@@ -122,6 +151,10 @@ class AIHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/control/background":
             AIHandler.background_status = json.loads(body)["status"]
+            self.respond({"ok": True})
+            return
+        if self.path == "/control/product":
+            AIHandler.product_status = json.loads(body)["status"]
             self.respond({"ok": True})
             return
         if self.path == "/control":
@@ -387,5 +420,8 @@ def local_ai(server):
     ).raise_for_status()
     httpx.post(
         f"{address}/background", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{address}/product", json={"status": 200}, timeout=5, trust_env=False
     ).raise_for_status()
     httpx.post(address, json=[], timeout=5, trust_env=False).raise_for_status()
