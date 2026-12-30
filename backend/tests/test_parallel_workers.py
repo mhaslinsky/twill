@@ -20,7 +20,7 @@ from tests.conftest import (
 BASE_URL = "postgresql+asyncpg://test:p%40ss@localhost:5432/wardrobe?ssl=require"
 
 
-def test_worker_database_names_are_distinct_and_idempotent():
+def test_serial_and_worker_database_urls_are_stable_and_distinct():
     assert worker_database_url(BASE_URL, None) == BASE_URL
     names = set()
     for index in range(32):

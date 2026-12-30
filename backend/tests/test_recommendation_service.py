@@ -885,12 +885,27 @@ class TestHotDayLegwear:
         return items, [{oi.item_id for oi in o.items} for o in outfits]
 
     @pytest.mark.asyncio
-    async def test_a_tights_only_option_is_skipped_not_fatal(self, db_session, test_user):
+    @pytest.mark.parametrize(
+        ("suggestions", "count", "expected", "pushed"),
+        [
+            ([[3, 2], [1], [2, 4], [3]], 2, [{2, 3}, {2, 4}], [[3]]),
+            ([[1], [3, 2, 4], [2, 3]], 1, [{2, 3, 4}], [[2, 3]]),
+        ],
+        ids=["middle", "first"],
+    )
+    async def test_a_tights_only_option_is_skipped_not_fatal(
+        self, db_session, test_user, suggestions, count, expected, pushed
+    ):
         items, outfits = await self._hot_day_outfits(
-            db_session, test_user, [[3, 2], [1], [2, 4], [3]], count=2
+            db_session, test_user, suggestions, count=count
         )
-        assert outfits == [{items[2].id, items[1].id}, {items[1].id, items[3].id}]
-        assert self.pushed == [[3]]
+        assert outfits == [{items[index - 1].id for index in option} for option in expected]
+        assert self.pushed == pushed
+        assert self.pushed_contexts == [
+            suggestion_context(
+                _weather(temp=35), TimeOfDay.afternoon, None, test_user.body_measurements
+            )
+        ]
 
     @pytest.mark.asyncio
     async def test_a_tights_only_cached_suggestion_falls_through_to_a_fresh_one(
@@ -948,27 +963,6 @@ class TestHotDayLegwear:
         )
         assert outfits == [{items[1].id, items[3].id}]
         self.ai.generate_text.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_cached_options_record_the_weather_they_were_made_for(
-        self, db_session, test_user
-    ):
-        await self._hot_day_outfits(db_session, test_user, [[3, 2, 4], [2, 4]])
-        assert self.pushed_contexts == [
-            suggestion_context(
-                _weather(temp=35), TimeOfDay.afternoon, None, test_user.body_measurements
-            )
-        ]
-
-    @pytest.mark.asyncio
-    async def test_a_tights_only_first_option_falls_through_to_the_next(
-        self, db_session, test_user
-    ):
-        items, outfits = await self._hot_day_outfits(
-            db_session, test_user, [[1], [3, 2, 4], [2, 3]]
-        )
-        assert outfits == [{items[1].id, items[2].id, items[3].id}]
-        assert self.pushed == [[2, 3]]
 
 
 class TestOvershirtNeedsATopUnderIt:

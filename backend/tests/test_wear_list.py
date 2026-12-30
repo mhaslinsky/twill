@@ -452,7 +452,7 @@ async def test_a_photo_of_no_day_stands_only_for_the_day_it_was_added(
     assert "evening.jpg" in later["outfit"]["other_day_photo_url"]
 
 
-async def test_no_photo_or_another_persons_photo_is_shown(
+async def test_wear_shows_no_photo_when_none_belongs_to_owner(
     client, db_session, test_user, auth_headers
 ):
     shirt, jeans, _, _ = await closet(db_session, test_user)

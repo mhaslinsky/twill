@@ -197,9 +197,12 @@ def mock_redis():
 
 
 class TestGetCurrentWeather:
+    @pytest.mark.parametrize(("code", "condition"), [(2, "partly cloudy"), (999, "unknown")])
     @pytest.mark.asyncio
-    async def test_fetches_from_api(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
+    async def test_fetches_current_conditions(self, weather_service, mock_redis, code, condition):
+        response_data = {**SAMPLE_API_RESPONSE, "current": {**SAMPLE_API_RESPONSE["current"]}}
+        response_data["current"]["weather_code"] = code
+        mock_response = _mock_response(json_data=response_data)
         with patch("httpx.AsyncClient.get", return_value=mock_response):
             result = await weather_service.get_current_weather(40.71, -74.01)
 
@@ -207,8 +210,8 @@ class TestGetCurrentWeather:
         assert result.feels_like == 21.0
         assert result.humidity == 65
         assert result.precipitation_chance == 30
-        assert result.condition == "partly cloudy"
-        assert result.condition_code == 2
+        assert result.condition == condition
+        assert result.condition_code == code
         assert result.is_day is True
 
     @pytest.mark.asyncio
@@ -221,16 +224,6 @@ class TestGetCurrentWeather:
     ):
         with pytest.raises(ValueError, match=message):
             await weather_service.get_current_weather(latitude, longitude)
-
-    @pytest.mark.asyncio
-    async def test_unknown_weather_code_reads_unknown(self, weather_service, mock_redis):
-        response_data = {**SAMPLE_API_RESPONSE, "current": {**SAMPLE_API_RESPONSE["current"]}}
-        response_data["current"]["weather_code"] = 999
-        with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=response_data)):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.condition == "unknown"
-        assert result.condition_code == 999
 
     @pytest.mark.asyncio
     async def test_fetches_when_redis_is_unavailable(self, weather_service):

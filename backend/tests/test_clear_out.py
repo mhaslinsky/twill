@@ -186,18 +186,11 @@ async def test_each_rule_leaves_out_only_its_own_pieces(
     assert answered["total"] == 1
 
 
-async def test_a_piece_with_a_wear_in_its_history_is_left_out(db_session, test_user, offered):
-    worn, unworn = [await piece(db_session, test_user) for _ in range(2)]
-    db_session.add(ItemHistory(item_id=worn.id, worn_at=TODAY))
-    await db_session.commit()
-
-    assert await offered() == [str(unworn.id)]
-
-
-async def test_only_pieces_the_person_owns_are_offered(db_session, test_user, offered):
-    bought, considering, passed = [await piece(db_session, test_user) for _ in range(3)]
+async def test_only_owned_pieces_without_wear_are_offered(db_session, test_user, offered):
+    bought, considering, passed, worn = [await piece(db_session, test_user) for _ in range(4)]
     for item, state in ((bought, "bought"), (considering, "considering"), (passed, "passed")):
         db_session.add(ItemPurchase(item_id=item.id, state=state, updated_at=OLD_ENOUGH))
+    db_session.add(ItemHistory(item_id=worn.id, worn_at=TODAY))
     await db_session.commit()
     await piece(db_session, await another_user(db_session))
 

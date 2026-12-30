@@ -108,20 +108,6 @@ async def test_a_refusal_keeps_the_old_picture_and_makes_no_later_call(
     assert (await studio.draw("smiling")).status_code == 200
 
 
-async def test_a_refused_first_drawing_leaves_no_picture(
-    studio, gemini, client, auth_headers, preview_setup
-):
-    await studio.prepare()
-    before = studio.files()
-    gemini.answers[:] = [REFUSAL]
-
-    assert_refused(await studio.draw())
-
-    assert studio.files() == before
-    read = await client.get(preview_setup["url"], headers=auth_headers)
-    assert read.status_code == 404 and read.json() == {"detail": "NO_PREVIEW"}
-
-
 @pytest.mark.parametrize(
     "payload,reason",
     [
@@ -214,18 +200,20 @@ async def test_only_a_note_adds_the_refusal_line_and_text(dressed, studio, gemin
         assert body["generationConfig"]["responseModalities"] == ["TEXT", "IMAGE"]
 
 
+@pytest.mark.parametrize("regenerate", [False, True])
 async def test_a_refused_note_on_a_first_drawing_is_not_kept_or_learned_from(
-    studio, gemini, client, auth_headers, preview_setup, db_session, monkeypatch
+    studio, gemini, client, auth_headers, preview_setup, db_session, monkeypatch, regenerate
 ):
     learned = AsyncMock()
     monkeypatch.setattr(preview_service, "queue_note", learned)
     await studio.prepare()
+    before = studio.files()
     gemini.answers[:] = [REFUSAL]
-
-    assert_refused(
-        await client.post(preview_setup["url"], headers=auth_headers, json={"note": NOTE})
-    )
-
+    url = preview_setup["url"] + ("?regenerate=true" if regenerate else "")
+    assert_refused(await client.post(url, headers=auth_headers, json={"note": NOTE}))
+    assert studio.files() == before
+    read = await client.get(preview_setup["url"], headers=auth_headers)
+    assert read.status_code == 404 and read.json() == {"detail": "NO_PREVIEW"}
     kept = select(PreviewFeedback).where(PreviewFeedback.user_id == preview_setup["user"])
     assert (await db_session.scalars(kept)).all() == []
     learned.assert_not_awaited()
