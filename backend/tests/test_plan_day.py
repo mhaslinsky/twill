@@ -918,11 +918,14 @@ async def test_a_plan_does_not_hold_back_the_three_star_fallback(api, db_session
     assert offered.id == fallback.id
 
 
-@pytest.mark.parametrize("rating", [3, 4])
-async def test_the_planned_outfit_does_not_fill_the_day(api, db_session, test_user, items, rating):
+@pytest.mark.parametrize(("rating", "plan_rating"), [(3, None), (4, None), (3, 3)])
+async def test_the_planned_outfit_does_not_fill_the_day(
+    api, db_session, test_user, items, rating, plan_rating
+):
     other = await previous_outfit(db_session, test_user, items, [1, 2, 3])
     other.rating = rating
     standing = await previous_outfit(db_session, test_user, items, [6, 2, 3])
+    standing.rating = plan_rating
     await db_session.commit()
     await planned(api, standing, get_user_today(test_user))
 

@@ -1632,8 +1632,6 @@ class RecommendationService:
             if resolved is not None:
                 if not self._outfit_is_eligible(resolved.never_at, resolved.rating):
                     raise IneligibleOutfitError("Outfit is excluded from suggestions", repaired)
-                if resolved.rating == 3 and not allow_three_stars:
-                    raise ThreeStarOutfitError("Outfit is available as a fallback", repaired)
                 # The day lists a planned outfit once, so it would take the place of an option.
                 if (
                     self._defer_commit
@@ -1647,6 +1645,8 @@ class RecommendationService:
                     )
                 ):
                     raise OpenOutfitError("Outfit is already planned for the day", repaired)
+                if resolved.rating == 3 and not allow_three_stars:
+                    raise ThreeStarOutfitError("Outfit is available as a fallback", repaired)
         if preview:
             match = await suggestion_service.find_keyed_outfit(user.id, identity_key)
             if match is not None:
