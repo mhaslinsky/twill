@@ -982,9 +982,18 @@ class TestRetryFailedNotifications:
 
 
 class TestWorkerFunctionRegistry:
-    def test_process_scheduled_notification_is_registered(self):
-        func_names = [func(f).name for f in WorkerSettings.functions]
-        assert "process_scheduled_notification" in func_names
+    def test_registry_is_exactly_the_enqueued_and_cron_functions(self):
+        func_names = {func(f).name for f in WorkerSettings.functions}
+        expected = {
+            "tag_item_image",
+            "process_scheduled_notification",
+            "retry_failed_notifications",
+            "check_scheduled_notifications",
+            "check_wash_reminders",
+            "update_learning_profiles",
+            "learn_preview_notes",
+        }
+        assert func_names == expected
 
 
 @pytest.mark.asyncio

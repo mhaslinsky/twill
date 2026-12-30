@@ -1,4 +1,7 @@
+from datetime import timedelta
 from uuid import UUID, uuid4
+
+from sqlalchemy import select
 
 from app.models.item import ClothingItem
 from app.models.outfit_record import OutfitWear
@@ -12,6 +15,27 @@ from tests.test_wear_service import source
 
 async def log_wear(db, user, outfit, day):
     return await WearService(db).log_worn(user, outfit, day, caller="test")
+
+
+async def test_undo_by_wear_id_removes_only_selected_wear(
+    client, db_session, test_user, auth_headers
+):
+    item_ids = [UUID(item_id) for item_id in await _items(db_session, test_user.id)]
+    today = get_user_today(test_user)
+    yesterday = today - timedelta(days=1)
+    outfit = await source(db_session, test_user, item_ids, kind="manual")
+    earlier = await log_wear(db_session, test_user, outfit, yesterday)
+    later = await log_wear(db_session, test_user, outfit, today)
+    await db_session.commit()
+
+    response = await client.post(f"/api/v1/wears/{earlier.wear_id}/undo", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == str(earlier.outfit.id)
+    remaining = await db_session.scalars(
+        select(OutfitWear.id).where(OutfitWear.outfit_id == outfit.id)
+    )
+    assert list(remaining) == [later.wear_id]
 
 
 async def test_undo_by_wear_id_hides_another_users_wear(

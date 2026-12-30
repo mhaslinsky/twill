@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -9,8 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.database as database
 from app.main import app
 from app.models import User, UserIdentity
-
-APP_DIR = Path(__file__).resolve().parent.parent / "app"
 
 
 @pytest.fixture
