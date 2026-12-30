@@ -245,19 +245,22 @@ async def test_range_shows_future_plans_with_their_outfits(api, db_session, test
     ]
 
 
-@pytest.mark.parametrize(("offset", "expected"), [(-1, 422), (0, 201), (366, 201), (367, 422)])
-async def test_plan_date_bounds(api, db_session, test_user, closet, offset, expected):
-    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    response = await plan(api, outfit, get_user_today(test_user) + timedelta(days=offset))
-    assert response.status_code == expected, response.text
-    assert await count(db_session, OutfitSuggestion, test_user.id) == (expected == 201)
-
-
-@pytest.mark.parametrize(("offset", "expected"), [(1, 200), (366, 200), (367, 422)])
-async def test_day_read_reaches_a_year_ahead(api, test_user, offset, expected):
+@pytest.mark.parametrize(
+    ("offset", "plan_status", "read_status"),
+    [(-1, 422, None), (0, 201, None), (1, None, 200), (366, 201, 200), (367, 422, 422)],
+)
+async def test_plan_and_day_read_date_bounds(
+    api, db_session, test_user, closet, offset, plan_status, read_status
+):
     day = get_user_today(test_user) + timedelta(days=offset)
-    response = await api.get(SUGGESTIONS, params={"date": day.isoformat()})
-    assert response.status_code == expected, response.text
+    if plan_status is not None:
+        outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+        response = await plan(api, outfit, day)
+        assert response.status_code == plan_status, response.text
+        assert await count(db_session, OutfitSuggestion, test_user.id) == (plan_status == 201)
+    if read_status is not None:
+        response = await api.get(SUGGESTIONS, params={"date": day.isoformat()})
+        assert response.status_code == read_status, response.text
 
 
 @contextmanager

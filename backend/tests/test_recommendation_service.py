@@ -115,66 +115,47 @@ class TestWeeklyRotation:
         return items, candidate_calls[0], history_queries, pop
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("kind", ["sneakers", "pants"])
-    async def test_weekly_rotation_caps_two_wears_but_keeps_one(
-        self, db_session, test_user, monkeypatch, kind
+    @pytest.mark.parametrize(
+        ("kind", "cached"), [("sneakers", False), ("pants", False), ("shoes", True)]
+    )
+    async def test_weekly_rotation_caps_worn_items_in_candidates_and_cache(
+        self, db_session, test_user, monkeypatch, kind, cached
     ):
         specs = [(kind, [4, 3]), (kind, [3])] + [(kind, [])] * 6 + [("shirt", [])]
-        items, call, _, _ = await self._candidates(db_session, test_user, monkeypatch, specs)
+        items, call, _, pop = await self._candidates(
+            db_session, test_user, monkeypatch, specs, cached=cached
+        )
         candidate_ids = {item.id for item in call["items"]}
         assert items[0].id not in candidate_ids
         assert {item.id for item in items[1:]} <= candidate_ids
+        if cached:
+            assert pop.await_count == 2
 
     @pytest.mark.asyncio
-    async def test_weekly_rotation_floor_and_mandatory_item(
+    async def test_weekly_rotation_counts_wears_and_keeps_required_and_exempt_items(
         self, db_session, test_user, monkeypatch
     ):
         specs = [
-            ("boots", [0, 1, 2, 3]),
+            ("boots", [0, 6, 7, 29, 30, -1]),
             ("shoes", [3, 4]),
             ("sandals", [0, 1]),
             ("sneakers", [4, 5]),
             ("boots", [1, 2, 3]),
             ("shoes", []),
-            ("shirt", []),
+            ("shirt", [0, 1]),
+            ("jacket", [0, 1]),
         ]
-        items, call, _, _ = await self._candidates(
-            db_session, test_user, monkeypatch, specs, mandatory=[0]
-        )
-        assert {item.id for item in call["items"]} == {items[index].id for index in (0, 1, 3, 5, 6)}
-
-    @pytest.mark.asyncio
-    async def test_weekly_rotation_does_not_cap_shirts_or_jackets(
-        self, db_session, test_user, monkeypatch
-    ):
-        specs = [("shirt", [0, 1]), ("jacket", [0, 1])] + [("shoes", [0, 1])] * 5
-        items, call, _, _ = await self._candidates(db_session, test_user, monkeypatch, specs)
-        candidate_ids = {item.id for item in call["items"]}
-        assert {items[0].id, items[1].id} <= candidate_ids
-        assert len(candidate_ids) == 6
-
-    @pytest.mark.asyncio
-    async def test_weekly_rotation_rejects_capped_cached_item(
-        self, db_session, test_user, monkeypatch
-    ):
-        specs = [("shoes", [4, 3])] + [("shoes", [])] * 6 + [("shirt", [])]
-        items, call, _, pop = await self._candidates(
-            db_session, test_user, monkeypatch, specs, cached=True
-        )
-        assert pop.await_count == 2
-        assert items[0].id not in {item.id for item in call["items"]}
-
-    @pytest.mark.asyncio
-    async def test_weekly_rotation_counts_both_windows_in_one_query(
-        self, db_session, test_user, monkeypatch
-    ):
-        specs = [("shoes", [0, 6, 7, 29, 30, -1])] + [("shoes", [])] * 6 + [("shirt", [])]
         items, call, queries, _ = await self._candidates(
             db_session, test_user, monkeypatch, specs, mandatory=[0]
         )
+        candidate_ids = {item.id for item in call["items"]}
+        assert candidate_ids == {items[index].id for index in (0, 1, 3, 5, 6, 7)}
+        assert {items[6].id, items[7].id} <= candidate_ids
+        assert len(candidate_ids) == 6
         assert len(queries) == 1
         assert "GROUP BY" in queries[0]
-        assert call["wear_counts_30_days"] == {items[0].id: 4}
+        assert call["wear_counts_30_days"][items[0].id] == 4
+        assert items[5].id not in call["wear_counts_30_days"]
         assert call["weekly_wear_counts"][items[0].id] == 2
 
 
@@ -344,44 +325,11 @@ def test_a_cached_suggestion_without_context_does_not_fit():
     assert cached_suggestion_fits(older, _ctx(), _FIT_PREFS) is False
 
 
-class TestSuggestRequestTimeOfDay:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("time_of_day", ["evening", "full day", None])
-    async def test_suggest_accepts_time_of_day(
-        self, client, test_user, auth_headers, db_session, time_of_day
-    ):
-        from app.models.item import ClothingItem, ItemStatus
-
-        for item_type in ["shirt", "pants", "sneakers"]:
-            item = ClothingItem(
-                user_id=test_user.id,
-                type=item_type,
-                image_path=f"test/{uuid4()}.jpg",
-                status=ItemStatus.ready,
-                primary_color="blue",
-            )
-            db_session.add(item)
-        await db_session.commit()
-
-        response = await client.post(
-            "/api/v1/outfits/suggest",
-            json={
-                "occasion": "casual",
-                "time_of_day": time_of_day,
-                "weather_override": {
-                    "temperature": 20,
-                    "condition": "clear",
-                },
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code != 422
-
-
 class TestSuggestEndpointRuntime:
     @pytest.mark.asyncio
-    async def test_suggest_reaches_ready_item_count(
-        self, client, test_user, auth_headers, db_session
+    @pytest.mark.parametrize("time_of_day", ["evening", "full day", None])
+    async def test_suggest_accepts_time_and_items_and_reports_starter_suggestion(
+        self, client, test_user, auth_headers, db_session, time_of_day
     ):
         item = ClothingItem(
             user_id=test_user.id,
@@ -407,20 +355,21 @@ class TestSuggestEndpointRuntime:
             "app.api.outfits.RecommendationService.generate_recommendation",
             new_callable=AsyncMock,
             return_value=outfit,
-        ):
+        ) as mock_generate:
+            mandatory_id = uuid4()
             response = await client.post(
                 "/api/v1/outfits/suggest",
                 json={
                     "occasion": "casual",
-                    "weather_override": {
-                        "temperature": 20,
-                        "condition": "clear",
-                    },
+                    "time_of_day": time_of_day,
+                    "include_items": [str(mandatory_id)],
+                    "weather_override": {"temperature": 20, "condition": "clear"},
                 },
                 headers=auth_headers,
             )
 
         assert response.status_code == 200
+        assert mock_generate.call_args.kwargs["include_items"] == [mandatory_id]
         data = response.json()
         assert data["is_starter_suggestion"] is True
 
@@ -645,49 +594,6 @@ class TestIncludeItems:
         assert ai_item.id in outfit_item_ids
 
     @pytest.mark.asyncio
-    async def test_suggest_accepts_include_items(self, client, test_user, auth_headers, db_session):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path=f"test/{uuid4()}.jpg",
-            status=ItemStatus.ready,
-            primary_color="blue",
-        )
-        outfit = Outfit(
-            user_id=test_user.id,
-            occasion="casual",
-            status=OutfitStatus.pending,
-            source=OutfitSource.on_demand,
-        )
-        outfit.feedback = None
-        outfit.family_ratings = []
-        outfit.items = [OutfitItem(item=item, position=0, layer_type=None)]
-
-        db_session.add_all([item, outfit])
-        await db_session.commit()
-
-        with patch(
-            "app.api.outfits.RecommendationService.generate_recommendation",
-            new_callable=AsyncMock,
-            return_value=outfit,
-        ) as mock_generate:
-            mand_id = uuid4()
-            response = await client.post(
-                "/api/v1/outfits/suggest",
-                json={
-                    "occasion": "casual",
-                    "include_items": [str(mand_id)],
-                    "weather_override": {
-                        "temperature": 20,
-                        "condition": "clear",
-                    },
-                },
-                headers=auth_headers,
-            )
-            assert response.status_code == 200
-            assert mock_generate.call_args.kwargs["include_items"] == [mand_id]
-
-    @pytest.mark.asyncio
     async def test_unresolved_include_item_raises_value_error(self, db_session, test_user):
         service = RecommendationService(db_session)
         weather_override = WeatherData(
@@ -885,12 +791,27 @@ class TestHotDayLegwear:
         return items, [{oi.item_id for oi in o.items} for o in outfits]
 
     @pytest.mark.asyncio
-    async def test_a_tights_only_option_is_skipped_not_fatal(self, db_session, test_user):
+    @pytest.mark.parametrize(
+        ("suggestions", "count", "expected", "pushed"),
+        [
+            ([[3, 2], [1], [2, 4], [3]], 2, [{2, 3}, {2, 4}], [[3]]),
+            ([[1], [3, 2, 4], [2, 3]], 1, [{2, 3, 4}], [[2, 3]]),
+        ],
+        ids=["middle", "first"],
+    )
+    async def test_a_tights_only_option_is_skipped_not_fatal(
+        self, db_session, test_user, suggestions, count, expected, pushed
+    ):
         items, outfits = await self._hot_day_outfits(
-            db_session, test_user, [[3, 2], [1], [2, 4], [3]], count=2
+            db_session, test_user, suggestions, count=count
         )
-        assert outfits == [{items[2].id, items[1].id}, {items[1].id, items[3].id}]
-        assert self.pushed == [[3]]
+        assert outfits == [{items[index - 1].id for index in option} for option in expected]
+        assert self.pushed == pushed
+        assert self.pushed_contexts == [
+            suggestion_context(
+                _weather(temp=35), TimeOfDay.afternoon, None, test_user.body_measurements
+            )
+        ]
 
     @pytest.mark.asyncio
     async def test_a_tights_only_cached_suggestion_falls_through_to_a_fresh_one(
@@ -948,27 +869,6 @@ class TestHotDayLegwear:
         )
         assert outfits == [{items[1].id, items[3].id}]
         self.ai.generate_text.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_cached_options_record_the_weather_they_were_made_for(
-        self, db_session, test_user
-    ):
-        await self._hot_day_outfits(db_session, test_user, [[3, 2, 4], [2, 4]])
-        assert self.pushed_contexts == [
-            suggestion_context(
-                _weather(temp=35), TimeOfDay.afternoon, None, test_user.body_measurements
-            )
-        ]
-
-    @pytest.mark.asyncio
-    async def test_a_tights_only_first_option_falls_through_to_the_next(
-        self, db_session, test_user
-    ):
-        items, outfits = await self._hot_day_outfits(
-            db_session, test_user, [[1], [3, 2, 4], [2, 3]]
-        )
-        assert outfits == [{items[1].id, items[2].id, items[3].id}]
-        assert self.pushed == [[2, 3]]
 
 
 class TestOvershirtNeedsATopUnderIt:
@@ -1054,26 +954,36 @@ class TestOvershirtNeedsATopUnderIt:
         return items, [{oi.item_id for oi in o.items} for o in outfits]
 
     @pytest.mark.parametrize(
-        ("kind", "subtype", "cached", "picked"),
+        ("kind", "subtype", "cached", "picked", "cardigan"),
         [
-            ("shirt", "overshirt", None, [1, 3, 4]),
-            ("shirt", "overshirt", None, [1, 2, 3, 4]),
-            ("overshirt", None, None, [1, 3, 4]),
-            ("overshirt", None, [1, 3, 4], [1, 3, 4]),
+            ("shirt", "overshirt", None, [1, 3, 4], False),
+            ("shirt", "overshirt", None, [1, 2, 3, 4], False),
+            ("overshirt", None, None, [1, 3, 4], False),
+            ("overshirt", None, [1, 3, 4], [1, 3, 4], False),
+            ("shirt", "overshirt", None, [1, 5, 2, 3, 4], True),
         ],
-        ids=["subtype-missing-top", "subtype-with-top", "type-fresh", "type-cached"],
+        ids=["subtype-missing-top", "subtype-with-top", "type-fresh", "type-cached", "cardigan"],
     )
     async def test_overshirt_has_a_top_under_it(
-        self, db_session, test_user, kind, subtype, cached, picked
+        self, db_session, test_user, kind, subtype, cached, picked, cardigan
     ):
         items, outfits = await self._outfits(
             db_session,
             test_user,
             {"outfits": [{"items": picked}]},
-            kinds=[(kind, subtype), ("t-shirt", None), ("pants", None), ("sneakers", None)],
+            kinds=[
+                (kind, subtype),
+                ("t-shirt", None),
+                ("pants", "chinos" if cardigan else None),
+                ("sneakers", None),
+            ],
+            extra=[("cardigan", None)] if cardigan else (),
             cached=cached,
         )
-        assert outfits == [{item.id for item in items}]
+        if cardigan:
+            assert {items[0].id, items[1].id} <= outfits[0]
+        else:
+            assert outfits == [{item.id for item in items}]
 
     @pytest.mark.asyncio
     async def test_a_scheduled_single_outfit_gets_a_top_instead_of_failing(
@@ -1083,19 +993,6 @@ class TestOvershirtNeedsATopUnderIt:
             db_session, test_user, {"items": [1, 3, 4]}, single_outfit=True
         )
         assert outfits == [{item.id for item in items}]
-
-    @pytest.mark.asyncio
-    async def test_a_tee_dropped_for_a_cardigan_comes_back_under_the_overshirt(
-        self, db_session, test_user
-    ):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 5, 2, 3, 4]}]},
-            extra=[("cardigan", None)],
-        )
-        assert items[1].id in outfits[0]
-        assert items[0].id in outfits[0]
 
     @pytest.mark.parametrize(
         ("layer", "subtype", "base_subtype"),
@@ -1186,23 +1083,28 @@ class TestOvershirtNeedsATopUnderIt:
         )
         assert outfits == [{items[index].id for index in [1, 2, 3]}]
 
-    @pytest.mark.parametrize("base", ["polo", "tank-top", "blouse"])
-    async def test_sweater_replaces_non_qualifying_base_top(self, db_session, test_user, base):
+    @pytest.mark.parametrize(
+        ("base", "pinned"),
+        [("polo", False), ("tank-top", False), ("blouse", False), ("polo", True)],
+    )
+    async def test_sweater_replaces_only_unpinned_non_qualifying_base_top(
+        self, db_session, test_user, base, pinned
+    ):
+        kinds = [("hoodie", None), (base, None)]
+        if not pinned:
+            kinds.append(("coat", None))
+        kinds += [("pants", None), ("sneakers", None), ("t-shirt", None)]
+        if not pinned:
+            kinds.append(("shirt", "henley"))
         items, outfits = await self._outfits(
             db_session,
             test_user,
-            {"outfits": [{"items": [1, 2, 3, 4, 5]}]},
-            kinds=[
-                ("hoodie", None),
-                (base, None),
-                ("coat", None),
-                ("pants", None),
-                ("sneakers", None),
-                ("t-shirt", None),
-                ("shirt", "henley"),
-            ],
+            {"outfits": [{"items": [1, 2, 3, 4] if pinned else [1, 2, 3, 4, 5]}]},
+            kinds=kinds,
+            pinned=(2,) if pinned else (),
         )
-        assert outfits == [{items[index].id for index in [0, 2, 3, 4, 5]}]
+        expected = [0, 1, 2, 3] if pinned else [0, 2, 3, 4, 5]
+        assert outfits == [{items[index].id for index in expected}]
 
     @pytest.mark.parametrize("pinned", [(1,), (2,), (1, 2)])
     async def test_layer_repair_preserves_pinned_items(self, db_session, test_user, pinned, caplog):
@@ -1225,22 +1127,6 @@ class TestOvershirtNeedsATopUnderIt:
             assert items[0].id not in outfits[0]
         if pinned == (1, 2):
             assert "pinned" in caplog.text.lower()
-
-    async def test_pinned_base_top_is_not_replaced(self, db_session, test_user):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 2, 3, 4]}]},
-            kinds=[
-                ("hoodie", None),
-                ("polo", None),
-                ("pants", None),
-                ("sneakers", None),
-                ("t-shirt", None),
-            ],
-            pinned=(2,),
-        )
-        assert outfits == [{items[index].id for index in [0, 1, 2, 3]}]
 
     async def test_unrelated_pinned_slot_conflict_keeps_existing_dedup_behavior(
         self, db_session, test_user
@@ -1331,25 +1217,6 @@ class TestOvershirtNeedsATopUnderIt:
         assert outfits == [{items[index].id for index in [1, 2, 3]}]
         self.ai.generate_text.assert_not_called()
 
-    @pytest.mark.parametrize("middle", ["cardigan", "vest"])
-    async def test_include_items_with_three_layers_still_returns_an_outfit(
-        self, db_session, test_user, middle
-    ):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 2, 3, 4]}]},
-            kinds=[
-                ("sweater", None),
-                (middle, None),
-                ("coat", None),
-                ("pants", None),
-                ("t-shirt", None),
-            ],
-            pinned=(1, 2, 3),
-        )
-        assert outfits == [{items[index].id for index in [0, 1, 2, 3]}]
-
     @pytest.mark.parametrize("reason", ["needs_wash", "archived", "excluded"])
     async def test_cached_layer_repair_does_not_add_unavailable_candidates(
         self, db_session, test_user, reason
@@ -1365,20 +1232,28 @@ class TestOvershirtNeedsATopUnderIt:
         assert outfits == [{items[index].id for index in [0, 2, 3]}]
         self.ai.generate_text.assert_not_called()
 
-    async def test_materialization_caps_mid_layers_before_outerwear(self, db_session, test_user):
+    @pytest.mark.parametrize(
+        ("middle", "outer", "pinned"),
+        [("vest", "jacket", False), ("cardigan", "coat", True), ("vest", "coat", True)],
+    )
+    async def test_materialization_caps_unpinned_mid_layers_before_outerwear(
+        self, db_session, test_user, middle, outer, pinned
+    ):
         items, outfits = await self._outfits(
             db_session,
             test_user,
             {"outfits": [{"items": [1, 2, 3, 4]}]},
             kinds=[
                 ("sweater", None),
-                ("vest", None),
-                ("jacket", None),
+                (middle, None),
+                (outer, None),
                 ("pants", None),
                 ("t-shirt", None),
             ],
+            pinned=(1, 2, 3) if pinned else (),
         )
-        assert outfits == [{items[index].id for index in [0, 2, 3, 4]}]
+        expected = [0, 1, 2, 3] if pinned else [0, 2, 3, 4]
+        assert outfits == [{items[index].id for index in expected}]
 
 
 class TestIndoorOnlyCandidates:

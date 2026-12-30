@@ -53,12 +53,9 @@ async def _item_count(db_session: AsyncSession, user_id) -> int:
 
 class TestReadUploadWithinLimit:
     @pytest.mark.asyncio
-    async def test_returns_content_at_the_limit(self):
+    async def test_accepts_the_limit_and_rejects_declared_oversize_without_reading(self):
         upload = UploadFile(file=BytesIO(b"x" * ONE_MB), size=ONE_MB)
         assert len(await read_upload_within_limit(upload, 1)) == ONE_MB
-
-    @pytest.mark.asyncio
-    async def test_rejects_declared_size_without_reading(self):
         file = BytesIO(b"x")
         upload = UploadFile(file=file, size=ONE_MB + 1)
         with pytest.raises(UploadTooLargeError):
@@ -134,12 +131,13 @@ class TestSingleUploadLimit:
 @pytest.mark.usefixtures("one_mb_limit")
 class TestBulkUploadLimit:
     @pytest.mark.asyncio
-    async def test_oversize_file_fails_alone_and_the_rest_are_created(
+    async def test_bulk_reports_each_file_and_creates_the_valid_one(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
         files = [
             ("images", ("big.jpg", _oversize_jpeg(), "image/jpeg")),
             ("images", ("ok.jpg", _valid_jpeg(), "image/jpeg")),
+            ("images", ("notes.txt", b"not an image", "text/plain")),
         ]
         with patch("app.api.items.create_pool", new_callable=AsyncMock):
             response = await client.post(
@@ -152,8 +150,8 @@ class TestBulkUploadLimit:
         assert response.status_code == 201
         data = response.json()
         assert data["successful"] == 1
-        assert data["failed"] == 1
-        big, ok = data["results"]
+        assert data["failed"] == 2
+        big, ok, unsupported = data["results"]
         assert big["filename"] == "big.jpg"
         assert big["success"] is False
         assert "1 MB" in big["error"]
@@ -161,25 +159,10 @@ class TestBulkUploadLimit:
         assert ok["filename"] == "ok.jpg"
         assert ok["success"] is True
         assert ok["error_code"] is None
+        assert unsupported["success"] is False
+        assert unsupported["error"].startswith("Invalid image format")
+        assert unsupported["error_code"] == "unsupported_format"
         assert await _item_count(db_session, test_user.id) == 1
-
-    @pytest.mark.asyncio
-    async def test_unsupported_file_carries_a_format_error_code(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        with patch("app.api.items.create_pool", new_callable=AsyncMock):
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=[("images", ("notes.txt", b"not an image", "text/plain"))],
-                data={"skip_ai": "true"},
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201
-        [result] = response.json()["results"]
-        assert result["success"] is False
-        assert result["error"].startswith("Invalid image format")
-        assert result["error_code"] == "unsupported_format"
 
     @pytest.mark.asyncio
     async def test_duplicate_image_carries_a_duplicate_error_code(
