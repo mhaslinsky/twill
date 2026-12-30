@@ -7,7 +7,7 @@ import pytest
 from conftest import HANG_CEILING_SECONDS
 from PIL import Image
 from test_journeys import account as account
-from test_journeys import add_piece, request
+from test_journeys import add_piece, day_before, request
 
 
 def wait_for_preference(account, note):
@@ -527,15 +527,41 @@ def test_draw_choose_and_remove_a_picture(account):
         f"/outfits/{outfit_id}/photo",
         files={"image": ("outfit.jpg", photo.getvalue(), "image/jpeg")},
     )
+    request(
+        account,
+        "POST",
+        f"/outfits/{outfit_id}/wore",
+        json={"date": day_before(account, 1)},
+    )
+    request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "photo"})
+    [wear] = request(account, "GET", "/wears")["wears"]
+    assert wear["outfit"]["other_day_photo_url"] == photo_saved["selfie_photo"]["medium_url"]
+    request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "preview"})
+    [wear] = request(account, "GET", "/wears")["wears"]
+    assert wear["outfit"]["card_image_url"] == drawn["medium_url"]
+    assert wear["outfit"]["other_day_photo_url"] is None
     comparison = request(account, "POST", f"{preview_path}/compare")
     assert comparison["note"] == "Shorten the hem"
     assert comparison["call_id"]
+    request(
+        account,
+        "POST",
+        f"/outfits/{outfit_id}/wore",
+        json={"date": day_before(account, 0)},
+    )
     request(account, "DELETE", preview_path, expected=204)
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_drawn"] is False
     assert record["card_image_url"] == photo_saved["selfie_photo"]["medium_url"]
     assert record["photos"][0]["urls"] == photo_saved["selfie_photo"]
+    wears = request(account, "GET", "/wears")["wears"]
+    today_wear = next(wear for wear in wears if wear["local_date"] == day_before(account, 0))
+    assert today_wear["outfit"]["card_image_url"] == photo_saved["selfie_photo"]["medium_url"]
+    request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "preview"})
+    wears = request(account, "GET", "/wears")["wears"]
+    assert all(wear["outfit"]["card_image_url"] is None for wear in wears)
+    assert all(wear["outfit"]["other_day_photo_url"] is None for wear in wears)
 
     other = request(
         account,
