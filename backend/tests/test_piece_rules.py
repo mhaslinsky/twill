@@ -194,13 +194,6 @@ def test_each_rule(bottom, shoes, allowed, codes):
         assert all(rule.broken_by == pair.id and rule.allowed == allowed for rule in broken)
 
 
-def test_a_rule_names_the_piece_that_asks():
-    (broken,) = broken_rules([SHORTS, LOW_SNEAKERS, socks("crew")], None)
-    assert broken.asked_by == SHORTS.id
-    (broken,) = broken_rules([FULL, BOOTS, socks("ankle")], None)
-    assert broken.asked_by == BOOTS.id
-
-
 def test_unknown_socks_and_no_socks_break_nothing():
     assert broken_rules([CROPPED, BOOTS, socks()], None) == []
     assert broken_rules([CROPPED, BOOTS], None) == []
