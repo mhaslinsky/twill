@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, deploy/home]
 
 permissions:
   contents: read
@@ -33,7 +33,6 @@ jobs:
           node-version-file: frontend/.nvmrc
       - name: Classify changed files
         id: diff
-        env:
         run: node scripts/ci-route.mts
 
   actionlint:
