@@ -127,23 +127,19 @@ describe('the Outfits page', () => {
     expect(asked()).toContainEqual({ ...base, view: 'all', worn: 'true', source: 'scheduled,on_demand' })
   })
 
-  it('shows the pieces of an outfit that has no picture, and links the name to its page', async () => {
-    records = [record('Blue day', { rating: 4, wears: [{}, {}] })]
-    const { container } = render(<OutfitsPage />, { wrapper })
+  it('shows the outfit picture or pieces and links the name to its page', async () => {
+    records = [record('Blue day', { rating: 4, wears: [{}, {}] }), record('Photo look', { card_image_url: '/own.jpg' })]
+    render(<OutfitsPage />, { wrapper })
     expect(await screen.findByRole('link', { name: 'Blue day' })).toHaveAttribute('href', '/dashboard/outfits/Blue day')
-    expect(container.querySelector('li img')?.getAttribute('src')).toContain('tee.jpg')
+    const pieces = screen.getByRole('link', { name: 'Blue day' }).closest('li')!
+    expect(pieces.querySelector('img')?.getAttribute('src')).toContain('tee.jpg')
     expect(screen.getByRole('img', { name: 'ratedStars' })).toBeInTheDocument()
     expect(screen.getByText('wearCount 2')).toBeInTheDocument()
-  })
-
-  it('shows the outfit picture in place of the pieces', async () => {
-    records = [record('Blue day', { card_image_url: '/own.jpg' })]
-    const { container } = render(<OutfitsPage />, { wrapper })
-    await screen.findByText('Blue day')
-    const images = Array.from(container.querySelectorAll('li img'), (image) => image.getAttribute('src'))
+    const photo = screen.getByRole('link', { name: 'Photo look' }).closest('li')!
+    const images = Array.from(photo.querySelectorAll('img'), (image) => image.getAttribute('src'))
     expect(images).toEqual(['/own.jpg'])
-    expect(container.querySelector('li img')).toHaveClass('object-contain')
-    expect(container.querySelector('li img')).not.toHaveClass('object-cover')
+    expect(photo.querySelector('img')).toHaveClass('object-contain')
+    expect(photo.querySelector('img')).not.toHaveClass('object-cover')
   })
 
   it('tells apart two outfits that differ only in the shirt under a layer', async () => {
@@ -174,6 +170,7 @@ describe('the Outfits page', () => {
     render(<OutfitsPage />, { wrapper })
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    if (!query) expect(api.get).toHaveBeenCalledWith('/outfit-records', { params: expect.objectContaining({ view: 'collection' }) })
   })
 
   it('counts what the list holds', async () => {

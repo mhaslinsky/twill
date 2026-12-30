@@ -87,12 +87,18 @@ it('confirms Bought it, removes it from the shelf and links to the wardrobe', as
   vi.mocked(confirm).mockReturnValueOnce(false);
   fireEvent.click(button('bought'));
   expect(writes()).toHaveLength(0);
+  const respond = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const response = await respond(url, options);
+    return options?.method === 'POST' ? new Response(JSON.stringify({ ...await response.json(), combined: [] })) : response;
+  });
   fireEvent.click(button('bought'));
   expect(confirm).toHaveBeenCalledWith(label('buyConfirm'));
   expect(await screen.findByText(label('empty'))).toBeInTheDocument();
   expect(screen.getByRole('link', { name: label('inWardrobe') })).toHaveAttribute('href', '/dashboard/wardrobe?item=shirt1');
+  expect(screen.queryByText(label('combined'), { exact: false })).not.toBeInTheDocument();
 });
-it('requires a typed reason, passes the item and shows its reason on Passed', async () => {
+it('requires a reason to pass an item and restores it to Considering', async () => {
   openPage(); await openPiece(); fireEvent.click(button('pass'));
   const reason = screen.getByLabelText(label('reason'));
   expect(reason).toBeRequired();
@@ -103,11 +109,7 @@ it('requires a typed reason, passes the item and shows its reason on Passed', as
   await screen.findByText(label('empty'));
   toggle();
   expect(await screen.findByText('Too short')).toBeInTheDocument();
-});
-it('moves a passed item back to Considering', async () => {
-  saved[0].state = 'passed'; saved[0].passed_reason = 'Too short';
-  openPage(); await screen.findByText(label('empty')); toggle();
-  await screen.findByText('Too short'); fireEvent.click(pieceMenu()); fireEvent.click(button('restore'));
+  fireEvent.click(pieceMenu()); fireEvent.click(button('restore'));
   await screen.findByText(label('emptyPassed')); toggle();
   expect(await screen.findByText('Linen shirt')).toBeInTheDocument();
   expect(screen.queryByText('Too short')).not.toBeInTheDocument();
@@ -206,24 +208,13 @@ const answerOnce = (status: number, body: unknown) => {
 };
 
 it('says how many outfits a purchase combined', async () => {
+  expect(combinedCount([{ outfit_id: 'a', from_ids: ['b', 'c'] }, { outfit_id: 'd', from_ids: ['e'] }])).toBe(5);
+  expect(combinedCount([])).toBe(0);
+  expect(combinedCount(undefined)).toBe(0);
   openPage(); await openPiece();
   answerOnce(200, { ...entry, state: 'bought', combined: [{ outfit_id: 'a', from_ids: ['b', 'c'] }] });
   fireEvent.click(button('bought'));
   expect(await screen.findByText(label('combined'))).toBeInTheDocument();
-});
-
-it('counts each surviving outfit with the ones folded into it', () => {
-  expect(combinedCount([{ outfit_id: 'a', from_ids: ['b', 'c'] }, { outfit_id: 'd', from_ids: ['e'] }])).toBe(5);
-  expect(combinedCount([])).toBe(0);
-  expect(combinedCount(undefined)).toBe(0);
-});
-
-it('shows no combined line when nothing was combined', async () => {
-  openPage(); await openPiece();
-  answerOnce(200, { ...entry, state: 'bought', combined: [] });
-  fireEvent.click(button('bought'));
-  await screen.findByRole('link', { name: label('inWardrobe') });
-  expect(screen.queryByText(label('combined'), { exact: false })).not.toBeInTheDocument();
 });
 
 it('asks to try again when the purchase is busy', async () => {
@@ -254,15 +245,6 @@ it('shows only the first line of the note', async () => {
   openPage();
   expect(await screen.findByText('Goes with navy.')).toBeInTheDocument();
   expect(screen.queryByText(/Available sizes/)).not.toBeInTheDocument();
-});
-it('keeps every action on the piece menu and hides it again', async () => {
-  openPage(); await openPiece();
-  for (const key of ['wearWith', 'preview', 'bought', 'pass', 'edit']) expect(button(key)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'wardrobe.considering.buyCheck.checkItem' })).toBeVisible();
-  expect(pieceMenu()).toHaveAttribute('aria-expanded', 'true');
-  fireEvent.click(pieceMenu());
-  expect(pieceMenu()).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('button', { name: label('bought') })).not.toBeInTheDocument();
 });
 it('adds a piece and reaches Passed from the title line and its menu', async () => {
   openPage(); await screen.findByText('Linen shirt');

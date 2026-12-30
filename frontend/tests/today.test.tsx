@@ -698,12 +698,17 @@ describe('flick', () => {
     await heading('First')
     fireEvent.keyDown(screen.getByRole('link', { name: 'First' }), { key: other })
     await settle()
+    picture().focus()
     fireEvent.keyDown(picture(), { key })
     if (key === 'ArrowLeft') {
       expect(posted()).toEqual([])
       confirmAside()
     }
     await waitFor(() => expect(posted()).toEqual([path]))
+    if (key === 'ArrowRight') {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'undo' })).toBeEnabled())
+      await waitFor(() => expect(document.activeElement).toBe(picture()))
+    }
   })
   it.each([['altKey'], ['ctrlKey'], ['metaKey'], ['shiftKey'], ['repeat']])('leaves an arrow with %s alone', async (modifier) => {
     serve()
@@ -1044,16 +1049,16 @@ describe('flick', () => {
     await settle()
     expect(document.activeElement).toBe(document.body)
   })
-  it.each([['First', 2], ['Only', 1]])('keeps the focus in reach after an arrow answers %s', async (name, count) => {
-    if (count === 1) state.suggestions = [suggestion('a', 'Only')]
+  it('keeps the focus in reach after an arrow answers the only outfit', async () => {
+    state.suggestions = [suggestion('a', 'Only')]
     serve()
     show()
-    await heading(name)
+    await heading('Only')
     picture().focus()
-    fireEvent.keyDown(picture(), { key: count === 1 ? 'ArrowLeft' : 'ArrowRight' })
-    if (count === 1) confirmAside()
+    fireEvent.keyDown(picture(), { key: 'ArrowLeft' })
+    confirmAside()
     await waitFor(() => expect(screen.getByRole('button', { name: 'undo' })).toBeEnabled())
-    await waitFor(() => expect(document.activeElement).toBe(count === 1 ? screen.getByRole('button', { name: 'undo' }) : picture()))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'undo' })))
   })
 })
 
