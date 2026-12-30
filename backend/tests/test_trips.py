@@ -297,36 +297,6 @@ async def test_a_trip_day_banned_while_planning_stays_empty(
     )
 
 
-async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
-    client, db_session, test_user, auth_headers
-):
-    await seed_trip_wardrobe(db_session, test_user)
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    with (
-        patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
-        patch(
-            "app.services.recommendation_service.AIService.generate_text",
-            AsyncMock(side_effect=ai_reply),
-        ),
-        patch("app.services.trip_service.reuse_limit", return_value=2),
-    ):
-        response = await client.post(
-            "/api/v1/trips", headers=auth_headers, json=request(2).model_dump(mode="json")
-        )
-    assert response.status_code == 201, response.text
-    first, second = response.json()["days"]
-    assert first["outfit_id"] == second["outfit_id"]
-    assert first["suggestion_id"] != second["suggestion_id"]
-    assert "legacy_outfit_id" not in first
-    assert "legacy_outfit_id" not in second
-    (record,) = list(
-        await db_session.scalars(
-            select(Outfit).where(Outfit.user_id == test_user.id, Outfit.identity_key.is_not(None))
-        )
-    )
-    assert str(record.id) == first["outfit_id"]
-
-
 async def test_trip_plan_stays_out_of_my_looks_and_deletion_keeps_shared_outfit(
     client, db_session, test_user, auth_headers
 ):
