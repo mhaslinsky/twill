@@ -337,7 +337,6 @@ class TestGenerateTextTruncatedResponse:
         assert mock_post.call_count == 1
 
 
-
 class TestGenerateTextErrorEnvelope:
     """HTTP 200 provider error envelopes must use normal retry/fallback handling."""
 
