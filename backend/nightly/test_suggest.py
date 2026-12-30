@@ -990,6 +990,10 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
     spare = add_piece(account, "trousers", label="day")
     request(account, "PATCH", f"/items/{spare['id']}", json={"name": "Nightly alternate trousers"})
     request(account, "PATCH", "/users/me", json={"location_lat": 40.71, "location_lon": -74.01})
+    before_weather_settings = request(account, "GET", "/users/me/preferences")
+    assert before_weather_settings["temperature_unit"] == "celsius"
+    assert before_weather_settings["active_start_hour"] is None
+    assert before_weather_settings["active_end_hour"] is None
     request(
         account,
         "PATCH",
