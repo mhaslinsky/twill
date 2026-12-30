@@ -22,6 +22,7 @@ GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
 executed_journeys = 0
+stub_address = None
 
 
 def pytest_configure(config):
@@ -66,10 +67,15 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/messages":
+            self.respond(self.server.messages)
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/nightly-notifications":
+            self.server.messages.append(body.decode())
         self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
 
     def respond(self, payload):
@@ -116,6 +122,7 @@ def wait_until_ready(address, processes, log_file):
 
 @pytest.fixture(scope="session")
 def server():
+    global stub_address
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
         parsed = urlsplit(supplied)
@@ -158,6 +165,8 @@ def server():
     with tempfile.TemporaryDirectory(prefix="wardrowbe-nightly-") as temporary:
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
+        stub.messages = []
+        stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
         port = unused_port()
@@ -259,3 +268,8 @@ def server():
                 )
             if denied.exists():
                 pytest.fail(denied.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def notification_stub(server):
+    return stub_address
