@@ -383,6 +383,29 @@ class TestPromptCarriesFeedback:
 
         assert "- Pairings the user rejected (do not put these together): [2, 3]\n" in prompt
 
+    @pytest.mark.asyncio
+    async def test_a_reject_note_reaches_the_prompt_once(
+        self, client, db_session, test_user, auth_headers
+    ):
+        async def setup(db_session, user, items):
+            outfit = Outfit(user_id=user.id, occasion="casual", source=OutfitSource.on_demand)
+            db_session.add(outfit)
+            await db_session.flush()
+            for position, item in enumerate(items[:3]):
+                db_session.add(OutfitItem(outfit_id=outfit.id, item_id=item.id, position=position))
+            await db_session.commit()
+            db_session.expunge(outfit)
+            response = await client.post(
+                f"/api/v1/outfits/{outfit.id}/reject",
+                json={"comment": "no boots with sweats"},
+                headers=auth_headers,
+            )
+            assert response.status_code == 200, response.text
+
+        prompt = await self._prompt(db_session, test_user, setup)
+
+        assert prompt.count("no boots with sweats") == 1
+
 
 class TestInsightsAfterAnswers:
     async def _insights_after_worker(

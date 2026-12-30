@@ -365,6 +365,89 @@ async def test_refused_plan_writes_nothing(
     assert {row.id: (row.status, row.updated_at) for row in after.values()} == before
 
 
+async def test_a_day_holds_one_plan(api, db_session, test_user, closet):
+    day = get_user_today(test_user) + timedelta(days=3)
+    first = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    second = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
+    built = await add_row(db_session, second, day, origin="manual", status="viewed")
+    offered = await add_row(db_session, second, day)
+    other_day = await add_row(db_session, second, day + timedelta(days=1), origin="manual")
+
+    one = await planned(api, first, day)
+    assert await statuses(db_session, test_user.id, built, offered, other_day) == [
+        "skipped",
+        "suggested",
+        "suggested",
+    ]
+    assert (await rows_for(db_session, test_user.id))[built.id].responded_at is None
+
+    written = {
+        row.id: (row.status, row.updated_at)
+        for row in (await rows_for(db_session, test_user.id)).values()
+    }
+    assert (await planned(api, first, day))["id"] == one["id"]
+    again = await rows_for(db_session, test_user.id)
+    assert {row.id: (row.status, row.updated_at) for row in again.values()} == written
+
+    two = await planned(api, second, day)
+    three = await planned(api, first, day)
+    assert len({one["id"], two["id"], three["id"]}) == 3
+    assert [
+        str(row.id)
+        for row in (await rows_for(db_session, test_user.id, day)).values()
+        if row.origin == "manual" and row.status == "suggested"
+    ] == [three["id"]]
+
+
+async def test_not_today_on_a_plan_passes_on_the_outfits_other_rows(
+    api, db_session, test_user, closet
+):
+    day = get_user_today(test_user) + timedelta(days=1)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    other = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
+    made = datetime(2026, 1, 1, tzinfo=UTC)
+    row = await add_row(db_session, outfit, day, origin="manual", created_at=made)
+    hidden = await add_row(db_session, outfit, day, created_at=made + timedelta(minutes=1))
+    kept = await add_row(db_session, other, day, created_at=made)
+    later = await add_row(db_session, outfit, day + timedelta(days=1))
+    assert str(hidden.id) not in [card["id"] for card in await listed(api, day)]
+
+    response = await api.post(f"{SUGGESTIONS}/{row.id}/not-today")
+
+    assert response.status_code == 200, response.text
+    assert await statuses(db_session, test_user.id, row, hidden, later) == [
+        "not_today",
+        "skipped",
+        "suggested",
+    ]
+    assert (await rows_for(db_session, test_user.id))[hidden.id].responded_at is None
+    assert [card["id"] for card in await listed(api, day)] == [str(kept.id)]
+
+    undone = await api.post(f"{SUGGESTIONS}/{row.id}/not-today/undo")
+
+    assert undone.status_code == 200, undone.text
+    assert await statuses(db_session, test_user.id, hidden) == ["skipped"]
+    assert sorted(card["id"] for card in await listed(api, day)) == sorted(
+        [str(row.id), str(kept.id)]
+    )
+
+
+async def test_undoing_a_not_today_leaves_one_plan(api, db_session, test_user, closet):
+    day = get_user_today(test_user) + timedelta(days=2)
+    first = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    second = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
+    old = await planned(api, first, day)
+    assert (await api.post(f"{SUGGESTIONS}/{old['id']}/not-today")).status_code == 200
+    new = await planned(api, second, day)
+
+    undone = await api.post(f"{SUGGESTIONS}/{old['id']}/not-today/undo")
+
+    assert undone.status_code == 200, undone.text
+    assert await open_plan_ids(db_session, test_user.id, day) == [old["id"]]
+    passed = (await rows_for(db_session, test_user.id))[UUID(new["id"])]
+    assert (passed.status, passed.responded_at) == ("skipped", None)
+
+
 async def test_day_read_lists_plans_first_and_a_planned_outfit_once(
     api, db_session, test_user, closet
 ):
@@ -967,3 +1050,50 @@ async def test_an_archived_stored_piece_does_not_hold_back_a_card_without_it(
     response = await plan_card(api, outfit, today, offered.id)
 
     assert response.status_code == 201, response.text
+
+
+async def test_replanning_an_edited_outfit_takes_its_pieces(api, db_session, test_user, closet):
+    day = get_user_today(test_user) + timedelta(days=3)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    old = await planned(api, outfit, day)
+    db_session.add(OutfitItem(outfit_id=outfit.id, item_id=closet["socks"].id, position=2))
+    await db_session.commit()
+
+    new = await planned(api, outfit, day)
+
+    assert new["id"] != old["id"]
+    assert [piece["item_id"] for piece in new["proposed_items"]] == [
+        str(closet[name].id) for name in ("shirt", "jeans", "socks")
+    ]
+    assert [row["id"] for row in await listed(api, day)] == [new["id"]]
+
+
+async def test_another_card_of_the_outfit_replaces_the_plans_pieces(
+    api, db_session, test_user, closet
+):
+    today = get_user_today(test_user)
+    await other_socks(db_session, test_user, closet)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    grey, red = [
+        await add_row(
+            db_session, outfit, today, proposed_items=proposal(closet, ["shirt", "jeans", socks])
+        )
+        for socks in ("socks", "other_socks")
+    ]
+    first = await plan_card(api, outfit, today, grey.id)
+
+    second = await plan_card(api, outfit, today, red.id)
+
+    assert second.status_code == 201, second.text
+    rows = await rows_for(db_session, test_user.id)
+    assert rows[UUID(first.json()["id"])].status == "skipped"
+    assert await open_plan_ids(db_session, test_user.id, today) == [second.json()["id"]]
+    assert pieces_of(rows[UUID(second.json()["id"])]) == ids(
+        closet, "shirt", "jeans", "other_socks"
+    )
+
+    # Without a card the plan takes the outfit's own pieces, as from Your outfits.
+    stored = await planned(api, outfit, today)
+
+    rows = await rows_for(db_session, test_user.id)
+    assert pieces_of(rows[UUID(stored["id"])]) == ids(closet, "shirt", "jeans")

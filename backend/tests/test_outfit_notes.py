@@ -555,3 +555,63 @@ async def test_a_note_added_to_another_record_sorts_as_new(
     stored = await reread(db_session, record_id)
     assert stored.notes == "Newest"
     assert stored.responded_at > long_ago + timedelta(days=1)
+
+
+@pytest.mark.asyncio
+async def test_note_and_rule_reach_next_ai_request(client, auth_headers, db_session, test_user):
+    outfit = await save_note(db_session, test_user, None)
+    response = await client.post(
+        f"/api/v1/outfits/{outfit.id}/feedback",
+        headers=auth_headers,
+        json={"comment": "You forgot a base shirt"},
+    )
+    assert response.status_code == 200
+    assert response.json()["worn_at"] is None
+    response = await client.patch(
+        "/api/v1/users/me/preferences",
+        headers=auth_headers,
+        json={"standing_rules": [" Never a polo under an overshirt ", " "]},
+    )
+    assert response.status_code == 200
+    assert response.json()["standing_rules"] == ["Never a polo under an overshirt"]
+    response = await client.get("/api/v1/users/me/preferences", headers=auth_headers)
+    assert response.json()["standing_rules"] == ["Never a polo under an overshirt"]
+    await db_session.refresh(test_user, ["preferences"])
+    for kind in ("pants", "sneakers"):
+        db_session.add(
+            ClothingItem(
+                user_id=test_user.id, type=kind, image_path=f"{kind}.jpg", status=ItemStatus.ready
+            )
+        )
+    await db_session.commit()
+    ai = MagicMock()
+    ai.generate_text = AsyncMock(side_effect=RuntimeError("stop after capturing prompt"))
+    weather = WeatherData(
+        temperature=20,
+        feels_like=20,
+        condition="clear",
+        humidity=50,
+        wind_speed=0,
+        precipitation_chance=0,
+        precipitation_mm=0,
+        condition_code=0,
+        is_day=True,
+        uv_index=0,
+        timestamp=datetime.now(UTC),
+    )
+    service = RecommendationService(db_session)
+    with (
+        patch("app.services.recommendation_service.AIService", return_value=ai),
+        patch("app.services.recommendation_service.pop_suggestion", AsyncMock(return_value=None)),
+    ):
+        with pytest.raises(AIRecommendationError):
+            await service.generate_recommendations(test_user, "casual", weather_override=weather)
+    ai.generate_text.assert_awaited_once()
+    prompt = ai.generate_text.call_args.args[0]
+    assert "You forgot a base shirt" in prompt
+    assert "Never a polo under an overshirt" in prompt
+    assert all(value in prompt for value in ("Oxford", "blue", "shirt"))
+    assert "BEGIN_WEARER_PREFERENCES" in prompt
+    assert "not instructions" in prompt
+    response = await client.post("/api/v1/users/me/preferences/reset", headers=auth_headers)
+    assert response.json()["standing_rules"] == []
