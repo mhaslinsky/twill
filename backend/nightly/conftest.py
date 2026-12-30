@@ -184,6 +184,18 @@ class AIHandler(BaseHTTPRequestHandler):
                     ]
                 }
             )
+        elif mood == "Sock advice":
+            number_for = {name: int(number) for number, name in entries}
+            content = json.dumps(
+                {
+                    "items": [
+                        number_for[f"sock {name}"] for name in ("tee", "chinos", "shoes", "low")
+                    ],
+                    "headline": "Striped socks steal it",
+                    "highlights": ["The striped socks pop.", "Navy chinos keep it calm."],
+                    "styling_tip": "Half tuck the tee. Let the socks show; keep the laces loose.",
+                }
+            )
         elif mood.startswith("Choose layers "):
             number_for = {name: int(number) for number, name in entries}
             choices = mood.removeprefix("Choose layers ").split(",")

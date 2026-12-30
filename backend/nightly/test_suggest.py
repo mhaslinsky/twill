@@ -470,6 +470,60 @@ def test_choose_between_suggested_socks(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_choose_socks_for_cropped_trousers(account):
+    pieces = {}
+    for label, kind in (
+        ("tee", "t-shirt"),
+        ("chinos", "chinos"),
+        ("shoes", "sneakers"),
+        ("low", "socks"),
+        ("ankle", "socks"),
+        ("crew", "socks"),
+    ):
+        item = add_piece(account, kind, label=label)
+        pieces[label] = request(
+            account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly sock {label}"}
+        )["id"]
+    for label, fields in (
+        ("chinos", {"notes": "Size: 38x30"}),
+        ("shoes", {"subtype": "low-top"}),
+        ("low", {"subtype": "no-show"}),
+        ("ankle", {"subtype": "ankle"}),
+        ("crew", {"subtype": "crew"}),
+    ):
+        request(account, "PATCH", f"/items/{pieces[label]}", json=fields)
+    request(account, "PATCH", "/users/me", json={"body_measurements": {"inseam": 81.3}})
+    body = {
+        "occasion": "casual",
+        "mood": "Sock advice",
+        "weather_override": {"temperature": 18, "condition": "clear"},
+    }
+    repaired = request(account, "POST", "/outfits/suggest-options", json=body)[0]
+    assert {item["id"] for item in repaired["items"]} == {
+        pieces[label] for label in ("tee", "chinos", "shoes", "crew")
+    }
+    assert repaired["name"] is None and repaired["reasoning"] is None
+    assert repaired["highlights"] == ["Navy chinos keep it calm."]
+    assert repaired["style_notes"] == "Half tuck the tee. keep the laces loose."
+    request(account, "POST", f"/suggestions/{repaired['suggestion_id']}/skip")
+
+    pinned = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"include_items": [pieces["low"]]}
+    )[0]
+    assert {item["id"] for item in pinned["items"]} == {
+        pieces[label] for label in ("tee", "chinos", "shoes", "low")
+    }
+    request(account, "POST", f"/suggestions/{pinned['suggestion_id']}/skip")
+    request(account, "POST", f"/items/{pieces['crew']}/in-the-wash")
+    no_alternative = request(account, "POST", "/outfits/suggest-options", json=body)[0]
+    assert {item["id"] for item in no_alternative["items"]} == {
+        pieces[label] for label in ("tee", "chinos", "shoes", "low")
+    }
+    assert no_alternative["reasoning"] == "Striped socks steal it"
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_pairing_rules_change_a_suggestion(account):
     def piece(kind, label):
         made = add_piece(account, kind, label=label)
