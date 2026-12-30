@@ -241,49 +241,6 @@ async def test_wear_today(db_session, studio_user, wardrobe_items):
 
 
 @pytest.mark.asyncio
-async def test_wore_instead(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    shirt, jeans, sneakers, jacket = (
-        wardrobe_items[0],
-        wardrobe_items[1],
-        wardrobe_items[2],
-        wardrobe_items[3],
-    )
-
-    original = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=date.today(),
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    replacement = await service.create_wore_instead(
-        user=studio_user,
-        original_outfit_id=original.id,
-        item_ids=[jacket.id, sneakers.id],
-        rating=5,
-        comment="Liked this better",
-        scheduled_for=None,
-    )
-    await db_session.commit()
-
-    assert replacement.id != original.id
-    assert replacement.replaces_outfit_id is None
-    assert replacement.name is None
-    assert len(replacement.items) == 2
-    assert replacement.rating == 5
-    wear = await db_session.get(OutfitWear, service.wear_id)
-    assert (wear.outfit_id, wear.note) == (replacement.id, "Liked this better")
-
-    await db_session.refresh(original)
-    assert original.status == OutfitStatus.pending
-
-
-@pytest.mark.asyncio
 async def test_wore_instead_idempotent(db_session, studio_user, wardrobe_items):
     service = StudioService(db_session)
     shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]

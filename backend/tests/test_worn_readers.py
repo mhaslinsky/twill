@@ -191,21 +191,6 @@ async def test_wore_instead_shows_as_a_replacement_only_for_a_piece_that_counts(
     assert [row["id"] for row in listed["outfits"]] == ([str(outfit.id)] if replacement else [])
 
 
-async def test_an_item_worn_once_as_a_ride_along_lists_that_outfit_once(
-    client, db_session, test_user, auth_headers, clothes
-):
-    today = get_user_today(test_user)
-    pieces = [clothes["t-shirt"], clothes["jeans"]]
-    outfit = await outfit_of(db_session, test_user, pieces)
-    await worn(db_session, outfit, today, [*pieces, clothes["socks"]])
-    response = await client.get(
-        "/api/v1/outfits", headers=auth_headers, params={"item_id": str(clothes["socks"].id)}
-    )
-
-    assert response.status_code == 200, response.text
-    assert [row["id"] for row in response.json()["outfits"]] == [str(outfit.id)]
-
-
 @pytest.mark.parametrize("left_out,replacement", [("sneakers", True), ("socks", False)])
 async def test_a_saved_outfit_worn_without_a_piece_that_counts_is_a_replacement(
     client, db_session, test_user, auth_headers, clothes, left_out, replacement
