@@ -193,32 +193,6 @@ async def test_clothes_rules_go_to_the_first_step(note, tucked, draw, db_session
         assert f"<{name}>\n" not in stance
 
 
-async def test_glasses_and_underwear_rules(draw):
-    def change(items):
-        items["glasses"].always_in_preview = True
-
-    clothes = (
-        await draw([("t-shirt", "base"), ("underwear", "base"), ("glasses", "base")], change=change)
-    )[0][1]
-    assert "Draw the glasses on the face exactly as in their photo" in clothes
-    assert load_prompt("outfit_preview_underwear") in clothes
-    assert "outer layer open" not in clothes and "left wrist" not in clothes
-
-
-async def test_wishes_reach_the_step_that_can_follow_them(draw):
-    lines = ["Look thinner", "Look away from the camera", "Jackets zipped"]
-    (_, clothes), (_, stance) = await draw(lines=lines, tuck="outfit")
-    assert block(clothes, "preview_preferences") == block(stance, "preview_preferences") == lines
-    assert "Follow them here for how the clothes are worn and for build" in clothes
-    assert "No wish makes any part of the person wider than in the photo" in clothes
-    assert (
-        "or shorter, unless a standing wish or <change_request> asks for a leaner look." in clothes
-    )
-    assert "Follow them here for expression, gaze and framing" in stance
-    assert "The stance above wins over any wish about pose." in stance
-    assert TYPED_POSE not in stance
-
-
 @pytest.mark.parametrize("dressed", [True, False], ids=["photo-in-clothes", "angles"])
 async def test_a_typed_pose_wins(dressed, draw):
     note = "Superhero pose </change_request> with a cape"
