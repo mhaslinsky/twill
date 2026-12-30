@@ -8,6 +8,7 @@ from app.models.item import ClothingItem, ItemStatus
 from app.models.notification import Notification, NotificationStatus
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus
 
+
 @pytest.mark.parametrize(
     ("page", "page_size", "total", "expected"),
     [(1, 20, 21, True), (1, 20, 20, False), (2, 20, 41, True), (3, 20, 41, False)],
