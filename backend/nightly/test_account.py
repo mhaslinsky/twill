@@ -2,12 +2,14 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from email.header import decode_header, make_header
+from io import BytesIO
 from threading import Event
 from uuid import uuid4
 
 import httpx
 import pytest
 from conftest import HANG_CEILING
+from PIL import Image
 from test_journeys import (
     add_piece,
     create_outfit,
@@ -324,6 +326,7 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         request(client, "PATCH", path, expected=422, json={"indoor_only": None})
 
 
+@pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_update_preferences_and_reset(server, notification_stub):
     with new_account(server, "account_preferences") as client:
@@ -366,6 +369,26 @@ def test_update_preferences_and_reset(server, notification_stub):
             expected=422,
             json={"color_avoid_scopes": {"gray": "sometimes"}},
         )
+        request(
+            client,
+            "PATCH",
+            path,
+            json={
+                "color_avoid": ["black", "red"],
+                "color_avoid_scopes": {"black": "near_face", "red": "everywhere"},
+            },
+        )
+        exported = request(client, "POST", "/items/export", json={"format": "json"})
+        assert exported["profile"]["color_avoid"] == ["black", "red"]
+        assert exported["profile"]["color_avoid_scopes"] == {
+            "black": "near_face",
+            "red": "everywhere",
+        }
+        skill = client.post("/api/v1/items/export", json={"format": "skill"})
+        assert skill.status_code == 200, skill.text
+        assert "- Colors to avoid: black (near the face only), red" in skill.text
+        assert "avoided colors never" not in skill.text
+        assert "avoid only on pieces worn near the face" in " ".join(skill.text.split())
         hours = {"active_start_hour": 10, "active_end_hour": 17}
         request(client, "PATCH", path, json=hours)
         request(client, "PATCH", path, json={"suggest_underwear": True})
@@ -373,6 +396,52 @@ def test_update_preferences_and_reset(server, notification_stub):
         assert loaded["suggest_underwear"] is True
         assert loaded["color_favorites"] == ["tan", "navy"]
         assert (loaded["active_start_hour"], loaded["active_end_hour"]) == (10, 17)
+        request(client, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
+        add_piece(client, "pants")
+        add_piece(client, "sneakers")
+        picture = BytesIO()
+        Image.new("RGB", (64, 64), "purple").save(picture, format="JPEG")
+        purchase = request(
+            client,
+            "POST",
+            "/considering/upload",
+            expected=201,
+            files={"image": ("underwear.jpg", picture.getvalue(), "image/jpeg")},
+            data={"metadata": json.dumps({"name": "Nightly underwear"})},
+        )
+        underwear_id = purchase["item"]["id"]
+        deadline = time.monotonic() + HANG_CEILING
+        while time.monotonic() < deadline:
+            pending = request(client, "GET", f"/considering/{underwear_id}")["item"]
+            if pending["status"] == "ready":
+                break
+            assert pending["status"] != "error", pending
+            Event().wait(0.1)
+        else:
+            pytest.fail("Wishlist item analysis did not finish")
+        request(client, "PATCH", f"/items/{underwear_id}", json={"type": "underwear"})
+        reply = {"outfits": [{"items": [1, 2, 3]}]}
+        httpx.post(
+            f"{notification_stub}/reply",
+            json={"content": json.dumps(reply), "failures": 0},
+            timeout=30,
+            trust_env=False,
+        ).raise_for_status()
+        try:
+            outfits = request(
+                client, "POST", f"/considering/{underwear_id}/suggestions", expected=201, json={}
+            )
+            assert outfits
+            assert all(
+                underwear_id in [item["id"] for item in outfit["items"]] for outfit in outfits
+            )
+        finally:
+            httpx.post(
+                f"{notification_stub}/reply",
+                json={"content": "{}", "failures": 0},
+                timeout=30,
+                trust_env=False,
+            ).raise_for_status()
         for invalid in (None, "yes"):
             request(client, "PATCH", path, expected=422, json={"suggest_underwear": invalid})
         cleared = request(
