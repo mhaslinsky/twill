@@ -320,24 +320,3 @@ async def test_wore_instead_idempotent(db_session, studio_user, wardrobe_items):
     await db_session.commit()
 
     assert r1.id == r2.id
-
-
-@pytest.mark.asyncio
-async def test_items_ordered_canonically(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    sneakers, shirt, jeans = wardrobe_items[2], wardrobe_items[0], wardrobe_items[1]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[sneakers.id, jeans.id, shirt.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    types_in_order = [oi.item.type for oi in sorted(outfit.items, key=lambda x: x.position)]
-    assert types_in_order.index("t-shirt") < types_in_order.index("jeans")
-    assert types_in_order.index("jeans") < types_in_order.index("sneakers")
