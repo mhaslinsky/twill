@@ -86,6 +86,9 @@ class AIHandler(BaseHTTPRequestHandler):
             with self.replies_lock:
                 self.respond({"prompts": self.prompts, "images": self.images})
             return
+        if self.path.startswith("/forecast?"):
+            self.respond({"current": {"temperature_2m": 20, "apparent_temperature": 20}})
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
@@ -271,6 +274,7 @@ def server():
             "DEBUG": "true",
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
+            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
             "AI_MAX_RETRIES": "1",

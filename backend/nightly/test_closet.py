@@ -689,6 +689,38 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         assert sent.getpixel((25, 20))[0] > 200 and sent.getpixel((25, 80))[2] > 200
         request(account, "DELETE", f"/items/{uploaded['id']}", expected=204)
 
+    request(account, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
+    analysis = {
+        "slots": [
+            {
+                "type": "shirt",
+                "color": "blue",
+                "fit": "regular",
+                "pattern": "striped",
+                "item_id": shirt["id"],
+                "match_strength": 0.9,
+            }
+        ],
+        "allowed_item_ids": [shirt["id"]],
+    }
+    set_ai_replies(local_ai, [{"content": json.dumps(analysis)}])
+    look = request(
+        account,
+        "POST",
+        "/inspiration",
+        expected=201,
+        files={"image": ("look.jpg", photo("pink"), "image/jpeg")},
+    )
+    assert look["slots"][0]["item_id"] == shirt["id"]
+    assert look["items"][0]["id"] == shirt["id"]
+    assert account.get(look["image_url"].replace("/photos/", "/api/v1/", 1)).status_code == 200
+    assert any(entry["id"] == look["id"] for entry in request(account, "GET", "/inspiration"))
+    outfit = request(account, "GET", f"/outfits/{look['outfit_id']}")
+    assert outfit["saved_at"] is not None
+    assert [item["id"] for item in outfit["items"]] == [shirt["id"]]
+    pending = request(account, "GET", "/outfits", params={"status": "pending"})
+    assert look["outfit_id"] not in {entry["id"] for entry in pending["outfits"]}
+
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
