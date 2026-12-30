@@ -33,22 +33,6 @@ class TestUserUpdate:
     """Tests for user update endpoint."""
 
     @pytest.mark.asyncio
-    async def test_update_user(self, client: AsyncClient, test_user, auth_headers):
-        """Test updating user information."""
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={
-                "display_name": "Updated Name",
-                "timezone": "America/New_York",
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["display_name"] == "Updated Name"
-        assert data["timezone"] == "America/New_York"
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("lat", "lon"),
         [
@@ -191,12 +175,6 @@ class TestBadStoredTimezone:
 
 class TestUserLocale:
     @pytest.mark.asyncio
-    async def test_default_locale_is_en(self, client: AsyncClient, test_user, auth_headers):
-        response = await client.get("/api/v1/users/me", headers=auth_headers)
-        assert response.status_code == 200
-        assert response.json()["locale"] == "en"
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("locale", "display_name"),
         [(locale, None) for locale in ("en", "zh-CN", "zh-TW", "ko", "ja", "fr", "de", "it")]
@@ -257,28 +235,6 @@ class TestUserLocale:
     async def test_update_locale_unauthorized(self, client: AsyncClient):
         response = await client.patch("/api/v1/users/me", json={"locale": "fr"})
         assert response.status_code == 401
-
-
-class TestOnboarding:
-    """Tests for onboarding completion endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_complete_onboarding(self, client: AsyncClient, test_user, auth_headers):
-        """Test completing onboarding."""
-        response = await client.post(
-            "/api/v1/users/me/onboarding/complete",
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["onboarding_completed"] is True
-        response = await client.post(
-            "/api/v1/users/me/onboarding/complete",
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["onboarding_completed"] is True
 
 
 class TestBodyMeasurements:

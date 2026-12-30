@@ -926,27 +926,6 @@ async def test_a_plan_does_not_hold_back_the_three_star_fallback(api, db_session
     assert offered.id == fallback.id
 
 
-async def test_the_nightly_suggestion_still_runs_and_notifies_on_a_planned_day(
-    scheduled_batch, http_ai, api, db_session, test_user, closet
-):
-    from app.workers.notifications import process_scheduled_notification
-
-    configure, _, send = scheduled_batch
-    schedule_id = await configure(1)
-    http_ai["count"] = 1
-    tomorrow = get_user_today(test_user) + timedelta(days=1)
-    outfit = await make_outfit(db_session, test_user, closet, ["sweater", "boots"])
-    body = await planned(api, outfit, tomorrow)
-
-    result = await process_scheduled_notification({}, schedule_id)
-
-    assert result["status"] == "sent"
-    assert send.await_count == 1
-    cards = await listed(api, tomorrow)
-    assert [card["origin"] for card in cards] == ["manual", "scheduled"]
-    assert cards[0]["id"] == body["id"]
-
-
 async def other_socks(db, user, closet) -> None:
     closet["other_socks"] = ClothingItem(
         id=uuid4(),

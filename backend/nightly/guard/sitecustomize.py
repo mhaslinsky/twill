@@ -53,6 +53,8 @@ def send(client, request, *args, **kwargs):
 
 
 async def async_send(client, request, *args, **kwargs):
+    if request.url.host in {"nightly.invalid", "exp.host", "generativelanguage.googleapis.com"}:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     check_http(request)
     return await original_async_send(client, request, *args, **kwargs)
 

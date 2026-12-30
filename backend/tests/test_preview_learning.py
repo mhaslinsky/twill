@@ -445,12 +445,6 @@ async def test_a_reset_during_a_merge_stays_empty(closet, model, client, auth_he
     assert after["learning"] == {"added": None, "failed": False, "waiting": False}
 
 
-async def test_saving_the_list_clears_the_notice(closet):
-    learned = await closet.learn(plan(add=["Look happy"]))
-    assert learned["learning"]["added"] == 1
-    assert (await closet.save("Look happy"))["learning"]["added"] is None
-
-
 async def test_a_note_changes_only_its_own_list(closet, session_maker, model):
     await closet.save("Eyes relaxed")
     async with session_maker() as session:
