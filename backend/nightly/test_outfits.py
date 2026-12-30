@@ -856,3 +856,49 @@ def test_draw_with_a_dressed_reference_and_preferences(account, picture_stub):
         pytest.fail("The worker did not learn the shirt preference")
     assert preferences["lines"] == []
     assert preferences["learning"]["added"] == 0
+
+
+@pytest.mark.requires_ai
+def test_get_a_fresh_work_suggestion_after_saving(account, picture_stub):
+    request(account, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
+    pieces = [add_piece(account, kind) for kind in ("shirt", "t-shirt", "jeans", "chinos", "boots")]
+    casual = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={"items": [piece["id"] for piece in pieces[:3]], "occasion": "casual"},
+    )
+    assert casual["occasion"] == "casual"
+    options = [
+        {"items": numbers, "headline": name, "highlights": [], "styling_tip": "Tuck the shirt in"}
+        for numbers, name in (
+            ([1, 2, 3], "First look"),
+            ([1, 2, 4], "Second look"),
+            ([1, 2, 5], "Third look"),
+        )
+    ]
+    stub_post(picture_stub, "/reply", {"content": json.dumps({"outfits": options}), "failures": 0})
+    first = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
+    second = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
+    events = httpx.get(f"{picture_stub}/ai-events", timeout=30, trust_env=False).json()
+    assert events == [200]
+    assert first["id"] != second["id"]
+    saved = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={"items": [piece["id"] for piece in pieces[:3]], "occasion": "work"},
+    )
+    assert (saved["id"], saved["occasion"]) == (casual["id"], "casual")
+    assert saved["saved_at"]
+    fresh_options = [{**option, "headline": "Fresh work look"} for option in options]
+    stub_post(
+        picture_stub, "/reply", {"content": json.dumps({"outfits": fresh_options}), "failures": 0}
+    )
+    refreshed = request(account, "POST", "/outfits/suggest", json={"occasion": "work"})
+    assert refreshed["items"]
+    assert refreshed["reasoning"] == "Fresh work look"
+    events = httpx.get(f"{picture_stub}/ai-events", timeout=30, trust_env=False).json()
+    assert events == [200]
