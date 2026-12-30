@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, make_outfit, request, wear
 
+
 def photo(color):
     image = Image.new("RGB", (80, 120), color)
     drawing = ImageDraw.Draw(image)
