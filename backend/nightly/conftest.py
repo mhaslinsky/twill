@@ -15,6 +15,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
@@ -118,10 +119,14 @@ def server():
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
         parsed = urlsplit(supplied)
-        if parsed.hostname and parsed.hostname.lower().rstrip(".") == "twill.haslinsky.net":
-            raise RuntimeError("Nightly journeys cannot run against the live server")
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise RuntimeError("NIGHTLY_SERVER_URL must be an HTTP or HTTPS address")
+        if parsed.hostname.lower().rstrip(".") not in {
+            "localhost",
+            "127.0.0.1",
+            "twill-dev.haslinsky.net",
+        }:
+            raise RuntimeError("NIGHTLY_SERVER_URL host is not an allowed test server")
         yield supplied.rstrip("/")
         return
 
@@ -131,6 +136,11 @@ def server():
     redis = urlsplit(redis_url)
     if database.hostname != "127.0.0.1" or redis.hostname != "127.0.0.1":
         raise RuntimeError("Nightly services must use 127.0.0.1")
+    with Redis.from_url(redis_url) as connection:
+        if connection.dbsize():
+            raise RuntimeError(
+                "Nightly Redis database must be empty; the worker could consume existing jobs"
+            )
 
     database_name = f"nightly_{uuid4().hex}"
     run_database_url = urlunsplit(database._replace(path=f"/{database_name}"))
