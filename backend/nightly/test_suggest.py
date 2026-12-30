@@ -515,6 +515,10 @@ def test_weather_change_refreshes_cached_suggestions(account):
             },
         )
 
+    manual = make_outfit(
+        account,
+        [{"id": pieces["tee"]}, {"id": pieces["trousers"]}],
+    )
     first = suggest(12)
     second = suggest(12)
     hot = suggest(30)
@@ -527,6 +531,15 @@ def test_weather_change_refreshes_cached_suggestions(account):
     assert {piece["id"] for piece in hot["items"]} == {
         pieces[name] for name in ("shirt", "trousers", "shoes")
     }
+    filtered = request(
+        account, "GET", "/outfit-records", params={"view": "all", "source": "scheduled,on_demand"}
+    )
+    assert {outfit["id"] for outfit in filtered["outfits"]} == {
+        first["id"],
+        second["id"],
+        hot["id"],
+    }
+    assert manual["id"] not in {outfit["id"] for outfit in filtered["outfits"]}
 
 
 @pytest.mark.requires_ai
