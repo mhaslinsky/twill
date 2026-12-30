@@ -1,6 +1,7 @@
 import time
 from io import BytesIO
 from threading import Event
+from uuid import uuid4
 
 import pytest
 from conftest import HANG_CEILING_SECONDS
@@ -85,6 +86,28 @@ def test_build_and_save_a_look(account):
     refused = account.post("/api/v1/outfits/try", json={"items": [shirt["id"], archived["id"]]})
     assert refused.status_code in (403, 422), refused.text
     assert request(account, "GET", "/outfits")["total"] == 1
+    missing = account.post(f"/api/v1/outfits/{uuid4()}/clone-to-lookbook", json={"name": "Missing"})
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"]["error_code"] == "OUTFIT_NOT_FOUND"
+    unknown = account.post(
+        "/api/v1/outfits/studio", json={"items": [str(uuid4())], "occasion": "casual"}
+    )
+    assert unknown.status_code == 403, unknown.text
+    assert request(account, "GET", "/outfits")["total"] == 1
+
+    jacket = add_piece(account, "jacket")
+    suggested = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={"items": [shirt["id"], jacket["id"]], "occasion": "casual"},
+    )
+    oversized = account.post(
+        f"/api/v1/outfits/{suggested['id']}/reject", json={"comment": "x" * 1001}
+    )
+    assert oversized.status_code == 422, oversized.text
+    assert request(account, "GET", f"/outfits/{suggested['id']}")["status"] == "pending"
 
 
 @pytest.mark.local_only
