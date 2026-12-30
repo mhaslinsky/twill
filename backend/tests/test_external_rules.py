@@ -17,13 +17,14 @@ async def _stored(db_session, user):
     ]
 
 
-async def test_an_outfit_that_breaks_a_never_is_refused_and_not_stored(
+async def test_external_outfits_obey_never_rules_without_requiring_with_items(
     client, db_session, test_user, auth_headers
 ):
-    tee, jeans, shoes = await _save(
-        db_session, test_user, {**TEE, "name": "Navy tee"}, JEANS, SNEAKERS
+    tee, jeans, shoes, belt = await _save(
+        db_session, test_user, {**TEE, "name": "Navy tee"}, JEANS, SNEAKERS, {"type": "belt"}
     )
-    db_session.add(ItemRule(item_id=tee.id, kind="never", target_type="jeans"))
+    rule = ItemRule(item_id=tee.id, kind="never", target_type="jeans")
+    db_session.add(rule)
     await db_session.commit()
     refused = await suggest(client, auth_headers, [str(item.id) for item in (jeans, tee, shoes)])
     assert (refused.status_code, refused.json()["detail"]) == (
@@ -35,15 +36,9 @@ async def test_an_outfit_that_breaks_a_never_is_refused_and_not_stored(
         },
     )
     assert await _stored(db_session, test_user) == [0, 0]
-
-
-async def test_a_never_that_is_kept_and_a_missing_with_are_saved(
-    client, db_session, test_user, auth_headers
-):
-    tee, jeans, belt = await _save(db_session, test_user, TEE, JEANS, {"type": "belt"})
+    rule.target_type = "hat"
     db_session.add_all(
         [
-            ItemRule(item_id=tee.id, kind="never", target_type="hat"),
             ItemRule(item_id=jeans.id, kind="never", target_item_id=belt.id),
             ItemRule(item_id=tee.id, kind="with", target_item_id=belt.id),
         ]

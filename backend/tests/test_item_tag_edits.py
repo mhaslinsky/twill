@@ -377,45 +377,40 @@ class TestColoursStayInStep:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "body",
-        [{"primary_color": "navy"}, {"tags": {"primary_color": "navy"}}],
-        ids=["top-level", "in-tags"],
+        ("source", "location"),
+        [("column", "top"), ("column", "tags"), ("first", "top"), ("tags", "top")],
     )
     async def test_a_new_primary_replaces_the_old_one_at_the_front_of_the_list(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, body
+        self,
+        client: AsyncClient,
+        test_user,
+        auth_headers,
+        db_session: AsyncSession,
+        source,
+        location,
     ):
+        primary = "white" if source == "column" else None
+        colors = ["white", "black"] if primary else ["red", "blue"]
+        if source == "tags":
+            colors.reverse()
+        tags = {"colors": colors}
+        if source != "first":
+            tags["primary_color"] = primary or "red"
+        replacement = "navy" if primary else "green"
         item = await _make_item(
-            db_session,
-            test_user,
-            primary_color="white",
-            colors=["white", "black"],
-            tags={"primary_color": "white", "colors": ["white", "black"]},
+            db_session, test_user, primary_color=primary, colors=colors, tags=tags
         )
-
+        body = {"primary_color": replacement}
+        if location == "tags":
+            body = {"tags": body}
         response = await _patch(client, auth_headers, item.id, body)
-
-        assert response.status_code == 200
+        if primary:
+            assert response.status_code == 200
         done = await _reload(db_session, item.id)
-        assert done.primary_color == "navy"
-        assert done.colors == ["navy", "black"]
-        assert done.tags["primary_color"] == "navy"
-        assert done.tags["colors"] == ["navy", "black"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("tags", "expected"),
-        [
-            ({"colors": ["red", "blue"]}, ["green", "blue"]),
-            ({"colors": ["blue", "red"], "primary_color": "red"}, ["green", "blue"]),
-        ],
-        ids=["first-colour", "tags-primary"],
-    )
-    async def test_a_new_primary_replaces_the_old_one_when_the_column_is_empty(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, tags, expected
-    ):
-        item = await _make_item(db_session, test_user, colors=tags["colors"], tags=tags)
-        await _patch(client, auth_headers, item.id, {"primary_color": "green"})
-        done = await _reload(db_session, item.id)
+        if primary:
+            assert done.primary_color == replacement
+            assert done.tags["primary_color"] == replacement
+        expected = [replacement, "black" if primary else "blue"]
         assert done.colors == expected
         assert done.tags["colors"] == expected
 
