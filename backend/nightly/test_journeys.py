@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from conftest import HANG_CEILING_SECONDS
 from PIL import Image, ImageDraw
 
 
@@ -595,15 +596,19 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
         data={"metadata": json.dumps({"name": "Nightly considering"})},
     )
     considering_id = purchase["item"]["id"]
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        item = request(account, "GET", f"/considering/{considering_id}")["item"]
-        if item["status"] == "ready":
-            break
-        assert item["status"] != "error", item
-        Event().wait(0.1)
-    else:
+
+    def wait_for_piece(item_id):
+        deadline = time.monotonic() + HANG_CEILING_SECONDS
+        while time.monotonic() < deadline:
+            item = request(account, "GET", f"/considering/{item_id}")["item"]
+            if item["status"] == "ready":
+                return
+            assert item["status"] != "error", item
+            Event().wait(0.1)
         pytest.fail("Considering item did not become ready")
+
+    wait_for_piece(considering_id)
+    request(account, "PATCH", f"/items/{considering_id}", json={"type": "belt"})
     preview = request(
         account,
         "POST",
@@ -622,6 +627,40 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
         second_plan_outfit["id"],
     }
     assert owned["total"] == 2
+
+    base = make_outfit(account, [jeans, boots])
+    before = request(account, "GET", "/outfits")["total"]
+    second_image = BytesIO()
+    patterned = Image.new("RGB", (64, 64), "white")
+    ImageDraw.Draw(patterned).rectangle((0, 0, 31, 63), fill="black")
+    patterned.save(second_image, format="JPEG")
+    second = request(
+        account,
+        "POST",
+        "/considering/upload",
+        expected=201,
+        files={"image": ("other-belt.jpg", second_image.getvalue(), "image/jpeg")},
+        data={"metadata": json.dumps({"name": "Other belt"})},
+    )["item"]["id"]
+    wait_for_piece(second)
+    request(account, "PATCH", f"/items/{second}", json={"type": "belt"})
+    belt_previews = [
+        request(
+            account,
+            "POST",
+            f"/considering/{item_id}/outfits",
+            expected=201,
+            json={"companion_ids": [jeans["id"], boots["id"]]},
+        )
+        for item_id in (considering_id, considering_id, second)
+    ]
+    assert belt_previews[0]["id"] == belt_previews[1]["id"] != belt_previews[2]["id"]
+    for look, belt_id in ((belt_previews[0], considering_id), (belt_previews[2], second)):
+        assert {piece["id"] for piece in look["items"]} == {jeans["id"], boots["id"], belt_id}
+    assert request(account, "GET", "/outfits")["total"] == before + 2
+    for look in (belt_previews[0], belt_previews[2], base):
+        request(account, "DELETE", f"/outfits/{look['id']}", expected=204)
+    request(account, "DELETE", f"/items/{second}", expected=204)
     request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
     request(account, "DELETE", f"/items/{considering_id}", expected=204)
     offered = request(
