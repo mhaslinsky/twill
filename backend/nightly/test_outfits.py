@@ -1,5 +1,6 @@
 import time
 from io import BytesIO
+from itertools import combinations
 from threading import Event
 from uuid import uuid4
 
@@ -351,12 +352,25 @@ def test_rate_a_look_before_and_after_wearing_it(account):
         > 0
     )
 
-    worn = request(
+    request(
         account,
         "POST",
         f"/outfits/{outfit_id}/wore",
-        json={"date": account.nightly_today.isoformat()},
+        json={"date": day_before(account, 1)},
     )
+    assert request(account, "GET", "/learning")["best_pairs"] == []
+    worn = request(
+        account,
+        "POST",
+        f"/outfits/{outfit_id}/feedback",
+        json={"worn": True, "accepted": True, "rating": 5},
+    )
+    assert worn["wear_id"] and worn["rating"] == 5
+    pairs = request(account, "GET", "/learning")["best_pairs"]
+    assert {frozenset((pair["item1"]["id"], pair["item2"]["id"])) for pair in pairs} == {
+        frozenset(pair) for pair in combinations((shirt["id"], jeans["id"], shoes["id"]), 2)
+    }
+    assert all(pair["times_paired"] == pair["times_accepted"] == 2 for pair in pairs)
     feedback = request(
         account,
         "POST",
@@ -371,7 +385,7 @@ def test_rate_a_look_before_and_after_wearing_it(account):
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["rating"] == 1
     assert record["never_at"] is None
-    assert len(record["wears"]) == 1
+    assert len(record["wears"]) == 2
 
     suggestions = [
         request(
