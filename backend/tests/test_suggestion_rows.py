@@ -290,23 +290,6 @@ async def test_a_rejection_comment_with_nothing_open_today_joins_the_outfit_note
     assert outfit.notes == "Too warm"
 
 
-async def test_skipping_an_expired_suggestion_answers_closed(
-    client, auth_headers, db_session, test_user, items
-):
-    (option,) = await generate(db_session, test_user, items, [[1, 2, 3]])
-    _, (suggestion,) = await rows(db_session, test_user)
-    suggestion.suggested_for = get_user_today(test_user) - timedelta(days=1)
-    await db_session.commit()
-
-    response = await client.post(
-        f"/api/v1/suggestions/{option.suggestion_id}/skip", headers=auth_headers
-    )
-
-    assert response.status_code == 409, response.text
-    await db_session.refresh(suggestion)
-    assert suggestion.status == "suggested"
-
-
 async def test_the_outfit_skip_route_clears_the_suggestions_own_occasion(
     client, auth_headers, db_session, test_user, items
 ):

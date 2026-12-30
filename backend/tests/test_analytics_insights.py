@@ -19,40 +19,22 @@ def _insights(counts):
     return composition_insights(count_composition(counts))
 
 
-def test_layers_with_enough_basics_are_fine():
+def test_balanced_wardrobes_have_no_composition_insight():
     assert _insights([("cardigan", 4), ("t-shirt", 3), ("sweater", 1), ("jeans", 3)]) == []
-
-
-def test_sweaters_and_polos_count_as_tops():
-    assert _insights([("sweater", 4), ("polo", 3), ("tank-top", 3), ("pants", 2)]) == [MORE_TOPS]
-
-
-def test_more_bottoms_than_tops():
-    assert _insights([("shirt", 1), ("jeans", 3)]) == [MORE_BOTTOMS]
-
-
-def test_balanced_wardrobe_has_no_composition_insight():
     assert _insights([("shirt", 4), ("blouse", 2), ("pants", 3)]) == []
-
-
-def test_dress_first_wardrobe_is_not_told_to_buy_pants():
     assert _insights([("dress", 10), ("top", 4), ("skirt", 1)]) == []
-
-
-def test_outer_layers_do_not_count_as_tops():
-    assert _insights([("jacket", 6), ("hoodie", 4), ("shirt", 1), ("jeans", 3)]) == [MORE_BOTTOMS]
-
-
-def test_empty_or_unknown_types_have_no_insight():
     assert _insights([]) == []
     assert _insights([("mystery", 5), (None, 2)]) == []
 
 
-def test_layers_worn_over_dresses_are_not_flagged():
+def test_composition_insights_count_tops_and_bottoms():
+    assert _insights([("jacket", 6), ("hoodie", 4), ("shirt", 1), ("jeans", 3)]) == [MORE_BOTTOMS]
+    assert _insights([("shirt", 1), ("jeans", 3)]) == [MORE_BOTTOMS]
+    assert _insights([("sweater", 4), ("polo", 3), ("tank-top", 3), ("pants", 2)]) == [MORE_TOPS]
+
+
+def test_layers_count_dresses_and_base_tops():
     assert _insights([("dress", 10), ("cardigan", 4), ("shirt", 1)]) == []
-
-
-def test_dresses_and_base_tops_are_summed_for_the_layers_check():
     assert _insights([("cardigan", 8), ("shirt", 2), ("dress", 2), ("skirt", 2)]) == []
     assert _insights([("cardigan", 9), ("shirt", 2), ("dress", 2), ("skirt", 2)]) == [LAYERS]
 
@@ -81,18 +63,6 @@ async def test_api_sends_insight_keys_alongside_the_english_text(
     assert {"key": "insightMostlyLayers", "params": {}} in body["insight_items"]
     assert "insightNeverWorn" in [item["key"] for item in body["insight_items"]]
     assert body["insights"] == [insight_text_en(Insight(**item)) for item in body["insight_items"]]
-
-
-@pytest.mark.asyncio
-async def test_empty_wardrobe_gets_the_start_adding_key(
-    client: AsyncClient, test_user, auth_headers
-):
-    response = await client.get("/api/v1/analytics", headers=auth_headers)
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["insight_items"] == [{"key": "insightStartAdding", "params": {}}]
-    assert body["insights"] == ["Start by adding some items to your wardrobe!"]
 
 
 @pytest.mark.asyncio
@@ -299,6 +269,8 @@ async def test_legacy_worn_copy_does_not_add_a_second_wear(
 async def test_empty_account_returns_zero_counts(client, test_user, auth_headers):
     body = await analytics(client, auth_headers)
 
+    assert body["insight_items"] == [{"key": "insightStartAdding", "params": {}}]
+    assert body["insights"] == ["Start by adding some items to your wardrobe!"]
     assert body["wardrobe"] == {
         "total_items": 0,
         "items_by_status": {"ready": 0, "processing": 0, "archived": 0, "error": 0},

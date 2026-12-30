@@ -32,7 +32,7 @@ from app.services.ai_service import (
         (True, True, True, True, True),
     ],
 )
-def test_effective_flag_resolution(internal, vision, text, exp_vision, exp_text):
+def test_effective_flag_resolution(internal, vision, text, exp_vision, exp_text, monkeypatch):
     settings = Settings(
         ai_internal_enabled=internal,
         ai_vision_enabled=vision,
@@ -41,37 +41,41 @@ def test_effective_flag_resolution(internal, vision, text, exp_vision, exp_text)
     assert settings.effective_ai_vision_enabled is exp_vision
     assert settings.effective_ai_text_enabled is exp_text
     assert settings.ai_enabled is (exp_vision or exp_text)
-
-
-def test_empty_string_env_var_inherits_master(monkeypatch):
-    # env_ignore_empty=True: compose :-  default sends "" which must map to None,
-    # so the sub-switch inherits the master rather than clamping to True.
-    monkeypatch.setenv("AI_VISION_ENABLED", "")
-    monkeypatch.setenv("AI_TEXT_ENABLED", "")
-    settings = Settings(ai_internal_enabled=True)
-    assert settings.ai_vision_enabled is None
-    assert settings.ai_text_enabled is None
-    assert settings.effective_ai_vision_enabled is True
-    assert settings.effective_ai_text_enabled is True
+    if internal and vision is None and text is None:
+        monkeypatch.setenv("AI_VISION_ENABLED", "")
+        monkeypatch.setenv("AI_TEXT_ENABLED", "")
+        inherited = Settings(ai_internal_enabled=True)
+        assert inherited.ai_vision_enabled is None
+        assert inherited.ai_text_enabled is None
+        assert inherited.effective_ai_vision_enabled is True
+        assert inherited.effective_ai_text_enabled is True
 
 
 # --- AI-disabled guard ------------------------------------------------------
 
 
-def test_get_ai_service_raises_when_disabled(monkeypatch):
+def test_ai_service_guards_disabled_capabilities(monkeypatch):
     monkeypatch.setattr(
         "app.services.ai_service.get_settings",
         lambda: Settings(ai_internal_enabled=False),
     )
     with pytest.raises(AIDisabledError):
         get_ai_service()
+    with pytest.raises(AIDisabledError):
+        AIService()
+    monkeypatch.setattr(
+        "app.services.ai_service.get_settings", lambda: Settings(ai_vision_enabled=False)
+    )
+    require_internal_ai("text")
+    with pytest.raises(AIDisabledError):
+        require_internal_ai("vision")
 
 
 # --- /capabilities endpoint -------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_capabilities_default_on(client: AsyncClient):
+async def test_capabilities_report_enabled_and_disabled_modes(client: AsyncClient, monkeypatch):
     response = await client.get("/api/v1/capabilities")
     assert response.status_code == 200
     data = response.json()
@@ -82,9 +86,6 @@ async def test_capabilities_default_on(client: AsyncClient):
     }
     assert data["version"] == "1.0.0"
 
-
-@pytest.mark.asyncio
-async def test_capabilities_reports_disabled(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(
         "app.api.health.get_settings",
         lambda: Settings(ai_internal_enabled=False),
@@ -93,9 +94,6 @@ async def test_capabilities_reports_disabled(client: AsyncClient, monkeypatch):
     assert response.status_code == 200
     assert response.json()["ai"] == {"vision": False, "text": False}
 
-
-@pytest.mark.asyncio
-async def test_capabilities_reports_vision_only(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(
         "app.api.health.get_settings",
         lambda: Settings(ai_text_enabled=False),
@@ -117,32 +115,6 @@ async def test_ai_health_reports_disabled(client: AsyncClient, monkeypatch):
     data = response.json()
     assert data["status"] == "disabled"
     assert data["endpoints"] == []
-
-
-# --- require_internal_ai() guard (per-capability) ---------------------------
-
-
-def test_require_internal_ai_capability_isolation(monkeypatch):
-    """vision off + text on: the text guard passes, the vision guard raises."""
-    monkeypatch.setattr(
-        "app.services.ai_service.get_settings",
-        lambda: Settings(ai_vision_enabled=False),
-    )
-    require_internal_ai("text")
-    with pytest.raises(AIDisabledError):
-        require_internal_ai("vision")
-
-
-# --- AIService.__init__ backstop --------------------------------------------
-
-
-def test_aiservice_init_raises_when_fully_disabled(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.ai_service.get_settings",
-        lambda: Settings(ai_internal_enabled=False),
-    )
-    with pytest.raises(AIDisabledError):
-        AIService()
 
 
 # --- Worker: tagging no-op when vision disabled -----------------------------
