@@ -50,7 +50,7 @@ function bodyOf(call: unknown[]) {
 
 describe('drainBulkAction with an explicit id list', () => {
 
-  it('learns the server limit and combines results from chunks', async () => {
+  it('learns and reuses the server limit and combines chunk results', async () => {
     const drain = await freshDrain()
     fetchMock
       .mockResolvedValueOnce(
@@ -62,6 +62,7 @@ describe('drainBulkAction with an explicit id list', () => {
       .mockResolvedValueOnce(
         jsonResponse({ queued: 1, failed: 1, errors: ['bad c'], has_more: false, next_cursor: null })
       )
+      .mockResolvedValue(jsonResponse({ queued: 1, failed: 0, errors: [], has_more: false, next_cursor: null }))
 
     const result = await drain<RotateResponse>(
       '/items/bulk/rotate',
@@ -74,17 +75,6 @@ describe('drainBulkAction with an explicit id list', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(bodyOf(fetchMock.mock.calls[1]).item_ids).toEqual(['a', 'b'])
     expect(bodyOf(fetchMock.mock.calls[2]).item_ids).toEqual(['c'])
-  })
-
-  it('reuses the learned limit on a later action instead of failing again', async () => {
-    const drain = await freshDrain()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ detail: 'Maximum 2 items per bulk action' }, 400))
-      .mockResolvedValue(
-        jsonResponse({ queued: 1, failed: 0, errors: [], has_more: false, next_cursor: null })
-      )
-
-    await drain<RotateResponse>('/items/bulk/rotate', { item_ids: ['a', 'b', 'c'] }, SUM_KEYS)
     fetchMock.mockClear()
     await drain<RotateResponse>('/items/bulk/rotate', { item_ids: ['d', 'e', 'f'] }, SUM_KEYS)
 
@@ -157,6 +147,9 @@ describe('drainBulkAction with select_all', () => {
       .mockResolvedValueOnce(
         jsonResponse({ queued: 1, failed: 0, errors: [], has_more: false, next_cursor: null })
       )
+      .mockResolvedValueOnce(
+        jsonResponse({ queued: 3, failed: 0, errors: [], has_more: false, next_cursor: null })
+      )
 
     const result = await drain<RotateResponse>(
       '/items/bulk/rotate',
@@ -171,16 +164,8 @@ describe('drainBulkAction with select_all', () => {
     expect(bodyOf(fetchMock.mock.calls[1]).excluded_ids).toEqual(['skip'])
     expect(bodyOf(fetchMock.mock.calls[1]).filters).toEqual({ type: 'shirt' })
     expect(bodyOf(fetchMock.mock.calls[2]).after_id).toBe('id-4')
-  })
-
-  it('stops after one request when the first batch covers everything', async () => {
-    const drain = await freshDrain()
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ queued: 3, failed: 0, errors: [], has_more: false, next_cursor: null })
-    )
-
+    fetchMock.mockClear()
     await drain<RotateResponse>('/items/bulk/rotate', { select_all: true }, SUM_KEYS)
-
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

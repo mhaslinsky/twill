@@ -44,7 +44,7 @@ describe('location helpers', () => {
     }
   })
 
-  it('resolves network location with a formatted label and provider or fallback timezone', () => {
+  it('resolves provider response shapes with formatted labels and timezones', () => {
     const result = resolveNetworkLocation({
       success: true,
       latitude: 40.7128,
@@ -63,10 +63,7 @@ describe('location helpers', () => {
     })
     expect(resolveNetworkLocation({ success: true, latitude: 40.7128, longitude: -74.006 }, 'America/New_York').timezone)
       .toBe('America/New_York')
-  })
-
-  it('supports alternate provider response shapes', () => {
-    const result = resolveNetworkLocation({
+    const alternate = resolveNetworkLocation({
       latitude: 37.7749,
       longitude: -122.4194,
       city: 'San Francisco',
@@ -75,7 +72,7 @@ describe('location helpers', () => {
       timezone: 'America/Los_Angeles',
     }, 'UTC')
 
-    expect(result).toEqual({
+    expect(alternate).toEqual({
       lat: '37.774900',
       lon: '-122.419400',
       locationName: 'San Francisco, California',

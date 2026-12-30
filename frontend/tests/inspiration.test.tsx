@@ -71,20 +71,14 @@ it('uploads once, renders saved slots through translated labels, and clears the 
   expect(screen.getByLabelText('inspiration.photo')).toHaveValue('');
   expect(await screen.findAllByText('inspiration.noMatch')).toHaveLength(savedLook.slots.filter((slot) => slot.no_match).length);
   const slot = savedLook.slots[0];
-  expect(screen.getByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`)).toBeVisible();
+  const description = screen.getByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`);
+  expect(description).toBeVisible();
+  expect(description.closest('.line-clamp-2')).toBeNull();
+  expect(screen.getAllByText(`constants.types.${slot.type}`).length).toBeGreaterThan(0);
   expect(screen.getByAltText('inspiration.photoAlt')).toHaveAttribute('src', savedLook.image_url);
   expect(screen.getByText(savedLook.items[0].name)).toBeVisible();
   submit();
   expect(uploads()).toHaveLength(1);
-});
-
-it('names a missing part by its type and gives the whole description', async () => {
-  const slot = savedLook.slots.find((candidate) => candidate.no_match)!;
-  looks = [{ ...savedLook, slots: [slot], items: [] }];
-  await openPage();
-  const description = await screen.findByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`);
-  expect(description.closest('.line-clamp-2')).toBeNull();
-  expect(screen.getAllByText(`constants.types.${slot.type}`).length).toBeGreaterThan(0);
 });
 
 it.each([[413, 'photoTooLarge'], [415, 'invalidPhoto'], [422, 'checkPhotoAndLocation'], [429, 'rateLimit'], [503, 'unavailable']])('shows translated %s recovery without a server toast', async (status, key) => {
