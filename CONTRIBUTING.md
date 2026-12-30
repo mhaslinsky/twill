@@ -30,7 +30,7 @@ look.
 
 1. **Fork the repository** and create your branch from `main`
 2. **Write clear commit messages** following conventional commits
-3. **Add tests** for new functionality
+3. **Test what people would notice** if it broke, as the Tests section of `AGENTS.md` says
 4. **Update documentation** as needed
 5. **Ensure all tests pass** before submitting
 
@@ -244,6 +244,7 @@ backend/
 │   ├── workers/       # Background job handlers
 │   └── utils/         # Shared utilities
 ├── migrations/        # Alembic migrations
+├── nightly/          # Journeys through the real server and worker, run every night
 └── tests/            # Test files
 ```
 
@@ -314,7 +315,7 @@ docker compose exec backend alembic downgrade -1
 
 1. Ensure your code follows the style guidelines
 2. Update documentation for any changed functionality
-3. Add or update tests as appropriate
+3. Follow the Tests section of `AGENTS.md`
 4. Ensure all CI checks pass
 5. Request review from maintainers
 6. Address review feedback promptly
