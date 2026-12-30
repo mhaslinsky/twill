@@ -78,6 +78,12 @@ async def test_today_views_only_the_newest_scheduled_suggestion(
 ):
     shirt = await _item(db_session, test_user, "shirt")
     jeans = await _item(db_session, test_user, "jeans")
+    on_demand = await _suggestion(db_session, test_user, [shirt], origin="on_demand")
+    await db_session.commit()
+    with _ha_settings(test_user), _clock(NOW):
+        empty = await client.get(TODAY_URL, headers=HEADERS)
+    assert empty.status_code == 200
+    assert empty.json() == {"ok": True, "date": TODAY.isoformat(), "outfit_id": None, "items": []}
     older = await _suggestion(db_session, test_user, [shirt])
     newer = await _suggestion(db_session, test_user, [jeans])
     older.created_at = newer.created_at = NOW
@@ -92,28 +98,11 @@ async def test_today_views_only_the_newest_scheduled_suggestion(
     async with session_maker() as observer:
         viewed = await observer.get(OutfitSuggestion, selected.id)
         untouched = await observer.get(OutfitSuggestion, first.id)
+        on_demand_saved = await observer.get(OutfitSuggestion, on_demand.id)
     assert viewed.status == "viewed"
     assert viewed.viewed_at is not None
     assert (untouched.status, untouched.viewed_at) == ("suggested", None)
-
-
-async def test_today_excludes_on_demand_suggestions(client, db_session, test_user):
-    shirt = await _item(db_session, test_user, "shirt")
-    on_demand = await _suggestion(db_session, test_user, [shirt], origin="on_demand")
-    await db_session.commit()
-
-    with _ha_settings(test_user), _clock(NOW):
-        response = await client.get(TODAY_URL, headers=HEADERS)
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "ok": True,
-        "date": TODAY.isoformat(),
-        "outfit_id": None,
-        "items": [],
-    }
-    await db_session.refresh(on_demand)
-    assert (on_demand.status, on_demand.viewed_at) == ("suggested", None)
+    assert (on_demand_saved.status, on_demand_saved.viewed_at) == ("suggested", None)
 
 
 async def test_wore_today_logs_proposed_items_and_updates_open_suggestions(

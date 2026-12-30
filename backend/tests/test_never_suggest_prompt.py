@@ -62,18 +62,6 @@ async def capture_prompt(db, user, pieces):
     return ai.generate_text.call_args.args[0]
 
 
-async def test_prompt_lists_only_never_combinations_by_candidate_number(
-    db_session, test_user, wardrobe
-):
-    await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
-    await seed_outfit(db_session, test_user, wardrobe, 5)
-
-    prompt = await capture_prompt(db_session, test_user, wardrobe)
-
-    (line,) = [line for line in prompt.splitlines() if line.startswith(NEVER_LINE)]
-    assert line.endswith(": [1, 2, 4]")
-
-
 async def test_never_prompt_skips_outfit_with_shelf_piece(db_session, test_user, wardrobe):
     await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
     db_session.add(ItemPurchase(item_id=wardrobe[3].id))
@@ -133,6 +121,7 @@ async def test_never_prompt_skips_another_users_ban(db_session, test_user, wardr
 
 async def test_never_prompt_numbers_match_rendered_candidates(db_session, test_user, wardrobe):
     await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
+    await seed_outfit(db_session, test_user, wardrobe, 5)
     await db_session.refresh(test_user, ["preferences"])
     service = RecommendationService(db_session)
     ai = fake_ai({"items": []})

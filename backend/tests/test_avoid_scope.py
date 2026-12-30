@@ -140,7 +140,7 @@ async def test_an_existing_list_reads_as_everywhere_and_new_entries_as_near_the_
     }
 
 
-async def test_a_scope_change_keeps_the_list_the_season_and_the_styles(
+async def test_scope_changes_keep_other_preferences_and_forget_removed_colors(
     client, auth_headers, db_session, test_user
 ):
     row = await existing(
@@ -164,10 +164,7 @@ async def test_a_scope_change_keeps_the_list_the_season_and_the_styles(
     assert back["color_avoid_scopes"] == {"black": "everywhere", "red": "everywhere"}
     await db_session.refresh(row)
     assert "color_avoid_near_face" not in row.style_profile
-
-
-async def test_a_removed_color_forgets_its_scope(client, auth_headers, db_session, test_user):
-    await existing(db_session, test_user, color_avoid=["black"])
+    await saved(client, auth_headers, color_avoid=["black"])
     favorite = await saved(client, auth_headers, color_favorites=["black"])
     assert favorite["color_avoid"] == [] and favorite["color_avoid_scopes"] == {}
     again = await saved(
@@ -277,24 +274,31 @@ async def test_buy_check_counts_an_avoid_color_written_only_in_the_notes(
     assert colors["avoid_colors_on_this_item"] == (["black"] if counted else [])
 
 
-async def test_buy_check_names_the_avoid_color_beside_a_skip_match(
+@pytest.mark.parametrize("blocker", ["skip", "insufficient"])
+async def test_buy_check_names_the_avoid_color_when_not_scored(
     client,
     auth_headers,
     shelf,  # noqa: F811
     provider,  # noqa: F811
     db_session,
     test_user,
+    blocker,
 ):
-    db_session.add(
-        UserFitProfile(
-            user_id=test_user.id,
-            profile={"rev": "skip", "skip_list": [{"brand": "Example", "reason": "Too short"}]},
+    if blocker == "skip":
+        db_session.add(
+            UserFitProfile(
+                user_id=test_user.id,
+                profile={"rev": "skip", "skip_list": [{"brand": "Example", "reason": "Too short"}]},
+            )
         )
-    )
     await existing(db_session, test_user, color_avoid=["black"])
-    result = await bought(client, auth_headers, db_session, shelf, "shirt")
-    assert result["status"] == "skip"
-    assert [reason["kind"] for reason in result["minuses"]] == ["skip", "avoid_color"]
+    result = await bought(
+        client, auth_headers, db_session, shelf, "shirt" if blocker == "skip" else "sweater"
+    )
+    assert result["status"] == blocker
+    assert [reason["kind"] for reason in result["minuses"]] == (
+        ["skip", "avoid_color"] if blocker == "skip" else ["avoid_color"]
+    )
     assert not provider[0]
 
 
@@ -304,18 +308,3 @@ async def owned(db_session, user, candidate):
     return await db_session.scalars(
         select(ClothingItem).where(ClothingItem.user_id == user.id, ClothingItem.id != candidate.id)
     )
-
-
-async def test_buy_check_without_enough_to_score_still_names_the_avoid_color(
-    client,
-    auth_headers,
-    shelf,  # noqa: F811
-    provider,  # noqa: F811
-    db_session,
-    test_user,
-):
-    await existing(db_session, test_user, color_avoid=["black"])
-    result = await bought(client, auth_headers, db_session, shelf, "sweater")
-    assert result["status"] == "insufficient"
-    assert [reason["kind"] for reason in result["minuses"]] == ["avoid_color"]
-    assert not provider[0]

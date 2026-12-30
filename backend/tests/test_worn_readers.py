@@ -306,16 +306,17 @@ async def test_home_assistant_links_the_suggestion_it_shows(client, db_session, 
     assert other.status != "worn"
 
 
-@pytest.mark.parametrize("gone", ["considering", "deleted"])
-async def test_home_assistant_leaves_out_a_piece_no_longer_owned(
+@pytest.mark.parametrize("gone", ["considering", "deleted", "all"])
+async def test_home_assistant_uses_only_pieces_still_owned(
     client, db_session, test_user, clothes, gone
 ):
-    pieces = [clothes["t-shirt"], clothes["jeans"]]
+    pieces = [clothes["jeans"]] if gone == "all" else [clothes["t-shirt"], clothes["jeans"]]
     outfit = await outfit_of(db_session, test_user, pieces, source=OutfitSource.scheduled)
     # The outfit does not hold the socks: a shelf piece on the outfit refuses the whole wear,
     # here as in the app.
-    await ha_suggestion(db_session, test_user, outfit, [*pieces, clothes["socks"]])
-    if gone == "considering":
+    proposed = [clothes["socks"]] if gone == "all" else [*pieces, clothes["socks"]]
+    await ha_suggestion(db_session, test_user, outfit, proposed)
+    if gone in ("considering", "all"):
         db_session.add(ItemPurchase(item_id=clothes["socks"].id, state="considering"))
     else:
         await db_session.delete(clothes["socks"])
@@ -324,23 +325,11 @@ async def test_home_assistant_leaves_out_a_piece_no_longer_owned(
 
     response = await ha_wore_today(client, test_user)
 
-    assert response.status_code == 200, response.text
-    wear, logged = await logged_pieces(db_session, outfit)
-    assert logged == kept
-    assert not wear.worn_with_modifications
-
-
-async def test_home_assistant_has_no_outfit_when_no_piece_is_left(
-    client, db_session, test_user, clothes
-):
-    outfit = await outfit_of(
-        db_session, test_user, [clothes["jeans"]], source=OutfitSource.scheduled
-    )
-    await ha_suggestion(db_session, test_user, outfit, [clothes["socks"]])
-    db_session.add(ItemPurchase(item_id=clothes["socks"].id, state="considering"))
-    await db_session.commit()
-
-    response = await ha_wore_today(client, test_user)
-
-    assert response.status_code == 404, response.text
-    assert response.json() == {"ok": False, "error": "no_outfit_today"}
+    if gone == "all":
+        assert response.status_code == 404, response.text
+        assert response.json() == {"ok": False, "error": "no_outfit_today"}
+    else:
+        assert response.status_code == 200, response.text
+        wear, logged = await logged_pieces(db_session, outfit)
+        assert logged == kept
+        assert not wear.worn_with_modifications

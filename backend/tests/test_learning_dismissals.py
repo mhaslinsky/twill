@@ -81,19 +81,6 @@ async def _open_suggestion(db_session, user, outfit, items) -> OutfitSuggestion:
     return suggestion
 
 
-async def test_two_not_today_answers_lower_a_worn_pair(db_session, test_user):
-    user_id = test_user.id
-    items = await _two_items(db_session, user_id)
-    await seed_record(db_session, user_id, items, wears=[{"day": 1}, {"day": 2}])
-    other = await seed_record(db_session, user_id, items)
-    for day in (3, 4):
-        await _dismiss(db_session, other, items, day=day)
-
-    pairs, _ = await _learn(db_session, user_id)
-
-    assert (pairs[PAIR]["score"], pairs[PAIR]["rejected"]) == (0.24, 0)
-
-
 async def test_not_today_carries_its_weather_and_occasion(db_session, test_user):
     user_id = test_user.id
     items = await _two_items(db_session, user_id)
@@ -126,16 +113,17 @@ async def test_other_suggestion_statuses_teach_nothing(db_session, test_user, st
 
 
 @pytest.mark.parametrize(
-    ("outfits", "score"),
+    ("outfits", "score", "rejected"),
     [
-        pytest.param([(0, 0, False), (0, 2, False)], -0.12, id="two-not-today"),
-        pytest.param([(1, 0, False), (0, 1, False)], 0.24, id="one-wear-one-not-today"),
-        pytest.param([(3, 0, False), (0, 2, False)], 0.312, id="three-wears-two-not-today"),
-        pytest.param([(0, 0, True)], 0.0, id="one-never"),
-        pytest.param([(0, 0, True), (0, 0, True)], -0.6, id="two-nevers"),
+        pytest.param([(0, 0, False), (0, 2, False)], -0.12, None, id="two-not-today"),
+        pytest.param([(1, 0, False), (0, 1, False)], 0.24, None, id="one-wear-one-not-today"),
+        pytest.param([(2, 0, False), (0, 2, False)], 0.24, 0, id="two-wears-two-not-today"),
+        pytest.param([(3, 0, False), (0, 2, False)], 0.312, None, id="three-wears-two-not-today"),
+        pytest.param([(0, 0, True)], 0.0, None, id="one-never"),
+        pytest.param([(0, 0, True), (0, 0, True)], -0.6, None, id="two-nevers"),
     ],
 )
-async def test_pair_scores(db_session, test_user, outfits, score):
+async def test_pair_scores(db_session, test_user, outfits, score, rejected):
     user_id = test_user.id
     items = await _two_items(db_session, user_id)
     for wears, dismissals, never in outfits:
@@ -150,6 +138,8 @@ async def test_pair_scores(db_session, test_user, outfits, score):
     pairs, _ = await _learn(db_session, user_id)
 
     assert pairs.get(PAIR, {"score": None})["score"] == score
+    if rejected is not None:
+        assert pairs[PAIR]["rejected"] == rejected
 
 
 async def test_a_never_counts_once_and_ignores_its_not_today_rows(db_session, test_user):
