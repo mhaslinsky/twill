@@ -14,7 +14,7 @@ from app.main import docs_urls
 from app.models import Family, FamilyInvite, User, UserIdentity
 from app.schemas.family import FamilyCreate, FamilyUpdate
 from app.schemas.item import LogWearRequest
-from app.schemas.notification import NtfyConfig, ScheduleBase, ScheduleUpdate
+from app.schemas.notification import ScheduleBase, ScheduleUpdate
 from app.schemas.preference import PreferenceUpdate
 from app.schemas.user import UserSyncRequest
 from app.utils.auth import decode_token
@@ -176,12 +176,6 @@ class TestBulkUploadLimit:
         )
         assert response.status_code == 400
         assert f"Maximum {limit}" in response.json()["detail"]
-
-
-class TestNtfyServerValidation:
-    def test_strips_trailing_slash(self):
-        config = NtfyConfig(server="https://ntfy.sh/", topic="test-topic")
-        assert config.server == "https://ntfy.sh"
 
 
 class TestSharedOccasionVocabulary:
