@@ -9,6 +9,7 @@ reverting a manual origin back to auto when a queued job lands after a write-bac
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 import pytest
 from arq import Retry
@@ -86,6 +87,33 @@ class TestBulkCreateGating:
         assert data["results"][0]["item"]["status"] == "ready"
         assert data["results"][0]["item"]["tagging_status"] == "pending"
         mock_create_pool.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_default_queues_and_stays_pending(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession
+    ):
+        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
+        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
+            mock_redis = AsyncMock()
+            mock_redis.enqueue_job.return_value.job_id = "job-1"
+            mock_create_pool.return_value = mock_redis
+            response = await client.post(
+                "/api/v1/items/bulk",
+                files=files,
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 201, response.json()
+        data = response.json()
+        result = data["results"][0]
+        assert result["success"] is True
+        assert result["duplicate"] is False
+        assert result["existing_item_id"] is None
+        assert result["item"]["status"] == "processing"
+        assert result["item"]["tagging_status"] == "pending"
+        item = await db_session.get(ClothingItem, UUID(result["item"]["id"]))
+        assert item.ai_job_id == "job-1"
+        mock_redis.enqueue_job.assert_called_once()
 
 
 class TestBulkAnalyzeGating:

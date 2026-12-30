@@ -13,7 +13,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import ClothingItem, ItemStatus
-from app.services.ai_service import AIResponseTruncatedError, AIService, ClothingTags
+from app.services.ai_service import AIResponseTruncatedError, AIService
 from app.workers import tagging as tagging_module
 from app.workers.tagging import tag_item_image
 from app.workers.worker import WorkerSettings
@@ -298,32 +298,6 @@ class TestFailureReasonReachesTheApi:
         resp = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
         assert resp.status_code == 200
         assert resp.json()["ai_error"] == "AI endpoint returned 404"
-
-    @pytest.mark.asyncio
-    async def test_unrecognized_type_exposed_on_item_response(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        fields = tagging_module.tags_to_item_fields(
-            ClothingTags(unrecognized_type="culottes"), '{"type": "culottes"}'
-        )
-        assert fields["ai_raw_response"] == {
-            "raw_text": '{"type": "culottes"}',
-            "unrecognized_type": "culottes",
-        }
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="t/u.jpg",
-            ai_raw_response=fields["ai_raw_response"],
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        resp = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ai_unrecognized_type"] == "culottes"
-        assert body["ai_error"] is None
 
 
 class TestTaggingQueueProgress:

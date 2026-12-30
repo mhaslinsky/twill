@@ -85,6 +85,11 @@ def photo_size(client, item, field="image_url"):
     return Image.open(BytesIO(response.content)).size
 
 
+def assert_green_background(photo):
+    red, green, blue, alpha = photo.convert("RGBA").getpixel((0, photo.height - 1))
+    assert green > 200 and max(red, blue) < 60 and alpha == 255
+
+
 def displayed_photo(client, item, field="image_url"):
     response = client.get(item[field].replace("/photos/", "/api/v1/", 1))
     assert response.status_code == 200, response.text
@@ -271,24 +276,24 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
         account,
         "POST",
         "/items/bulk/remove-background",
-        json={"item_ids": [fresh["id"]], "bg_color": "#000000"},
+        json={"item_ids": [fresh["id"]], "bg_color": "#00ff00"},
     )
     assert queued["queued"] == 1, queued
     solid = wait_for_ready(account, f"/items/{fresh['id']}")
     assert solid["original_image_path"] is not None
-    assert max(displayed_photo(account, solid).convert("RGB").getpixel((0, 0))) < 30
+    assert_green_background(displayed_photo(account, solid))
     selected = cutouts[0]
     queued = request(
         account,
         "POST",
         f"/items/{selected['id']}/remove-background",
-        json={"bg_color": "#000000"},
+        json={"bg_color": "#00ff00"},
     )
     assert queued["status"] == "queued"
     [solid_cutout] = wait_for_photo_changes(
         account, [selected], {selected["id"]: selected["image_path"]}, 1
     )
-    assert max(displayed_photo(account, solid_cutout).convert("RGB").getpixel((0, 0))) < 30
+    assert_green_background(displayed_photo(account, solid_cutout))
     restored = request(account, "POST", f"/items/{solid_cutout['id']}/restore-original")
     restored_pixel = displayed_photo(account, restored).convert("RGBA").getpixel((0, 0))
     assert restored_pixel[3] == 255

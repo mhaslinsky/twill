@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import select, update
@@ -763,3 +764,23 @@ class TestSourceChecksShared:
         [untouched] = await _all_items(db_session, owner_id)
         assert not untouched.is_archived
         assert len(await _all_items(db_session, user_id)) == 0
+
+    @pytest.mark.asyncio
+    async def test_a_split_is_rate_limited_before_anything_is_written(
+        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
+    ):
+        source = await _make_item(db_session, test_user)
+        user_id = test_user.id
+        limit = AsyncMock(side_effect=HTTPException(429, "Too many requests"))
+
+        with (
+            patch("app.api.split.settings", _vision(False)),
+            patch("app.api.split.rate_limit_by_user", limit),
+        ):
+            response = await client.post(
+                f"/api/v1/items/{source.id}/split", json={"boxes": BOXES}, headers=auth_headers
+            )
+
+        assert response.status_code == 429
+        limit.assert_awaited_once_with(user_id, "split", max_requests=5, window_seconds=60)
+        assert len(await _all_items(db_session, user_id)) == 1

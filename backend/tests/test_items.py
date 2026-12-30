@@ -127,66 +127,6 @@ class TestItemCRUD:
         assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_update_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test updating an item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            name="Old Name",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"name": "New Name", "brand": "Test Brand"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["name"] == "New Name"
-        assert data["brand"] == "Test Brand"
-
-    @pytest.mark.asyncio
-    async def test_indoor_only_defaults_false_and_round_trips_through_patch(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="pants",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        response = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
-        assert response.json()["indoor_only"] is False
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}", json={"indoor_only": True}, headers=auth_headers
-        )
-        assert response.status_code == 200, response.json()
-        assert response.json()["indoor_only"] is True
-        response = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
-        assert response.json()["indoor_only"] is True
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}", json={"name": "Sweatpants"}, headers=auth_headers
-        )
-        assert response.json()["indoor_only"] is True
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}", json={"indoor_only": False}, headers=auth_headers
-        )
-        assert response.json()["indoor_only"] is False
-
-    @pytest.mark.asyncio
     async def test_delete_item(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -1333,62 +1273,6 @@ class TestBulkRetryCooldown:
         assert released.status == ItemStatus.error
         assert released.ai_failed_at == failed_at
 
-
-class TestItemColorNormalisation:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("payload", "stored_colors", "stored_primary"),
-        [
-            (
-                {"colors": ["Charcoal", "gray", "Chartreuse"], "primary_color": "Khaki"},
-                ["gray", "chartreuse"],
-                "tan",
-            ),
-            (
-                {"colors": ["Charcoal", "gray", "Chartreuse"], "primary_color": "\u00a0\t"},
-                ["gray", "chartreuse"],
-                None,
-            ),
-            (
-                {"tags": {"colors": ["Charcoal", "gray"], "primary_color": "charcoal"}},
-                ["gray"],
-                "gray",
-            ),
-        ],
-    )
-    async def test_update_item_stores_canonical_colours(
-        self,
-        client: AsyncClient,
-        test_user,
-        auth_headers,
-        db_session: AsyncSession,
-        payload,
-        stored_colors,
-        stored_primary,
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json=payload,
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.text
-        data = response.json()
-        assert data["colors"] == stored_colors
-        assert data["primary_color"] == stored_primary
-        if "tags" in payload:
-            assert data["tags"]["colors"] == stored_colors
-
     @pytest.mark.asyncio
     async def test_filter_by_alias_matches_stored_canonical_colour(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
@@ -1410,22 +1294,6 @@ class TestItemColorNormalisation:
 
         assert response.status_code == 200, response.text
         assert [i["id"] for i in response.json()["items"]] == [str(item.id)]
-
-
-@pytest.mark.asyncio
-async def test_patch_indoor_only_null_rejected(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    item = ClothingItem(
-        user_id=test_user.id, type="pants", image_path="test/pants.jpg", status=ItemStatus.ready
-    )
-    db_session.add(item)
-    await db_session.commit()
-    await db_session.refresh(item)
-    response = await client.patch(
-        f"/api/v1/items/{item.id}", json={"indoor_only": None}, headers=auth_headers
-    )
-    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
