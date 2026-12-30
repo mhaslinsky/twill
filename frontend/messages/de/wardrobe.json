@@ -243,7 +243,7 @@
     "labels": {
       "indoorOnly": "Nur drinnen",
       "quantity": "Anzahl: {value}",
-      "size": "Gr??e: {value}",
+      "size": "Größe: {value}",
       "color": "Farbe: {value}",
       "description": "Beschreibung: {value}",
       "details": "Details: {value}",
@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatisch",
     "lengthGuess": "Automatisch: {value}",
     "actions": {
+      "stillClean": "Noch sauber",
+      "stillCleanSuccess": "Als sauber markiert",
+      "stillCleanError": "Konnte nicht als sauber markiert werden",
       "backgroundRemoveError": "Hintergrund konnte nicht entfernt werden",
       "backgroundRemoved": "Hintergrund entfernt",
       "cancelEditing": "Bearbeitung abbrechen",

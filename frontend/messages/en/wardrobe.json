@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatic",
     "lengthGuess": "Automatic: {value}",
     "actions": {
+      "stillClean": "Still clean",
+      "stillCleanSuccess": "Marked clean",
+      "stillCleanError": "Could not mark clean",
       "backgroundRemoveError": "Failed to remove background",
       "backgroundRemoved": "Background removed",
       "cancelEditing": "Cancel editing",

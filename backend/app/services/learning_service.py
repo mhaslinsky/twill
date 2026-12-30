@@ -915,17 +915,19 @@ class LearningService:
 
     async def _get_or_create_profile(self, user_id: UUID) -> UserLearningProfile:
         """Get existing profile or create a new one."""
-        result = await self.db.execute(
-            select(UserLearningProfile).where(UserLearningProfile.user_id == user_id)
-        )
+        query = select(UserLearningProfile).where(UserLearningProfile.user_id == user_id)
+        result = await self.db.execute(query)
         profile = result.scalar_one_or_none()
 
-        if not profile:
-            profile = UserLearningProfile(user_id=user_id)
-            self.db.add(profile)
-            await self.db.flush()
+        if profile is not None:
+            return profile
 
-        return profile
+        await self.db.execute(
+            insert(UserLearningProfile)
+            .values(user_id=user_id)
+            .on_conflict_do_nothing(index_elements=[UserLearningProfile.user_id])
+        )
+        return (await self.db.execute(query)).scalar_one()
 
     async def get_item_pair_suggestions(
         self,
