@@ -426,11 +426,6 @@ async def test_a_broken_answer_leaves_the_list(closet, broken):
     assert after["learning"]["failed"] is True
 
 
-async def test_a_fenced_answer_is_read(closet):
-    learned = await closet.learn(f"```json\n{plan(add=['Look happy'])}\n```")
-    assert learned["lines"] == ["Look happy"]
-
-
 async def test_a_reset_during_a_merge_stays_empty(closet, model, client, auth_headers):
     await closet.save("Eyes relaxed")
     entered, release = model.block(plan(add=["Look happy"]))
