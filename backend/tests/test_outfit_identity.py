@@ -69,7 +69,7 @@ def test_piece_swap(base_types, first_type, second_type, same):
     assert (before == after) is same
 
 
-def test_belt_override_distinguishes_outfits():
+def test_overrides_distinguish_belts_but_keep_required_types():
     dress, first_belt, second_belt = piece(1, "dress"), piece(2, "belt"), piece(3, "belt")
     assert outfit_identity_key([dress, first_belt], {"belt": True}, OUTFIT_ID) == (
         f"{dress.id},{first_belt.id}"
@@ -80,14 +80,14 @@ def test_belt_override_distinguishes_outfits():
     assert outfit_identity_key([dress, first_belt], {"dress": False, "belt": True}, OUTFIT_ID) == (
         f"{dress.id},{first_belt.id}"
     )
+    for kind in ("shirt", "jeans", "suit", "dress", "sneakers"):
+        core, belt = piece(1, kind), piece(2, "belt")
+        assert outfit_identity_key([core, belt], {kind: False}, OUTFIT_ID) == str(core.id)
 
 
-def test_only_ride_alongs_use_every_piece():
+def test_only_ride_alongs_use_every_piece_but_a_top_counts_alone():
     belt, watch = piece(1, "belt"), piece(2, "watch")
     assert outfit_identity_key([watch, belt], None, OUTFIT_ID) == f"{belt.id},{watch.id}"
-
-
-def test_top_without_bottom_counts_on_its_own():
     top, socks = piece(1, "top"), piece(2, "socks")
     assert outfit_identity_key([top, socks], {}, OUTFIT_ID) == str(top.id)
 
@@ -154,25 +154,6 @@ async def test_malformed_setting_rejected(client, auth_headers, malformed):
     assert response.status_code == 422, response.text
 
 
-async def test_invalid_stored_entries_use_defaults(client, db_session, test_user, auth_headers):
-    db_session.add(
-        UserPreference(
-            user_id=test_user.id,
-            outfit_identity_types={"belt": True, "shoes": 1, "future-type": False},
-        )
-    )
-    await db_session.commit()
-    response = await client.get(PREFERENCES, headers=auth_headers)
-    assert response.status_code == 200, response.text
-    assert response.json()[FIELD] == {"belt": True}
-
-
-@pytest.mark.parametrize("kind", ["shirt", "jeans", "suit", "dress", "sneakers"])
-def test_a_stored_off_cannot_switch_off_a_minimum_type(kind):
-    core, belt = piece(1, kind), piece(2, "belt")
-    assert outfit_identity_key([core, belt], {kind: False}, OUTFIT_ID) == str(core.id)
-
-
 @pytest.mark.parametrize("route", ["preview", "apply"])
 async def test_preview_and_apply_refuse_to_switch_off_a_minimum_type(client, auth_headers, route):
     response = await client.post(
@@ -185,15 +166,20 @@ async def test_preview_and_apply_refuse_to_switch_off_a_minimum_type(client, aut
     assert "shirt" in response.text
 
 
-async def test_an_old_off_for_a_minimum_type_is_dropped_when_read(
+async def test_invalid_and_minimum_type_overrides_are_dropped_when_read(
     client, auth_headers, db_session, test_user
 ):
     db_session.add(
-        UserPreference(user_id=test_user.id, outfit_identity_types={"shirt": False, "belt": True})
+        UserPreference(
+            user_id=test_user.id,
+            outfit_identity_types={"shirt": False, "belt": True, "shoes": 1, "future-type": False},
+        )
     )
     await db_session.commit()
 
-    shown = (await client.get(PREFERENCES, headers=auth_headers)).json()[FIELD]
+    response = await client.get(PREFERENCES, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    shown = response.json()[FIELD]
     previewed = await client.post(
         f"{PREFERENCES}/outfit-types/preview", json={FIELD: shown}, headers=auth_headers
     )

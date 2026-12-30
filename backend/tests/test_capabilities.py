@@ -58,20 +58,22 @@ def test_empty_string_env_var_inherits_master(monkeypatch):
 # --- AI-disabled guard ------------------------------------------------------
 
 
-def test_get_ai_service_raises_when_disabled(monkeypatch):
+def test_ai_service_factory_and_constructor_raise_when_disabled(monkeypatch):
     monkeypatch.setattr(
         "app.services.ai_service.get_settings",
         lambda: Settings(ai_internal_enabled=False),
     )
     with pytest.raises(AIDisabledError):
         get_ai_service()
+    with pytest.raises(AIDisabledError):
+        AIService()
 
 
 # --- /capabilities endpoint -------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_capabilities_default_on(client: AsyncClient):
+async def test_capabilities_report_enabled_and_disabled_modes(client: AsyncClient, monkeypatch):
     response = await client.get("/api/v1/capabilities")
     assert response.status_code == 200
     data = response.json()
@@ -82,9 +84,6 @@ async def test_capabilities_default_on(client: AsyncClient):
     }
     assert data["version"] == "1.0.0"
 
-
-@pytest.mark.asyncio
-async def test_capabilities_reports_disabled(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(
         "app.api.health.get_settings",
         lambda: Settings(ai_internal_enabled=False),
@@ -93,9 +92,6 @@ async def test_capabilities_reports_disabled(client: AsyncClient, monkeypatch):
     assert response.status_code == 200
     assert response.json()["ai"] == {"vision": False, "text": False}
 
-
-@pytest.mark.asyncio
-async def test_capabilities_reports_vision_only(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(
         "app.api.health.get_settings",
         lambda: Settings(ai_text_enabled=False),
@@ -131,18 +127,6 @@ def test_require_internal_ai_capability_isolation(monkeypatch):
     require_internal_ai("text")
     with pytest.raises(AIDisabledError):
         require_internal_ai("vision")
-
-
-# --- AIService.__init__ backstop --------------------------------------------
-
-
-def test_aiservice_init_raises_when_fully_disabled(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.ai_service.get_settings",
-        lambda: Settings(ai_internal_enabled=False),
-    )
-    with pytest.raises(AIDisabledError):
-        AIService()
 
 
 # --- Worker: tagging no-op when vision disabled -----------------------------

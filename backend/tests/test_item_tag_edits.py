@@ -54,12 +54,10 @@ class TestNormalizeTagEdits:
         edits = {"colors": ["Sea Foam"], "primary_color": "Sea Foam", "size": "M"}
         assert normalize_tag_edits(edits) == edits
 
-    def test_material_is_a_closed_list(self):
+    def test_closed_lists_report_invalid_values(self):
         assert normalize_tag_edits({"material": " Linen "}) == {"material": "linen"}
         with pytest.raises(ValueError, match="material '100% Linen'"):
             normalize_tag_edits({"material": "100% Linen"})
-
-    def test_rejects_every_unknown_value(self):
         with pytest.raises(ValueError) as error:
             normalize_tag_edits({"pattern": "swirly", "style": ["casual", "goth"], "fit": "tight"})
         message = str(error.value)
@@ -75,7 +73,7 @@ class TestNormalizeTagEdits:
 
 class TestPatchTags:
     @pytest.mark.asyncio
-    async def test_null_tags_leave_every_tag_alone(
+    async def test_null_and_empty_tags_leave_every_tag_alone(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
         # The item dialog sends tags: null when only the name or notes were edited.
@@ -94,17 +92,9 @@ class TestPatchTags:
         assert refreshed.name == "renamed"
         assert refreshed.tags == stored
         assert refreshed.pattern == "solid"
-
-    @pytest.mark.asyncio
-    async def test_empty_tags_leave_every_tag_alone(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user, tags={"pattern": "solid", "size": "M"})
-
         response = await _patch(client, auth_headers, item.id, {"tags": {}})
-
         assert response.status_code == 200
-        assert (await _reload(db_session, item.id)).tags == {"pattern": "solid", "size": "M"}
+        assert (await _reload(db_session, item.id)).tags == stored
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -241,22 +231,13 @@ class TestPatchTags:
 
 class TestUserEditedKeys:
     @pytest.mark.asyncio
-    async def test_records_only_tags_that_actually_changed(
+    async def test_records_changed_tags_and_accumulates_without_repeats(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
         item = await _make_item(db_session, test_user, tags={"pattern": "solid"}, pattern="solid")
 
         await _patch(client, auth_headers, item.id, {"tags": {"pattern": "solid", "fit": "slim"}})
-
         assert (await _reload(db_session, item.id)).tags["user_edited_keys"] == ["fit"]
-
-    @pytest.mark.asyncio
-    async def test_accumulates_without_repeats(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user, tags={"pattern": "solid"}, pattern="solid")
-
-        await _patch(client, auth_headers, item.id, {"tags": {"fit": "slim"}})
         await _patch(
             client, auth_headers, item.id, {"tags": {"fit": "relaxed", "style": ["casual"]}}
         )

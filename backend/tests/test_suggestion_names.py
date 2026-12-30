@@ -75,27 +75,19 @@ async def test_a_new_outfit_takes_the_cleaned_headline(
     assert view.reasoning == '"Relaxed navy layers."'
 
 
-@pytest.mark.parametrize("empty", [None, ""], ids=["null", "blank"])
+@pytest.mark.parametrize("existing_name", [None, "", "Mine"], ids=["null", "blank", "named"])
 @pytest.mark.parametrize("origin", ORIGINS)
-async def test_an_existing_unnamed_outfit_stays_unnamed(
-    db_session, test_user, items, session_maker, origin, empty
+async def test_an_existing_outfit_keeps_its_name(
+    db_session, test_user, items, session_maker, origin, existing_name
 ):
-    outfit = await unnamed_outfit(db_session, test_user, items, empty)
+    outfit = await unnamed_outfit(db_session, test_user, items, existing_name)
 
     view = await suggest(db_session, test_user, items, origin, headline="Navy layers")
 
     assert view.id == outfit.id
-    assert await stored_name(session_maker, outfit.id) == empty
-
-
-@pytest.mark.parametrize("origin", ORIGINS)
-async def test_an_existing_name_is_kept(db_session, test_user, items, session_maker, origin):
-    outfit = await unnamed_outfit(db_session, test_user, items, "Mine")
-
-    view = await suggest(db_session, test_user, items, origin, headline="Navy layers")
-
-    assert (view.id, view.name, outfit.name) == (outfit.id, "Mine", "Mine")
-    assert await stored_name(session_maker, outfit.id) == "Mine"
+    if existing_name == "Mine":
+        assert (view.name, outfit.name) == ("Mine", "Mine")
+    assert await stored_name(session_maker, outfit.id) == existing_name
 
 
 @pytest.mark.parametrize("kept", [None, "Theirs"], ids=["unnamed", "named"])

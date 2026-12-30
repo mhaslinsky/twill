@@ -217,29 +217,6 @@ async def test_a_sock_swap_keeps_the_outfit(client, db_session, test_user, auth_
     assert {str(item_id) for item_id in worn_items} == set(worn_ids)
 
 
-@pytest.mark.usefixtures("before_cutover")
-async def test_rejecting_a_dated_outfit_marks_its_suggestion_not_today(
-    client, db_session, test_user, auth_headers
-):
-    items = await closet(db_session, test_user)
-    today = get_user_today(test_user)
-    names = ["shirt", "jeans", "sneakers"]
-    kept = await suggest(db_session, test_user, items, names)
-    legacy = await source(db_session, test_user, [items[name].id for name in names], day=today)
-    await db_session.commit()
-
-    response = await client.post(
-        f"/api/v1/outfits/{legacy.id}/reject",
-        json={"comment": "Not with these shoes"},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200, response.text
-    row = await reload(db_session, OutfitSuggestion, kept.id)
-    assert (row.status, row.dismiss_comment) == ("not_today", "Not with these shoes")
-    assert (await reload(db_session, Outfit, kept.outfit_id)).never_at is None
-
-
 @pytest.mark.parametrize("open_suggestion", [True, False], ids=["suggested", "unsuggested"])
 @pytest.mark.usefixtures("before_cutover")
 async def test_a_legacy_reject_note_reaches_the_ai_once(
@@ -265,7 +242,8 @@ async def test_a_legacy_reject_note_reaches_the_ai_once(
     outfit_notes = (await reload(db_session, Outfit, legacy.id)).notes
     if open_suggestion:
         row = await reload(db_session, OutfitSuggestion, suggestion.id)
-        assert row.dismiss_comment == "Not with these shoes"
+        assert (row.status, row.dismiss_comment) == ("not_today", "Not with these shoes")
+        assert (await reload(db_session, Outfit, suggestion.outfit_id)).never_at is None
         assert outfit_notes is None
     else:
         assert outfit_notes == "Not with these shoes"

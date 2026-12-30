@@ -48,8 +48,9 @@ class TestRembgProvider:
 
 
 class TestHttpProvider:
-    def test_remove_posts_to_url(self):
-        provider = HttpProvider(url="http://bg-service:5000", api_key="test-key")
+    def test_remove_posts_with_auth_to_normalized_url(self):
+        provider = HttpProvider(url="http://bg-service:5000/", api_key="my-key")
+        assert provider.url == "http://bg-service:5000"
         png_bytes = BytesIO()
         _make_rgba_image().save(png_bytes, format="PNG")
         png_bytes.seek(0)
@@ -70,32 +71,8 @@ class TestHttpProvider:
 
         call_kwargs = mock_client.post.call_args
         assert "http://bg-service:5000/api/remove-background" in call_kwargs.args
-        assert result.mode == "RGBA"
-
-    def test_strips_trailing_slash(self):
-        provider = HttpProvider(url="http://bg-service:5000/")
-        assert provider.url == "http://bg-service:5000"
-
-    def test_auth_header_when_api_key_set(self):
-        provider = HttpProvider(url="http://bg-service:5000", api_key="my-key")
-        png_bytes = BytesIO()
-        _make_rgba_image().save(png_bytes, format="PNG")
-
-        mock_response = MagicMock()
-        mock_response.content = png_bytes.getvalue()
-        mock_response.raise_for_status = MagicMock()
-
-        with patch("app.services.background_removal.httpx.Client") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.__enter__ = MagicMock(return_value=mock_client)
-            mock_client.__exit__ = MagicMock(return_value=False)
-            mock_client.post.return_value = mock_response
-            mock_client_cls.return_value = mock_client
-
-            provider.remove(_make_rgb_image())
-
-        call_kwargs = mock_client.post.call_args
         assert call_kwargs.kwargs["headers"]["Authorization"] == "Bearer my-key"
+        assert result.mode == "RGBA"
 
 
 class TestGetProvider:
@@ -104,7 +81,7 @@ class TestGetProvider:
 
         mod._provider = None
 
-    def test_http_provider_requires_url(self):
+    def test_invalid_provider_settings_raise(self):
         settings = MagicMock()
         settings.bg_removal_provider = "http"
         settings.bg_removal_url = None
@@ -114,7 +91,6 @@ class TestGetProvider:
         ):
             get_provider()
 
-    def test_unknown_provider_raises(self):
         settings = MagicMock()
         settings.bg_removal_provider = "magic"
         with (
