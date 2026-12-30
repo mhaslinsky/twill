@@ -501,7 +501,7 @@ def test_draw_choose_and_remove_a_picture(account):
             for image_key in ("image_url", "medium_url"):
                 image_url = drawn[image_key].replace("/photos/", "/api/v1/", 1)
                 assert account.get(image_url).status_code == 200
-    request(
+    photo_saved = request(
         account,
         "PUT",
         f"/outfits/{outfit_id}/photo",
@@ -514,6 +514,8 @@ def test_draw_choose_and_remove_a_picture(account):
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_drawn"] is False
+    assert record["card_image_url"] == photo_saved["selfie_photo"]["medium_url"]
+    assert record["photos"][0]["urls"] == photo_saved["selfie_photo"]
 
     other = request(
         account,
