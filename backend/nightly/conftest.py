@@ -18,6 +18,34 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
+executed_journeys = 0
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "no_ai: journey does not initiate AI work")
+    config.addinivalue_line("markers", "requires_ai: journey needs the local AI stand-in")
+    if os.environ.get("NIGHTLY_SERVER_URL") and "s" not in config.option.reportchars:
+        config.option.reportchars += "s"
+
+
+def pytest_collection_modifyitems(items):
+    if os.environ.get("NIGHTLY_SERVER_URL"):
+        for item in items:
+            if item.get_closest_marker("requires_ai"):
+                item.add_marker(pytest.mark.skip(reason="Needs the local AI stand-in"))
+            elif not item.get_closest_marker("no_ai"):
+                item.add_marker(pytest.mark.skip(reason="Not marked no_ai for a supplied server"))
+
+
+def pytest_runtest_logreport(report):
+    global executed_journeys
+    if report.when == "call" and not report.skipped:
+        executed_journeys += 1
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if not executed_journeys and not session.testsfailed:
+        session.exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
 
 
 class AIHandler(BaseHTTPRequestHandler):
@@ -77,12 +105,13 @@ def wait_until_ready(address, processes, log_file):
 def server():
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
-        if (
-            urlsplit(supplied).hostname
-            and urlsplit(supplied).hostname.lower().rstrip(".") == "twill.haslinsky.net"
-        ):
+        parsed = urlsplit(supplied)
+        if parsed.hostname and parsed.hostname.lower().rstrip(".") == "twill.haslinsky.net":
             raise RuntimeError("Nightly journeys cannot run against the live server")
-        raise RuntimeError("External server cleanup and AI isolation are not yet available")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise RuntimeError("NIGHTLY_SERVER_URL must be an HTTP or HTTPS address")
+        yield supplied.rstrip("/")
+        return
 
     database_url = os.environ["TEST_DATABASE_URL"]
     redis_url = os.environ["REDIS_URL"]
@@ -117,6 +146,7 @@ def server():
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
             "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
+            "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
         }
         config = (BACKEND / "alembic.ini").read_text(encoding="utf-8")
@@ -132,7 +162,16 @@ def server():
             database_created = True
             with log_file.open("w", encoding="utf-8") as log:
                 subprocess.run(
-                    [sys.executable, "-m", "alembic", "-c", str(config_path), "upgrade", "head"],
+                    [
+                        sys.executable,
+                        "-m",
+                        "guarded",
+                        "alembic",
+                        "-c",
+                        str(config_path),
+                        "upgrade",
+                        "head",
+                    ],
                     cwd=directory,
                     env=environment,
                     stdout=log,
@@ -143,6 +182,7 @@ def server():
                     [
                         sys.executable,
                         "-m",
+                        "guarded",
                         "uvicorn",
                         "app.main:app",
                         "--host",
@@ -152,7 +192,7 @@ def server():
                         "--loop",
                         "asyncio",
                     ],
-                    [sys.executable, "-m", "arq", "app.workers.worker.WorkerSettings"],
+                    [sys.executable, "-m", "guarded", "arq", "app.workers.worker.WorkerSettings"],
                 ):
                     processes.append(
                         subprocess.Popen(

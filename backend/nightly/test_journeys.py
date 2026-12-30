@@ -17,41 +17,52 @@ def request(client, method, path, expected=200, **kwargs):
 
 
 @contextmanager
-def new_account(server):
-    identifier = uuid4().hex
+def new_account(server, identifier):
+    email = f"nightly-{identifier}@example.com"
     with httpx.Client(base_url=server, timeout=30, trust_env=False) as client:
-        user = request(
-            client,
-            "POST",
-            "/auth/sync",
+        response = client.post(
+            "/api/v1/auth/sync",
             json={
                 "external_id": f"nightly-{identifier}",
-                "email": f"nightly-{identifier}@example.com",
+                "email": email,
                 "display_name": "Nightly journey",
             },
         )
-        assert user["is_new_user"] is True
+        if response.status_code != 200:
+            pytest.fail(
+                f"Could not sign in to nightly account {identifier} (HTTP {response.status_code})"
+            )
+        user = response.json()
+        assert user["email"] == email
         client.headers["Authorization"] = f"Bearer {user['access_token']}"
         try:
+            clear_account(client)
             yield client
         finally:
-            outfits = request(client, "GET", "/outfits")["outfits"]
-            for outfit in outfits:
-                request(
-                    client,
-                    "DELETE",
-                    f"/outfits/{outfit['id']}",
-                    expected=204,
-                    params={"undo_wears": "true"},
-                )
-            pieces = request(client, "GET", "/items")["items"]
-            for piece in pieces:
-                request(client, "DELETE", f"/items/{piece['id']}", expected=204)
+            clear_account(client)
+
+
+def clear_account(client):
+    for path, key, filters in (
+        ("/outfits", "outfits", {}),
+        ("/items", "items", {"is_archived": "false"}),
+        ("/items", "items", {"is_archived": "true"}),
+    ):
+        while True:
+            page = request(client, "GET", path, params=filters)
+            rows = page[key]
+            if not rows:
+                assert page["total"] == 0, page
+                break
+            for row in rows:
+                params = {"undo_wears": "true"} if key == "outfits" else {}
+                request(client, "DELETE", f"{path}/{row['id']}", expected=204, params=params)
+    assert request(client, "GET", "/wears")["total"] == 0
 
 
 @pytest.fixture
-def account(server):
-    with new_account(server) as client:
+def account(server, request):
+    with new_account(server, request.node.name.removeprefix("test_")) as client:
         yield client
 
 
@@ -89,6 +100,7 @@ def state(client, piece):
     return request(client, "GET", f"/items/{piece['id']}")
 
 
+@pytest.mark.no_ai
 def test_wear_and_undo(account):
     pieces, outfit = create_outfit(account)
     day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
@@ -118,6 +130,7 @@ def test_wear_and_undo(account):
         assert request(account, "GET", f"/items/{piece['id']}/history") == []
 
 
+@pytest.mark.no_ai
 def test_wash_still_clean_and_undo(account):
     pieces, outfit = create_outfit(account)
     day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
@@ -151,11 +164,12 @@ def test_wash_still_clean_and_undo(account):
     assert len(request(account, "GET", f"/items/{shirt['id']}/wash-history")) == 1
 
 
+@pytest.mark.no_ai
 def test_two_accounts_can_run_journeys_together(server):
     ready = Barrier(2, timeout=30)
 
     def journey(run):
-        with new_account(server) as client:
+        with new_account(server, f"parallel-{run.__name__.removeprefix('test_')}") as client:
             ready.wait()
             run(client)
 
