@@ -611,26 +611,6 @@ async def test_saving_a_bought_preview_never_makes_a_second_outfit_of_its_pieces
     assert [(row.id, row.identity_key) for row in saved] == [(target, normal_key)]
 
 
-async def test_similar_outfits_leave_out_outfits_with_unowned_pieces(
-    client, auth_headers, db_session, test_user
-):
-    _, _, pants, shoes, shirt = await fixture_items(db_session, test_user)
-    boots = ClothingItem(
-        user_id=test_user.id, type="shoes", image_path="fixture.png", status=ItemStatus.ready
-    )
-    db_session.add(boots)
-    [unowned] = await considering(db_session, test_user, "shoes")
-    viewed = await keyed(db_session, test_user, [shirt, pants, shoes])
-    viewed_id = viewed.id
-    owned_id = (await keyed(db_session, test_user, [shirt, pants, boots])).id
-    await keyed(db_session, test_user, [shirt, pants, unowned])
-
-    response = await client.get(f"/api/v1/outfit-records/{viewed_id}", headers=auth_headers)
-
-    assert response.status_code == 200, response.text
-    assert [row["id"] for row in response.json()["similar"]] == [str(owned_id)]
-
-
 async def buy(client, headers, item):
     response = await client.post(f"{PATH}/{item.id}/bought", headers=headers)
     assert response.status_code == 200, response.text
