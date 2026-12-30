@@ -1180,6 +1180,52 @@ def test_choose_layers_for_the_day(account, notification_stub):
     assert [(card["outfit_id"], card["occasion"]) for card in cards] == [
         (look["outfit_id"], "dinner")
     ]
+    manual = make_outfit(account, [{"id": pieces["dress"]}])
+    assert manual["source"] == "manual"
+    dress_slot = slot | {"type": "dress", "item_id": pieces["dress"]}
+    reply = httpx.post(
+        f"{notification_stub}/reply",
+        json={
+            "content": json.dumps({"slots": [dress_slot], "allowed_item_ids": [pieces["dress"]]}),
+            "failures": 0,
+        },
+        timeout=30,
+        trust_env=False,
+    )
+    reply.raise_for_status()
+    matched = request(
+        account,
+        "POST",
+        "/inspiration",
+        expected=201,
+        files={"image": ("look.jpg", picture.getvalue(), "image/jpeg")},
+    )
+    assert matched["outfit_id"] == manual["id"]
+    today = account.nightly_today.isoformat()
+    cards = request(
+        account,
+        "GET",
+        "/suggestions",
+        params={"date_from": today, "date_to": today, "with_outfits": "true"},
+    )
+    imported_card = next(card for card in cards if card["outfit_id"] == manual["id"])
+    assert (imported_card["origin"], imported_card["outfit"]["source"]) == (
+        "inspiration",
+        "external",
+    )
+    assert request(account, "GET", f"/outfits/{look['outfit_id']}")["source"] == "external"
+    plan_day = (account.nightly_today + timedelta(days=2)).isoformat()
+    plan = request(
+        account,
+        "POST",
+        "/suggestions/plan",
+        expected=201,
+        json={"outfit_id": look["outfit_id"], "date": plan_day},
+    )
+    planned = request(
+        account, "GET", "/suggestions", params={"date": plan_day, "with_outfits": "true"}
+    )
+    assert [(card["id"], card["outfit"]["source"]) for card in planned] == [(plan["id"], "manual")]
 
 
 @pytest.mark.requires_ai
