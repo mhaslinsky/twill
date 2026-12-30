@@ -75,6 +75,7 @@ class AIHandler(BaseHTTPRequestHandler):
     replies_lock = threading.Lock()
     release = threading.Event()
     release_second = threading.Event()
+    background_status = 200
     port = None
 
     def log_message(self, format, *args):
@@ -90,6 +91,11 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/api/remove-background":
+            if self.background_status != 200:
+                self.respond(
+                    {"error": "Background service unavailable"}, status=self.background_status
+                )
+                return
             message = BytesParser(policy=default).parsebytes(
                 f"Content-Type: {self.headers['Content-Type']}\r\nMIME-Version: 1.0\r\n\r\n".encode()
                 + body
@@ -110,6 +116,10 @@ class AIHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+        if self.path == "/control/background":
+            AIHandler.background_status = json.loads(body)["status"]
+            self.respond({"ok": True})
             return
         if self.path == "/control":
             with self.replies_lock:
@@ -370,5 +380,8 @@ def local_ai(server):
     httpx.post(f"{address}/release", timeout=5, trust_env=False).raise_for_status()
     httpx.post(
         f"{address}/release", json={"gate": "second"}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{address}/background", json={"status": 200}, timeout=5, trust_env=False
     ).raise_for_status()
     httpx.post(address, json=[], timeout=5, trust_env=False).raise_for_status()

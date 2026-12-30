@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, make_outfit, request, wear
 
+from app.services.garment_detector import MAX_GARMENTS
+
 
 def photo(color):
     image = Image.new("RGB", (80, 120), color)
@@ -246,6 +248,18 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
     assert photo_size(account, uploaded, "image_url") == (2400, 1800)
     assert photo_size(account, uploaded, "medium_url") == (800, 600)
     assert photo_size(account, uploaded, "thumbnail_url") == (400, 300)
+    httpx.post(
+        f"{local_ai}/background", json={"status": 503}, timeout=5, trust_env=False
+    ).raise_for_status()
+    request(account, "POST", f"/items/{uploaded['id']}/remove-background", json={})
+    failed = wait_for_error(account, uploaded["id"])
+    assert failed["processing_kind"] == "background_removal"
+    httpx.post(
+        f"{local_ai}/background", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    request(account, "POST", f"/items/{uploaded['id']}/remove-background", json={})
+    retried = wait_for_ready(account, f"/items/{uploaded['id']}")
+    assert displayed_photo(account, retried).convert("RGBA").getpixel((2, 2))[3] == 0
 
 
 @pytest.mark.requires_ai
@@ -316,11 +330,19 @@ def test_add_and_rotate_photo(account, local_ai, server):
     garments = [
         {"type": "culottes", "colors": ["Blue", "blue", 3, "nonsense"], "box": box} for box in boxes
     ]
+    garments.extend(
+        {
+            "type": "shirt",
+            "colors": ["blue"],
+            "box": {"left": index * 10, "top": 55, "right": index * 10 + 9, "bottom": 95},
+        }
+        for index in range(10)
+    )
     set_ai_replies(
         local_ai, [{"content": f"Result: ```json\n{json.dumps({'garments': garments})}\n```"}]
     )
     detection = request(account, "POST", f"/items/{item_id}/detect-garments")
-    assert len(detection["garments"]) == 1
+    assert len(detection["garments"]) == MAX_GARMENTS
     garment = detection["garments"][0]
     assert garment["type"] == "unknown"
     assert garment["colors"] == ["blue"]
