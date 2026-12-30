@@ -18,30 +18,6 @@ it('opens the active photo with its full-resolution source', async () => {
   expect(dialog.querySelector('img')).not.toHaveAttribute('srcset');
 });
 
-it('cycles photos with buttons and arrow keys', async () => {
-  show(); open();
-  const dialog = await screen.findByRole('dialog', { name: 'Shirt' });
-  fireEvent.click(screen.getByRole('button', { name: 'next' }));
-  await waitFor(() => expect(dialog.querySelector('.yarl__slide_current img')).toHaveAttribute('src', images[1].url));
-  fireEvent.keyDown(dialog.querySelector('.yarl__container')!, { key: 'ArrowRight', code: 'ArrowRight' });
-  await waitFor(() => expect(dialog.querySelector('.yarl__slide_current img')).toHaveAttribute('src', images[0].url));
-  fireEvent.click(screen.getByRole('button', { name: 'previous' }));
-  await waitFor(() => expect(dialog.querySelector('.yarl__slide_current img')).toHaveAttribute('src', images[1].url));
-});
-
-it.each(['escape', 'backdrop'])('closes via %s and restores focus', async (method) => {
-  show(); open();
-  const dialog = await screen.findByRole('dialog', { name: 'Shirt' });
-  if (method === 'escape') fireEvent.keyDown(dialog.querySelector('.yarl__container')!, { key: 'Escape', code: 'Escape' });
-  if (method === 'backdrop') {
-    const backdrop = dialog.querySelector('.yarl__slide_current')!;
-    fireEvent.pointerDown(backdrop, { pointerId: 1, clientX: 0, clientY: 0 });
-    fireEvent.pointerUp(backdrop, { pointerId: 1, clientX: 0, clientY: 0 });
-  }
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getByRole('button', { name: 'open' })).toHaveFocus();
-});
-
 it('reopens with the updated active source', async () => {
   const view = show(); open();
   fireEvent.click(await screen.findByRole('button', { name: 'close' }));

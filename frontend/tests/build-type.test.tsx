@@ -169,15 +169,7 @@ it('builds a whole outfit by typing, moving on to the next missing kind', async 
   expect(await save()).toEqual(['boots', 'coat', 'jeans', 'polo']);
 });
 
-it('takes the first match on Enter, even before it has answered', async () => {
-  await openTyping();
-  empty();
-  type('coat');
-  enter();
-  await waitFor(() => expect(inTray()).toEqual(['Coat']));
-});
-
-it('does nothing on Enter with no match, and says there is none', async () => {
+it('takes the first match on Enter and leaves the outfit alone without a match', async () => {
   await openTyping();
   const before = inTray();
   type('zebra');
@@ -185,6 +177,10 @@ it('does nothing on Enter with no match, and says there is none', async () => {
   await screen.findByText('noMatch');
   enter();
   expect(inTray()).toEqual(before);
+  empty();
+  type('coat');
+  enter();
+  await waitFor(() => expect(inTray()).toEqual(['Coat']));
 });
 
 it('drops an answer that arrives after a newer question', async () => {

@@ -74,10 +74,6 @@ describe('deriveQueueSummary', () => {
 
 describe('formatDurationSeconds', () => {
 
-  it('rounds to whole seconds', () => {
-    expect(formatDurationSeconds(41.6)).toBe('42s')
-  })
-
   it('has nothing to show for a missing duration', () => {
     expect(formatDurationSeconds(null)).toBeNull()
     expect(formatDurationSeconds(undefined)).toBeNull()

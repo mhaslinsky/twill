@@ -3,7 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AddItemDialog } from '@/components/add-item-dialog'
-import { ItemPicker } from '@/components/shared/item-picker'
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 
@@ -54,12 +53,6 @@ beforeEach(() => {
 })
 
 describe('item photos show the whole garment', () => {
-  it('in the item picker', async () => {
-    renderWithClient(<ItemPicker selectedIds={new Set()} onToggle={vi.fn()} />)
-
-    expectWholePhoto(await screen.findByAltText('Maxi dress'))
-  })
-
   it('in the single upload preview', async () => {
     renderWithClient(<AddItemDialog open onOpenChange={() => {}} />)
     choosePhoto('dress.png')

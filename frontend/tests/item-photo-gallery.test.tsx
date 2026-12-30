@@ -101,6 +101,8 @@ it.each(['close', 'escape', 'backdrop'])('opens the gallery, cycles full sources
   const container = document.querySelector('.yarl__container')!;
   await interact(() => { fireEvent.keyDown(container, { key: 'ArrowRight' }); });
   expect(current()).toHaveAttribute('src', item.image_url);
+  await interact(() => { fireEvent.click(screen.getByLabelText('previous', { exact: true })); });
+  expect(current()).toHaveAttribute('src', '/extra.webp');
   if (method === 'close') await interact(() => { fireEvent.click(screen.getByLabelText('close', { exact: true })); });
   if (method === 'escape') await interact(() => { fireEvent.keyDown(container, { key: 'Escape' }); });
   if (method === 'backdrop') {

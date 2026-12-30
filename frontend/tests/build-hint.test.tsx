@@ -102,8 +102,11 @@ describe('asking for a hint', () => {
     for (const step of [time, 1, 1]) await act(() => vi.advanceTimersByTimeAsync(step));
   };
 
-  it('waits until the pieces have stopped changing', async () => {
-    const { rerender } = ask([PANTS, LOW]);
+  it('asks only for nonempty pieces after they stop changing', async () => {
+    const { rerender } = ask([]);
+    await pass(500);
+    expect(state.asked).toEqual([]);
+    rerender({ items: [PANTS, LOW] });
     await pass(300);
     rerender({ items: [PANTS, LOW, TEE] });
     await pass(300);
@@ -112,29 +115,26 @@ describe('asking for a hint', () => {
     expect(state.asked).toEqual(['low,pants,tee']);
   });
 
-  it('drops an answer that arrives after the pieces changed', async () => {
+  it('clears an old hint and drops answers after the pieces change', async () => {
     const waiting: Record<string, (answer: Answer) => void> = {};
-    state.answer = (pieces) => new Promise((resolve) => { waiting[pieces] = resolve; });
-    const { result, rerender } = ask([PANTS, LOW]);
-    await pass(500);
-    rerender({ items: [TEE, LOW] });
-    await pass(500);
-    expect(state.asked).toEqual(['low,pants', 'low,tee']);
-    waiting['low,pants'](rideUp(CREW));
-    await pass(0);
-    expect(result.current.hint).toBeNull();
-    waiting['low,tee']({ hints: [{ ...rideUp(KNEE).hints[0], code: 'boots' }] });
-    await pass(0);
-    expect(result.current.hint?.text).toBe('boots');
-  });
-
-  it('takes the hint away the moment the pieces change', async () => {
-    state.answer = async () => rideUp(CREW);
+    state.answer = (pieces) => pieces === 'low,pants'
+      ? Promise.resolve(rideUp(CREW))
+      : new Promise((resolve) => { waiting[pieces] = resolve; });
     const { result, rerender } = ask([PANTS, LOW]);
     await pass(500);
     expect(result.current.hint).toMatchObject({ text: 'croppedBottom', brokenBy: 'low', fitting: [{ id: 'crew' }] });
     rerender({ items: [TEE, LOW] });
     expect(result.current.hint).toBeNull();
+    await pass(500);
+    rerender({ items: [TEE, PANTS] });
+    await pass(500);
+    expect(state.asked).toEqual(['low,pants', 'low,tee', 'pants,tee']);
+    waiting['low,tee'](rideUp(CREW));
+    await pass(0);
+    expect(result.current.hint).toBeNull();
+    waiting['pants,tee']({ hints: [{ ...rideUp(KNEE).hints[0], code: 'boots' }] });
+    await pass(0);
+    expect(result.current.hint?.text).toBe('boots');
   });
 
   it('stays quiet when the question fails', async () => {
@@ -145,12 +145,6 @@ describe('asking for a hint', () => {
     expect(state.asked).toEqual(['low,pants']);
     expect(result.current.hint).toBeNull();
     expect(state.toast).not.toHaveBeenCalled();
-  });
-
-  it('asks nothing without pieces', async () => {
-    ask([]);
-    await pass(500);
-    expect(state.asked).toEqual([]);
   });
 
   it('keeps no place without socks until a piece turns out to have a rule, then while it is worn', async () => {

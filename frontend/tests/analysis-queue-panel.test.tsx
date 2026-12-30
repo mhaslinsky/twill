@@ -125,7 +125,7 @@ describe('AnalysisQueuePanel', () => {
             item_id: 'r1',
             name: 'Grey tee',
             type: 't-shirt',
-            duration_seconds: 42,
+            duration_seconds: 41.6,
             completed_at: '2026-09-04T09:59:00.000Z',
           },
         ],
