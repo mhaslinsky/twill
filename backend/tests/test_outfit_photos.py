@@ -118,6 +118,19 @@ async def test_cross_user_refused(client, auth_headers, preview_setup, db_sessio
     ).status_code == 404
 
 
+@pytest.mark.parametrize(
+    "case,expected", [("missing", 422), ("malformed", 400), ("oversized", 413)]
+)
+async def test_invalid_photo(client, auth_headers, preview_setup, case, expected):
+    files = (
+        None
+        if case == "missing"
+        else photo(b"bad" if case == "malformed" else b"x" * (20 * 1024 * 1024 + 1))
+    )
+    reply = await client.put(endpoint(preview_setup), headers=auth_headers, files=files)
+    assert reply.status_code == expected, reply.text
+
+
 async def test_confirm_keeps_photo_once(confirm_client, db_session, test_user):
     ids = await _items(db_session, test_user.id)
     data = {"request_id": str(uuid4()), "item_ids": json.dumps(ids[1:])}

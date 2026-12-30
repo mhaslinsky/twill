@@ -82,6 +82,29 @@ class TestWorkerSplit:
 
 class TestRotateItemImageJob:
     @pytest.mark.asyncio
+    async def test_success_rotates_on_disk_and_returns_the_item_to_ready(
+        self, db_session: AsyncSession, test_user: User
+    ):
+        item = await _make_item(db_session, test_user)
+        svc = ImageService()
+        assert Image.open(svc.get_image_path(item.image_path)).size == (400, 600)
+
+        get_db, close_db = _job_on(db_session)
+        with get_db, close_db:
+            result = await rotate_item_image_job(CTX, str(item.id), "cw")
+
+        assert result["status"] == "success"
+        assert Image.open(svc.get_image_path(item.image_path)).size == (600, 400)
+        refreshed = await _get_item(db_session, item.id)
+        assert refreshed.status == ItemStatus.ready
+        assert refreshed.processing_kind is None
+        assert refreshed.ai_started_at is None
+        medium = Image.open(svc.get_image_path(item.medium_path)).size
+        thumb = Image.open(svc.get_image_path(item.thumbnail_path)).size
+        assert medium[0] > medium[1]
+        assert thumb[0] > thumb[1]
+
+    @pytest.mark.asyncio
     async def test_sets_ai_started_at_before_the_rotation_runs(
         self, db_session: AsyncSession, test_user: User
     ):

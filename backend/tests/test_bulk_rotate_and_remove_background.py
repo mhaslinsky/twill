@@ -382,6 +382,33 @@ class TestBulkRemoveBackground:
             final_status="ready",
         )
 
+    @pytest.mark.asyncio
+    async def test_custom_bg_color_is_forwarded_to_job(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
+    ):
+        item = await _make_item(db_session, test_user)
+
+        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
+            mock_redis = AsyncMock()
+            mock_redis.enqueue_job.return_value.job_id = "fake-job-id"
+            mock_create_pool.return_value = mock_redis
+
+            response = await client.post(
+                "/api/v1/items/bulk/remove-background",
+                headers=auth_headers,
+                json={"item_ids": [str(item.id)], "bg_color": "#000000"},
+            )
+
+        assert response.status_code == 200
+        mock_redis.enqueue_job.assert_called_once_with(
+            "remove_item_background_job",
+            str(item.id),
+            "#000000",
+            _job_id=ANY,
+            _queue_name="arq:images",
+            final_status="ready",
+        )
+
 
 BULK_ACTIONS = [
     ("/api/v1/items/bulk/rotate", "rotate"),

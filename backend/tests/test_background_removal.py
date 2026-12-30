@@ -1,4 +1,5 @@
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,6 +7,7 @@ from PIL import Image
 
 from app.services.background_removal import (
     HttpProvider,
+    RembgProvider,
     get_provider,
 )
 
@@ -16,6 +18,33 @@ def _make_rgba_image(w=100, h=100):
 
 def _make_rgb_image(w=100, h=100):
     return Image.new("RGB", (w, h), (200, 150, 100))
+
+
+def _onnxruntime_stub():
+    return MagicMock(
+        SessionOptions=lambda: SimpleNamespace(
+            intra_op_num_threads=8,
+            inter_op_num_threads=8,
+            enable_cpu_mem_arena=True,
+            enable_mem_pattern=True,
+        )
+    )
+
+
+class TestRembgProvider:
+    def test_session_is_cached(self):
+        provider = RembgProvider(model="u2net")
+        mock_remove = MagicMock(return_value=_make_rgba_image())
+        rembg_stub = MagicMock(
+            new_session=MagicMock(side_effect=lambda *args, **kwargs: object()),
+            remove=mock_remove,
+        )
+        with patch.dict("sys.modules", {"rembg": rembg_stub, "onnxruntime": _onnxruntime_stub()}):
+            provider.remove(_make_rgb_image())
+            provider.remove(_make_rgb_image())
+
+        first_call, second_call = mock_remove.call_args_list
+        assert first_call.kwargs["session"] is second_call.kwargs["session"]
 
 
 class TestHttpProvider:

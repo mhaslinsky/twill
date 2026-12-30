@@ -14,6 +14,14 @@ async def test_health_check(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_features_expose_bulk_upload_limit(client: AsyncClient, monkeypatch):
+    monkeypatch.setattr(get_settings(), "max_bulk_upload_count", 7)
+    response = await client.get("/api/v1/health/features")
+    assert response.status_code == 200
+    assert response.json()["max_bulk_upload_count"] == 7
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "model,key,enabled",
     [

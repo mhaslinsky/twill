@@ -40,6 +40,32 @@ async def fixture_items(db, user):
     return items
 
 
+async def test_direct_preview_membership_and_lifecycle(client, auth_headers, db_session, test_user):
+    anchor, underwear, pants, shoes, dirty = await fixture_items(db_session, test_user)
+    for selected, companions in ((anchor, []), (underwear, []), (anchor, [pants, shoes, dirty])):
+        response = await client.post(
+            f"{PATH}/{selected.id}/outfits",
+            headers=auth_headers,
+            json={"companion_ids": [str(item.id) for item in companions]},
+        )
+        assert response.status_code == 201, response.text
+        saved = response.json()
+        assert {item["id"] for item in saved["items"]} == {
+            str(selected.id),
+            *(str(item.id) for item in companions),
+        }
+        assert saved["unowned_item_ids"] == [str(selected.id)]
+        outfit_id = saved["id"]
+    for action, body in (("passed", {"reason": "Fit"}), ("restore", None), ("bought", None)):
+        assert (
+            await client.post(f"{PATH}/{anchor.id}/{action}", headers=auth_headers, json=body)
+        ).status_code == 200
+        saved = (await client.get(f"/api/v1/outfits/{outfit_id}", headers=auth_headers)).json()
+        assert saved["unowned_item_ids"] == ([] if action == "bought" else [str(anchor.id)])
+    listing = (await client.get("/api/v1/outfits", headers=auth_headers)).json()["outfits"]
+    assert next(row for row in listing if row["id"] == outfit_id)["unowned_item_ids"] == []
+
+
 @pytest.mark.parametrize(
     "invalid",
     [
