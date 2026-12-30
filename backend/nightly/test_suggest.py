@@ -374,6 +374,11 @@ def test_change_a_planned_card_and_undo(account):
     assert [card["id"] for card in cards if card["origin"] == "manual"] == [chosen["id"]]
     history = request(account, "GET", "/suggestions", params={"date_from": day, "date_to": day})
     assert next(card for card in history if card["id"] == replacement["id"])["status"] == "skipped"
+    assert {
+        card["id"]: card["status"]
+        for card in history
+        if card["id"] in {first["suggestion_id"], second["suggestion_id"]}
+    } == {first["suggestion_id"]: "skipped", second["suggestion_id"]: "skipped"}
     request(account, "POST", f"/suggestions/{chosen['id']}/not-today", json={})
     assert request(account, "GET", "/learning")["profile"]["feedback_count"] == 1
     request(account, "POST", f"/suggestions/{chosen['id']}/not-today/undo")
