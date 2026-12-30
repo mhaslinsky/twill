@@ -160,14 +160,17 @@ it('queues same-field changes until the older response finishes and protects the
 });
 
 it('reverts a failed save to the last successful value and reports failure', async () => {
+  const { toast } = await import('sonner');
+  vi.mocked(toast.error).mockClear();
   render(<SuggestionsPage />);
   const select = selectFor('temperature.unit');
   fireEvent.change(select, { target: { value: 'fahrenheit' } });
   await screen.findByText('autosave.saved');
-  state.save.mockRejectedValueOnce(new Error('offline'));
+  state.save.mockRejectedValueOnce(new Error('Preferences changed'));
   fireEvent.change(select, { target: { value: 'celsius' } });
   expect(await screen.findByRole('alert')).toHaveTextContent('autosave.error');
   expect(select).toHaveValue('fahrenheit');
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith('Preferences changed');
 });
 
 it('saves text only on blur, preserving a draft across a preferences refresh', async () => {
@@ -392,16 +395,6 @@ it('does not save a reverse-geocoded city when its coordinates fail to save', as
   await act(async () => { rejectCoordinates(new Error('Offline')); });
   expect(state.profileSave).toHaveBeenCalledTimes(1);
   expect(inputFor('location.cityLabel')).toHaveValue('Original');
-});
-
-it('shows an ordinary save failure reason once while keeping the short status', async () => {
-  const { toast } = await import('sonner');
-  vi.mocked(toast.error).mockClear();
-  state.save.mockRejectedValueOnce(new Error('Preferences changed'));
-  render(<SuggestionsPage />);
-  fireEvent.change(selectFor('temperature.unit'), { target: { value: 'fahrenheit' } });
-  expect(await screen.findByRole('alert')).toHaveTextContent('autosave.error');
-  expect(toast.error).toHaveBeenCalledExactlyOnceWith('Preferences changed');
 });
 
 it('saves valid rules after a limit error and warns before leaving an invalid draft', async () => {

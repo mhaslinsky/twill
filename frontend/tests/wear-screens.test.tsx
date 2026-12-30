@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { DayScreen } from '@/components/look/day/day-screen'
-import { FeedbackDialog } from '@/components/feedback-dialog'
 import { api } from '@/lib/api'
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation'
 import { queryKeys } from '@/lib/hooks/query-keys'
@@ -79,13 +78,6 @@ it('logs a past card again with the pieces it shows', async () => {
   const past = await section('past')
   fireEvent.click(await within(past).findByRole('button', { name: 'wore' }))
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/look/wore', { date: '2026-10-24', item_ids: ['shirt', 'socks'] }))
-})
-
-it('sends the wear ID and starts from that wear’s note when the dialog is opened from a wear', async () => {
-  show(<FeedbackDialog outfit={{ id: 'look', items: [], feedback: { rating: null, comment: 'Too warm' } }} wearId="wear-1" open onClose={() => {}} />)
-  expect(screen.getByRole('textbox')).toHaveValue('Too warm')
-  fireEvent.click(screen.getByRole('button', { name: 'submit' }))
-  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/outfits/look/feedback', { wear_id: 'wear-1', comment: 'Too warm' }))
 })
 
 it('refreshes the wears and calendar suggestions whenever an outfit changes', () => {

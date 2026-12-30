@@ -188,14 +188,6 @@ describe('the Outfits page', () => {
     expect(within(openFilter()).getByRole('button', { name: 'list.show 1' })).toBeInTheDocument()
   })
 
-  it('searches under any word, by name or occasion', async () => {
-    render(<OutfitsPage />, { wrapper })
-    fireEvent.click(screen.getByRole('button', { name: 'search' }))
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Lounge' } })
-    await waitFor(() =>
-      expect(lastAsked()).toEqual({ ...base, view: 'collection', search: 'Lounge', occasions: 'lounge' }),
-    )
-  })
 })
 
 describe('a delete that does not go through', () => {

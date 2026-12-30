@@ -129,6 +129,20 @@ describe('renderCatalogue', () => {
         '',
       ].join('\n'),
     )
+    expect(renderCatalogue(wardrobe([sneakers]), 'markdown', de)).toContain(
+      '_1 Stück, exportiert am 28. November 2026_',
+    )
+    expect(renderCatalogue(wardrobe([]), 'markdown', de)).toBe(
+      '# Kleiderschrank\n\n_0 Stücke, exportiert am 28. November 2026_\n',
+    )
+    expect(renderCatalogue(wardrobe([]), 'text', de)).toBe('')
+    const named = item({ ...shirt, name: 'お気に入り', brand: null, notes: null })
+    const markdown = renderCatalogue(wardrobe([named]), 'markdown', ja)
+    expect(markdown).toContain('_1点、2026年11月28日にエクスポート_')
+    expect(markdown).toContain('## トップス（1）')
+    expect(markdown).toContain('**[1] 「お気に入り」 - オックスフォード（シャツ）**')
+    expect(markdown).toContain('色：ネイビー（白、赤を含む）')
+    expect(markdown).toContain('季節：夏、春')
   })
 
   it('writes one line per item for plain text', () => {
@@ -140,30 +154,6 @@ describe('renderCatalogue', () => {
         '',
       ].join('\n'),
     )
-  })
-
-  it('uses the singular summary for one item', () => {
-    expect(renderCatalogue(wardrobe([sneakers]), 'markdown', de)).toContain(
-      '_1 Stück, exportiert am 28. November 2026_',
-    )
-  })
-
-  it('renders an empty export as a zero summary with no sections', () => {
-    expect(renderCatalogue(wardrobe([]), 'markdown', de)).toBe(
-      '# Kleiderschrank\n\n_0 Stücke, exportiert am 28. November 2026_\n',
-    )
-    expect(renderCatalogue(wardrobe([]), 'text', de)).toBe('')
-  })
-
-  it('follows the locale for punctuation, quotes and list separators', () => {
-    const named = item({ ...shirt, name: 'お気に入り', brand: null, notes: null })
-    const markdown = renderCatalogue(wardrobe([named]), 'markdown', ja)
-
-    expect(markdown).toContain('_1点、2026年11月28日にエクスポート_')
-    expect(markdown).toContain('## トップス（1）')
-    expect(markdown).toContain('**[1] 「お気に入り」 - オックスフォード（シャツ）**')
-    expect(markdown).toContain('色：ネイビー（白、赤を含む）')
-    expect(markdown).toContain('季節：夏、春')
   })
 
   it('titles every backend section id', () => {
