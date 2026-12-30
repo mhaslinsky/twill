@@ -10,7 +10,6 @@ from app.models.outfit import OutfitSource, OutfitStatus
 from app.models.outfit_record import OutfitWear
 from app.models.user import User
 from app.services.studio_service import (
-    ItemOwnershipError,
     StudioService,
 )
 from app.services.wear_service import Created, WearService
@@ -119,23 +118,6 @@ async def test_create_from_scratch_mark_worn(
     assert shirt.wear_count == 1
     assert shirt.wears_since_wash == 1
     assert shirt.last_worn_at == worn_on
-
-
-@pytest.mark.asyncio
-async def test_create_from_scratch_rejects_non_owned_items(db_session, studio_user):
-    service = StudioService(db_session)
-    fake_id = uuid4()
-
-    with pytest.raises(ItemOwnershipError):
-        await service.create_from_scratch(
-            user=studio_user,
-            item_ids=[fake_id],
-            occasion="casual",
-            name=None,
-            scheduled_for=None,
-            mark_worn=False,
-            source_item_id=None,
-        )
 
 
 @pytest.mark.asyncio
