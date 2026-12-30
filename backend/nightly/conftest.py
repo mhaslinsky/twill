@@ -297,7 +297,12 @@ class AIHandler(BaseHTTPRequestHandler):
                 labels = ("ha tee", "ha jeans", "ha boots")
             else:
                 labels = ("ha tee", "ha jeans", "ha sneakers")
-            content = json.dumps({"items": [number_for[label] for label in labels]})
+            content = json.dumps(
+                {
+                    "items": [number_for[label] for label in labels],
+                    "headline": '"Relaxed navy layers."',
+                }
+            )
         elif mood in ("Dressiness check", "Only clash"):
             number_for = {name: int(number) for number, name in entries}
             groups = (

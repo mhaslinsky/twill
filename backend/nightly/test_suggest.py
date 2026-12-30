@@ -648,6 +648,9 @@ def test_scheduled_suggestions_appear_in_home_assistant(server, ha_headers):
                 "weather_override": {"temperature": 20, "condition": "clear"},
             },
         )
+        assert on_demand["name"] == "Relaxed navy layers"
+        assert on_demand["reasoning"] == '"Relaxed navy layers."'
+        assert request(account, "GET", f"/outfits/{on_demand['id']}")["name"] == on_demand["name"]
         local_now = datetime.now(ZoneInfo(timezone))
         day = local_now.date().isoformat()
         assert request(account, "GET", "/ha/today", headers=ha_headers) == {
@@ -678,7 +681,10 @@ def test_scheduled_suggestions_appear_in_home_assistant(server, ha_headers):
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 cards = request(
-                    account, "GET", "/suggestions", params={"date_from": day, "date_to": day}
+                    account,
+                    "GET",
+                    "/suggestions",
+                    params={"date_from": day, "date_to": day, "with_outfits": "true"},
                 )
                 if len(cards) >= 3:
                     break
@@ -692,6 +698,9 @@ def test_scheduled_suggestions_appear_in_home_assistant(server, ha_headers):
             )
             scheduled = [card for card in cards if card["origin"] == "scheduled"]
             selected = scheduled[-1]
+            stored = request(account, "GET", f"/outfits/{selected['outfit_id']}")
+            assert stored["name"] == "Relaxed navy layers"
+            assert selected["outfit"]["reasoning"] == '"Relaxed navy layers."'
             today = request(account, "GET", "/ha/today", headers=ha_headers)
             assert today["outfit_id"] == selected["outfit_id"]
             assert len(today["items"]) == 3
