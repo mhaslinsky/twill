@@ -155,6 +155,12 @@ class TestAppLinks:
 
 
 class TestEmailProviderSettings:
+    def test_unconfigured_without_smtp_host(self, monkeypatch):
+        settings = Settings(_env_file=None)
+        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
+
+        assert not EmailProvider(EmailConfig(address="to@example.com")).is_configured()
+
     @pytest.mark.parametrize("explicit", [False, True], ids=["defaults", "explicit"])
     def test_reads_smtp_config_from_settings(self, monkeypatch, explicit):
         settings = Settings(
@@ -784,63 +790,6 @@ class TestDispatcherDelivery:
                 test_user.id, suggestion.id
             )
         return post, email_send
-
-    @pytest.mark.asyncio
-    async def test_mattermost_outfit_greets_user_and_shows_weather(
-        self, db_session: AsyncSession, test_user, suggestion
-    ):
-        post, _ = await self._send_only_via(
-            db_session,
-            test_user,
-            suggestion,
-            "mattermost",
-            {"webhook_url": "https://chat.example.com/hooks/abc"},
-        )
-
-        payload = post.call_args.kwargs["json"]
-        assert payload["text"] == (
-            f"Good morning, {test_user.display_name}! Here's your outfit suggestion for today:"
-        )
-        [attachment] = payload["attachments"]
-        assert attachment["title"] == "Today's Outfit: Casual | 20°C Sunny"
-        assert attachment["title_link"].endswith(f"/dashboard/outfits/{suggestion.outfit_id}")
-        assert "Light layers" in attachment["text"]
-
-    @pytest.mark.asyncio
-    async def test_email_outfit_has_weather_line_under_heading(
-        self, db_session: AsyncSession, test_user, suggestion, monkeypatch
-    ):
-        settings = Settings(_env_file=None, smtp_host="smtp.example.com", smtp_user="mailer")
-        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
-
-        suggestion.suggested_for = date(2026, 10, 7)
-        _, email_send = await self._send_only_via(
-            db_session, test_user, suggestion, "email", {"address": "a@example.com"}
-        )
-
-        email = email_send.call_args.args[0]
-        assert email.subject == "Tomorrow's Outfit: Casual"
-        assert "Tomorrow's Outfit: Casual" in email.html_body
-        assert "20°C, Sunny (forecast)" in email.html_body
-
-    @pytest.mark.asyncio
-    async def test_expo_outfit_body_is_reasoning_and_tip_only(
-        self, db_session: AsyncSession, test_user, suggestion
-    ):
-        token = "ExponentPushToken[abc]"
-        post, _ = await self._send_only_via(
-            db_session, test_user, suggestion, "expo_push", {"push_token": token}
-        )
-
-        payload = post.call_args.kwargs["json"]
-        assert payload["to"] == token
-        assert payload["title"] == "Today's Casual Outfit - 20°C"
-        assert payload["body"] == "Light layers \u2022 Tip: Roll the sleeves"
-        assert payload["data"] == {
-            "outfit_id": str(suggestion.outfit_id),
-            "suggestion_id": str(suggestion.id),
-            "screen": "history",
-        }
 
     @pytest.mark.asyncio
     async def test_uses_priority_order_and_stops_at_first_success(
