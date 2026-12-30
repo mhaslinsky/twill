@@ -627,6 +627,30 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     ready = request(account, "GET", "/outfits", params={"ready_to_wear": "true"})
     assert preview["id"] not in {entry["id"] for entry in ready["outfits"]}
     assert first_plan_outfit["id"] in {entry["id"] for entry in ready["outfits"]}
+    request(account, "PATCH", f"/items/{considering_id}", json={"type": "shirt"})
+    yesterday = day_before(account, 1)
+    for shelf_state in ("considering", "passed"):
+        if shelf_state == "passed":
+            request(
+                account, "POST", f"/considering/{considering_id}/passed", json={"reason": "fit"}
+            )
+        shelf_option = request(
+            account,
+            "POST",
+            "/outfits/suggestions",
+            expected=201,
+            json={"items": [considering_id], "occasion": "casual", "scheduled_for": yesterday},
+        )
+        assert shelf_option["id"]
+        assert (
+            request(
+                account,
+                "POST",
+                "/outfits/suggest-options",
+                json={"date": yesterday, "occasion": "casual"},
+            )
+            == []
+        )
     request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
     request(account, "DELETE", f"/items/{considering_id}", expected=204)
     offered = request(
