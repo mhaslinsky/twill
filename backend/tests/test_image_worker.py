@@ -63,32 +63,18 @@ def _job_on(db_session: AsyncSession):
     )
 
 
-class TestQueueRouting:
-    def test_image_kinds_route_to_the_image_queue(self):
+class TestWorkerSplit:
+    def test_worker_queues_route_jobs_to_the_right_worker(self):
         assert queue_for_kind("rotate") == IMAGE_QUEUE
         assert queue_for_kind("background_removal") == IMAGE_QUEUE
-
-    def test_tagging_and_unknown_kinds_route_to_the_tagging_queue(self):
         assert queue_for_kind(None) == TAGGING_QUEUE
         assert queue_for_kind("tagging") == TAGGING_QUEUE
-
-    def test_the_two_queues_are_distinct(self):
         assert IMAGE_QUEUE != TAGGING_QUEUE
-
-
-class TestWorkerSplit:
-    def test_image_worker_serves_the_image_queue(self):
         assert ImageWorkerSettings.queue_name == IMAGE_QUEUE
-
-    def test_image_worker_carries_both_image_jobs(self):
         assert set(ImageWorkerSettings.functions) == {
             rotate_item_image_job,
             remove_item_background_job,
         }
-
-    def test_tagging_worker_no_longer_runs_image_jobs(self):
-        # Leaving these on arq:tagging is the starvation this split exists to
-        # fix: one bulk batch blocks every AI tagging job behind it.
         assert rotate_item_image_job not in WorkerSettings.functions
         assert remove_item_background_job not in WorkerSettings.functions
 
@@ -116,16 +102,6 @@ class TestRotateItemImageJob:
         assert refreshed.status == ItemStatus.ready
         assert refreshed.processing_kind is None
         assert refreshed.ai_started_at is None
-
-    @pytest.mark.asyncio
-    async def test_regenerates_every_size(self, db_session: AsyncSession, test_user: User):
-        item = await _make_item(db_session, test_user)
-        svc = ImageService()
-
-        get_db, close_db = _job_on(db_session)
-        with get_db, close_db:
-            await rotate_item_image_job(CTX, str(item.id), "cw")
-
         medium = Image.open(svc.get_image_path(item.medium_path)).size
         thumb = Image.open(svc.get_image_path(item.thumbnail_path)).size
         assert medium[0] > medium[1]
@@ -207,32 +183,23 @@ IMAGE_KINDS = ["rotate", "background_removal"]
 
 class TestImageJobFinish:
     @pytest.mark.parametrize("kind", IMAGE_KINDS)
-    @pytest.mark.parametrize("final_status", ["ready", "error"])
+    @pytest.mark.parametrize("final_status", ["ready", "error", None])
     @pytest.mark.asyncio
     async def test_success_ends_on_the_status_chosen_at_queue_time(
         self, db_session: AsyncSession, test_user: User, kind, final_status
     ):
         item = await _make_item(db_session, test_user, processing_kind=kind)
 
-        result = await _run(kind, db_session, item.id, final_status=final_status)
+        options = {} if final_status is None else {"final_status": final_status}
+        result = await _run(kind, db_session, item.id, **options)
 
         assert result["status"] == "success"
         refreshed = await _reload(db_session, item.id)
-        assert refreshed.status == ItemStatus(final_status)
+        expected_status = ItemStatus.ready if final_status is None else ItemStatus(final_status)
+        assert refreshed.status == expected_status
         assert refreshed.processing_kind is None
         assert refreshed.ai_job_id is None
         assert refreshed.ai_started_at is None
-
-    @pytest.mark.parametrize("kind", IMAGE_KINDS)
-    @pytest.mark.asyncio
-    async def test_a_job_queued_without_a_final_status_ends_ready(
-        self, db_session: AsyncSession, test_user: User, kind
-    ):
-        item = await _make_item(db_session, test_user, processing_kind=kind)
-
-        await _run(kind, db_session, item.id)
-
-        assert (await _reload(db_session, item.id)).status == ItemStatus.ready
 
     @pytest.mark.parametrize("kind", IMAGE_KINDS)
     @pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])

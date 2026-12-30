@@ -145,32 +145,28 @@ class TestDirectRequestsRefuseArchivedItems:
         assert response.json()["detail"] == "Item is archived"
 
     @pytest.mark.asyncio
-    async def test_retag_is_refused_and_the_item_stays_archived(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+    @pytest.mark.parametrize("action", ["retag", "rotate", "restore-original"])
+    async def test_changes_to_archived_item_are_refused(
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, action
     ):
         item = await _archived(db_session, test_user)
-        item_id = item.id
-
-        response = await client.post(f"/api/v1/items/{item_id}/retag", headers=auth_headers)
-
-        assert response.status_code == 409
-        assert response.json()["detail"] == "Item is archived"
-        assert (await _get_item(db_session, item_id)).status == ItemStatus.archived
-
-    @pytest.mark.asyncio
-    async def test_rotate_is_refused_and_the_photo_kept(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _archived(db_session, test_user)
+        if action == "restore-original":
+            item.original_image_path = item.image_path
+            await db_session.commit()
         item_id = item.id
         photo = ImageService().get_image_path(item.image_path)
         before = photo.read_bytes()
 
-        response = await client.post(f"/api/v1/items/{item_id}/rotate", headers=auth_headers)
+        response = await client.post(f"/api/v1/items/{item_id}/{action}", headers=auth_headers)
 
         assert response.status_code == 409
         assert response.json()["detail"] == "Item is archived"
-        assert photo.read_bytes() == before
+        if action == "rotate":
+            assert photo.read_bytes() == before
+        elif action == "restore-original":
+            assert (await _get_item(db_session, item_id)).original_image_path is not None
+        else:
+            assert (await _get_item(db_session, item_id)).status == ItemStatus.archived
 
     @pytest.mark.asyncio
     async def test_photo_replace_is_refused_and_no_upload_is_kept(
@@ -191,23 +187,6 @@ class TestDirectRequestsRefuseArchivedItems:
         assert response.json()["detail"] == "Item is archived"
         assert (await _get_item(db_session, item_id)).image_path == image_path
         assert {path for path in root.rglob("*") if path.is_file()} == files_before
-
-    @pytest.mark.asyncio
-    async def test_restore_original_is_refused(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _archived(db_session, test_user)
-        item.original_image_path = item.image_path
-        await db_session.commit()
-        item_id = item.id
-
-        response = await client.post(
-            f"/api/v1/items/{item_id}/restore-original", headers=auth_headers
-        )
-
-        assert response.status_code == 409
-        assert response.json()["detail"] == "Item is archived"
-        assert (await _get_item(db_session, item_id)).original_image_path is not None
 
 
 class TestBulkActionsSkipArchivedItems:
@@ -311,8 +290,9 @@ class TestWorkerPathsKeepArchivedItemsArchived:
         assert swept.ai_failed_at is None
 
     @pytest.mark.asyncio
-    async def test_a_failed_analysis_leaves_an_archived_item_archived(
-        self, db_session: AsyncSession, test_user
+    @pytest.mark.parametrize("outcome", ["failed", "skipped"])
+    async def test_an_unsuccessful_analysis_leaves_an_archived_item_archived(
+        self, db_session: AsyncSession, test_user, outcome
     ):
         item = await _archived(db_session, test_user, status=ItemStatus.processing)
         item_id = item.id
@@ -321,7 +301,10 @@ class TestWorkerPathsKeepArchivedItemsArchived:
             patch("app.workers.tagging.get_db_session", return_value=db_session),
             patch.object(db_session, "close", new_callable=AsyncMock),
         ):
-            await tagging.update_item_status_to_error({}, str(item_id), "boom")
+            if outcome == "failed":
+                await tagging.update_item_status_to_error({}, str(item_id), "boom")
+            else:
+                await tagging.mark_item_tagging_skipped({}, str(item_id))
 
         assert (await _get_item(db_session, item_id)).status == ItemStatus.archived
 
@@ -376,19 +359,4 @@ class TestWorkerPathsKeepArchivedItemsArchived:
             result = await tagging.tag_item_image({"job_try": 1}, str(item_id), queued_path)
 
         assert result["status"] == "success", result
-        assert (await _get_item(db_session, item_id)).status == ItemStatus.archived
-
-    @pytest.mark.asyncio
-    async def test_a_skipped_analysis_leaves_an_archived_item_archived(
-        self, db_session: AsyncSession, test_user
-    ):
-        item = await _archived(db_session, test_user, status=ItemStatus.processing)
-        item_id = item.id
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await tagging.mark_item_tagging_skipped({}, str(item_id))
-
         assert (await _get_item(db_session, item_id)).status == ItemStatus.archived

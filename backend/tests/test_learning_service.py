@@ -634,6 +634,8 @@ class TestInsightMessage:
                     {"style": "minimalist", "styles": ["minimalist", "casual"]},
                 ),
             ),
+            ("weather", "pattern", None, (None, {})),
+            ("color", "negative", {}, (None, {})),
         ],
     )
     def test_maps_stored_insights_to_translatable_messages(
@@ -643,15 +645,6 @@ class TestInsightMessage:
             category=category, insight_type=insight_type, supporting_data=supporting_data
         )
         assert insight_message(insight) == expected
-
-    def test_unknown_or_incomplete_insights_have_no_message(self):
-        assert insight_message(StyleInsight(category="weather", insight_type="pattern")) == (
-            None,
-            {},
-        )
-        assert insight_message(
-            StyleInsight(category="color", insight_type="negative", supporting_data={})
-        ) == (None, {})
 
 
 @pytest.mark.asyncio
@@ -727,13 +720,7 @@ def test_every_wearable_type_lands_in_its_slot(shoes):
         "socks": "socks",
         "neckwear": "tie",
     }
-
-
-def test_hoodie_and_tank_top_are_not_dropped():
     assert slot_composition(["Hoodie", "tank-top"]) == {"outerwear": "hoodie", "top": "tank-top"}
-
-
-def test_layers_dresses_and_suits_are_recorded_under_their_role():
     result = slot_composition(["dress", "cardigan", "suit"])
     assert result == {"full_body": "dress", "mid_layer": "cardigan", "suit": "suit"}
 

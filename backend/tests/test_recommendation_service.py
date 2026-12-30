@@ -184,11 +184,16 @@ class TestWeeklyRotation:
 )
 def test_weekly_rotation_prompt_keeps_recency_and_adds_frequency(wear_count, frequency):
     item = ClothingItem(id=uuid4(), type="shoes", last_worn_at=date(2026, 10, 27))
+    unworn = ClothingItem(id=uuid4(), type="shoes", last_worn_at=None)
     service = RecommendationService(MagicMock())
     prompt, _ = service._format_items_for_prompt(
-        [ScoredItem(item)], {}, date(2026, 10, 30), weekly_wear_counts={item.id: wear_count}
+        [ScoredItem(item), ScoredItem(unworn)],
+        {},
+        date(2026, 10, 30),
+        weekly_wear_counts={item.id: wear_count},
     )
     assert "worn 3 days ago" in prompt
+    assert "never worn" in prompt
     assert frequency in prompt
     prompt, _ = service._format_items_for_prompt(
         [ScoredItem(item)], {}, date(2026, 10, 30), weekly_wear_counts={}
@@ -198,54 +203,31 @@ def test_weekly_rotation_prompt_keeps_recency_and_adds_frequency(wear_count, fre
 
 class TestGetTimeOfDay:
     @pytest.mark.parametrize(
-        "hour,expected",
+        "timezone,hour,minute,expected",
         [
-            (6, "morning"),
-            (11, "morning"),
-            (12, "afternoon"),
-            (16, "afternoon"),
-            (17, "evening"),
-            (20, "evening"),
-            (21, "night"),
-            (5, "night"),
+            ("UTC", 6, 30, "morning"),
+            ("UTC", 11, 30, "morning"),
+            ("UTC", 12, 30, "afternoon"),
+            ("UTC", 16, 30, "afternoon"),
+            ("UTC", 17, 30, "evening"),
+            ("UTC", 20, 30, "evening"),
+            ("UTC", 21, 30, "night"),
+            ("UTC", 5, 30, "night"),
+            ("Asia/Kolkata", 13, 30, "evening"),
+            ("Invalid/Timezone", 9, 0, "morning"),
+            (None, 22, 0, "night"),
         ],
     )
-    def test_time_buckets(self, hour, expected):
-        user = _make_user("UTC")
-        mock_dt = datetime(2026, 3, 8, hour, 30, 0, tzinfo=UTC)
+    def test_time_buckets_use_local_time_or_fall_back_to_utc(
+        self, timezone, hour, minute, expected
+    ):
+        user = _make_user(timezone)
+        mock_dt = datetime(2026, 3, 8, hour, minute, 0, tzinfo=UTC)
         with patch("app.utils.timezone.datetime") as mock_datetime:
             mock_datetime.now.return_value = mock_dt
             mock_datetime.side_effect = lambda *a, **kw: datetime(*a, **kw)
             result = get_time_of_day(user)
         assert result == expected
-
-    def test_respects_user_timezone(self):
-        user = _make_user("Asia/Kolkata")
-        mock_dt = datetime(2026, 3, 8, 13, 30, 0, tzinfo=UTC)
-        with patch("app.utils.timezone.datetime") as mock_datetime:
-            mock_datetime.now.return_value = mock_dt
-            mock_datetime.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = get_time_of_day(user)
-        assert result == "evening"
-
-    def test_invalid_timezone_falls_back_to_utc(self):
-        user = _make_user("Invalid/Timezone")
-        mock_dt = datetime(2026, 3, 8, 9, 0, 0, tzinfo=UTC)
-        with patch("app.utils.timezone.datetime") as mock_datetime:
-            mock_datetime.now.return_value = mock_dt
-            mock_datetime.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = get_time_of_day(user)
-        assert result == "morning"
-
-    def test_none_timezone_falls_back_to_utc(self):
-        user = _make_user()
-        user.timezone = None
-        mock_dt = datetime(2026, 3, 8, 22, 0, 0, tzinfo=UTC)
-        with patch("app.utils.timezone.datetime") as mock_datetime:
-            mock_datetime.now.return_value = mock_dt
-            mock_datetime.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = get_time_of_day(user)
-        assert result == "night"
 
 
 class TestTempRangeText:
@@ -270,23 +252,12 @@ class TestTempRangeText:
         assert "10 AM to 5 PM" in text
         assert "Whole-day fallback" in text
 
-    def test_empty_when_min_missing(self):
-        weather = _weather(temp=12, window_min=None, window_max=30)
-        assert format_temp_range_text(weather) == ""
-
-    def test_empty_when_max_missing(self):
-        weather = _weather(temp=12, window_min=5, window_max=None)
-        assert format_temp_range_text(weather) == ""
-
-    def test_empty_below_swing_threshold(self):
+    def test_swing_advice_requires_a_complete_large_window(self):
         weather = _weather(temp=18, window_min=15, window_max=20)
         assert format_temp_range_text(weather) == ""
-
-    def test_daily_range_without_window_is_empty(self):
-        weather = _weather(temp=12, temp_min=5, temp_max=30)
-        assert format_temp_range_text(weather) == ""
-
-    def test_large_swing_guidance_does_not_repeat_range(self):
+        assert format_temp_range_text(_weather(temp=12, window_min=None, window_max=30)) == ""
+        assert format_temp_range_text(_weather(temp=12, window_min=5, window_max=None)) == ""
+        assert format_temp_range_text(_weather(temp=12, temp_min=5, temp_max=30)) == ""
         weather = _weather(temp=12, window_min=5, window_max=30, is_day=False)
         text = format_temp_range_text(weather)
         assert "large swing" in text
@@ -340,6 +311,13 @@ def _ctx(weather=None, time="morning", prefs=_FIT_PREFS, measurements=None) -> d
         (_ctx(prefs=_fit_prefs(variety_level="high")), _ctx(), False),
         (_ctx(measurements={"height": 170}), _ctx(measurements={"height": 170}), True),
         (_ctx(measurements={"height": 170}), _ctx(measurements={"height": 180}), False),
+        (None, _ctx(), False),
+        ({}, _ctx(), False),
+        (
+            {key: value for key, value in _ctx().items() if key != "body_measurements"},
+            _ctx(),
+            False,
+        ),
     ],
     ids=[
         "same",
@@ -359,6 +337,9 @@ def _ctx(weather=None, time="morning", prefs=_FIT_PREFS, measurements=None) -> d
         "preferences-edited",
         "same-measurements",
         "measurements-edited",
+        "missing-context",
+        "empty-context",
+        "old-context",
     ],
 )
 def test_cached_suggestion_fits_only_the_context_it_was_made_for(cached, now, expected):
@@ -366,16 +347,12 @@ def test_cached_suggestion_fits_only_the_context_it_was_made_for(cached, now, ex
     assert cached_suggestion_fits(stored, now, _FIT_PREFS) is expected
 
 
-def test_a_cached_suggestion_without_context_does_not_fit():
-    assert cached_suggestion_fits(None, _ctx(), _FIT_PREFS) is False
-    assert cached_suggestion_fits({}, _ctx(), _FIT_PREFS) is False
-    older = {k: v for k, v in _ctx().items() if k != "body_measurements"}
-    assert cached_suggestion_fits(older, _ctx(), _FIT_PREFS) is False
-
-
 class TestSuggestRequestTimeOfDay:
     @pytest.mark.asyncio
-    async def test_suggest_accepts_time_of_day(self, client, test_user, auth_headers, db_session):
+    @pytest.mark.parametrize("time_of_day", ["evening", "full day", None])
+    async def test_suggest_accepts_time_of_day(
+        self, client, test_user, auth_headers, db_session, time_of_day
+    ):
         from app.models.item import ClothingItem, ItemStatus
 
         for item_type in ["shirt", "pants", "sneakers"]:
@@ -393,36 +370,7 @@ class TestSuggestRequestTimeOfDay:
             "/api/v1/outfits/suggest",
             json={
                 "occasion": "casual",
-                "time_of_day": "evening",
-                "weather_override": {
-                    "temperature": 20,
-                    "condition": "clear",
-                },
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code != 422
-
-    @pytest.mark.asyncio
-    async def test_suggest_accepts_full_day(self, client, test_user, auth_headers):
-        response = await client.post(
-            "/api/v1/outfits/suggest",
-            json={
-                "occasion": "casual",
-                "time_of_day": "full day",
-                "weather_override": {"temperature": 20, "condition": "clear"},
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code != 422
-
-    @pytest.mark.asyncio
-    async def test_suggest_allows_null_time_of_day(self, client, test_user, auth_headers):
-        response = await client.post(
-            "/api/v1/outfits/suggest",
-            json={
-                "occasion": "casual",
-                "time_of_day": None,
+                "time_of_day": time_of_day,
                 "weather_override": {
                     "temperature": 20,
                     "condition": "clear",
@@ -581,22 +529,18 @@ async def test_real_request_dependency_loads_saved_active_hours(
 
 
 class TestMultiOutfitParse:
-    def test_three_outfits(self):
+    def test_outfit_response_formats(self):
         service = RecommendationService.__new__(RecommendationService)
         content = '{"outfits": [{"items": [1, 2]}, {"items": [3, 4]}, {"items": [5, 6]}]}'
         result = service._parse_multi_outfit_response(content)
         assert len(result) == 3
         assert result[0]["items"] == [1, 2]
 
-    def test_single_fallback(self):
-        service = RecommendationService.__new__(RecommendationService)
         content = '{"items": [1, 2], "headline": "Test"}'
         result = service._parse_multi_outfit_response(content)
         assert len(result) == 1
         assert result[0]["items"] == [1, 2]
 
-    def test_array_format(self):
-        service = RecommendationService.__new__(RecommendationService)
         content = '[{"items": [1, 2]}, {"items": [3, 4]}]'
         result = service._parse_multi_outfit_response(content)
         assert len(result) >= 1
@@ -604,17 +548,6 @@ class TestMultiOutfitParse:
 
 
 class TestFormatItemsEnriched:
-    def test_recency_annotation(self):
-        service = RecommendationService.__new__(RecommendationService)
-        item1 = _make_item(last_worn_at=date(2026, 3, 5))
-        item2 = _make_item(last_worn_at=None)
-        scored = [ScoredItem(item=item1), ScoredItem(item=item2)]
-        today = date(2026, 3, 8)
-
-        text, _ = service._format_items_for_prompt(scored, {}, today)
-        assert "worn 3 days ago" in text
-        assert "never worn" in text
-
     def test_pair_annotation(self):
         service = RecommendationService.__new__(RecommendationService)
         item1 = _make_item()
@@ -1490,25 +1423,26 @@ class TestIndoorOnlyCandidates:
         return {item.name for item in candidates}
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("occasion", ["casual", "work", "formal", "weekend"])
-    async def test_indoor_only_item_is_excluded_outside_lounge(
-        self, db_session, test_user, occasion
+    @pytest.mark.parametrize(
+        ("occasion", "expected"),
+        [
+            ("casual", {"jeans", "tee"}),
+            ("work", {"jeans", "tee"}),
+            ("formal", {"jeans", "tee"}),
+            ("weekend", {"jeans", "tee"}),
+            ("lounge", {"sweatpants", "jeans", "tee"}),
+            ("Lounge", {"sweatpants", "jeans", "tee"}),
+        ],
+    )
+    async def test_indoor_only_item_is_available_for_lounge(
+        self, db_session, test_user, occasion, expected
     ):
-        assert await self._candidate_names(db_session, test_user, occasion) == {"jeans", "tee"}
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("occasion", ["lounge", "Lounge"])
-    async def test_indoor_only_item_is_kept_for_lounge(self, db_session, test_user, occasion):
-        assert await self._candidate_names(db_session, test_user, occasion) == {
-            "sweatpants",
-            "jeans",
-            "tee",
-        }
+        assert await self._candidate_names(db_session, test_user, occasion) == expected
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["suggest", "suggest-options"])
-async def test_mood_rejects_overlong_text(client, auth_headers, monkeypatch, route):
+async def test_mood_length_and_blank_input(client, auth_headers, monkeypatch, route):
     monkeypatch.setattr(
         "app.api.outfits.RecommendationService",
         MagicMock(side_effect=ValueError("Generation should not start")),
@@ -1517,9 +1451,6 @@ async def test_mood_rejects_overlong_text(client, auth_headers, monkeypatch, rou
         f"/api/v1/outfits/{route}", json={"mood": "x" * 201}, headers=auth_headers
     )
     assert response.status_code == 422
-
-
-def test_blank_mood_equals_absent():
     absent = SuggestRequest.model_validate({})
     blank = SuggestRequest.model_validate({"mood": " \t\n"})
     assert blank.mood is absent.mood is None
