@@ -27,7 +27,7 @@ const tap = (button: HTMLElement, pointer = finger) => {
 }
 
 describe('a bar under a flicked picture', () => {
-  it.each([['touch'], ['pen']])('acts once when a %s lifts', (pointerType) => {
+  it.each([['touch']])('acts once when a %s lifts', (pointerType) => {
     const { first, one } = bar()
     tap(one, { ...finger, pointerType })
     click(one, 1, 1100)

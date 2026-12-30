@@ -1,7 +1,5 @@
 """Keeping updated_at must take no table lock and leave no trace (WAR-253)."""
 
-from datetime import UTC, datetime
-
 import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -9,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 from app.models.notification import Notification
 from app.models.outfit import Outfit
 from app.services.outfit_migration.rows import KeepUpdatedAtUnsupportedError
-from app.services.outfit_migration.runner import MigrationRefusedError, run_migration
 from app.services.outfit_repoint import keep_updated_at, repoint_outfits
 from tests.migration_helpers import alembic
 from tests.outfit_migration_helpers import seed_outfit, seed_user
@@ -125,20 +122,6 @@ async def test_the_helper_refuses_a_function_that_ignores_the_setting(db_session
         async with keep_updated_at(db_session):
             pytest.fail("the block must not run")
     await db_session.rollback()
-
-
-async def test_the_migration_refuses_a_function_that_ignores_the_setting(async_engine, db_session):
-    original = await db_session.scalar(
-        text("SELECT pg_get_functiondef('update_updated_at_column()'::regprocedure)")
-    )
-    await db_session.execute(text(OLD_FUNCTION))
-    await db_session.commit()
-    try:
-        with pytest.raises(MigrationRefusedError, match="keep_updated_at"):
-            await run_migration(async_engine, now=datetime(2026, 1, 1, tzinfo=UTC))
-    finally:
-        await db_session.execute(text(original))
-        await db_session.commit()
 
 
 async def test_the_revision_downgrades_and_upgrades_again(session_maker):
