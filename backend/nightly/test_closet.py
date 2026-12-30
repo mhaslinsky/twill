@@ -13,9 +13,6 @@ from PIL import Image, ImageDraw
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, make_outfit, request, wear
 
-from app.services.garment_detector import MAX_GARMENTS
-
-
 def photo(color):
     image = Image.new("RGB", (80, 120), color)
     drawing = ImageDraw.Draw(image)
@@ -448,7 +445,12 @@ def test_add_and_rotate_photo(account, local_ai, server):
         local_ai, [{"content": f"Result: ```json\n{json.dumps({'garments': garments})}\n```"}]
     )
     detection = request(account, "POST", f"/items/{item_id}/detect-garments")
-    assert len(detection["garments"]) == MAX_GARMENTS
+    schema = account.get("/openapi.json")
+    assert schema.status_code == 200
+    split_limit = schema.json()["components"]["schemas"]["SplitRequest"]["properties"]["boxes"][
+        "maxItems"
+    ]
+    assert len(detection["garments"]) == split_limit
     assert all(
         garment["width"] > 0.02 and garment["height"] > 0.02 for garment in detection["garments"]
     )
