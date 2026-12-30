@@ -33,14 +33,11 @@ describe('a bar under a flicked picture', () => {
     click(one, 1, 1100)
     expect(first).toHaveBeenCalledTimes(1)
   })
-  it('keeps the click that follows off the neighbor', () => {
+  it('blocks the immediate neighbor click and allows a later click', () => {
     const { second, one, two } = bar()
     tap(one)
     click(two, 1, 1100)
     expect(second).not.toHaveBeenCalled()
-  })
-  it('lets a later click through', () => {
-    const { second, one, two } = bar()
     tap(one)
     click(two, 1, 1701)
     expect(second).toHaveBeenCalledTimes(1)

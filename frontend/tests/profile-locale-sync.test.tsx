@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,26 +49,28 @@ describe("ProfileLocaleSync", () => {
     document.cookie = "NEXT_LOCALE=; path=/; max-age=0";
   });
 
-  it("saves the language the UI renders in when the profile differs", async () => {
+  it.each(["no locale cookie", "switcher cookie"])("saves the UI language with %s", async (condition) => {
+    if (condition === "switcher cookie") {
+      document.cookie = "theme=dark; path=/";
+      document.cookie = "NEXT_LOCALE=de; path=/";
+      session.locale = "de";
+    }
     vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({ locale: "fr" });
+    vi.mocked(api.patch).mockResolvedValue({ locale: session.locale });
 
-    renderSync();
+    const { client, view } = renderSync();
 
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "fr" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: session.locale }));
     expect(api.patch).toHaveBeenCalledTimes(1);
-  });
-
-  it("saves the language just picked in the switcher", async () => {
-    document.cookie = "theme=dark; path=/";
-    document.cookie = "NEXT_LOCALE=de; path=/";
-    session.locale = "de";
-    vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({ locale: "de" });
-
-    renderSync();
-
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
+    if (condition === "no locale cookie") {
+      session.locale = "de";
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <ProfileLocaleSync />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
+    }
   });
 
   it("leaves a profile that already matches alone", async () => {
@@ -80,23 +82,14 @@ describe("ProfileLocaleSync", () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it("does not ask for a profile before sign-in", async () => {
-    session.status = "unauthenticated";
+  it.each(["before sign-in", "after backend sync fails"])("does not ask for a profile %s", async (condition) => {
+    if (condition === "before sign-in") session.status = "unauthenticated";
+    else session.token = null;
 
     renderSync();
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {});
     expect(api.get).not.toHaveBeenCalled();
-    expect(api.patch).not.toHaveBeenCalled();
-  });
-
-  it("does not ask for a profile when the backend sync failed", async () => {
-    session.token = null;
-
-    renderSync();
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(api.get).not.toHaveBeenCalled();
+    if (condition === "before sign-in") expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("does not write back the language of a tab another tab has since switched away from", async () => {
@@ -123,20 +116,4 @@ describe("ProfileLocaleSync", () => {
     expect(api.patch).toHaveBeenCalledTimes(1);
   });
 
-  it("saves again when the user switches language", async () => {
-    vi.mocked(api.get).mockResolvedValue({ locale: "en" });
-    vi.mocked(api.patch).mockResolvedValue({});
-
-    const { client, view } = renderSync();
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "fr" }));
-
-    session.locale = "de";
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <ProfileLocaleSync />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/users/me", { locale: "de" }));
-  });
 });

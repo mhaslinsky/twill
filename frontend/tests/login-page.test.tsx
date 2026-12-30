@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import LoginPage from '@/app/login/page'
@@ -75,71 +75,39 @@ describe('login page in forward-auth mode', () => {
     mockBackend({ forward_auth: true })
   })
 
-  it('signs in through the proxy automatically without a redirect', async () => {
-    renderLogin()
-
-    await waitFor(() => expect(auth.signIn).toHaveBeenCalledTimes(1))
-    expect(auth.signIn).toHaveBeenCalledWith('forward-auth', { redirect: false })
-  })
-
-  it('signs in only once even when the page re-renders', async () => {
+  it('signs in through the proxy once across rerenders', async () => {
     const view = renderLogin()
-    await waitFor(() => expect(auth.signIn).toHaveBeenCalledTimes(1))
-
-    view.rerender()
-
-    await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => expect(auth.getSession).toHaveBeenCalled())
+    expect(auth.signIn).toHaveBeenCalledTimes(1)
+    expect(auth.signIn).toHaveBeenCalledWith('forward-auth', { redirect: false })
+    await act(async () => { view.rerender() })
     expect(auth.signIn).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the missing-headers error when the proxy sign-in fails', async () => {
-    auth.signIn.mockResolvedValue({ ok: false, error: 'CredentialsSignin', status: 401, url: null })
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.headersMissing')).toBeInTheDocument()
-  })
-
-  it('shows a server error instead of blaming the proxy when the backend fails', async () => {
-    auth.signIn.mockResolvedValue({ ok: false, error: FORWARD_AUTH_SERVER_ERROR, status: 401, url: null })
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.serverError')).toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.headersMissing')).not.toBeInTheDocument()
-  })
-
   it.each([
-    [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict'],
-    [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict'],
-  ])('shows the %s conflict instead of a server error', async (error, message) => {
+    ['CredentialsSignin', 'forwardAuth.headersMissing', []],
+    [FORWARD_AUTH_SERVER_ERROR, 'forwardAuth.serverError', ['forwardAuth.headersMissing']],
+    [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict', ['forwardAuth.serverError', 'forwardAuth.headersMissing']],
+    [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict', ['forwardAuth.serverError', 'forwardAuth.headersMissing']],
+  ])('shows the matching error for %s', async (error, message, absent) => {
     auth.signIn.mockResolvedValue({ ok: false, error, status: 401, url: null })
 
     renderLogin()
 
     expect(await screen.findByText(message)).toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.serverError')).not.toBeInTheDocument()
-    expect(screen.queryByText('forwardAuth.headersMissing')).not.toBeInTheDocument()
+    for (const otherMessage of absent) expect(screen.queryByText(otherMessage)).not.toBeInTheDocument()
   })
 
   it.each([
     [FORWARD_AUTH_ACCOUNT_CONFLICT, 'forwardAuth.accountConflict'],
     [FORWARD_AUTH_USERNAME_CONFLICT, 'forwardAuth.usernameConflict'],
-  ])('shows the %s conflict carried in the error query parameter', async (error, message) => {
+    [FORWARD_AUTH_SERVER_ERROR, 'forwardAuth.serverError'],
+  ])('shows the %s error carried in the query parameter', async (error, message) => {
     nav.params = new URLSearchParams(`error=${error}`)
 
     renderLogin()
 
     expect(await screen.findByText(message)).toBeInTheDocument()
-    expect(auth.signIn).not.toHaveBeenCalled()
-  })
-
-  it('shows the server error carried in the error query parameter', async () => {
-    nav.params = new URLSearchParams(`error=${FORWARD_AUTH_SERVER_ERROR}`)
-
-    renderLogin()
-
-    expect(await screen.findByText('forwardAuth.serverError')).toBeInTheDocument()
     expect(auth.signIn).not.toHaveBeenCalled()
   })
 

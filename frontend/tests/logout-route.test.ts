@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server'
 import { GET } from '@/app/auth/logout/route'
 
 const SESSION = 'next-auth.session-token'
+const EXPLICIT_LOGOUT_URL = 'https://auth.example.com/logout?rd=https%3A%2F%2Fwardrobe.example.com%2Flogin%3FloggedOut%3D1'
 
 function logoutRequest(cookies: Record<string, string> = {}) {
   const headers = new Headers()
@@ -52,36 +53,21 @@ describe('/auth/logout', () => {
     expect(response.headers.get('location')).toBe('https://wardrobe.example.com/login?loggedOut=1')
   })
 
-  it('sends the user through TinyAuth logout with a redirect_uri back to the logged-out page', async () => {
-    process.env.TINYAUTH_URL = 'https://auth.example.com/'
-
+  it.each([
+    ['TinyAuth', { TINYAUTH_URL: 'https://auth.example.com/' }, 'https://auth.example.com/logout', 'redirect_uri'],
+    ['OIDC', { OIDC_END_SESSION_URL: 'https://idp.example.com/end-session' }, 'https://idp.example.com/end-session', 'post_logout_redirect_uri'],
+    ['explicit proxy', { FORWARD_AUTH_LOGOUT_URL: EXPLICIT_LOGOUT_URL, TINYAUTH_URL: 'https://tinyauth.example.com' }, EXPLICIT_LOGOUT_URL, null],
+  ] as const)('routes logout through %s', async (_case, environment, endpoint, redirectParameter) => {
+    Object.assign(process.env, environment)
     const response = await GET(logoutRequest())
-
+    if (redirectParameter === null) {
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(endpoint)
+      return
+    }
     const location = new URL(response.headers.get('location')!)
-    expect(`${location.origin}${location.pathname}`).toBe('https://auth.example.com/logout')
-    expect(location.searchParams.get('redirect_uri')).toBe('https://wardrobe.example.com/login?loggedOut=1')
-  })
-
-  it('uses FORWARD_AUTH_LOGOUT_URL verbatim and prefers it over TinyAuth', async () => {
-    const authelia =
-      'https://auth.example.com/logout?rd=https%3A%2F%2Fwardrobe.example.com%2Flogin%3FloggedOut%3D1'
-    process.env.FORWARD_AUTH_LOGOUT_URL = authelia
-    process.env.TINYAUTH_URL = 'https://tinyauth.example.com'
-
-    const response = await GET(logoutRequest())
-
-    expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe(authelia)
-  })
-
-  it('falls back to the OIDC end-session URL when no proxy logout URL is set', async () => {
-    process.env.OIDC_END_SESSION_URL = 'https://idp.example.com/end-session'
-
-    const response = await GET(logoutRequest())
-
-    const location = new URL(response.headers.get('location')!)
-    expect(`${location.origin}${location.pathname}`).toBe('https://idp.example.com/end-session')
-    expect(location.searchParams.get('post_logout_redirect_uri')).toBe(
+    expect(`${location.origin}${location.pathname}`).toBe(endpoint)
+    expect(location.searchParams.get(redirectParameter)).toBe(
       'https://wardrobe.example.com/login?loggedOut=1'
     )
   })

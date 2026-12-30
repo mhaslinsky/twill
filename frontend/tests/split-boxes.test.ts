@@ -28,16 +28,13 @@ describe('clampBox', () => {
 })
 
 describe('moveBox', () => {
-  it('moves by the given fractions', () => {
+  it('moves by the given fractions and stops at every edge without changing size', () => {
     const moved = moveBox(box, 0.1, -0.1)
 
     expect(moved.left).toBeCloseTo(0.3)
     expect(moved.top).toBeCloseTo(0.1)
     expect(moved.width).toBe(0.4)
     expect(moved.height).toBe(0.5)
-  })
-
-  it('stops at every edge without changing size', () => {
     expect(moveBox(box, -5, -5)).toEqual({ left: 0, top: 0, width: 0.4, height: 0.5 })
     expect(moveBox(box, 5, 5)).toEqual({ left: 0.6, top: 0.5, width: 0.4, height: 0.5 })
   })

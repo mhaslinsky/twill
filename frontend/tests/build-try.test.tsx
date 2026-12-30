@@ -190,13 +190,6 @@ it('tries on, tries again with a changed piece, and saves with the picture', asy
   expect(server.records.find((record) => record.saved).picture.image_url).toBe('/try-2-2.jpg');
 });
 
-it('asks nothing on a swipe', async () => {
-  await open();
-  swipeTo('top', 'Polo');
-  swipeTo('top', 'Tee');
-  expect(server.calls).toEqual([]);
-});
-
 it('keeps a picture drawn for other pieces off the screen, and finds it again', async () => {
   const release = gate();
   await open();
@@ -415,8 +408,11 @@ it('drops a refusal that arrives after the pieces changed', async () => {
   expect(button('seeOnMe')).toBeEnabled();
 });
 
-it('opens the box without drawing and leaves no waiting drawing after cancel and return', async () => {
+it('does not request a fitting on swipe or leave a drawing after cancel', async () => {
   await open();
+  swipeTo('top', 'Polo');
+  swipeTo('top', 'Tee');
+  expect(server.calls).toEqual([]);
   tap('seeOnMe');
   const dialog = within(await screen.findByRole('dialog'));
   expect(draws()).toEqual([]);

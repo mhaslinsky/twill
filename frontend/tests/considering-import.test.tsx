@@ -20,10 +20,15 @@ describe('considering confirmation', () => {
     await screen.findByDisplayValue('Shirt');
     expect(bridge.mock.calls.map(call => call[0])).toEqual(['load']);
     fireEvent.change(screen.getByLabelText('material_detail'), { target: { value: '100% cotton' } });
+    fireEvent.change(screen.getByLabelText('material'), { target: { value: 'cotton' } });
+    fireEvent.change(screen.getByLabelText('material'), { target: { value: '' } });
+    expect(screen.getByLabelText('selected_color')).toHaveAttribute('list', 'import-colors');
+    fireEvent.change(screen.getByLabelText('selected_color'), { target: { value: 'moon dust' } });
+    expect(screen.getByText('colorInNotes')).toBeVisible();
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
     fireEvent.click(screen.getByText('save'));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/dashboard/considering'));
-    expect(bridge).toHaveBeenCalledWith('save', expect.objectContaining({ material_detail: '100% cotton', images: [capture.images[0]] }));
+    expect(bridge).toHaveBeenCalledWith('save', expect.objectContaining({ material: undefined, material_detail: '100% cotton', images: [capture.images[0]] }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('cancels before save without creating anything', async () => {
@@ -48,20 +53,6 @@ describe('considering confirmation', () => {
     view.unmount(); bridge.mockRejectedValue(Error('bridge'));
     render(<ConsideringImport />); await screen.findByRole('alert');
     expect(screen.getByRole('alert')).toHaveTextContent('loadFailed');
-  });
-  it('saves after a selected material is reset to Unknown', async () => {
-    render(<ConsideringImport />); await screen.findByDisplayValue('Shirt');
-    fireEvent.change(screen.getByLabelText('material'), { target: { value: 'cotton' } });
-    fireEvent.change(screen.getByLabelText('material'), { target: { value: '' } });
-    fireEvent.click(screen.getByText('save'));
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/dashboard/considering'));
-    expect(bridge).toHaveBeenCalledWith('save', expect.objectContaining({ material: undefined }));
-  });
-  it('connects the colour palette and explains an unmapped colour', async () => {
-    render(<ConsideringImport />); await screen.findByDisplayValue('Shirt');
-    expect(screen.getByLabelText('selected_color')).toHaveAttribute('list', 'import-colors');
-    fireEvent.change(screen.getByLabelText('selected_color'), { target: { value: 'moon dust' } });
-    expect(screen.getByText('colorInNotes')).toBeVisible();
   });
   it('offers explicit draft discard after checking the shelf', async () => {
     bridge.mockImplementation(async (action: string) => action === 'load' ? { capture, uncertain: true } : { discarded: true });

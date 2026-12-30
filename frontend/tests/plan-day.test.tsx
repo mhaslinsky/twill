@@ -221,7 +221,7 @@ describe('planning', () => {
     expect(within(await planned()).queryByRole('link', { name: 'Idea' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
-  it('shows both options that are one outfit with other small pieces', async () => {
+  it('shows both variants and plans the selected suggestion', async () => {
     const complaints = vi.spyOn(console, 'error')
     state.rows = [row('Idea', 'on_demand', TOMORROW), { ...row('Idea', 'on_demand', TOMORROW), id: 's-variant' }]
     show()
@@ -229,10 +229,6 @@ describe('planning', () => {
     expect(within(await region('options')).getAllByRole('link', { name: 'Idea' })).toHaveLength(2)
     expect(complaints.mock.calls.filter(([line]) => String(line).includes('same key'))).toEqual([])
     complaints.mockRestore()
-  })
-  it('names which of an outfit’s two suggestions it plans', async () => {
-    state.rows = [row('Idea', 'on_demand', TOMORROW), { ...row('Idea', 'on_demand', TOMORROW), id: 's-variant' }]
-    show()
     const second = async () => within(await region('options')).getAllByRole('button', { name: 'planNamed Idea' })[1]
     await waitFor(async () => expect(await second()).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(await second())
@@ -363,14 +359,14 @@ describe('planning', () => {
     expect(await planned()).not.toHaveFocus()
   })
   it.each([
-    ['failed', refused(500)],
-    ['failed', refused(409, 'SOMETHING_NEW')],
-    ['failed', refused(422)],
-    ['failed', refused(404, 'OUTFIT_NOT_FOUND')],
-    ['unavailable', refused(403, 'OUTFIT_ITEM_OWNERSHIP')],
-    ['never', refused(409, 'OUTFIT_MARKED_NEVER')],
-    ['detail.alreadyLogged', refused(409, 'DAY_LOGGED')],
-  ])('shows "%s" and stays usable', async (line, error) => {
+    ['server error', 'failed', refused(500)],
+    ['unknown conflict', 'failed', refused(409, 'SOMETHING_NEW')],
+    ['invalid input', 'failed', refused(422)],
+    ['missing outfit', 'failed', refused(404, 'OUTFIT_NOT_FOUND')],
+    ['unowned item', 'unavailable', refused(403, 'OUTFIT_ITEM_OWNERSHIP')],
+    ['marked Never', 'never', refused(409, 'OUTFIT_MARKED_NEVER')],
+    ['day already logged', 'detail.alreadyLogged', refused(409, 'DAY_LOGGED')],
+  ])('handles %s with "%s" and stays usable', async (_case, line, error) => {
     state.post.mockRejectedValueOnce(error)
     show()
     fireEvent.click(await ready('Blue day'))

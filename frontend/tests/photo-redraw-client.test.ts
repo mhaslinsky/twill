@@ -11,22 +11,22 @@ it('chunks explicit selections at 20, deduplicates and preserves retry confirmat
   expect(api.post).toHaveBeenNthCalledWith(1, '/items/bulk/redraw-photo', { item_ids: ids.slice(0, 20), retry: true });
   expect(api.post).toHaveBeenNthCalledWith(2, '/items/bulk/redraw-photo', { item_ids: ['20'], retry: true });
 });
-it('follows cursors with filters and exclusions and keeps partial failures', async () => {
+it('collects select-all results, partial failures and empty batches', async () => {
   vi.mocked(api.post).mockResolvedValueOnce({ results: [{ id: 'one', status: 'generated' }], has_more: true, next_cursor: 'one' })
     .mockResolvedValueOnce({ results: [{ id: 'two', error: 'Confirm a paid retry' }], has_more: false });
   const params = { select_all: true, excluded_ids: ['skip'], filters: { type: 'shirt' }, retry: false };
   expect(await redrawPhotos(params)).toEqual([{ id: 'one', status: 'generated' }, { id: 'two', error: 'Confirm a paid retry' }]);
   expect(api.post).toHaveBeenLastCalledWith('/items/bulk/redraw-photo', { ...params, after_id: 'one' });
+  vi.mocked(api.post).mockResolvedValue({ results: [], has_more: false });
+  expect(await redrawPhotos({ select_all: true, retry: false })).toEqual([]);
 });
-it('rejects an incomplete cursor response instead of reporting success', async () => {
-  vi.mocked(api.post).mockResolvedValue({ results: [], has_more: true });
+it.each([
+  ['missing', { results: [], has_more: true }, 1],
+  ['repeated', { results: [], has_more: true, next_cursor: 'same' }, 2],
+])('rejects a %s cursor without repeating a paid batch', async (_case, batch, calls) => {
+  vi.mocked(api.post).mockResolvedValue(batch);
   await expect(redrawPhotos({ select_all: true, retry: false })).rejects.toThrow();
-  expect(api.post).toHaveBeenCalledTimes(1);
-});
-it('rejects a repeated cursor without repeating a paid batch', async () => {
-  vi.mocked(api.post).mockResolvedValue({ results: [], has_more: true, next_cursor: 'same' });
-  await expect(redrawPhotos({ select_all: true, retry: false })).rejects.toThrow();
-  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(api.post).toHaveBeenCalledTimes(calls);
 });
 it.each([{}, { item_ids: [] }])('rejects missing or empty selections', async (params) => {
   await expect(redrawPhotos({ ...params, retry: false })).rejects.toThrow();
@@ -41,8 +41,4 @@ it('does not retry a transport failure that may have charged', async () => {
 it.each([{}, { results: null, has_more: false }, { results: [], has_more: false }, { results: [{ id: 'one' }], has_more: false }])('rejects a malformed or incomplete explicit response', async (batch) => {
   vi.mocked(api.post).mockResolvedValue(batch);
   await expect(redrawPhotos({ item_ids: ['one'], retry: false })).rejects.toThrow();
-});
-it('accepts an empty select-all response when no items match', async () => {
-  vi.mocked(api.post).mockResolvedValue({ results: [], has_more: false });
-  expect(await redrawPhotos({ select_all: true, retry: false })).toEqual([]);
 });

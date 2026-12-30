@@ -31,7 +31,7 @@ describe('/api/v1 catch-all proxy', () => {
   })
 
   describe('backend resolution', () => {
-    it('honors a BACKEND_URL change without re-importing the module', async () => {
+    it('resolves backend configuration on each request', async () => {
       process.env.BACKEND_URL = 'http://first-host:8000'
       const first = mockBackend(new Response('{}', { status: 200 }))
       await GET(new NextRequest('http://localhost:3000/api/v1/health'))
@@ -41,9 +41,7 @@ describe('/api/v1 catch-all proxy', () => {
       const second = mockBackend(new Response('{}', { status: 200 }))
       await GET(new NextRequest('http://localhost:3000/api/v1/health'))
       expect(targetOf(second)).toBe('http://second-host:9999/api/v1/health')
-    })
-
-    it('falls back to NEXT_PUBLIC_API_URL then to http://backend:8000', async () => {
+      delete process.env.BACKEND_URL
       process.env.NEXT_PUBLIC_API_URL = 'http://legacy-var:8000'
       const spy = mockBackend(new Response('{}', { status: 200 }))
       await GET(new NextRequest('http://localhost:3000/api/v1/health'))
@@ -53,13 +51,10 @@ describe('/api/v1 catch-all proxy', () => {
       const fallback = mockBackend(new Response('{}', { status: 200 }))
       await GET(new NextRequest('http://localhost:3000/api/v1/health'))
       expect(targetOf(fallback)).toBe('http://backend:8000/api/v1/health')
-    })
-
-    it('strips a trailing slash from BACKEND_URL', async () => {
       process.env.BACKEND_URL = 'http://backend:8000/'
-      const spy = mockBackend(new Response('{}', { status: 200 }))
+      const trailingSlash = mockBackend(new Response('{}', { status: 200 }))
       await GET(new NextRequest('http://localhost:3000/api/v1/health'))
-      expect(targetOf(spy)).toBe('http://backend:8000/api/v1/health')
+      expect(targetOf(trailingSlash)).toBe('http://backend:8000/api/v1/health')
     })
   })
 

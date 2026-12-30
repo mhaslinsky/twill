@@ -31,18 +31,15 @@ describe('photo redraw controls', () => {
     show();
     expect(screen.queryByRole('button', { name: 'redraw' })).toBeNull();
   });
-  it('requires confirmation before the first paid request', async () => {
+  it('requires confirmation and does not charge after cancelling', async () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'redraw' }));
     expect(mocks.redraw).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
-    await waitFor(() => expect(mocks.redraw).toHaveBeenCalledWith({ id: 'one', retry: false }));
-  });
-  it('does not charge after cancelling', () => {
-    show();
-    fireEvent.click(screen.getByRole('button', { name: 'redraw' }));
     fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
     expect(mocks.redraw).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'redraw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+    await waitFor(() => expect(mocks.redraw).toHaveBeenCalledWith({ id: 'one', retry: false }));
   });
   it('requires explicit confirmation for a paid retry', async () => {
     show({ photo_redraw: { status: 'failed', paid: true } });

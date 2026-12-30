@@ -182,17 +182,12 @@ describe('forward-auth authorize', () => {
     await expect(authorizeForwardAuth(proxyHeaders())).rejects.toThrow(new Error(code))
   })
 
-  it.each([500])('fails as a server error when the backend answers %i', async (status) => {
-    mockFetch(new Response(JSON.stringify({ detail: 'Internal Server Error' }), { status }))
+  it('fails as a server error when the backend fails or is unreachable', async () => {
+    mockFetch(new Response(JSON.stringify({ detail: 'Internal Server Error' }), { status: 500 }))
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
     await expect(authorizeForwardAuth(proxyHeaders())).rejects.toThrow(FORWARD_AUTH_SERVER_ERROR)
-  })
-
-  it('fails as a server error when the backend is unreachable', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed')) as unknown as typeof fetch
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-
     await expect(authorizeForwardAuth(proxyHeaders())).rejects.toThrow(FORWARD_AUTH_SERVER_ERROR)
   })
 

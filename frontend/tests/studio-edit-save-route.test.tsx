@@ -58,17 +58,11 @@ async function saveChanges() {
   await waitFor(() => expect(state.push).toHaveBeenCalledTimes(1));
 }
 
-it('opens the outfit the save landed on when the edit saves as new', async () => {
-  state.patch.mockResolvedValue({ ...state.outfit, id: 'saved-as-new' });
+it.each(['saved-as-new', 'rated-outfit'])('opens the outfit the edit saved as %s', async (savedId) => {
+  state.patch.mockResolvedValue({ ...state.outfit, id: savedId });
   await saveChanges();
   expect(state.patch).toHaveBeenCalledWith(expect.objectContaining({ id: 'rated-outfit' }));
-  expect(state.push).toHaveBeenCalledWith('/dashboard/outfits/saved-as-new');
-});
-
-it('opens the same outfit after a plain edit', async () => {
-  state.patch.mockResolvedValue(state.outfit);
-  await saveChanges();
-  expect(state.push).toHaveBeenCalledWith('/dashboard/outfits/rated-outfit');
+  expect(state.push).toHaveBeenCalledWith(`/dashboard/outfits/${savedId}`);
 });
 
 it('saves under the ID the server answered with, not the old one in the address', async () => {

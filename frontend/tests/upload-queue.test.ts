@@ -71,25 +71,17 @@ describe('enqueueFiles', () => {
 })
 
 describe('status transitions', () => {
-  it('markRetryable increments attempts and returns the record to pending', async () => {
+  it('tracks automatic retries and resets them for a manual retry', async () => {
     const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
     await markRetryable(staged[0], 'network error')
     await markRetryable(staged[0], 'network error again')
 
-    const [record] = await getPendingUploads()
-    expect(record.status).toBe('pending')
-    expect(record.terminal).toBe(false)
-    expect(record.attempts).toBe(2)
-    expect(record.lastError).toBe('network error again')
-  })
-
-  it('markPendingForRetry resets attempts, unlike the automatic-retry path', async () => {
-    const { staged } = await enqueueFiles([makeFile('a.jpg')], false)
-    await markRetryable(staged[0], 'network blip')
-    await markRetryable(staged[0], 'network blip again')
-
+    const [automatic] = await getPendingUploads()
+    expect(automatic.status).toBe('pending')
+    expect(automatic.terminal).toBe(false)
+    expect(automatic.attempts).toBe(2)
+    expect(automatic.lastError).toBe('network error again')
     await markPendingForRetry(staged[0])
-
     const [record] = await getPendingUploads()
     expect(record.status).toBe('pending')
     expect(record.attempts).toBe(0)
@@ -126,7 +118,12 @@ describe('purgeAbandoned', () => {
 })
 
 describe('storage persistence', () => {
-  it('caches the persist() grant and getStoragePersisted reads it back', async () => {
+  it('handles unsupported storage and caches a persist() grant', async () => {
+    Object.defineProperty(globalThis.navigator, 'storage', {
+      configurable: true,
+      value: {},
+    })
+    expect(await requestPersistedStorage()).toBe(false)
     Object.defineProperty(globalThis.navigator, 'storage', {
       configurable: true,
       value: { persist: vi.fn().mockResolvedValue(true) },
@@ -138,11 +135,4 @@ describe('storage persistence', () => {
     expect(await getStoragePersisted()).toBe(true)
   })
 
-  it('returns false without throwing when storage.persist is unsupported', async () => {
-    Object.defineProperty(globalThis.navigator, 'storage', {
-      configurable: true,
-      value: {},
-    })
-    expect(await requestPersistedStorage()).toBe(false)
-  })
 })

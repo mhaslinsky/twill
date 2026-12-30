@@ -46,6 +46,7 @@ afterEach(() => {
 vi.mock('@/components/access-token-settings', () => ({ AccessTokenSettings: () => null }))
 
 it('offers all seasons, saves a choice, and clears it', async () => {
+  state.preferences = { standing_rules: [], color_favorites: ['blue'], color_avoid: ['tan'] }
   render(<ColorsPage />)
   const select = screen.getByLabelText('colorSeason.label')
   expect(select).toHaveValue('')
@@ -55,8 +56,15 @@ it('offers all seasons, saves a choice, and clears it', async () => {
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: 'cool-winter',
   }))
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'colorSeason.useColors' })).toBeEnabled())
+  fireEvent.click(within(dialog).getByRole('button', { name: 'colorSeason.notNow' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  vi.mocked(api.get).mockClear()
   state.save.mockClear()
   fireEvent.change(select, { target: { value: '' } })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalled()
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: null,
   }))
@@ -97,11 +105,15 @@ it('omits an untouched season when a refetch arrives during a style edit', async
 })
 
 
-it.each([false, true])('previews and saves both lists immediately on Apply (existing picks: %s)', async (existing) => {
+it.each([
+  ['none', [], []],
+  ['different', ['orange'], ['black']],
+  ['favorites already match', ['black', 'white', 'navy', 'blue', 'purple', 'silver'], ['tan']],
+])('previews and saves both lists immediately on Apply (%s)', async (_case, favorites, avoid) => {
   state.preferences = {
     standing_rules: [],
-    color_favorites: existing ? ['orange'] : [],
-    color_avoid: existing ? ['black'] : [],
+    color_favorites: favorites,
+    color_avoid: avoid,
   }
   render(<ColorsPage />)
   fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: 'cool-winter' } })
@@ -109,7 +121,7 @@ it.each([false, true])('previews and saves both lists immediately on Apply (exis
   const useColors = within(dialog).getByRole('button', { name: 'colorSeason.useColors' })
   await waitFor(() => expect(useColors).toBeEnabled())
   expect(api.get).toHaveBeenCalledWith('/users/me/preferences/color-seasons')
-  expect(within(dialog).queryByText('colorSeason.replaceColors') !== null).toBe(existing)
+  expect(within(dialog).queryByText('colorSeason.replaceColors') !== null).toBe(favorites.length > 0 || avoid.length > 0)
   for (const [label, colors] of [
     ['colors.favoriteColors', ['black', 'white', 'navy', 'blue', 'purple', 'silver']],
     ['colors.colorsToAvoid', ['orange', 'brown', 'tan', 'gold', 'cream']],
@@ -140,23 +152,6 @@ it.each(['not-now', 'escape'])('dismisses the palette with %s and keeps both lis
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   await waitFor(() => expect(state.save).toHaveBeenCalledWith({
     color_season: 'cool-winter',
-  }))
-})
-
-it('clears a season without opening the palette or changing colors', async () => {
-  state.preferences = { standing_rules: [], color_favorites: ['blue'], color_avoid: ['tan'] }
-  render(<ColorsPage />)
-  fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: 'cool-winter' } })
-  const dialog = await screen.findByRole('dialog')
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'colorSeason.useColors' })).toBeEnabled())
-  fireEvent.click(within(dialog).getByRole('button', { name: 'colorSeason.notNow' }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  vi.mocked(api.get).mockClear()
-  fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: '' } })
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(api.get).not.toHaveBeenCalled()
-  await waitFor(() => expect(state.save).toHaveBeenCalledWith({
-    color_season: null,
   }))
 })
 
@@ -217,19 +212,6 @@ it('resets applied colors and the season to the saved reset response', async () 
   expect(screen.queryByRole('button', { name: 'save' })).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
-
-it('sends both palette lists even when the favorite list already matches', async () => {
-  const best = ['black', 'white', 'navy', 'blue', 'purple', 'silver'];
-  const avoid = ['orange', 'brown', 'tan', 'gold', 'cream'];
-  state.preferences = { standing_rules: [], color_favorites: best, color_avoid: ['tan'] };
-  render(<ColorsPage />);
-  fireEvent.change(screen.getByLabelText('colorSeason.label'), { target: { value: 'cool-winter' } });
-  const dialog = await screen.findByRole('dialog');
-  const apply = within(dialog).getByRole('button', { name: 'colorSeason.useColors' });
-  await waitFor(() => expect(apply).toBeEnabled());
-  fireEvent.click(apply);
-  await waitFor(() => expect(state.save).toHaveBeenCalledWith({ color_favorites: best, color_avoid: avoid }));
-});
 
 /** Answers like the server: merges the scopes it is sent and returns all of them. */
 function serveScopes(stored: NonNullable<Preferences['color_avoid_scopes']>, answer: () => Promise<unknown> = async () => undefined) {

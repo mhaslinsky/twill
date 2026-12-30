@@ -52,7 +52,7 @@ const entries = {
   skip_list: [{ brand: 'Zara', line: '', reason: 'Too narrow' }],
 };
 
-it('shows saved entries as closed rows that open to their fields', async () => {
+it('opens saved and new rows and keeps the right row open after removal', async () => {
   state.get.mockResolvedValue(structuredClone(entries));
   render(<FitProfileSettings />, { wrapper });
   expect(await screen.findByRole('button', { name: 'Uniqlo Utility XL' })).toHaveAttribute('aria-expanded', 'false');
@@ -61,12 +61,8 @@ it('shows saved entries as closed rows that open to their fields', async () => {
   expect(row('FLX L')).toHaveAttribute('aria-expanded', 'true');
   expect(document.getElementById(row('FLX L').getAttribute('aria-controls')!)).not.toHaveClass('hidden');
   expect(document.getElementById(row('Uniqlo Utility XL').getAttribute('aria-controls')!)).toHaveClass('hidden');
-});
-
-it('opens a new entry, and keeps the right one open when another is removed', async () => {
-  state.get.mockResolvedValue(structuredClone(entries));
-  render(<FitProfileSettings />, { wrapper });
-  fireEvent.click(await screen.findByRole('button', { name: 'addBrand' }));
+  fireEvent.click(row('FLX L'));
+  fireEvent.click(screen.getByRole('button', { name: 'addBrand' }));
   expect(row('brand')).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(screen.getAllByRole('button', { name: 'remove', hidden: true })[0]);
   expect(row('FLX L')).toHaveAttribute('aria-expanded', 'false');
@@ -83,31 +79,42 @@ it('opens a closed row whose field the browser refuses on Save', async () => {
   expect(state.patch).not.toHaveBeenCalled();
 });
 
-it('keeps the draft after a conflict and reloads only on request', async () => {
-  state.patch.mockRejectedValue({ status: 409 });
-  render(<FitProfileSettings />, { wrapper });
+it.each([
+  ['a conflict response', { status: 409 }],
+  ['an API error', new ApiError('Fit profile changed', 409, {})],
+])('keeps the draft through %s and a failed reload', async (_case, failure) => {
+  state.patch.mockRejectedValue(failure);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
+  render(<QueryClientProvider client={client}><FitProfileSettings /></QueryClientProvider>);
   const reference = await screen.findByLabelText('referenceGarment');
   fireEvent.change(reference, { target: { value: 'Keep my draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('conflict');
+  if (_case === 'an API error') expect(toast.error).not.toHaveBeenCalled();
+  expect(reference).toHaveValue('Keep my draft');
+  state.get.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: 'reload' }));
+  await waitFor(() => expect(state.get).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'reload' })).toBeEnabled());
   expect(reference).toHaveValue('Keep my draft');
   fireEvent.click(screen.getByRole('button', { name: 'reload' }));
   await waitFor(() => expect(reference).toHaveValue(''));
 });
 
-it('shows a failed read and allows retry', async () => {
-  state.get.mockRejectedValueOnce(new Error('offline'));
-  render(<FitProfileSettings />, { wrapper });
+it.each(['offline', 'malformed', 'server error'])('reports a %s read', async (problem) => {
+  if (problem === 'malformed') state.get.mockResolvedValueOnce({ image_url: '/photo.jpg' });
+  else state.get.mockRejectedValueOnce(problem === 'offline' ? new Error('offline') : new ApiError('Unavailable', 503, {}));
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
+  render(<QueryClientProvider client={client}><FitProfileSettings /></QueryClientProvider>);
   expect(await screen.findByRole('alert')).toHaveTextContent('failed');
-  fireEvent.click(screen.getByRole('button', { name: 'reload' }));
-  expect(await screen.findByLabelText('referenceGarment')).toHaveValue('');
-});
-
-it('reports malformed responses instead of rendering a broken editor', async () => {
-  state.get.mockResolvedValueOnce({ image_url: '/photo.jpg' });
-  render(<FitProfileSettings />, { wrapper });
-  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
-  expect(screen.queryByRole('button', { name: 'save' })).not.toBeInTheDocument();
+  if (problem === 'malformed') expect(screen.queryByRole('button', { name: 'save' })).not.toBeInTheDocument();
+  if (problem === 'server error') expect(toast.error).not.toHaveBeenCalled();
+  if (problem === 'offline') {
+    fireEvent.click(screen.getByRole('button', { name: 'reload' }));
+    expect(await screen.findByLabelText('referenceGarment')).toHaveValue('');
+  }
 });
 
 
@@ -122,36 +129,4 @@ it('keeps a dirty draft and its revision when the query cache refreshes', async 
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('conflict');
   expect(state.patch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ rev: 'old', reference_garment: 'My unsaved draft' }));
-});
-
-it('keeps the dirty draft when an explicit reload fails', async () => {
-  state.patch.mockRejectedValue({ status: 409 });
-  render(<FitProfileSettings />, { wrapper });
-  const reference = await screen.findByLabelText('referenceGarment');
-  fireEvent.change(reference, { target: { value: 'Keep through failed reload' } });
-  fireEvent.click(screen.getByRole('button', { name: 'save' }));
-  await screen.findByRole('alert');
-  state.get.mockRejectedValueOnce(new Error('offline'));
-  fireEvent.click(screen.getByRole('button', { name: 'reload' }));
-  await waitFor(() => expect(state.get).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'reload' })).toBeEnabled());
-  expect(reference).toHaveValue('Keep through failed reload');
-});
-
-
-it('shows the translated inline conflict without a raw global toast', async () => {
-  state.patch.mockRejectedValue(new ApiError('Fit profile changed', 409, {}));
-  render(<QueryClientProvider client={createQueryClient()}><FitProfileSettings /></QueryClientProvider>);
-  const reference = await screen.findByLabelText('referenceGarment');
-  fireEvent.change(reference, { target: { value: 'Keep this draft' } });
-  fireEvent.click(screen.getByRole('button', { name: 'save' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('conflict');
-  expect(toast.error).not.toHaveBeenCalled();
-});
-
-it('shows the translated load error without a raw global toast', async () => {
-  state.get.mockRejectedValue(new ApiError('Unavailable', 503, {}));
-  render(<QueryClientProvider client={createQueryClient()}><FitProfileSettings /></QueryClientProvider>);
-  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
-  expect(toast.error).not.toHaveBeenCalled();
 });

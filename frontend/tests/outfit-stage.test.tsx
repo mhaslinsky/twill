@@ -27,7 +27,6 @@ beforeEach(() => {
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) =>
     element.classList.contains('text-photo-ink') ? ({ color: 'rgb(22, 28, 43)' } as CSSStyleDeclaration) : style(element))
 })
-
 it.each([
   ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }, true],
   ['the pieces', {}, true],
@@ -74,10 +73,12 @@ it('shows a photo from another day before an AI picture, and the day’s picture
 })
 
 it.each([
-  ['a drawn card picture', { card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }, true],
-  ['the own photo', { card_image_url: '/own.webp', card_image_choice: 'automatic' }, false],
-] as const)('says over %s that a drawing failed, with a way to its page: %s', (_name, picture, said) => {
-  drawn.failed = true
+  ['a failed drawing', { card_image_url: '/ai.webp', card_image_choice: 'preview', card_image_drawn: true }, true, false, true],
+  ['the own photo when drawing failed', { card_image_url: '/own.webp', card_image_choice: 'automatic' }, true, false, false],
+  ['an unread picture', { card_image_url: '/ai.webp', card_image_choice: 'preview' }, false, true, false],
+] as const)('reports drawing failure for %s: %s', (_name, picture, failed, unread, said) => {
+  drawn.failed = failed
+  drawn.unread = unread
   render(pictured(picture))
   expect(screen.queryAllByRole('alert')).toHaveLength(said ? 1 : 0)
   if (said) expect(screen.getByRole('link', { name: 'failed' })).toHaveAttribute('href', '/dashboard/outfits/a')
@@ -88,11 +89,4 @@ it('keeps quiet about a failed drawing of the next picture behind', () => {
   const look = (id: string, choice: string) => ({ id, label: id, outfit: { id, name: id, occasion: 'casual', items: [], card_image_url: `/${id}.webp`, card_image_choice: choice } as unknown as Outfit })
   const { container } = render(<OutfitStage current={look('own', 'automatic')} next={look('drawn', 'preview')} />)
   expect(container.querySelector('[role="alert"]')).toBeNull()
-})
-
-
-it('does not call an unread picture a failed drawing', () => {
-  drawn.unread = true
-  render(pictured({ card_image_url: '/ai.webp', card_image_choice: 'preview' }))
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
