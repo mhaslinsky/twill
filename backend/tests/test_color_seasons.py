@@ -225,8 +225,19 @@ async def test_season_persists_per_user_and_clears(client, test_user, auth_heade
         headers=auth_headers,
         json={"color_season": None},
     )
+    assert cleared.status_code == 200
     assert cleared.json()["color_season"] is None
     assert cleared.json()["style_profile"]["casual"] == 90
+    user_id = test_user.id
+    db_session.expire_all()
+    assert "color_season" not in (await db_session.get(UserPreference, user_id)).style_profile
+    style_save = await client.patch(
+        "/api/v1/users/me/preferences", headers=auth_headers, json={"style_profile": {"casual": 95}}
+    )
+    reloaded = await client.get("/api/v1/users/me/preferences", headers=auth_headers)
+    assert style_save.status_code == reloaded.status_code == 200
+    assert reloaded.json()["color_season"] is None
+    assert reloaded.json()["style_profile"]["casual"] == 95
     await client.patch(
         "/api/v1/users/me/preferences", headers=auth_headers, json={"color_season": "cool-winter"}
     )
@@ -295,31 +306,6 @@ async def test_concurrent_profile_updates_preserve_both_writes(
     async with session_maker() as session:
         saved = await session.get(UserPreference, user_id)
         assert saved.style_profile == expected
-
-
-async def test_clear_removes_storage_key_then_style_save_and_get_succeed(
-    client,
-    test_user,
-    auth_headers,
-    db_session,
-):
-    url = "/api/v1/users/me/preferences"
-    set_season = await client.patch(url, headers=auth_headers, json={"color_season": "cool-winter"})
-    assert set_season.status_code == 200
-    cleared = await client.patch(url, headers=auth_headers, json={"color_season": None})
-    assert cleared.status_code == 200
-    user_id = test_user.id
-    db_session.expire_all()
-    saved = await db_session.get(UserPreference, user_id)
-    assert "color_season" not in saved.style_profile
-    style_save = await client.patch(
-        url, headers=auth_headers, json={"style_profile": {"casual": 90}}
-    )
-    assert style_save.status_code == 200
-    reloaded = await client.get(url, headers=auth_headers)
-    assert reloaded.status_code == 200
-    assert reloaded.json()["color_season"] is None
-    assert reloaded.json()["style_profile"]["casual"] == 90
 
 
 async def test_legacy_stored_null_season_reads_as_unset(

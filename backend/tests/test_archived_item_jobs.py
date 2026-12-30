@@ -191,8 +191,9 @@ class TestDirectRequestsRefuseArchivedItems:
 
 class TestBulkActionsSkipArchivedItems:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("vision_enabled", [True, False])
     async def test_bulk_analyze_skips_archived_items(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, vision_enabled
     ):
         archived = await _archived(db_session, test_user)
         live = await _make_item(db_session, test_user)
@@ -200,41 +201,26 @@ class TestBulkActionsSkipArchivedItems:
         redis = _redis()
 
         with (
-            patch.object(get_settings(), "ai_vision_enabled", True),
+            patch.object(get_settings(), "ai_vision_enabled", vision_enabled),
             patch("app.api.items.create_pool", AsyncMock(return_value=redis)),
         ):
             response = await client.post(
                 "/api/v1/items/bulk/analyze",
-                json={"item_ids": [str(archived_id), str(live_id)]},
+                json={"item_ids": [str(archived_id), *([str(live_id)] if vision_enabled else [])]},
                 headers=auth_headers,
             )
 
         assert response.status_code == 200
+        kept = await _get_item(db_session, archived_id)
+        assert kept.status == ItemStatus.archived
+        if not vision_enabled:
+            return
         body = response.json()
         assert body["queued"] == 1
         assert body["skipped"] == 1
         queued_ids = [call.args[1] for call in redis.enqueue_job.call_args_list]
         assert queued_ids == [str(live_id)]
-        kept = await _get_item(db_session, archived_id)
-        assert kept.status == ItemStatus.archived
         assert kept.ai_job_id is None
-
-    @pytest.mark.asyncio
-    async def test_bulk_analyze_with_vision_off_leaves_archived_items_archived(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        archived = await _archived(db_session, test_user)
-        archived_id = archived.id
-
-        with patch.object(get_settings(), "ai_vision_enabled", False):
-            response = await client.post(
-                "/api/v1/items/bulk/analyze",
-                json={"item_ids": [str(archived_id)]},
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 200
-        assert (await _get_item(db_session, archived_id)).status == ItemStatus.archived
 
     @pytest.mark.asyncio
     async def test_bulk_cancel_skips_archived_items(
