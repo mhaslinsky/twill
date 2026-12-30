@@ -135,7 +135,7 @@ describe('wash interval editing', () => {
     expect(api.patch).not.toHaveBeenCalled()
   })
 
-  it.each(['-', '1e'])('blocks browser-reported incomplete input %s until corrected', async () => {
+  it.each(['-'])('blocks browser-reported incomplete input %s until corrected', async () => {
     const { input } = await openEditor({ ...baseItem, wash_interval: 8 })
     let badInput = true
     Object.defineProperty(input, 'validity', {

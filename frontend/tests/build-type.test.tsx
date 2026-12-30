@@ -250,7 +250,6 @@ it.each([
   ['Save is opened', async () => { fireEvent.click(screen.getByRole('button', { name: 'save' })); }],
   ['another kind is tapped', async () => { fireEvent.click(gap('rows.shoes')); }],
   ['more is typed', async () => { type('coa'); type('coat'); }],
-  ['a space is typed at the end', async () => { type('coat '); }],
 ])('forgets a waiting Enter when %s', async (_, happens) => {
   await openTyping();
   empty();

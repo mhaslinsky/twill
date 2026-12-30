@@ -2,6 +2,9 @@ import { spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { resolve } from "node:path";
 
+/** The exit code when another deploy holds the lock, so that a caller can wait instead of reporting a failure. */
+export const lockHeld = 75;
+
 export type RunOptions = { input?: string; stdinFile?: string; stdoutFile?: string; showErrors?: boolean };
 export type Runner = (program: string, args: string[], options?: RunOptions) => { status: number; stdout: string };
 

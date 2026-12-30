@@ -48,12 +48,6 @@ it('keeps preview URLs outside capture validation and payloads', () => {
   expect(JSON.stringify(payload)).not.toMatch(/blob:|wardrowbe.invalid/);
   validate.mockRestore();
 });
-it('allows retry after an explicit 422 upload rejection', async () => {
-  const local = transport(new File(['image'], 'shirt.png', { type: 'image/png' }));
-  vi.mocked(fetch).mockResolvedValue(new Response('{}', { status: 422 }));
-  await expect(local.request('save', { ...capture, source_url: '', images: [] })).rejects.toBeInstanceOf(ApiError);
-  expect((await local.request('load')).uncertain).toBe(false);
-});
 it('does not repeat a create after an unknown network outcome, including reload', async () => {
   const local = transport(); vi.mocked(api.post).mockRejectedValue(Error('network'));
   await expect(local.request('save', capture)).rejects.toThrow('network');

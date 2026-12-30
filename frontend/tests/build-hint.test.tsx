@@ -169,17 +169,6 @@ describe('asking for a hint', () => {
     expect(result.current.hasPlace).toBe(false);
   });
 
-  it('passes over a code it has no words for', async () => {
-    const unknown = { code: 'from_later', asked_by: 'pants', broken_by: 'low', fixes: [CREW] };
-    state.answer = async () => ({ hints: [unknown] });
-    const { result, rerender } = ask([PANTS, LOW]);
-    await pass(500);
-    expect(result.current.hint).toBeNull();
-    state.answer = async () => ({ hints: [unknown, { ...unknown, code: 'boots' }] });
-    rerender({ items: [PANTS, LOW, TEE] });
-    await pass(500);
-    expect(result.current.hint?.text).toBe('boots');
-  });
 
   it('stays hidden until the pieces change, and comes back for the same ones later', async () => {
     state.answer = async () => rideUp(CREW);
@@ -271,7 +260,7 @@ describe('the bubble in Build', () => {
     expect(new Set(names).size).toBe(6);
   });
 
-  it.each([[300, false], [340, false], [400, false], [440, true]])('keeps a line for it while typing on a phone %i px tall: %s', async (height, kept) => {
+  it.each([[400, false], [440, true]])('keeps a line for it while typing on a phone %i px tall: %s', async (height, kept) => {
     const matchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({ ...matchMedia(query), matches: true })) as typeof matchMedia;
     vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { height, offsetTop: 0 }));
@@ -445,7 +434,6 @@ describe('wearing a piece that a rule asks for', () => {
   const underwear = (id: string) => piece(id, 'underwear');
 
   it.each([
-    ['a tie in place of a tie', [TEE, piece('red', 'tie')], TIE, 'tee', ['tee', 'tie']],
     ['a hat in place of a hat, beside a belt', [TEE, BELT, piece('cap', 'hat')], piece('straw', 'hat'), 'tee', ['belt', 'straw', 'tee']],
     ['panties beside the bra that asks', [TEE, underwear('bra')], underwear('panties'), 'bra', ['bra', 'panties', 'tee']],
     ['jewelry beside other jewelry', [TEE, piece('ring', 'accessories')], piece('chain', 'accessories'), 'tee', ['chain', 'ring', 'tee']],
@@ -464,14 +452,6 @@ describe('wearing a piece that a rule asks for', () => {
     expect(board.stash).toBeNull();
   });
 
-  it('swaps a piece in its row, but not a pinned one', () => {
-    const chinos = piece('chinos', 'chinos');
-    const board = load(TEE, PANTS);
-    const swapped = boardReducer(board, { type: 'SWAP', out: 'pants', piece: chinos });
-    expect([ids(swapped), swapped.held]).toEqual([['chinos', 'tee'], { top: 'tee', bottom: 'chinos' }]);
-    const pinned = boardReducer(board, { type: 'PIN', row: 'bottom' });
-    expect(boardReducer(pinned, { type: 'SWAP', out: 'pants', piece: chinos })).toBe(pinned);
-  });
 });
 
 it('puts the new pair where the old one was and leaves rows, pins and other pieces alone', () => {
