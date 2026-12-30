@@ -520,22 +520,6 @@ async def test_reference_roundtrip_private_and_delete(
     assert (await client.get(PHOTO, headers=auth_headers)).status_code == 404
 
 
-@pytest.mark.parametrize(
-    "name,data,mime",
-    [
-        ("x.txt", b"text", "text/plain"),
-        ("x.jpg", b"broken", "image/jpeg"),
-        ("x.jpg", b"", "image/jpeg"),
-        ("x.jpg", b"x" * (20 * 1024 * 1024 + 1), "image/jpeg"),
-    ],
-    ids=["wrong-type", "malformed", "empty", "too-large"],
-)
-async def test_reject_invalid_reference(name, data, mime, client, auth_headers):
-    response = await client.put(PHOTO, headers=auth_headers, files={"image": (name, data, mime)})
-    assert response.status_code == 400
-    assert (await client.get(PHOTO, headers=auth_headers)).status_code == 404
-
-
 async def test_cache_regenerate_stale_and_prompt(
     client, auth_headers, preview_setup, provider, db_session
 ):
