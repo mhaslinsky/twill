@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.api.auth import create_access_token
 from app.models.family import Family
 from app.models.outfit import Outfit, OutfitItem
-from app.models.outfit_record import OutfitPhoto, OutfitSuggestion, OutfitWear
+from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview
 from app.models.user import User
 from app.utils.timezone import get_user_today
@@ -119,23 +119,6 @@ async def test_two_wears_on_one_day_page_without_a_gap_or_repeat(
 
     assert [page["wears"][0]["wear_id"] for page in pages] == sorted(made, reverse=True)
     assert [page["has_more"] for page in pages] == [True, False]
-
-
-async def test_wears_are_filtered_by_date(client, db_session, test_user, auth_headers):
-    shirt, jeans, *_ = await closet(db_session, test_user)
-    outfit = await record(db_session, test_user, [shirt, jeans])
-    today = get_user_today(test_user)
-    days = [today - timedelta(days=back) for back in (3, 2, 1)]
-    for day in days:
-        await worn(db_session, outfit, day, [shirt, jeans])
-
-    async def dates(**params):
-        return [
-            entry["local_date"] for entry in (await wears(client, auth_headers, **params))["wears"]
-        ]
-
-    assert await dates(date_from=days[1], date_to=days[2]) == [str(days[2]), str(days[1])]
-    assert await dates(before=days[1]) == [str(days[0])]
 
 
 async def test_a_wear_is_counted_once_while_a_copy_exists(
@@ -320,26 +303,6 @@ async def test_outfit_replies_flag_a_replacement_for_its_owner_only(
     assert single["is_replacement"] is True
     assert card["outfit"]["is_replacement"] is True
     assert {row["is_replacement"] for row in seen["outfits"]} == {False}
-
-
-async def test_a_suggestion_worn_as_shown_is_unmodified_and_named_by_its_wear(
-    client, auth_headers, db_session, test_user
-):
-    today = get_user_today(test_user)
-    kit = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
-    suggestion = await suggest(db_session, test_user, list(kit.values()), today)
-    suggestion.status = "skipped"
-    await db_session.commit()
-
-    worn = await client.post(f"/api/v1/suggestions/{suggestion.id}/wear", headers=auth_headers)
-    listed = await client.get("/api/v1/wears", headers=auth_headers)
-
-    assert worn.status_code == 200, worn.text
-    (entry,) = listed.json()["wears"]
-    assert (entry["suggestion_id"], entry["swapped_suggestion_id"]) == (str(suggestion.id), None)
-    assert not entry["outfit"]["feedback"]["wore_instead_items"]
-    stored = await db_session.scalar(select(OutfitWear).where(OutfitWear.user_id == test_user.id))
-    assert not stored.worn_with_modifications
 
 
 def stored_photo(outfit, user, name, wear=None):

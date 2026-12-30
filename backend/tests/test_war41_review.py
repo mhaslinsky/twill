@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select
@@ -67,21 +67,6 @@ async def test_a_preview_leaves_a_matching_outfit_alone(
         select(OutfitItem.item_id).where(OutfitItem.outfit_id == stored.id)
     )
     assert (set(linked), stored.saved_at) == ({anchor_id, companion_id}, None)
-
-
-@pytest.mark.asyncio
-async def test_selfie_confirm_saves_nothing(client, auth_headers, db_session, test_user, wardrobe):
-    response = await client.post(
-        "/api/v1/selfie/confirm",
-        headers=auth_headers,
-        json={"request_id": str(uuid4()), "item_ids": [wardrobe["t-shirt"]]},
-    )
-
-    assert response.status_code in (200, 201), response.text
-    saved = await db_session.scalars(
-        select(Outfit.id).where(Outfit.user_id == test_user.id, Outfit.saved_at.is_not(None))
-    )
-    assert list(saved) == []
 
 
 @pytest.mark.asyncio

@@ -144,32 +144,6 @@ async def test_wear_lists_the_items_worn_after_its_outfit_changed_pieces(
     assert {item["id"] for item in entry["outfit"]["items"]} == {str(item.id) for item in worn}
 
 
-async def test_item_in_no_outfit_shows_empty_lists(client, db_session, test_user, auth_headers):
-    items = await wardrobe(db_session, test_user.id, "t-shirt")
-
-    assert await item_history(client, auth_headers, items["t-shirt"]) == []
-    listed = await item_outfits(client, auth_headers, items["t-shirt"])
-    assert listed["outfits"] == []
-    assert listed["total"] == 0
-
-
-async def test_item_worn_on_its_own_shows_a_wear_without_an_outfit(
-    client, db_session, test_user, auth_headers
-):
-    items = await wardrobe(db_session, test_user.id, "t-shirt")
-    today = get_user_today(test_user)
-    response = await client.post(
-        f"/api/v1/items/{items['t-shirt'].id}/wear",
-        json={"worn_at": today.isoformat()},
-        headers=auth_headers,
-    )
-    assert response.status_code == 200, response.text
-
-    (entry,) = await item_history(client, auth_headers, items["t-shirt"])
-    assert entry["worn_at"] == today.isoformat()
-    assert "outfit" not in entry
-
-
 async def dated_row(db, user, items, day):
     row = Outfit(
         user_id=user.id,

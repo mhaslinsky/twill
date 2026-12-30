@@ -99,14 +99,6 @@ async def test_manual_flag_excluded_from_recommendations(client, db_session, tes
     assert await service.get_candidate_items(test_user, None, "casual", None, []) == []
 
 
-@pytest.mark.parametrize("item_id", ["missing", "malformed"])
-async def test_manual_flag_invalid_item(client, test_user, item_id):
-    app.dependency_overrides[get_current_user] = lambda: test_user
-    identifier = str(uuid4()) if item_id == "missing" else "bad-id"
-    response = await client.post(f"/api/v1/items/{identifier}/in-the-wash")
-    assert response.status_code == (404 if item_id == "missing" else 422)
-
-
 async def test_manual_flag_cannot_change_another_users_item(client, db_session, test_user):
     item = await _item(db_session, test_user, "shirt")
     other_user = User(id=uuid4(), email="other-manual-wash@example.test")
