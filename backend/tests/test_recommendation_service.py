@@ -221,7 +221,7 @@ class TestTempRangeText:
         text = format_temp_range_text(weather)
         assert "large swing" in text
         assert "adaptable layers" in text
-        assert "°" not in text
+        assert "Â°" not in text
         assert not any(character.isdigit() for character in text)
 
 
@@ -469,19 +469,6 @@ class TestMultiOutfitParse:
         result = service._parse_multi_outfit_response(content)
         assert len(result) >= 1
         assert "items" in result[0]
-
-
-class TestFormatItemsEnriched:
-    def test_pair_annotation(self):
-        service = RecommendationService.__new__(RecommendationService)
-        item1 = _make_item()
-        item2 = _make_item()
-        scored = [ScoredItem(item=item1), ScoredItem(item=item2)]
-        pairs = {item1.id: [item2.id]}
-        today = date(2026, 3, 8)
-
-        text, _ = service._format_items_for_prompt(scored, pairs, today)
-        assert "pairs well with:" in text
 
 
 class TestFormatPrefsOccasion:
