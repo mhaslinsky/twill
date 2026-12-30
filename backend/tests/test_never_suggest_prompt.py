@@ -74,6 +74,19 @@ async def test_prompt_lists_only_never_combinations_by_candidate_number(
     assert line.endswith(": [1, 2, 4]")
 
 
+async def test_prompt_is_unchanged_with_no_never_marks(db_session, test_user, wardrobe):
+    await seed_outfit(db_session, test_user, wardrobe, 4)
+    actual = await capture_prompt(db_session, test_user, wardrobe)
+    with patch.object(
+        RecommendationService, "_never_suggest_prompt_sets", AsyncMock(return_value=[])
+    ) as empty_helper:
+        expected = await capture_prompt(db_session, test_user, wardrobe)
+
+    empty_helper.assert_awaited_once()
+    assert NEVER_LINE not in actual
+    assert actual == expected
+
+
 async def test_prompt_caps_never_combinations_to_the_fifteen_newest(
     db_session, test_user, wardrobe
 ):
@@ -99,6 +112,19 @@ async def test_never_prompt_skips_outfit_with_shelf_piece(db_session, test_user,
     prompt = await capture_prompt(db_session, test_user, wardrobe)
 
     assert NEVER_LINE not in prompt
+
+
+async def test_never_prompt_limits_instruction_to_exact_defining_pieces(
+    db_session, test_user, wardrobe
+):
+    await seed_outfit(db_session, test_user, wardrobe, 4, datetime.now(UTC))
+
+    prompt = await capture_prompt(db_session, test_user, wardrobe)
+
+    assert (
+        "avoid these exact combinations of defining pieces, even with different ride-along pieces"
+        in prompt
+    )
 
 
 async def test_unavailable_bans_do_not_use_prompt_slots(db_session, test_user, wardrobe):

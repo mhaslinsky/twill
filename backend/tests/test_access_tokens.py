@@ -140,6 +140,18 @@ async def test_token_loads_preferences_in_fresh_session(
     assert generate.await_args.kwargs["occasion"] == "casual"
 
 
+async def test_throttled_request_sends_no_update(client, auth_headers, db_session, monkeypatch):
+    created = await mint(client, auth_headers)
+    headers = bearer(created["token"])
+    assert (await client.get(ME, headers=headers)).status_code == 200
+    from unittest.mock import AsyncMock
+
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    assert (await client.get(ME, headers=headers)).status_code == 200
+    assert not any(getattr(call.args[0], "is_update", False) for call in execute.await_args_list)
+
+
 @pytest.mark.parametrize("optional", [False, True])
 @pytest.mark.parametrize("refusal", ["inactive", "proxy"])
 async def test_refused_token_does_not_record_usage(

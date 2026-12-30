@@ -153,6 +153,24 @@ class TestRotateItemImageJob:
         assert seen["ai_started_at"] is not None
 
     @pytest.mark.asyncio
+    async def test_failure_marks_error_and_keeps_the_kind(
+        self, db_session: AsyncSession, test_user: User
+    ):
+        # The kind has to survive so the grid labels the failure as a rotate and
+        # the retry path re-runs a rotate rather than an AI analysis.
+        item = await _make_item(db_session, test_user, image_path="nobody/missing.jpg")
+
+        get_db, close_db = _job_on(db_session)
+        with get_db, close_db:
+            result = await rotate_item_image_job(CTX, str(item.id), "cw")
+
+        assert result["status"] == "error"
+        refreshed = await _get_item(db_session, item.id)
+        assert refreshed.status == ItemStatus.error
+        assert refreshed.processing_kind == "rotate"
+        assert refreshed.ai_started_at is None
+
+    @pytest.mark.asyncio
     async def test_failure_leaves_ai_bookkeeping_untouched(
         self, db_session: AsyncSession, test_user: User
     ):

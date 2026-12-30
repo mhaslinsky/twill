@@ -231,6 +231,10 @@ async def test_partial_failure_rolls_back(db_session, test_user):
     )
 
 
+async def test_malformed_id(client, auth_headers):
+    assert (await client.delete("/api/v1/trips/broken", headers=auth_headers)).status_code == 422
+
+
 async def test_missing_and_foreign_links(client, db_session, test_user, auth_headers):
     other = User(email=f"{uuid4()}@example.com", display_name="Other")
     db_session.add(other)

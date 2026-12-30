@@ -443,6 +443,22 @@ async def test_overshirt_hoodie_combination_needs_layer_repair(anchor_type):
     assert not valid_outfit(ids, anchor.id, {item.id: item for item in garments})
 
 
+async def test_enumeration_does_not_warn_for_rejected_combinations(caplog):
+    from app.services.fit_evidence_outfits import outfit_ideas
+
+    user_id = uuid4()
+    garments = [
+        ClothingItem(
+            id=uuid4(), user_id=user_id, type=kind, status=ItemStatus.ready, is_archived=False
+        )
+        for kind in ("shirt", "pants", "jeans", "shoes")
+    ]
+    assert outfit_ideas(garments[0], garments[1:], 3)["count"] == 2
+    assert not any(
+        record.name == "app.utils.clothing" and record.levelno >= 30 for record in caplog.records
+    )
+
+
 @pytest.mark.parametrize(
     "tops,extra,pool_cut,idea_cut",
     [(1, 10, True, False), (6, 0, False, False), (7, 0, False, True)],
@@ -462,6 +478,33 @@ async def test_outfit_limits_have_separate_flags(tops, extra, pool_cut, idea_cut
     assert result["idea_limit_truncated"] is idea_cut
     assert "rejected_count" not in result
     assert result["count"] == min(12, tops * 2)
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+async def test_feel_status_requires_a_resolved_comparison(
+    client, auth_headers, db_session, test_user, resolved
+):
+    anchor = await seed(db_session, test_user, owned=False)
+    anchor.type = ""
+    anchor.brand = "Example"
+    anchor.primary_color = None
+    anchor.tags = {}
+    anchor.notes = "Fabric: cotton" + (" | Fit: regular" if resolved else "")
+    db_session.add(
+        ClothingItem(
+            user_id=test_user.id,
+            type="",
+            brand=anchor.brand,
+            status=ItemStatus.ready,
+            image_path="fixture.png",
+            tags={},
+            notes=anchor.notes,
+        )
+    )
+    await db_session.commit()
+    result = await evidence(client, auth_headers, anchor)
+    assert result["feel"]["references"]
+    assert result["feel"]["status"] == ("known" if resolved else "unresolved")
 
 
 @pytest.mark.parametrize(

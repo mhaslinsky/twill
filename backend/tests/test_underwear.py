@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -15,6 +16,8 @@ from app.services.ai_service import TextGenerationResult
 from app.services.learning_service import slot_composition
 from app.services.preview_service import snapshot
 from app.services.recommendation_service import (
+    RECOMMENDATION_PROMPT,
+    RECOMMENDATION_PROMPT_WITH_UNDERWEAR,
     RecommendationService,
 )
 from app.services.trip_service import TripService
@@ -24,6 +27,7 @@ from app.utils.clothing import (
     keep_one_underwear,
     remove_legwear,
 )
+from app.utils.garment_vocabulary import DEFAULT_WASH_INTERVALS, ITEM_ROLE, ROLES, TYPES
 from app.utils.timezone import get_user_today
 from tests.recommendation_helpers import generation_fakes
 from tests.test_day_options import day_generation as day_generation
@@ -46,6 +50,24 @@ def garment(kind):
         colors=[],
         primary_color=None,
         tags={},
+    )
+
+
+def test_underwear_vocabulary_and_tights_are_distinct():
+    assert "underwear" in TYPES and "underwear" in ROLES
+    assert ITEM_ROLE["underwear"] == "underwear"
+    assert DEFAULT_WASH_INTERVALS["underwear"] == 1
+    assert ITEM_ROLE["tights"] == "legwear"
+    assert DEFAULT_WASH_INTERVALS["tights"] == 1
+
+
+def test_tagging_prompt_keeps_athletic_underwear_out_of_tights():
+    prompt = (Path(__file__).parents[1] / "app/prompts/clothing_analysis.txt").read_text()
+    assert "Classify as underwear only garments made as undergarments:" in prompt
+    assert "This rule takes precedence over the length rules below." in prompt
+    assert (
+        "Pantyhose and sheer, opaque or thermal tights stay tights; leggings stay leggings"
+        in prompt
     )
 
 
@@ -205,6 +227,12 @@ async def test_selfie_candidates_never_include_underwear(
             files={"image": ("selfie.jpg", _jpeg(), "image/jpeg")},
         )
     assert response.status_code == 200 and response.json()["considered"] == 1
+
+
+def test_prompt_lists_underwear_only_when_switched_on():
+    assert "underwear" not in RECOMMENDATION_PROMPT.lower()
+    assert "at most ONE underwear piece (underwear)" in RECOMMENDATION_PROMPT_WITH_UNDERWEAR
+    assert "<<" not in RECOMMENDATION_PROMPT_WITH_UNDERWEAR
 
 
 def test_keep_one_underwear_keeps_first_or_mandatory():

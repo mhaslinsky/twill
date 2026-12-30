@@ -173,3 +173,36 @@ async def test_recompute_empty_account_creates_or_replaces_profile(db_session, t
     await db_session.refresh(profile)
     assert snapshot(profile) == EMPTY_PROFILE
     assert profile.last_computed_at is not None
+
+
+async def test_nonempty_recompute_matches_fixed_baseline(db_session, test_user):
+    user_id = test_user.id
+    await seed_outfit(db_session, user_id)
+    service = LearningService(db_session)
+    profile = await service.recompute_learning_profile(user_id)
+    assert snapshot(profile) == {
+        "learned_color_scores": {"navy": 0.8, "black": 0.8},
+        "learned_style_scores": {"casual": 0.8},
+        "learned_occasion_patterns": {
+            "work": {
+                "colors": {"navy": 1, "black": 1},
+                "preferred_colors": ["black", "navy"],
+                "success_rate": 1.0,
+            }
+        },
+        "learned_weather_preferences": {"mild": {"preferred_layers": 2.0, "success_rate": 1.0}},
+        "learned_temporal_patterns": {},
+        "feedback_count": 1,
+        "outfits_rated": 1,
+        "overall_acceptance_rate": Decimal("1.0000"),
+        "average_overall_rating": Decimal("4.00"),
+        "average_comfort_rating": Decimal("3.00"),
+        "average_style_rating": Decimal("5.00"),
+    }
+    pair = await db_session.scalar(select(ItemPairScore).where(ItemPairScore.user_id == user_id))
+    assert (pair.times_paired, pair.times_accepted, pair.times_rejected) == (1, 1, 0)
+    assert (pair.total_rating_sum, pair.rating_count) == (4, 1)
+    assert pair.compatibility_score == Decimal("0")
+    assert pair.wear_bonus == Decimal("0.1")
+    assert pair.occasion_performance == {"work": {"count": 1, "positive": 1}}
+    assert pair.weather_performance == {"mild": {"count": 1, "positive": 1}}

@@ -16,7 +16,7 @@ from app.models.item import ClothingItem, ItemStatus
 from app.services.ai_service import AIResponseTruncatedError, AIService, ClothingTags
 from app.workers import tagging as tagging_module
 from app.workers.tagging import tag_item_image
-from app.workers.worker import WorkerSettings
+from app.workers.worker import WorkerSettings, stale_processing_cutoff_seconds
 
 
 def _image_bytes(i: int = 0) -> bytes:
@@ -192,6 +192,30 @@ class TestWorkerFailsLoudly:
 
 class TestAiStartedAtLifecycle:
     @pytest.mark.asyncio
+    async def test_sets_ai_started_at_on_attempt(self, db_session: AsyncSession, test_user):
+        item = ClothingItem(
+            user_id=test_user.id,
+            type="unknown",
+            image_path="t/started.jpg",
+            status=ItemStatus.processing,
+        )
+        db_session.add(item)
+        await db_session.commit()
+
+        with (
+            patch("app.workers.tagging.get_db_session", return_value=db_session),
+            patch.object(db_session, "close", new_callable=AsyncMock),
+            patch.object(AIService, "analyze_image", new_callable=AsyncMock) as analyze,
+        ):
+            analyze.return_value = ClothingTags(
+                type="shirt", primary_color="blue", colors=["blue"], confidence=0.9
+            )
+            await tag_item_image({"job_try": 1}, str(item.id), __file__)
+
+        await db_session.refresh(item)
+        assert item.ai_started_at is not None
+
+    @pytest.mark.asyncio
     async def test_clears_ai_started_at_before_non_final_retry(
         self, db_session: AsyncSession, test_user
     ):
@@ -280,6 +304,11 @@ class TestAiStartedAtLifecycle:
         # job_timeout kill, which does not retry at all.
         assert item.status == ItemStatus.processing
         assert item.ai_started_at is None
+
+
+class TestStaleCutoffCannotCondemnLiveJobs:
+    def test_cutoff_exceeds_job_timeout(self):
+        assert stale_processing_cutoff_seconds() > WorkerSettings.job_timeout
 
 
 class TestRetryBackoff:
@@ -823,6 +852,15 @@ class TestBatchProgress:
         assert body["current"][0]["name"] == "inflight"
         assert body["current"][0]["started_at"] is not None
         assert body["current"][0]["image_url"] is not None
+
+    @pytest.mark.asyncio
+    async def test_reports_configured_concurrency(
+        self, client: AsyncClient, auth_headers, monkeypatch
+    ):
+        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
+        from app.config import get_settings
+
+        assert body["concurrency"] == get_settings().ai_tagging_concurrency
 
     @pytest.mark.asyncio
     async def test_reanalysis_of_an_old_item_does_not_claim_the_wardrobe(

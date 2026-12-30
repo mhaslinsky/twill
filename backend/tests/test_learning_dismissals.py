@@ -152,6 +152,25 @@ async def test_pair_scores(db_session, test_user, outfits, score):
     assert pairs.get(PAIR, {"score": None})["score"] == score
 
 
+@pytest.mark.parametrize(("wears", "nevers"), [(1, 1), (3, 1), (1, 3), (2, 2)])
+async def test_wears_and_nevers_alone_score_as_accepted_and_rejected_counts(
+    db_session, test_user, wears, nevers
+):
+    user_id = test_user.id
+    items = await _two_items(db_session, user_id)
+    await seed_record(
+        db_session, user_id, items, wears=[{"day": day} for day in range(1, wears + 1)]
+    )
+    for _ in range(nevers):
+        await _never(db_session, await seed_record(db_session, user_id, items))
+
+    pairs, _ = await _learn(db_session, user_id)
+
+    pair = pairs[PAIR]
+    assert (pair["accepted"], pair["rejected"]) == (wears, nevers)
+    assert pair["score"] == round((wears / (wears + nevers) * 0.6 + 0.5 * 0.4) * 2 - 1, 4)
+
+
 async def test_a_never_counts_once_and_ignores_its_not_today_rows(db_session, test_user):
     user_id = test_user.id
     items = await _two_items(db_session, user_id)

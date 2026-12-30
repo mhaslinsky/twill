@@ -16,6 +16,7 @@ from app.models.notification import Notification, NotificationStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion, OutfitWear
 from app.services.item_service import ItemService
+from app.services.studio_service import StudioService
 from app.services.suggestion_cache import _cache_key, _index_key
 from app.services.suggestion_service import SuggestionService
 from app.utils.timezone import get_user_today
@@ -364,6 +365,26 @@ async def test_history_goes_on_the_outfit_that_was_worn_not_the_one_posted(
         )
     )
     assert list(history) == [worn_outfit_id] * 2
+
+
+async def test_studio_mark_worn_without_a_save_reuses_the_outfit(
+    db_session, test_user, keyed_outfit
+):
+    ids, outfit_id = keyed_outfit
+
+    outfit = await StudioService(db_session).create_from_scratch(
+        user=test_user,
+        item_ids=ids[:2],
+        occasion="casual",
+        name=None,
+        scheduled_for=None,
+        mark_worn=True,
+        source_item_id=None,
+    )
+    await db_session.commit()
+
+    assert outfit.id == outfit_id
+    assert await outfit_ids(db_session, test_user.id) == {outfit_id}
 
 
 async def selfie(client, auth_headers, user, ids, *, days_ago=0, request_id=None):

@@ -549,6 +549,22 @@ class TestAiMaySet:
     def test_a_normal_analysis_only_fills_what_is_empty(self, field, current, expected):
         assert _ai_may_set(field, current, "x", replace=False, kept=NOBODY) is expected
 
+    @pytest.mark.parametrize(
+        ("field", "current"),
+        [("pattern", "solid"), ("type", "shirt")],
+    )
+    def test_replacing_overwrites_the_earlier_answer(self, field, current):
+        assert _ai_may_set(field, current, "x", replace=True, kept=NOBODY) is True
+
+    def test_replacing_never_overwrites_an_edited_key(self):
+        kept = frozenset({"pattern"})
+        assert _ai_may_set("pattern", "solid", "striped", replace=True, kept=kept) is False
+        assert _ai_may_set("fit", "slim", "relaxed", replace=True, kept=kept) is True
+
+    @pytest.mark.parametrize("empty", [None, "", [], {}, "unknown"])
+    def test_replacing_never_erases_with_nothing(self, empty):
+        assert _ai_may_set("material", "cotton", empty, replace=True, kept=NOBODY) is False
+
 
 # --------------------------------------------------------------------------
 # the worker
@@ -851,6 +867,22 @@ class TestReplaceInTheWorker:
             assert item.tags[key] == getattr(item, key), key
 
     @pytest.mark.asyncio
+    async def test_an_existing_watch_band_keeps_its_type_when_the_ai_now_says_watch(
+        self, db_session, test_user, stub_answer, item_image
+    ):
+        item = await _make_guessed_item(
+            db_session, test_user, item_image, type="accessories", subtype="watch-band"
+        )
+        stub_answer()
+        _AnswerStub.returns = _AnswerStub.returns.model_copy(
+            update={"type": "watch", "subtype": None}
+        )
+
+        await _analyse(db_session, item, item_image, replace=False)
+
+        assert (item.type, item.subtype) == ("accessories", "watch-band")
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("replace", [False, True])
     async def test_the_description_and_confidence_always_refresh(
         self, db_session, test_user, stub_answer, item_image, replace
@@ -869,6 +901,19 @@ class TestReplaceInTheWorker:
         assert item.ai_description == "A fresh description."
         assert float(item.ai_confidence) == pytest.approx(0.9)
         assert item.status == ItemStatus.ready
+
+    @pytest.mark.asyncio
+    async def test_an_item_never_edited_before_the_feature_is_fully_replaced(
+        self, db_session, test_user, stub_answer, item_image
+    ):
+        # No user_edited_keys at all (edited before they were recorded): nothing is protected.
+        item = await _make_guessed_item(db_session, test_user, item_image, pattern="plaid")
+        assert "user_edited_keys" not in item.tags
+        stub_answer()
+
+        await _analyse(db_session, item, item_image, replace=True)
+
+        assert item.pattern == "striped"
 
 
 # --------------------------------------------------------------------------

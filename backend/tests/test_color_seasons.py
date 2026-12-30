@@ -36,6 +36,18 @@ def prompt(prefs):
     return RecommendationService(None)._format_preferences_for_prompt(prefs)
 
 
+@pytest.mark.parametrize("season", SEASONS)
+def test_palette_shape(season):
+    from app.data.color_seasons import COLOR_SEASONS
+
+    assert set(COLOR_SEASONS) == set(SEASONS)
+    palette = COLOR_SEASONS[season]
+    assert set(palette) == {"best", "avoid"}
+    assert palette["best"] and palette["avoid"]
+    assert set(palette["best"]).isdisjoint(palette["avoid"])
+    assert set(palette["best"] + palette["avoid"]) <= set(COLORS)
+
+
 @pytest.mark.parametrize(
     "group,expected",
     [
@@ -47,6 +59,13 @@ def test_soft_summer_palette_matches_colorwise(group, expected):
     from app.data.color_seasons import COLOR_SEASONS
 
     assert set(COLOR_SEASONS["soft-summer"][group]) == expected
+
+
+@pytest.mark.parametrize("color,expected", [("olive", 1.05), ("red", 0.95)])
+def test_soft_summer_scores_colorwise_tops(color, expected):
+    item = ClothingItem(type="shirt", primary_color=color)
+    assert _preference_score(item, preferences(), None) == pytest.approx(1.0)
+    assert _preference_score(item, preferences("soft-summer"), None) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize(
@@ -98,6 +117,12 @@ def test_unset_or_malformed_stored_season_preserves_base_bytes_and_scores(season
                 {"learned_favorite_colors": ["navy"], "learned_avoid_colors": ["orange"]},
             ) == pytest.approx(expected)
     assert prompt(None) == ""
+
+
+def test_missing_season_preserves_base_prompt():
+    assert prompt(UserPreference(style_profile={"casual": 70})) == (
+        "\nUSER PREFERENCES:\n- Preferred styles: casual (70%)"
+    )
 
 
 @pytest.mark.parametrize("size", [3, 60])
