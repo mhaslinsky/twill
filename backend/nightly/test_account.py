@@ -21,6 +21,8 @@ from test_journeys import (
     wear,
 )
 
+from app.config import get_settings
+
 
 @pytest.mark.local_only
 def test_choose_what_to_wear_together(server):
@@ -170,6 +172,27 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         assert retyped["effective_wash_interval"] == 4
         request(client, "DELETE", unwanted_path, expected=204)
         request(client, "GET", unwanted_path, expected=404)
+        glasses = add_piece(client, "glasses")
+        glasses_path = f"/items/{glasses['id']}"
+        assert (
+            request(client, "PATCH", glasses_path, json={"always_in_preview": True})[
+                "always_in_preview"
+            ]
+            is True
+        )
+        for kind in ("shirt", "glasses"):
+            changed = request(client, "PATCH", glasses_path, json={"type": kind})
+            assert changed["type"] == kind and changed["always_in_preview"] is False
+        request(client, "DELETE", glasses_path, expected=204)
+        limit = get_settings().max_bulk_action_count
+        refused = request(
+            client,
+            "POST",
+            "/outfits/bulk/delete",
+            expected=400,
+            json={"outfit_ids": [str(uuid4()) for number in range(limit + 1)]},
+        )
+        assert str(limit) in refused["detail"]
         unfamiliar = add_piece(client, "unknown", label="unfamiliar")
         reply = {
             "type": "culottes",
@@ -197,6 +220,14 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
             assert analyzed["ai_error"] is None
             assert analyzed["primary_color"] == "gray"
             assert analyzed["colors"] == ["gray", "tan"]
+            renamed = request(
+                client, "PATCH", f"/items/{unfamiliar['id']}", json={"name": "Culottes"}
+            )
+            assert (renamed["tagging_status"], renamed["tagged_by"], renamed["tagged_at"]) == (
+                analyzed["tagging_status"],
+                analyzed["tagged_by"],
+                analyzed["tagged_at"],
+            )
             events = httpx.get(f"{notification_stub}/ai-events", timeout=30, trust_env=False).json()
             assert events[0] == 503 and 200 in events[1:]
         finally:
@@ -206,6 +237,20 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
                 timeout=30,
                 trust_env=False,
             ).raise_for_status()
+        chinos = add_piece(client, "chinos")
+        chinos_path = f"/items/{chinos['id']}"
+        request(client, "PATCH", chinos_path, json={"notes": "Size: 38x30"})
+        assert request(client, "GET", chinos_path)["leg_length"] == {"value": None, "guessed": True}
+        request(client, "PATCH", "/users/me", json={"body_measurements": {"inseam": 81.3}})
+        detail = request(client, "GET", chinos_path)
+        assert detail["leg_length"] == {"value": "cropped", "guessed": True}
+        assert "owner_inseam_cm" not in detail
+        listed = request(client, "GET", "/items")["items"]
+        assert (
+            next(row for row in listed if row["id"] == chinos["id"])["leg_length"]
+            == detail["leg_length"]
+        )
+        request(client, "DELETE", chinos_path, expected=204)
         pieces, outfit = create_outfit(client)
         shirt = pieces[0]
         path = f"/items/{shirt['id']}"
@@ -331,6 +376,11 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
 def test_update_preferences_and_reset(server, notification_stub):
     with new_account(server, "account_preferences") as client:
         assert request(client, "GET", "/users/me")["locale"] == "en"
+        for attempt in range(2):
+            assert (
+                request(client, "POST", "/users/me/onboarding/complete")["onboarding_completed"]
+                is True
+            ), attempt
         profile = request(
             client,
             "PATCH",
@@ -343,6 +393,15 @@ def test_update_preferences_and_reset(server, notification_stub):
         )
         path = "/users/me/preferences"
         original = request(client, "GET", path)
+        for route in ("preview", "apply"):
+            refused = request(
+                client,
+                "POST",
+                f"{path}/outfit-types/{route}",
+                expected=422,
+                json={"outfit_identity_types": {"shirt": False}, "token": "0" * 64},
+            )
+            assert "shirt" in str(refused)
         assert original["suggest_underwear"] is False
         assert original["wash_intervals"] == {}
         assert original["wash_interval_defaults"]["socks"] == 1
@@ -419,6 +478,19 @@ def test_update_preferences_and_reset(server, notification_stub):
             Event().wait(0.1)
         else:
             pytest.fail("Wishlist item analysis did not finish")
+        before = request(client, "GET", "/analytics")
+        shelf_outfit = request(
+            client,
+            "POST",
+            "/outfits/suggestions",
+            expected=201,
+            json={"items": [underwear_id], "occasion": "casual"},
+        )
+        request(client, "POST", f"/outfits/{shelf_outfit['id']}/feedback", json={"rating": 5})
+        after = request(client, "GET", "/analytics")
+        assert after["wardrobe"]["total_outfits"] == before["wardrobe"]["total_outfits"]
+        assert after["wardrobe"]["average_rating"] == before["wardrobe"]["average_rating"]
+        assert after["acceptance_trend"] == before["acceptance_trend"]
         request(client, "PATCH", f"/items/{underwear_id}", json={"type": "underwear"})
         reply = {"outfits": [{"items": [1, 2, 3]}]}
         httpx.post(
@@ -691,7 +763,8 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
             cards = request(client, "GET", "/suggestions", params={"date": target.isoformat()})
             assert [card["origin"] for card in cards] == ["manual", "scheduled"]
             assert cards[0]["id"] == planned["id"]
-            assert notification["suggestion_id"] in {card["id"] for card in cards}
+            scheduled = next(card for card in cards if card["id"] == notification["suggestion_id"])
+            assert scheduled["outfit_id"] == notification["outfit_id"]
             deliveries = httpx.get(
                 f"{notification_stub}/deliveries", timeout=30, trust_env=False
             ).json()
