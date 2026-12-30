@@ -72,39 +72,28 @@ async def regroup_path(db, user, survivor, edited_last):
 
 
 @pytest.mark.parametrize("path", ["delete", "regroup"])
-async def test_merging_keeps_the_typed_name_over_an_ai_title(
-    client, auth_headers, db_session, test_user, path
-):
-    if path == "delete":
-        kept = await delete_path(
-            client, auth_headers, db_session, test_user, (TITLE, HEADLINE), ("Mine", None)
-        )
-    else:
-        kept = await regroup_path(db_session, test_user, ("Mine", None), (TITLE, HEADLINE))
-
-    assert await name_of(db_session, kept) == "Mine"
-
-
 @pytest.mark.parametrize(
-    ("first", "second"),
+    ("first", "second", "name_kind"),
     [
-        (("First title", "First title"), ("Second title", "Second title")),
-        (("First", None), ("Second", "A headline it was renamed from")),
+        ((TITLE, HEADLINE), ("Mine", None), "mixed"),
+        (("First title", "First title"), ("Second title", "Second title"), "same"),
+        (("First", None), ("Second", "A headline it was renamed from"), "same"),
     ],
-    ids=["two ai titles", "two typed names"],
+    ids=["typed and ai", "two ai titles", "two typed names"],
 )
-@pytest.mark.parametrize("path", ["delete", "regroup"])
-async def test_names_of_one_kind_keep_the_usual_order(
-    client, auth_headers, db_session, test_user, path, first, second
+async def test_merging_chooses_the_right_name(
+    client, auth_headers, db_session, test_user, path, first, second, name_kind
 ):
     if path == "delete":
         kept = await delete_path(client, auth_headers, db_session, test_user, first, second)
-        expected = first[0]
+        name = "Mine" if name_kind == "mixed" else first[0]
     else:
+        if name_kind == "mixed":
+            first, second = second, first
         kept = await regroup_path(db_session, test_user, first, second)
-        expected = second[0]
+        name = "Mine" if name_kind == "mixed" else second[0]
 
-    assert await name_of(db_session, kept) == expected
+    assert await name_of(db_session, kept) == name
 
 
 @pytest.mark.parametrize("case", ["agent suggestion", "another outfits suggestion"])

@@ -193,18 +193,18 @@ class TestTagsMergeOnUpdate:
 
 class TestTagsMergeOnAnalysis:
     @pytest.mark.asyncio
-    async def test_empty_ai_value_does_not_erase_existing(
+    async def test_analysis_preserves_saved_values_in_tags_and_columns(
         self, db_session, test_user, stub_ai, item_image
     ):
-        """The model returns material=None; a real material must survive it."""
         item = await _make_item(
             db_session,
             test_user,
             image_path=str(item_image),
-            tags={"material": "100% Leather"},
+            tags={"material": "100% Leather", "style": ["casual"], "fit": "relaxed"},
             material="100% Leather",
+            style=["casual"],
         )
-        stub_ai(_ai_tags(material=None))
+        stub_ai(_ai_tags(material=None, style=["modern"], fit="slim"))
 
         with (
             patch("app.workers.tagging.get_db_session", return_value=db_session),
@@ -215,30 +215,8 @@ class TestTagsMergeOnAnalysis:
         await db_session.refresh(item)
         assert item.material == "100% Leather"
         assert item.tags["material"] == "100% Leather"
-
-    @pytest.mark.asyncio
-    async def test_tags_and_columns_agree_after_analysis(
-        self, db_session, test_user, stub_ai, item_image
-    ):
-        """A user-set column is kept; the JSONB must reflect the kept value."""
-        item = await _make_item(
-            db_session,
-            test_user,
-            image_path=str(item_image),
-            tags={"style": ["casual"], "fit": "relaxed"},
-            style=["casual"],
-        )
-        stub_ai(_ai_tags(style=["modern"], fit="slim"))
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await tagging.tag_item_image({}, str(item.id), str(item_image))
-
-        await db_session.refresh(item)
-        assert list(item.style) == ["casual"], "column guard must keep the user's style"
-        assert list(item.tags["style"]) == ["casual"], "tags must hold the kept value, not the AI's"
+        assert list(item.style) == ["casual"]
+        assert list(item.tags["style"]) == ["casual"]
         assert item.tags["fit"] == "relaxed"
 
     @pytest.mark.asyncio

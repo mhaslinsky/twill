@@ -22,9 +22,19 @@ async def flag(client, item):
     assert response.json()["needs_wash"] is True
 
 
-async def test_flag_without_wear_and_wash_zero_wears(client, db_session, test_user):
+async def test_default_and_manual_wash_without_wear(client, db_session, test_user):
     app.dependency_overrides[get_current_user] = lambda: test_user
-    item = await _item(db_session, test_user, "shirt")
+    item = ClothingItem(
+        id=uuid4(),
+        user_id=test_user.id,
+        type="jeans",
+        image_path="test/jeans.jpg",
+        status=ItemStatus.ready,
+    )
+    await insert_at_revision(db_session, item, server_default=("manually_needs_wash",))
+    item = await db_session.get(ClothingItem, item.id)
+    assert item.manually_needs_wash is False
+    await db_session.commit()
     await flag(client, item)
     await flag(client, item)
     await db_session.refresh(item)
@@ -105,23 +115,6 @@ async def test_manual_flag_cannot_change_another_users_item(client, db_session, 
     assert response.status_code == 404
     await db_session.refresh(item)
     assert item.needs_wash is False
-
-
-async def test_manual_wash_database_default(db_session, test_user):
-    item = ClothingItem(
-        id=uuid4(),
-        user_id=test_user.id,
-        type="jeans",
-        image_path="test/jeans.jpg",
-        status=ItemStatus.ready,
-    )
-    await insert_at_revision(db_session, item, server_default=("manually_needs_wash",))
-    assert (
-        await db_session.scalar(
-            select(ClothingItem.manually_needs_wash).where(ClothingItem.id == item.id)
-        )
-        is False
-    )
 
 
 @pytest.mark.parametrize("state", ["wear", "manual", "partial", "clean"])

@@ -101,19 +101,22 @@ async def check(client, auth_headers, shelf):
     return response.json()
 
 
-async def test_fallback_records_raw_answers_and_throttles_notice(
+async def test_fallback_notice_retries_failure_and_throttles_after_success(
     client, auth_headers, shelf, provider
 ):
     calls, records, responses, notify = provider
-    responses.extend([(404, {"error": {"message": "No endpoints found"}}), (200, FIXTURE)] * 2)
-    for _attempt in range(2):
+    notify.side_effect = [{"success": False}, {"success": True}]
+    responses.extend([(404, {"error": {"message": "No endpoints found"}}), (200, FIXTURE)] * 3)
+    for _attempt in range(3):
         result = await check(client, auth_headers, shelf)
         assert result["percentage"] == 98 and result["fallback_reason"] == "http_404"
         assert result["model_used"] == FIXTURE["model"]
-    assert [call["model"] for call in calls] == ["baseten/elephant-1:free", "typesafe/jev-1.14"] * 2
-    assert notify.await_count == 1
-    assert len(records) == 4 and records[1]["fallback_reason"] == "http_404"
+    assert [call["model"] for call in calls] == ["baseten/elephant-1:free", "typesafe/jev-1.14"] * 3
+    assert notify.await_count == 2
+    assert len(records) == 6 and records[1]["fallback_reason"] == "http_404"
     assert records[1]["answer"]["structured"][0] == FIXTURE["answers"]
+    assert records[1]["answer"]["fallback_notice"] == "failed"
+    assert records[3]["answer"]["fallback_notice"] == "sent"
     assert "stub-only" not in json.dumps(result) and "stub-only" not in str(records)
 
 
@@ -281,19 +284,6 @@ async def test_parser_rejects_invalid_answers(change):
         parse_answer(payload)
 
 
-async def test_failed_notice_releases_slot_and_records_failure(
-    client, auth_headers, shelf, provider
-):
-    _calls, records, responses, notify = provider
-    notify.side_effect = [{"success": False}, {"success": True}]
-    responses.extend([(404, {}), (200, FIXTURE)] * 2)
-    for _attempt in range(2):
-        await check(client, auth_headers, shelf)
-    assert notify.await_count == 2
-    assert records[1]["answer"]["fallback_notice"] == "failed"
-    assert records[3]["answer"]["fallback_notice"] == "sent"
-
-
 async def test_configured_models_and_negative_content_never_fall_back(
     client, auth_headers, shelf, provider, monkeypatch
 ):
@@ -449,26 +439,34 @@ async def test_reason_direction_requires_support(rating, probability, expected):
     assert any(reason["kind"] == "feel_and_quality" for reason in result[expected])
 
 
-async def test_works_is_not_feel_evidence():
+@pytest.mark.parametrize("field", ["works", "doesnt"])
+async def test_notes_do_not_become_unrelated_reasons(field):
 
     from app.services.fit_evidence_parser import parse_item
     from app.services.fit_evidence_service import compare
 
     candidate, reference = [
         parse_item(ClothingItem(id=uuid4(), notes=notes))
-        for notes in ("Works: soft", "Works: soft | Rating: love")
+        for notes in (
+            "Works: soft" if field == "works" else "Doesnt: pinches",
+            "Works: soft | Rating: love" if field == "works" else "Doesnt: pinches | Rating: love",
+        )
     ]
     row = {
         "close": True,
         "rating": "love",
         "record": reference,
-        "comparisons": [compare(candidate, reference, "works")],
+        "comparisons": [compare(candidate, reference, field)],
     }
-    pluses, _minuses, unknowns = state_service.reasons(
-        candidate, [row], dict.fromkeys(state_service.DIMENSIONS, 0.9)
+    pluses, minuses, unknowns = state_service.reasons(
+        candidate, [row], dict.fromkeys(state_service.DIMENSIONS, 0.9 if field == "works" else 0.2)
     )
-    assert not any(reason["kind"] == "feel_and_quality" for reason in pluses)
-    assert any(reason["kind"] == "feel_and_quality" for reason in unknowns)
+    if field == "works":
+        assert not any(reason["kind"] == "feel_and_quality" for reason in pluses)
+        assert any(reason["kind"] == "feel_and_quality" for reason in unknowns)
+    else:
+        assert [reason["kind"] for reason in minuses] == ["fit_and_cut"]
+        assert any(reason["kind"] == "style_and_look" for reason in unknowns)
 
 
 async def test_configured_primary_notice_and_bounded_returned_model(
@@ -577,28 +575,6 @@ async def test_candidate_prose_material_detail_reaches_state(
     await db_session.commit()
     assert (await check(client, auth_headers, shelf))["status"] == "scored"
     assert provider[0][0]["state"]["candidate"]["fabric_detail"] == expected
-
-
-async def test_doesnt_note_does_not_become_style_reason():
-
-    from app.services.fit_evidence_parser import parse_item
-    from app.services.fit_evidence_service import compare
-
-    candidate, reference = [
-        parse_item(ClothingItem(id=uuid4(), notes=notes))
-        for notes in ("Doesnt: pinches", "Doesnt: pinches | Rating: love")
-    ]
-    neighbour = {
-        "close": True,
-        "rating": "love",
-        "record": reference,
-        "comparisons": [compare(candidate, reference, "doesnt")],
-    }
-    _pluses, minuses, unknowns = state_service.reasons(
-        candidate, [neighbour], dict.fromkeys(state_service.DIMENSIONS, 0.2)
-    )
-    assert [reason["kind"] for reason in minuses] == ["fit_and_cut"]
-    assert any(reason["kind"] == "style_and_look" for reason in unknowns)
 
 
 @pytest.mark.parametrize("excerpt", ["   ", "pinches"])
