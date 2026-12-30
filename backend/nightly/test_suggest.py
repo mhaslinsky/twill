@@ -771,7 +771,28 @@ def test_plan_trip_and_check_calendar(account):
         ]
         assert [card["occasion"] for card in calendar] == ["casual", "work", "casual", "work"]
         assert all(card["origin"] == "on_demand" for card in calendar)
-        assert all(card["outfit"]["weather"]["temperature"] == 18 for card in calendar)
+        for card in calendar:
+            assert card["outfit"]["weather"] == {
+                "temperature": 18,
+                "feels_like": 18,
+                "humidity": 50,
+                "precipitation_chance": 0,
+                "precipitation_mm": 0,
+                "wind_speed": 5,
+                "condition": "sunny",
+                "condition_code": 0,
+                "is_day": True,
+                "uv_index": 0,
+                "timestamp": f"{card['suggested_for']}T00:00:00",
+                "temp_min": None,
+                "temp_max": None,
+                "window_min": 18,
+                "window_max": 18,
+                "window_start_hour": 10,
+                "window_end_hour": 18,
+                "window_temperature": 18,
+                "window_feels_like": 18,
+            }
         assert [card["suggested_for"] for card in calendar] == [day["date"] for day in trip["days"]]
         proposed = [{piece["item_id"] for piece in card["proposed_items"]} for card in calendar]
         assert all(
