@@ -49,17 +49,23 @@ async def feedback_rows(db, outfit_id):
     )
 
 
+@pytest.mark.parametrize("method", ["rating", "feedback"])
 async def test_rating_an_unworn_outfit_succeeds(
-    client, db_session, signed_in, wardrobe_items, no_learning
+    client, db_session, signed_in, wardrobe_items, no_learning, method
 ):
     outfit = await unworn(db_session, signed_in, wardrobe_items)
 
-    response = await put_rating(client, outfit.id, 4)
+    rating = 4 if method == "rating" else 2
+    response = (
+        await put_rating(client, outfit.id, rating)
+        if method == "rating"
+        else await client.post(f"/api/v1/outfits/{outfit.id}/feedback", json={"rating": rating})
+    )
 
     assert response.status_code == 200, response.text
-    assert response.json()["rating"] == 4
+    assert response.json()["rating"] == rating
     row = await stored(db_session, outfit.id)
-    assert row.rating == 4
+    assert row.rating == rating
     assert row.rated_at is not None
     wears = await db_session.scalar(
         select(func.count()).select_from(OutfitWear).where(OutfitWear.outfit_id == outfit.id)
@@ -68,23 +74,12 @@ async def test_rating_an_unworn_outfit_succeeds(
     feedback = await db_session.scalar(
         select(UserFeedback).where(UserFeedback.outfit_id == outfit.id)
     )
-    assert feedback.rating == 4
+    assert feedback.rating == rating
     assert feedback.worn_at is None
-    no_learning.assert_awaited_once()
-
-
-async def test_feedback_rating_on_an_unworn_outfit_writes_the_outfit(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await client.post(f"/api/v1/outfits/{outfit.id}/feedback", json={"rating": 2})
-
-    assert response.status_code == 200, response.text
-    assert response.json()["rating"] == 2
-    row = await stored(db_session, outfit.id)
-    assert (row.rating, row.rated_at is not None) == (2, True)
-    assert await feedback_rows(db_session, outfit.id) == 1
+    if method == "rating":
+        no_learning.assert_awaited_once()
+    else:
+        assert await feedback_rows(db_session, outfit.id) == 1
 
 
 async def worn_copy(db, user, items):
@@ -96,38 +91,37 @@ async def worn_copy(db, user, items):
     return result.outfit.id, wear.id, wear.outfit_id
 
 
-async def test_feedback_rating_after_a_wear_lands_on_the_outfit_record(
-    client, db_session, signed_in, wardrobe_items, no_learning
+@pytest.mark.parametrize("method", ["feedback", "rating"])
+async def test_rating_after_a_wear_lands_on_the_outfit_record(
+    client, db_session, signed_in, wardrobe_items, no_learning, method
 ):
     copy_id, wear_id, record_id = await worn_copy(db_session, signed_in, wardrobe_items)
-
-    response = await client.post(
-        f"/api/v1/outfits/{copy_id}/feedback", json={"rating": 5, "comfort_rating": 3}
+    rating = 5 if method == "feedback" else 3
+    response = (
+        await client.post(
+            f"/api/v1/outfits/{copy_id}/feedback", json={"rating": rating, "comfort_rating": 3}
+        )
+        if method == "feedback"
+        else await put_rating(client, copy_id, rating)
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["rating"] == 5
+    if method == "feedback":
+        assert response.json()["rating"] == rating
+    else:
+        assert response.json()["outfit_id"] == str(record_id)
     record = await stored(db_session, record_id)
-    assert (record.rating, record.rated_at is not None) == (5, True)
-    assert await feedback_rows(db_session, copy_id) == 1
-    db_session.expire_all()
-    assert (await db_session.get(OutfitWear, wear_id)).comfort_rating == 3
-
-
-async def test_rating_a_worn_copy_rates_its_outfit_record(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    copy_id, wear_id, record_id = await worn_copy(db_session, signed_in, wardrobe_items)
-
-    response = await put_rating(client, copy_id, 3)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["outfit_id"] == str(record_id)
-    assert (await stored(db_session, record_id)).rating == 3
-    copy_feedback = await db_session.scalar(
-        select(UserFeedback).where(UserFeedback.outfit_id == copy_id)
-    )
-    assert copy_feedback.rating == 3
+    assert record.rating == rating
+    if method == "feedback":
+        assert record.rated_at is not None
+        assert await feedback_rows(db_session, copy_id) == 1
+        db_session.expire_all()
+        assert (await db_session.get(OutfitWear, wear_id)).comfort_rating == 3
+    if method == "rating":
+        copy_feedback = await db_session.scalar(
+            select(UserFeedback).where(UserFeedback.outfit_id == copy_id)
+        )
+        assert copy_feedback.rating == rating
 
 
 async def keyed_outfit(db, user, items):
@@ -295,23 +289,7 @@ async def test_comfort_and_style_still_need_a_wear(
     assert (await stored(db_session, outfit.id)).rating is None
 
 
-async def test_changing_a_rating_updates_rated_at(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-    earlier = datetime.now(UTC) - timedelta(days=3)
-    outfit.rating, outfit.rated_at = 2, earlier
-    await db_session.commit()
-
-    response = await put_rating(client, outfit.id, 5)
-
-    assert response.status_code == 200, response.text
-    row = await stored(db_session, outfit.id)
-    assert row.rating == 5
-    assert row.rated_at > earlier
-
-
-async def test_clearing_a_rating_sets_it_to_none(
+async def test_changing_and_clearing_rating_updates_its_date(
     client, db_session, signed_in, wardrobe_items, no_learning
 ):
     outfit_id = (await unworn(db_session, signed_in, wardrobe_items)).id
@@ -319,6 +297,14 @@ async def test_clearing_a_rating_sets_it_to_none(
     earlier = datetime.now(UTC) - timedelta(days=3)
     await db_session.execute(update(Outfit).where(Outfit.id == outfit_id).values(rated_at=earlier))
     await db_session.commit()
+    changed = await put_rating(client, outfit_id, 5)
+    assert changed.status_code == 200, changed.text
+    row = await stored(db_session, outfit_id)
+    assert row.rating == 5
+    assert row.rated_at > earlier
+    await db_session.execute(update(Outfit).where(Outfit.id == outfit_id).values(rated_at=earlier))
+    await db_session.commit()
+    await db_session.refresh(signed_in)
 
     response = await put_rating(client, outfit_id, None)
 
@@ -333,46 +319,25 @@ async def test_clearing_a_rating_sets_it_to_none(
     assert feedback.rating is None
 
 
-@pytest.mark.parametrize("rating", [4, 5])
-async def test_rating_4_or_5_clears_never(
-    client, db_session, signed_in, wardrobe_items, no_learning, rating
+@pytest.mark.parametrize(
+    ("rating", "marked", "expect_never"),
+    [(4, True, False), (5, True, False), (1, False, False), (2, False, False)]
+    + [(rating, True, True) for rating in (1, 2, 3, None)],
+)
+async def test_rating_preserves_or_clears_never(
+    client, db_session, signed_in, wardrobe_items, no_learning, rating, marked, expect_never
 ):
     outfit = await unworn(db_session, signed_in, wardrobe_items)
-    outfit.never_at = datetime.now(UTC)
-    await db_session.commit()
-
-    response = await put_rating(client, outfit.id, rating)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["never_at"] is None
-    assert (await stored(db_session, outfit.id)).never_at is None
-
-
-@pytest.mark.parametrize("rating", [1, 2, 3, None])
-async def test_lower_ratings_leave_never_unchanged(
-    client, db_session, signed_in, wardrobe_items, no_learning, rating
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-    banned_at = datetime.now(UTC) - timedelta(days=1)
+    banned_at = datetime.now(UTC) - timedelta(days=1) if marked else None
     outfit.never_at = banned_at
     await db_session.commit()
 
     response = await put_rating(client, outfit.id, rating)
 
     assert response.status_code == 200, response.text
-    assert (await stored(db_session, outfit.id)).never_at == banned_at
-
-
-@pytest.mark.parametrize("rating", [1, 2])
-async def test_low_rating_does_not_set_never(
-    client, db_session, signed_in, wardrobe_items, no_learning, rating
-):
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-
-    response = await put_rating(client, outfit.id, rating)
-
-    assert response.status_code == 200, response.text
-    assert (await stored(db_session, outfit.id)).never_at is None
+    if not expect_never:
+        assert response.json()["never_at"] is None
+    assert (await stored(db_session, outfit.id)).never_at == (banned_at if expect_never else None)
 
 
 @pytest.mark.parametrize("rating", [0, 6, -1])

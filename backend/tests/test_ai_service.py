@@ -75,6 +75,7 @@ class TestLocalizedDescription:
             ("fr", "French"),
             ("de", "German"),
             ("it", "Italian"),
+            ("unexpected", "English"),
         ],
     )
     @pytest.mark.asyncio
@@ -82,7 +83,11 @@ class TestLocalizedDescription:
         service = AIService()
         call = AsyncMock(
             side_effect=[
-                ('{"type": "shirt", "material": "cotton"}', None, None),
+                (
+                    None if locale == "unexpected" else '{"type": "shirt", "material": "cotton"}',
+                    None,
+                    None,
+                ),
                 ("A shirt", None, None),
             ]
         )
@@ -97,24 +102,13 @@ class TestLocalizedDescription:
         assert language in description_messages[0]["content"]
         assert "{language}" not in description_messages[0]["content"]
         assert language not in tagging_messages[0]["content"]
-        assert tags.type == "shirt"
-        assert tags.material == "cotton"
+        if locale != "unexpected":
+            assert tags.type == "shirt"
+            assert tags.material == "cotton"
         assert tags.description == "A shirt"
-
-    def test_every_supported_locale_has_a_description_language(self):
         assert set(DESCRIPTION_LANGUAGES) == set(SUPPORTED_LOCALES)
-
-    @pytest.mark.asyncio
-    async def test_unexpected_stored_locale_falls_back_to_english(self):
-        service = AIService()
-        call = AsyncMock(side_effect=[(None, None, None), ("A shirt", None, None)])
-        with (
-            patch.object(service, "_preprocess_image", return_value="image-data"),
-            patch.object(service, "_call_with_fallback", call),
-        ):
-            await service.analyze_image("unused.jpg", locale="unexpected")
-
-        assert "in English" in call.call_args_list[1].args[0][0]["content"]
+        if locale == "unexpected":
+            assert "in English" in description_messages[0]["content"]
 
     @pytest.mark.parametrize(
         ("reply", "expected"),
@@ -178,6 +172,8 @@ class TestTagParsing:
         # Confidence is now computed by compute_tag_completeness (not AI self-reported)
         # type(0.25) + primary_color(0.20) + pattern(0.15) + formality(0.15) + material(0.10) + colors(0.05) = 0.90
         assert tags.confidence == 0.9
+        partial = service._parse_tags_from_response('{"type": "shirt", "confidence": 1.5}')
+        assert partial.confidence == 0.25
 
     def test_parse_json_in_markdown(self):
         """Test parsing JSON wrapped in markdown code block."""
@@ -199,57 +195,46 @@ class TestTagParsing:
         assert tags.primary_color == "black"
         assert tags.material == "denim"
 
-    def test_rejected_type_is_kept_as_unrecognized(self):
+    @pytest.mark.parametrize(
+        ("response", "expected_type", "unrecognized"),
+        [
+            ('{"type": " Culottes ", "primary_color": "black"}', "unknown", "culottes"),
+            ('{"type": " Tights ", "primary_color": "black"}', "tights", None),
+            ('{"primary_color": "black"}', "unknown", None),
+            ('{"type": "socks"}', None, None),
+        ],
+        ids=["unsupported", "normalized", "missing", "known"],
+    )
+    def test_type_and_unrecognized_type(self, response, expected_type, unrecognized):
         service = AIService()
-        tags = service._parse_tags_from_response('{"type": " Culottes ", "primary_color": "black"}')
-        assert tags.type == "unknown"
-        assert tags.unrecognized_type == "culottes"
-
-    def test_tights_are_recognized(self):
-        service = AIService()
-        tags = service._parse_tags_from_response('{"type": " Tights ", "primary_color": "black"}')
-        assert tags.type == "tights"
-        assert tags.unrecognized_type is None
-
-    def test_missing_type_is_not_unrecognized(self):
-        service = AIService()
-        tags = service._parse_tags_from_response('{"primary_color": "black"}')
-        assert tags.type == "unknown"
-        assert tags.unrecognized_type is None
-
-    def test_valid_type_is_not_unrecognized(self):
-        service = AIService()
-        tags = service._parse_tags_from_response('{"type": "socks"}')
-        assert tags.unrecognized_type is None
-
-    def test_parse_invalid_color(self):
-        """Test that invalid colors are filtered out."""
-        service = AIService()
-        response = """
-        {
-            "type": "shirt",
-            "primary_color": "chartreuse",
-            "colors": ["blue", "invalid_color", "black"]
-        }
-        """
         tags = service._parse_tags_from_response(response)
-        # Invalid colors should be removed
-        assert tags.primary_color is None
-        assert "blue" in tags.colors
-        assert "black" in tags.colors
-        assert "invalid_color" not in tags.colors
+        if expected_type is not None:
+            assert tags.type == expected_type
+        assert tags.unrecognized_type == unrecognized
 
-    def test_parse_grey_to_gray(self):
-        """Test that 'grey' is normalized to 'gray'."""
+    @pytest.mark.parametrize(
+        ("response", "primary", "colors"),
+        [
+            (
+                '{"type":"shirt","primary_color":"chartreuse","colors":["blue","invalid_color","black"]}',
+                None,
+                ["blue", "black"],
+            ),
+            ('{"type":"shirt","primary_color":"grey"}', "gray", None),
+            (
+                '{"type":"belt","primary_color":"gold","colors":["gold","silver"]}',
+                "gold",
+                ["gold", "silver"],
+            ),
+        ],
+        ids=["invalid", "grey", "metallic"],
+    )
+    def test_parse_colors(self, response, primary, colors):
         service = AIService()
-        response = """
-        {
-            "type": "shirt",
-            "primary_color": "grey"
-        }
-        """
         tags = service._parse_tags_from_response(response)
-        assert tags.primary_color == "gray"
+        assert tags.primary_color == primary
+        if colors is not None:
+            assert tags.colors == colors
 
     def test_frontend_only_names_normalise_to_stored_colors(self):
         service = AIService()
@@ -260,14 +245,6 @@ class TestTagParsing:
         assert tags.primary_color == "gray"
         assert tags.colors == ["gray", "tan", "blue", "olive", "light-blue"]
 
-    def test_gold_and_silver_are_stored_not_aliased(self):
-        service = AIService()
-        tags = service._parse_tags_from_response(
-            '{"type": "belt", "primary_color": "gold", "colors": ["gold", "silver"]}'
-        )
-        assert tags.primary_color == "gold"
-        assert tags.colors == ["gold", "silver"]
-
     def test_parse_invalid_json(self):
         """Test parsing completely invalid response."""
         service = AIService()
@@ -276,55 +253,33 @@ class TestTagParsing:
         assert tags.type == "unknown"
         assert tags.raw_response == response
 
-    def test_parse_confidence_computed_from_completeness(self):
-        """Test that confidence is computed from tag completeness, not AI self-reported value."""
+    @pytest.mark.parametrize(
+        ("response", "expected"),
+        [
+            ('{"type":"blazer","formality":"business-casual"}', {"formality": "business-casual"}),
+            ('{"type":"shirt","formality":"ultra-super-formal"}', {"formality": None}),
+            (
+                '{"type":"suit","formality":"very-formal","material":"shearling"}',
+                {"type": "suit", "formality": "very-formal"},
+            ),
+        ],
+        ids=["valid", "invalid", "formal"],
+    )
+    def test_parse_formality(self, response, expected):
         service = AIService()
-        response = """
-        {
-            "type": "shirt",
-            "confidence": 1.5
-        }
-        """
         tags = service._parse_tags_from_response(response)
-        # Confidence is now computed by compute_tag_completeness: type only = 0.25
-        assert tags.confidence == 0.25
+        assert {name: getattr(tags, name) for name in expected} == expected
 
-    def test_parse_valid_formality(self):
-        """Test parsing formality levels."""
-        service = AIService()
-        response = """
-        {
-            "type": "blazer",
-            "formality": "business-casual"
-        }
-        """
-        tags = service._parse_tags_from_response(response)
-        assert tags.formality == "business-casual"
-
-    def test_parse_invalid_formality(self):
-        """Test that invalid formality is None."""
-        service = AIService()
-        response = """
-        {
-            "type": "shirt",
-            "formality": "ultra-super-formal"
-        }
-        """
-        tags = service._parse_tags_from_response(response)
-        assert tags.formality is None
-
-    def test_parse_very_formal(self):
-        service = AIService()
-        response = '{"type": "suit", "formality": "very-formal", "material": "shearling"}'
-        tags = service._parse_tags_from_response(response)
-        assert tags.type == "suit"
-        assert tags.formality == "very-formal"
-        assert tags.material == "shearling"
-
-    def test_parse_down_material(self):
-        service = AIService()
-        tags = service._parse_tags_from_response('{"type": "jacket", "material": "down"}')
-        assert tags.material == "down"
+    @pytest.mark.parametrize(
+        ("response", "material"),
+        [
+            ('{"type":"suit","formality":"very-formal","material":"shearling"}', "shearling"),
+            ('{"type":"jacket","material":"down"}', "down"),
+        ],
+    )
+    def test_parse_material(self, response, material):
+        tags = AIService()._parse_tags_from_response(response)
+        assert tags.material == material
 
 
 class TestGenerateTextTruncatedResponse:
@@ -363,9 +318,13 @@ class TestGenerateTextTruncatedResponse:
         }
 
     @pytest.mark.asyncio
-    async def test_empty_content_with_reasoning_raises_truncated_error(self):
+    @pytest.mark.parametrize("missing", [False, True], ids=["empty", "missing"])
+    async def test_empty_content_with_reasoning_raises_truncated_error(self, missing):
         service = AIService()
-        mock_response = _mock_response(self._truncated_reasoning_response())
+        payload = self._truncated_reasoning_response()
+        if missing:
+            del payload["choices"][0]["message"]["content"]
+        mock_response = _mock_response(payload)
 
         with patch("httpx.AsyncClient.post", return_value=mock_response) as mock_post:
             with pytest.raises(AIResponseTruncatedError) as exc_info:
@@ -376,20 +335,6 @@ class TestGenerateTextTruncatedResponse:
         assert "AI_MAX_TOKENS" in message
         # Reasoning effort is already at its floor, so the cutoff repeats and is not retried.
         assert mock_post.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_missing_content_key_raises_truncated_error(self):
-        # Some providers omit the "content" key entirely instead of returning ""
-        # when the response is truncated; bracket access would raise KeyError
-        # instead of the actionable AIResponseTruncatedError.
-        service = AIService()
-        payload = self._truncated_reasoning_response()
-        del payload["choices"][0]["message"]["content"]
-        mock_response = _mock_response(payload)
-
-        with patch("httpx.AsyncClient.post", return_value=mock_response):
-            with pytest.raises(AIResponseTruncatedError):
-                await service.generate_text("suggest an outfit")
 
     @pytest.mark.asyncio
     async def test_normal_response_is_unaffected(self):
@@ -419,27 +364,20 @@ class TestGenerateTextErrorEnvelope:
         )
 
     @pytest.mark.asyncio
-    async def test_generate_text_retries_after_200_error_envelope(self):
+    @pytest.mark.parametrize("recovers", [True, False])
+    async def test_generate_text_retries_after_200_error_envelope(self, recovers):
         service = AIService()
+        if not recovers:
+            service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
         error_envelope = _mock_response({"error": {"message": "The operation was aborted"}})
-
-        with patch(
-            "httpx.AsyncClient.post", side_effect=[error_envelope, self._success_response()]
-        ) as mock_post:
-            content = await service.generate_text("suggest an outfit")
-
-        assert content == "ok"
-        assert mock_post.call_count == 2
-
-    @pytest.mark.asyncio
-    async def test_generate_text_repeated_200_error_envelope_raises_controlled_error(self):
-        service = AIService()
-        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-        error_envelope = _mock_response({"error": {"message": "The operation was aborted"}})
-
-        with patch("httpx.AsyncClient.post", return_value=error_envelope):
-            with pytest.raises(RuntimeError, match="The operation was aborted"):
-                await service.generate_text("suggest an outfit")
+        responses = [error_envelope, self._success_response()] if recovers else [error_envelope]
+        with patch("httpx.AsyncClient.post", side_effect=responses) as mock_post:
+            if recovers:
+                assert await service.generate_text("suggest an outfit") == "ok"
+                assert mock_post.call_count == 2
+            else:
+                with pytest.raises(RuntimeError, match="The operation was aborted"):
+                    await service.generate_text("suggest an outfit")
 
 
 class TestEmptyCompletion:
@@ -596,14 +534,6 @@ class TestLogprobsRejection:
     _TAGS_CONTENT = '{"type": "shirt", "primary_color": "blue", "colors": ["blue"]}'
 
     @staticmethod
-    def _logprobs_rejected_response() -> httpx.Response:
-        # Mirrors Gemini's OpenAI-compat error shape from the issue report.
-        return _mock_response(
-            {"error": {"message": 'Unknown name "logprobs": Cannot find field.'}},
-            status_code=400,
-        )
-
-    @staticmethod
     def _success_response(content: str) -> httpx.Response:
         return _mock_response(
             {
@@ -613,35 +543,15 @@ class TestLogprobsRejection:
         )
 
     @pytest.mark.asyncio
-    async def test_retries_without_logprobs_after_rejection(self):
+    @pytest.mark.parametrize("status", [400, 200], ids=["http-error", "error-envelope"])
+    async def test_retries_without_logprobs_after_rejection(self, status):
         service = AIService()
         # One attempt: dropping logprobs must not spend the retry budget.
         service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-        responses = [self._logprobs_rejected_response(), self._success_response(self._TAGS_CONTENT)]
-
-        with patch("httpx.AsyncClient.post", side_effect=responses) as mock_post:
-            content, err, logprobs_content = await service._call_with_fallback(
-                [{"role": "user", "content": "tag this"}], "tags", request_logprobs=True
-            )
-
-        assert err is None
-        assert content == self._TAGS_CONTENT
-        assert logprobs_content is None
-        assert mock_post.call_count == 2
-        first_body = mock_post.call_args_list[0].kwargs["json"]
-        second_body = mock_post.call_args_list[1].kwargs["json"]
-        assert first_body["logprobs"] is True
-        assert "logprobs" not in second_body
-        assert "top_logprobs" not in second_body
-
-    @pytest.mark.asyncio
-    async def test_retries_without_logprobs_after_200_error_envelope(self):
-        service = AIService()
-        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
-        error_envelope = _mock_response(
-            {"error": {"message": 'Unknown name "logprobs": Cannot find field.'}}
+        rejected = _mock_response(
+            {"error": {"message": 'Unknown name "logprobs": Cannot find field.'}}, status
         )
-        responses = [error_envelope, self._success_response(self._TAGS_CONTENT)]
+        responses = [rejected, self._success_response(self._TAGS_CONTENT)]
 
         with patch("httpx.AsyncClient.post", side_effect=responses) as mock_post:
             content, err, logprobs_content = await service._call_with_fallback(
@@ -726,17 +636,6 @@ class TestReasoningEffort:
     """Tests for reasoning_effort configuration, rejection handling, and recovery."""
 
     @staticmethod
-    def _reasoning_effort_rejected_response() -> httpx.Response:
-        return _mock_response(
-            {
-                "error": {
-                    "message": "Unsupported parameter: 'reasoning_effort' is not supported with this model."
-                }
-            },
-            status_code=400,
-        )
-
-    @staticmethod
     def _success_response(content: str = '{"outfits": []}') -> httpx.Response:
         return _mock_response(
             {
@@ -746,9 +645,25 @@ class TestReasoningEffort:
         )
 
     @pytest.mark.asyncio
-    async def test_generate_text_retries_without_reasoning_effort_after_rejection(self):
+    @pytest.mark.parametrize(
+        ("error", "status"),
+        [
+            (
+                {
+                    "message": "Unsupported parameter: 'reasoning_effort' is not supported with this model."
+                },
+                400,
+            ),
+            ({"message": "Unsupported parameter: 'reasoning_effort'"}, 200),
+            ('invalid think value: "none" (must be "high", "medium", "low", true, or false)', 400),
+        ],
+        ids=["http-error", "error-envelope", "ollama"],
+    )
+    async def test_generate_text_retries_without_reasoning_effort_after_rejection(
+        self, error, status
+    ):
         service = AIService()
-        responses = [self._reasoning_effort_rejected_response(), self._success_response()]
+        responses = [_mock_response({"error": error}, status), self._success_response()]
 
         with patch("httpx.AsyncClient.post", side_effect=responses) as mock_post:
             content = await service.generate_text("suggest an outfit")
@@ -759,20 +674,6 @@ class TestReasoningEffort:
         second_body = mock_post.call_args_list[1].kwargs["json"]
         assert first_body.get("reasoning_effort") == "none"
         assert "reasoning_effort" not in second_body
-
-    @pytest.mark.asyncio
-    async def test_generate_text_retries_without_reasoning_effort_after_200_error_envelope(self):
-        service = AIService()
-        rejected = _mock_response(
-            {"error": {"message": "Unsupported parameter: 'reasoning_effort'"}}
-        )
-        with patch(
-            "httpx.AsyncClient.post", side_effect=[rejected, self._success_response()]
-        ) as mock_post:
-            content = await service.generate_text("suggest an outfit")
-
-        assert content == '{"outfits": []}'
-        assert "reasoning_effort" not in mock_post.call_args_list[1].kwargs["json"]
 
     @pytest.mark.asyncio
     async def test_vision_retries_without_reasoning_effort_after_200_error_envelope(self):
@@ -825,25 +726,3 @@ class TestReasoningEffort:
         assert mock_post.call_args_list[0].kwargs["json"].get("reasoning_effort") == "high"
         # Recovered call switched to reasoning_effort="none"
         assert mock_post.call_args_list[1].kwargs["json"].get("reasoning_effort") == "none"
-
-    @pytest.mark.asyncio
-    async def test_ollama_invalid_think_value_falls_back_without_reasoning_effort(self):
-        # Ollama releases predating the "none" effort level reject it without ever naming
-        # reasoning_effort, so matching only OpenAI's wording would fail every request.
-        service = AIService()
-        ollama_rejection = _mock_response(
-            {
-                "error": 'invalid think value: "none" (must be "high", "medium", "low", true, or false)'
-            },
-            status_code=400,
-        )
-
-        with patch(
-            "httpx.AsyncClient.post", side_effect=[ollama_rejection, self._success_response()]
-        ) as mock_post:
-            content = await service.generate_text("suggest an outfit")
-
-        assert content == '{"outfits": []}'
-        assert mock_post.call_count == 2
-        assert mock_post.call_args_list[0].kwargs["json"].get("reasoning_effort") == "none"
-        assert "reasoning_effort" not in mock_post.call_args_list[1].kwargs["json"]

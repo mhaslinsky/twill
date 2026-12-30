@@ -104,9 +104,11 @@ def _make_due_schedule(
 
 class TestCheckScheduledNotifications:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("timezone", ["UTC", "Mars/Olympus_Mons"], ids=["utc", "invalid"])
     async def test_due_schedule_gets_marked_and_enqueued(
-        self, db_session: AsyncSession, schedule_user: User
+        self, db_session: AsyncSession, schedule_user: User, timezone
     ):
+        schedule_user.timezone = timezone
         schedule = _make_due_schedule(schedule_user)
         db_session.add(schedule)
         await db_session.commit()
@@ -128,25 +130,6 @@ class TestCheckScheduledNotifications:
         assert call_args.kwargs["_job_id"].startswith(f"sched:{schedule.id}:")
         await db_session.refresh(schedule)
         assert schedule.last_triggered_at is not None
-
-    @pytest.mark.asyncio
-    async def test_bad_stored_timezone_matches_schedule_as_utc(
-        self, db_session: AsyncSession, schedule_user: User
-    ):
-        schedule_user.timezone = "Mars/Olympus_Mons"
-        schedule = _make_due_schedule(schedule_user)
-        db_session.add(schedule)
-        await db_session.commit()
-
-        ctx = {"redis": MagicMock(enqueue_job=AsyncMock())}
-
-        with (
-            patch("app.workers.notifications.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            result = await check_scheduled_notifications(ctx)
-
-        assert result["enqueued"] == 1
 
     @pytest.mark.asyncio
     async def test_recently_triggered_schedule_is_skipped(

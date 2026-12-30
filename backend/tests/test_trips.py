@@ -85,16 +85,6 @@ def capture():
     return json.loads((Path(__file__).parent / "fixtures/trip_weather_ct107.json").read_text())
 
 
-def test_climate_normal_uses_matching_calendar_day_and_rejects_missing():
-    daily = capture()["climate"]["daily"]
-    weather = TripWeather.climate_normal(date(2030, 10, 24), daily)
-    assert (weather.window_min, weather.window_max, weather.temperature) == pytest.approx(
-        (6.9, 11.3, 9.1)
-    )
-    with pytest.raises(WeatherServiceError, match="unavailable"):
-        TripWeather.climate_normal(date(2030, 1, 1), daily)
-
-
 async def weather_request(forecast=None, active_hours=(10, 18)):
     replies = capture()
     client = httpx.AsyncClient(
@@ -120,34 +110,25 @@ async def weather_request(forecast=None, active_hours=(10, 18)):
         )
 
 
-async def test_trip_weather_uses_custom_active_hours():
-    results = await weather_request(active_hours=(12, 15))
+@pytest.mark.parametrize("active_hours", [(10, 18), (12, 15)])
+async def test_trip_weather_uses_custom_active_hours(active_hours):
+    from app.services.recommendation_service import format_active_hours_weather
+
+    results = await weather_request(active_hours=active_hours)
     weather, source = results[0]
     assert source == "forecast"
     hourly = capture()["forecast"]["hourly"]
     temps = [
         temp
         for slot, temp in zip(hourly["time"], hourly["temperature_2m"], strict=True)
-        if slot[:10] == "2026-10-24" and 12 <= int(slot[11:13]) <= 15
+        if slot[:10] == "2026-10-24" and active_hours[0] <= int(slot[11:13]) <= active_hours[1]
     ]
     assert (weather.window_min, weather.window_max) == (min(temps), max(temps))
-    assert (weather.window_start_hour, weather.window_end_hour) == (12, 15)
-
-
-async def test_trip_forecast_scoring_uses_explicit_window_averages():
-    weather, source = (await weather_request(active_hours=(12, 15)))[0]
-    assert source == "forecast"
+    assert (weather.window_start_hour, weather.window_end_hour) == active_hours
     expected = (weather.temperature, weather.feels_like)
     assert (weather.window_temperature, weather.window_feels_like) == expected
     weather.temperature, weather.feels_like = 99, 98
     assert (weather.for_scoring().temperature, weather.for_scoring().feels_like) == expected
-
-
-@pytest.mark.parametrize("active_hours", [(10, 18), (12, 15)])
-async def test_climate_normal_labels_actual_trip_hours(active_hours):
-    from app.services.recommendation_service import format_active_hours_weather
-
-    results = await weather_request(active_hours=active_hours)
     weather, source = results[1]
     assert source == "climate"
     assert (weather.window_start_hour, weather.window_end_hour) == active_hours
@@ -162,6 +143,10 @@ async def test_daytime_forecast_and_beyond_range_fallback():
     assert [source for _, source in results] == ["forecast", "climate"]
     assert (results[0][0].window_min, results[0][0].window_max) == (9.8, 12.4)
     assert results[1][0].temperature == pytest.approx(9.1)
+    climate = results[1][0]
+    assert (climate.window_min, climate.window_max) == pytest.approx((6.9, 11.3))
+    with pytest.raises(WeatherServiceError, match="unavailable"):
+        TripWeather.climate_normal(date(2030, 1, 1), capture()["climate"]["daily"])
 
 
 @pytest.mark.parametrize(

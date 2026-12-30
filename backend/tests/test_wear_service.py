@@ -452,17 +452,6 @@ async def test_legacy_error_contracts(client, auth_headers, wear_case, endpoint,
     )
 
 
-async def test_errored_item_cannot_be_worn(client, db_session, auth_headers, wear_case):
-    ids, today, chosen = wear_case
-    item = await db_session.get(ClothingItem, ids[0])
-    item.status = ItemStatus.error
-    await db_session.commit()
-    response = await client.post(
-        f"/api/v1/outfits/{chosen.id}/wore", headers=auth_headers, json={"date": str(today)}
-    )
-    assert response.status_code == 403
-
-
 WRITERS = ("wore", "ha", "wore-instead", "studio", "feedback")
 
 
@@ -570,15 +559,18 @@ async def writer_client(session_maker, async_engine, test_user, writer_cases):
         app.dependency_overrides.update(previous)
 
 
-@pytest.mark.parametrize("writer", WRITERS)
-@pytest.mark.parametrize("state", ["archived", "processing"])
-async def test_all_writers_map_archived_items(
+@pytest.mark.parametrize(
+    ("writer", "state"),
+    [(writer, state) for writer in WRITERS for state in ("archived", "processing")]
+    + [("wore", "error")],
+)
+async def test_writers_reject_unavailable_items(
     writer_client, db_session, writer_cases, writer, state
 ):
     ids, today, outfits = writer_cases
     item = await db_session.get(ClothingItem, ids[0])
     item.is_archived = state == "archived"
-    item.status = ItemStatus.processing if state == "processing" else ItemStatus.ready
+    item.status = ItemStatus(state) if state != "archived" else ItemStatus.ready
     await db_session.commit()
     send, records = writer_client
     response = await send(writer)
