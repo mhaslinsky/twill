@@ -3,11 +3,13 @@ import base64
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -24,8 +26,10 @@ BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
-HANG_CEILING_SECONDS = 90
+HANG_CEILING = 90
+NIGHTLY_BULK_LIMIT = 25
 executed_journeys = 0
+stub_address = None
 
 
 def pytest_configure(config):
@@ -70,143 +74,96 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if urlsplit(self.path).path == "/v1/forecast":
+            today = datetime.now(UTC).date()
+            dates = [(today + timedelta(days=offset)).isoformat() for offset in range(2)]
+            hours = [f"{day}T{hour:02d}:00" for day in dates for hour in range(24)]
+            temperatures = [float(hour) for _day in dates for hour in range(24)]
+            self.respond(
+                {
+                    "current": {"time": f"{dates[0]}T00:00", "temperature_2m": 12},
+                    "daily": {
+                        "time": dates,
+                        "temperature_2m_min": [5, 5],
+                        "temperature_2m_max": [20, 20],
+                        "weather_code": [0, 0],
+                    },
+                    "hourly": {
+                        "time": hours,
+                        "temperature_2m": temperatures,
+                        "apparent_temperature": [value - 1 for value in temperatures],
+                    },
+                }
+            )
+            return
+        if self.path == "/deliveries":
+            self.respond(self.server.deliveries)
+            return
+        if self.path == "/pushes":
+            self.respond(self.server.pushes)
+            return
+        if self.path == "/mail":
+            self.respond(self.server.mail)
+            return
+        if self.path == "/messages":
+            self.respond(self.server.messages)
+            return
+        if self.path == "/ai-events":
+            self.respond(self.server.ai_events)
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        if self.path.startswith("/v1beta/models/"):
-            if b"Block this look" in body:
-                self.respond({"promptFeedback": {"blockReason": "SAFETY"}})
-                return
-            payload = json.loads(body)
-            if payload.get("generationConfig", {}).get("responseModalities") == ["TEXT"]:
-                self.respond(
-                    {
-                        "candidates": [
-                            {"content": {"parts": [{"text": '```json\n["Shorten the hem"]\n```'}]}}
-                        ]
-                    }
-                )
-                return
-            prompt = payload["contents"][0]["parts"][0]["text"]
-            dressed_start = (
-                '"size": "58x88"' in prompt and getattr(self.server, "dressed_runs", 0) < 2
-            )
-            dressed_finish = getattr(self.server, "dressed_pending", False)
-            if dressed_start or dressed_finish:
-                if dressed_start:
-                    required = (
-                        "Draw the glasses on the face exactly as in their photo",
-                        "If long bottoms or shorts are present",
-                        "briefs, trunks, and boxer briefs reaching mid-thigh",
-                        "Follow them here for how the clothes are worn and for build",
-                        "No wish makes any part of the person wider than in the photo",
-                        "or shorter, unless a standing wish or <change_request> asks for a leaner look.",
-                    )
-                    garments = json.loads(
-                        prompt.split("<garment_data>\n", 1)[1].split("\n</garment_data>", 1)[0]
-                    )
-                    has_jacket = any(piece["type"] == "jacket" for piece in garments)
-                    valid = (
-                        "Change only what they wear and the background" in prompt
-                        and all(text in prompt for text in required)
-                        and ("outer layer open" in prompt) is has_jacket
-                        and "left wrist" not in prompt
-                    )
-                    underwear = (
-                        "If long bottoms or shorts are present, underwear is worn underneath them, "
-                        "drawn only where nothing covers it, never over long bottoms or shorts. "
-                        "Otherwise, draw underwear as the visible bottom garment on the person in the "
-                        "base photo. Preserve the selected underwear's cut and full length from its "
-                        "garment image: briefs, trunks, and boxer briefs reaching mid-thigh. Keep the "
-                        "waistband height (rise) and leg-opening cut exactly as shown in the garment "
-                        "photo; briefs and trunks sit low on the hips with the leg openings shown; "
-                        "never raise the rise or add coverage. Do not replace it with the underwear "
-                        "in the base photo or invent trousers or shorts."
-                    )
-                    valid = valid and underwear in prompt
-                else:
-                    self.server.dressed_pending = False
-                    self.server.dressed_runs = getattr(self.server, "dressed_runs", 0) + 1
-                    valid = (
-                        "Follow them here for expression, gaze and framing" in prompt
-                        and "The stance above wins over any wish about pose." in prompt
-                        and "A pose asked for in <change_request> replaces the pose" not in prompt
-                    )
-                try:
-                    wishes = json.loads(
-                        prompt.split("<preview_preferences>\n", 1)[1].split(
-                            "\n</preview_preferences>", 1
-                        )[0]
-                    )
-                except (IndexError, ValueError):
-                    wishes = None
-                if not valid or wishes != [
-                    "Look thinner",
-                    "Look away from the camera",
-                    "Jackets zipped",
-                ]:
-                    self.send_error(
-                        422, "The selected clothing and wishes did not reach the picture"
-                    )
-                    return
-                if dressed_start:
-                    self.server.dressed_pending = True
-            if '<change_request>\n"Stand tall"\n</change_request>' in prompt:
-                try:
-                    garments = json.loads(
-                        prompt.split("<garment_data>\n", 1)[1].split("\n</garment_data>", 1)[0]
-                    )
-                    valid = (
-                        {piece["type"] for piece in garments} == {"t-shirt", "jeans"}
-                        if isinstance(garments, list)
-                        else garments["type"] == "robe"
-                    )
-                except (IndexError, KeyError, TypeError, ValueError):
-                    valid = False
-                if not valid:
-                    self.send_error(422, "The selected garments did not reach the picture")
-                    return
-            picture = BytesIO()
-            Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
-            encoded = base64.b64encode(picture.getvalue()).decode()
-            self.respond(
+        if self.path == "/reply":
+            config = json.loads(body)
+            self.server.ai_reply = config["content"]
+            self.server.ai_failures = config["failures"]
+            self.server.ai_events = []
+            self.respond({"ok": True})
+            return
+        if self.path == "/hold":
+            self.server.ai_release.clear()
+            self.respond({"ok": True})
+            return
+        if self.path == "/release":
+            self.server.ai_release.set()
+            self.respond({"ok": True})
+            return
+        if self.path == "/nightly-notifications":
+            self.server.messages.append(body.decode())
+            self.server.deliveries.append(
                 {
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [
-                                    {"text": "REFUSED: I cannot make that change"},
-                                    {"inlineData": {"data": encoded}},
-                                ]
-                            },
-                            "finishReason": "STOP",
-                        }
-                    ]
+                    "body": body.decode(),
+                    "title": self.headers.get("Title"),
+                    "click": self.headers.get("Click"),
                 }
             )
+        elif self.path in ("/hooks/nightly", "/--/api/v2/push/send"):
+            self.server.pushes.append({"path": self.path, "payload": json.loads(body)})
+            self.respond({"data": {"status": "ok", "id": "nightly"}})
             return
-        content = "{}"
-        payload = json.loads(body)
-        for message in payload.get("messages", []):
-            if message.get("role") == "user":
-                try:
-                    note = json.loads(message["content"])
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(note, dict) and "note_kind" in note:
-                    shirt_setting = note["note"] == "Keep every shirt untucked"
-                    plan = json.dumps(
-                        {
-                            "add": [] if shirt_setting else [note["note"]],
-                            "change": [],
-                            "drop": [],
-                            "restore": [],
-                            "shirts": "untucked" if shirt_setting else None,
-                        }
-                    )
-                    content = f"```json\n{plan}\n```"
-        self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+        elif self.path.startswith("/v1beta/models/"):
+            picture = BytesIO()
+            Image.new("RGB", (600, 600), "purple").save(picture, format="JPEG")
+            image = base64.b64encode(picture.getvalue()).decode()
+            self.respond(
+                {"candidates": [{"content": {"parts": [{"inlineData": {"data": image}}]}}]}
+            )
+            return
+        elif self.path.startswith("/v1/"):
+            if not self.server.ai_release.wait(HANG_CEILING):
+                self.send_error(503, "AI stand-in was not released")
+                return
+            if self.server.ai_failures:
+                self.server.ai_failures -= 1
+                self.server.ai_events.append(503)
+                self.send_error(503, "Temporary stand-in failure")
+                return
+            self.server.ai_events.append(200)
+        self.respond(
+            {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
+        )
 
     def respond(self, payload):
         body = json.dumps(payload).encode()
@@ -215,6 +172,31 @@ class AIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+class MailHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 nightly ESMTP\r\n")
+        while line := self.rfile.readline():
+            verb = line.split(b" ", 1)[0].strip().upper()
+            if verb == b"EHLO":
+                self.wfile.write(b"250-nightly\r\n250 AUTH PLAIN\r\n")
+            elif verb == b"AUTH":
+                self.wfile.write(b"235 accepted\r\n")
+            elif verb == b"DATA":
+                self.wfile.write(b"354 send message\r\n")
+                content = []
+                while (line := self.rfile.readline()) != b".\r\n":
+                    if not line:
+                        return
+                    content.append(line)
+                self.server.mail.append(b"".join(content).decode("utf-8"))
+                self.wfile.write(b"250 queued\r\n")
+            elif verb == b"QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"250 ok\r\n")
 
 
 def unused_port():
@@ -234,7 +216,7 @@ async def database_command(database_url, statement):
 
 
 def wait_until_ready(address, processes, log_file):
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    deadline = time.monotonic() + HANG_CEILING
     with httpx.Client(timeout=1, trust_env=False) as client:
         while time.monotonic() < deadline:
             if any(process.poll() is not None for process in processes):
@@ -252,6 +234,7 @@ def wait_until_ready(address, processes, log_file):
 
 @pytest.fixture(scope="session")
 def server():
+    global stub_address
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
         parsed = urlsplit(supplied)
@@ -294,8 +277,23 @@ def server():
     with tempfile.TemporaryDirectory(prefix="wardrowbe-nightly-") as temporary:
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
+        stub.messages = []
+        stub.deliveries = []
+        stub.pushes = []
+        stub.mail = []
+        stub.ai_reply = "{}"
+        stub.ai_failures = 0
+        stub.ai_events = []
+        stub.ai_release = threading.Event()
+        stub.ai_release.set()
+        stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
+        mail = socketserver.ThreadingTCPServer(("127.0.0.1", 0), MailHandler)
+        mail.daemon_threads = True
+        mail.mail = stub.mail
+        mail_thread = threading.Thread(target=mail.serve_forever, daemon=True)
+        mail_thread.start()
         port = unused_port()
         address = f"http://127.0.0.1:{port}"
         denied = directory / "blocked.txt"
@@ -311,13 +309,22 @@ def server():
             "DEBUG": "true",
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
+            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
             "AI_IMAGE_MODEL": "nightly",
-            "AI_API_KEY": "nightly-test-key",
+            "AI_PREVIEW_MODEL": "nightly",
+            "AI_API_KEY": "nightly",
+            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
+            "SMTP_HOST": "127.0.0.1",
+            "SMTP_PORT": str(mail.server_address[1]),
+            "SMTP_USER": "nightly@example.com",
+            "SMTP_PASSWORD": "nightly",
+            "SMTP_FROM_EMAIL": "nightly@example.com",
+            "SMTP_USE_TLS": "false",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
-            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
+            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port},{mail.server_address[1]}",
             "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
         }
@@ -391,9 +398,17 @@ def server():
             stub.shutdown()
             stub.server_close()
             stub_thread.join()
+            mail.shutdown()
+            mail.server_close()
+            mail_thread.join()
             if database_created:
                 asyncio.run(
                     database_command(database_url, f'DROP DATABASE "{database_name}" WITH (FORCE)')
                 )
             if denied.exists():
                 pytest.fail(denied.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def notification_stub(server):
+    return stub_address

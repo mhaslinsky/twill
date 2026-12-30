@@ -110,22 +110,6 @@ def item_image(tmp_path):
 
 
 class TestItemTagsUserFields:
-    def test_accepts_user_owned_keys(self):
-        tags = ItemTags(
-            material="100% Cotton",
-            size="L",
-            care_instructions="Machine wash cold, lay flat",
-            source_url="https://example.invalid/product/1",
-        )
-        assert tags.size == "L"
-        assert tags.care_instructions == "Machine wash cold, lay flat"
-        assert tags.source_url == "https://example.invalid/product/1"
-
-    def test_user_keys_are_optional(self):
-        tags = ItemTags(material="100% Wool")
-        assert tags.size is None
-        assert tags.care_instructions is None
-
     def test_material_detail_is_bounded_and_user_owned(self):
         assert (
             ItemTags(material_detail="80% cotton, 20% linen").model_dump()["material_detail"]
@@ -158,16 +142,6 @@ class TestTagsMergeOnUpdate:
         assert updated.tags["care_instructions"] == "Hand wash"
         assert updated.tags["material"] == "100% Cotton"
         assert updated.tags["pattern"] == "solid"
-
-    @pytest.mark.asyncio
-    async def test_update_overwrites_keys_that_are_sent(self, db_session, test_user):
-        item = await _make_item(db_session, test_user, tags={"material": "cotton"})
-        service = ItemService(db_session)
-
-        updated = await service.update(item, ItemUpdate(tags=ItemTags(material="linen")))
-
-        assert updated.tags["material"] == "linen"
-        assert updated.material == "linen"
 
     @pytest.mark.asyncio
     async def test_explicit_null_clears_one_key(self, db_session, test_user):

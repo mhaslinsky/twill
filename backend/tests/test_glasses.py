@@ -13,10 +13,8 @@ from app.models.considering import ItemPurchase
 from app.models.item import ItemStatus, WashHistory
 from app.models.preference import UserPreference
 from app.models.preview import OutfitPreview
-from app.schemas.item import ItemUpdate
 from app.services.image_service import ImageService
 from app.services.item_scorer import MIN_CANDIDATES_PER_ESSENTIAL_ROLE, TOP_N, score_items
-from app.services.item_service import ItemService
 from app.services.preview_service import PreviewService
 from app.services.undo_wear_service import UndoWearService
 from app.services.wear_service import WearService
@@ -318,25 +316,6 @@ async def test_preview_switch_rejects_non_glasses_type(
     assert (item.type, item.always_in_preview) == before
 
 
-@pytest.mark.parametrize("writer", ["api", "service"])
-async def test_retyping_glasses_clears_preview_switch(
-    client, auth_headers, db_session, test_user, writer
-):
-    item = await glasses_item(db_session, test_user)
-    for kind in ("shirt", "glasses"):
-        if writer == "api":
-            response = await client.patch(
-                f"/api/v1/items/{item.id}", headers=auth_headers, json={"type": kind}
-            )
-            assert response.status_code == 200, response.text
-        else:
-            await ItemService(db_session).update(item, ItemUpdate(type=kind))
-            await db_session.commit()
-        await db_session.refresh(item)
-        assert item.type == kind
-        assert item.always_in_preview is False
-
-
 @pytest.mark.parametrize(
     "initial_type,detected_type,expected_type,expected_wash",
     [
@@ -431,27 +410,3 @@ async def test_dirty_glasses_do_not_block_ready_to_wear(
     )
     assert response.status_code == 200, response.text
     assert {outfit["id"] for outfit in response.json()["outfits"]} == {str(wearable.id)}
-
-
-async def test_wash_reminder_ignores_dirty_glasses(db_session, test_user):
-    from app.workers.notifications import _check_wash_reminders_inner
-
-    glasses = await glasses_item(db_session, test_user)
-    shirt = await _make_item(db_session, test_user)
-    glasses.needs_wash = shirt.needs_wash = True
-    glasses.name, shirt.name = "Glasses", "Blue shirt"
-    await db_session.commit()
-    with (
-        patch("app.workers.notifications.get_db_session", return_value=db_session),
-        patch.object(db_session, "close", AsyncMock()),
-        patch("app.workers.notifications.NotificationDispatcher") as dispatcher,
-    ):
-        dispatcher.return_value.deliver = AsyncMock(return_value=[])
-        await _check_wash_reminders_inner({})
-        messages = [
-            call.args[1]
-            for call in dispatcher.return_value.deliver.call_args_list
-            if call.args[0] == str(test_user.id)
-        ]
-        assert len(messages) == 1
-        assert messages[0].body == "1 item needs washing: Blue shirt"

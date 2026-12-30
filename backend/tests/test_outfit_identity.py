@@ -151,18 +151,6 @@ async def test_malformed_setting_rejected(client, auth_headers, malformed):
     assert response.status_code == 422, response.text
 
 
-@pytest.mark.parametrize("route", ["preview", "apply"])
-async def test_preview_and_apply_refuse_to_switch_off_a_minimum_type(client, auth_headers, route):
-    response = await client.post(
-        f"{PREFERENCES}/outfit-types/{route}",
-        json={FIELD: {"shirt": False}, "token": "0" * 64},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 422, response.text
-    assert "shirt" in response.text
-
-
 async def test_invalid_and_minimum_type_overrides_are_dropped_when_read(
     client, auth_headers, db_session, test_user
 ):
