@@ -439,6 +439,78 @@ def test_choose_between_suggested_socks(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_pairing_rules_change_a_suggestion(account):
+    def piece(kind, label):
+        made = add_piece(account, kind, label=label)
+        return request(
+            account, "PATCH", f"/items/{made['id']}", json={"name": f"Nightly rule {label}"}
+        )
+
+    tee = piece("t-shirt", "tee")
+    alternate_tee = piece("t-shirt", "alternate")
+    jeans = piece("jeans", "jeans")
+    pants = piece("pants", "pants")
+    shoes = piece("sneakers", "shoes")
+    hat = piece("hat", "hat")
+    never = request(
+        account,
+        "POST",
+        f"/items/{tee['id']}/rules",
+        expected=201,
+        json={"kind": "never", "target_item_id": jeans["id"]},
+    )
+    with_hat = request(
+        account,
+        "POST",
+        f"/items/{tee['id']}/rules",
+        expected=201,
+        json={"kind": "with", "target_item_id": hat["id"]},
+    )
+    body = {
+        "occasion": "casual",
+        "mood": "Pair my outfit",
+        "weather_override": {"temperature": 20, "condition": "clear"},
+    }
+    options = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert {item["id"] for item in options[0]["items"]} == {
+        tee["id"],
+        pants["id"],
+        shoes["id"],
+        hat["id"],
+    }
+    pinned = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"include_items": [jeans["id"]]}
+    )
+    assert {item["id"] for item in pinned[0]["items"]} == {
+        alternate_tee["id"],
+        jeans["id"],
+        shoes["id"],
+    }
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{with_hat['id']}", expected=204)
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{never['id']}", expected=204)
+    request(account, "POST", f"/suggestions/{pinned[0]['suggestion_id']}/skip")
+    request(account, "POST", f"/items/{pants['id']}/in-the-wash")
+    never_type = request(
+        account,
+        "POST",
+        f"/items/{tee['id']}/rules",
+        expected=201,
+        json={"kind": "never", "target_type": "jeans"},
+    )
+    swapped = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert {item["id"] for item in swapped[0]["items"]} == {
+        alternate_tee["id"],
+        jeans["id"],
+        shoes["id"],
+    }
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{never_type['id']}", expected=204)
+    assert request(account, "GET", f"/items/{tee['id']}/rules") == []
+    ordinary = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert {item["id"] for item in ordinary[0]["items"]} == {tee["id"], jeans["id"], shoes["id"]}
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_feedback_and_rules_shape_the_next_suggestion(account):
     shirt = add_piece(account, "shirt")
     shirt = request(

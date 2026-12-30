@@ -139,7 +139,18 @@ class AIHandler(BaseHTTPRequestHandler):
         entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
         numbers = [int(number) for number, _ in entries]
         socks = [int(number) for number, name in entries if name == "socks"]
-        if any(
+        if "Pair my outfit" in prompt:
+            number_for = {name: int(number) for number, name in entries}
+            content = json.dumps(
+                {
+                    "items": [
+                        number_for["rule tee"],
+                        number_for["rule jeans"],
+                        number_for["rule shoes"],
+                    ]
+                }
+            )
+        elif any(
             phrase in prompt
             for phrase in (
                 "Check my style notes",
