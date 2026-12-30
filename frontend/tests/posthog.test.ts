@@ -4,18 +4,15 @@ import { initializePostHog, isUnmaskedHost, recordingOptions } from '@/lib/posth
 const { init } = vi.hoisted(() => ({ init: vi.fn() }));
 vi.mock('posthog-js', () => ({ default: { init } }));
 
-it('ignores a bare wildcard suffix even on a hostname with a trailing dot', () => {
-  for (const host of ['example.com.', 'example.com', '*.', '.', '']) {
-    expect(isUnmaskedHost(host, ' *. ')).toBe(false);
-  }
-});
-
 it('without a key PostHog does not initialize', async () => {
   expect(await initializePostHog({}, 'masked.example')).toBeUndefined();
   expect(init).not.toHaveBeenCalled();
 });
 
 it('unmasked hosts embed photos and record typed text; other hosts block images and mask measurements and inputs', async () => {
+  for (const host of ['example.com.', 'example.com', '*.', '.', '']) {
+    expect(isUnmaskedHost(host, ' *. ')).toBe(false);
+  }
   const unmasked = { maskAllInputs: false, blockSelector: '[data-posthog-secret]', recordBody: false, recordHeaders: false, inlineImages: true, dataURLOptions: { type: 'image/webp', quality: 0.6 } };
   document.body.innerHTML = '<img><input data-posthog-secret value="wbt_secret"><input value="Mike">';
   const unmaskedBlocked = Array.from(document.querySelectorAll(recordingOptions('any.example', '*').blockSelector!));

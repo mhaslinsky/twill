@@ -23,12 +23,15 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 describe("useNtfyDefaults", () => {
-  it("reads the defaults through the authenticated api client", async () => {
+  it("reads defaults through the authenticated client only when enabled", async () => {
+    vi.mocked(api.get).mockClear();
     vi.mocked(api.get).mockResolvedValueOnce({
       server: "https://ntfy.sh",
       has_token: true,
     });
 
+    renderHook(() => useNtfyDefaults(false), { wrapper });
+    expect(api.get).not.toHaveBeenCalled();
     const { result } = renderHook(() => useNtfyDefaults(), { wrapper });
 
     await waitFor(() =>
@@ -40,11 +43,4 @@ describe("useNtfyDefaults", () => {
     expect(api.get).toHaveBeenCalledWith("/notifications/defaults/ntfy");
   });
 
-  it("does not fetch while disabled", () => {
-    vi.mocked(api.get).mockClear();
-
-    renderHook(() => useNtfyDefaults(false), { wrapper });
-
-    expect(api.get).not.toHaveBeenCalled();
-  });
 });

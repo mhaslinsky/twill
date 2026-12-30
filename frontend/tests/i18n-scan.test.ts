@@ -22,18 +22,15 @@ describe('i18n scan', () => {
     },
   )
 
-  it('flags a literal wrapped in an expression or a plain template', () => {
+  it('flags literals in expressions and templates', () => {
     expect(kinds('const A = () => <img alt={"photo"} />')).toEqual([['attr:alt', 'photo']])
     expect(kinds('const A = () => <img alt={`photo`} />')).toEqual([['attr:alt', 'photo']])
-  })
-
-  it('flags the literal text of a template with substitutions', () => {
     expect(kinds('const A = ({ n }) => <img alt={`Photo of ${n}`} />')).toEqual([
       ['attr:alt', 'Photo of'],
     ])
   })
 
-  it('leaves translated, symbolic and brand attribute values alone', () => {
+  it('leaves translated, symbolic, brand and non-text attributes alone', () => {
     expect(
       kinds(`const A = ({ t }) => (
         <>
@@ -42,6 +39,7 @@ describe('i18n scan', () => {
           <span aria-label="Twill" />
           <span title="--" />
           <img alt={\`\${name}\`} />
+          <div className="required" data-state="open" />
         </>
       )`),
     ).toEqual([])
@@ -54,7 +52,4 @@ describe('i18n scan', () => {
     ])
   })
 
-  it('still treats identifier-like literals as non-copy outside the text attributes', () => {
-    expect(kinds('const A = () => <div className="required" data-state="open" />')).toEqual([])
-  })
 })

@@ -14,11 +14,8 @@ function backendExtensions(): string[] {
 }
 
 describe('accepted image types', () => {
-  it('match the extensions the backend accepts', () => {
+  it('match backend extensions in the type map and native inputs', () => {
     expect(Object.values(ACCEPTED_IMAGE_TYPES).flat().sort()).toEqual(backendExtensions().sort())
-  })
-
-  it('give native file inputs the same extension list', () => {
     expect(ACCEPTED_IMAGE_INPUT.split(',').sort()).toEqual(backendExtensions().sort())
   })
 

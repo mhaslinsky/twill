@@ -111,19 +111,6 @@ describe('extension draft isolation and save', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw TypeError('redirect rejected'); }));
     await expect(handleMessage(message('load'), sender)).rejects.toThrow('request');
   });
-  it('allows retry after a definite 429 rejection and cancel after 400', async () => {
-    const original = fetch;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => options.method === 'POST' ? json({}, 429) : original(url, options)));
-    await expect(handleMessage(message('save'), sender)).rejects.toThrow('rate');
-    expect(records.get(reference).creating).toBe(false);
-    vi.stubGlobal('fetch', original);
-    await expect(handleMessage(message('save'), sender)).resolves.toMatchObject({ saved: true });
-    expect(creates).toBe(1);
-    records.set(reference, { capture, owner, tab: 7 });
-    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => options.method === 'POST' ? json({}, 400) : original(url, options)));
-    await expect(handleMessage(message('save'), sender)).rejects.toThrow('request');
-    await expect(handleMessage(message('cancel'), sender)).resolves.toEqual({ cancelled: true });
-  });
   it.each([true, false])('discards a checked partial or uncertain draft without deleting an item: %s', async partial => {
     records.set(reference, { capture, owner, tab: 7, ...(partial ? { item: 'created-item' } : { creating: true }) });
     await expect(handleMessage(message('discard'), sender)).resolves.toEqual({ discarded: true });
@@ -165,18 +152,18 @@ describe('extension draft isolation and save', () => {
     expect(records.get(reference).creating).toBe(true);
   });
 
-  it.each([400, 413])('retries once and permits Cancel after pre-commit HTTP %s', async status => {
+  it.each([400, 413, 429])('retries once and permits Cancel after pre-commit HTTP %s', async status => {
     const original = fetch;
     const rejected = vi.fn(async (url: string, options: RequestInit) => options.method === 'POST' ? json({}, status) : original(url, options));
     vi.stubGlobal('fetch', rejected);
-    expect(await send(message('save'), sender)).toEqual({ error: 'request' });
+    expect(await send(message('save'), sender)).toEqual({ error: status === 429 ? 'rate' : 'request' });
     expect(records.get(reference).creating).toBe(false);
     vi.stubGlobal('fetch', original);
     expect(await send(message('save'), sender)).toEqual({ value: { saved: true, item: 'created-item' } });
     expect(creates).toBe(1);
     records.set(reference, { capture, owner, tab: 7 });
     vi.stubGlobal('fetch', rejected);
-    expect(await send(message('save'), sender)).toEqual({ error: 'request' });
+    expect(await send(message('save'), sender)).toEqual({ error: status === 429 ? 'rate' : 'request' });
     expect(await send(message('cancel'), sender)).toEqual({ value: { cancelled: true } });
     expect(records.has(reference)).toBe(false);
     expect(creates).toBe(1);

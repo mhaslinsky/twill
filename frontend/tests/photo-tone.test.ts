@@ -13,16 +13,14 @@ const word = (corner: Word['corner'], first: Rgb, second = first, large = false)
 })
 
 describe('words on a picture', () => {
-  it('take dark ink on a light corner and light ink on a dark one, with no shade', () => {
+  it('take dark ink on light corners and light ink on dark ones, with no shade', () => {
     expect(judge([word('tl', LIGHT), word('br', DARK)], SHADE)).toEqual({ tl: 'dark', br: 'light', top: 0, bottom: 0 })
+    expect(judge([word('tl', LIGHT), word('tr', DARK)], SHADE)).toEqual({ tl: 'dark', tr: 'light', top: 0, bottom: 0 })
   })
   it('shade a whole edge when one of its corners is mixed, and leave the other edge', () => {
     const result = judge([word('tl', LIGHT, DARK), word('tr', LIGHT), word('bl', LIGHT)], SHADE)
     expect(result).toMatchObject({ tl: 'light', tr: 'light', bl: 'dark', bottom: 0 })
     expect(result.top).toBeGreaterThan(0)
-  })
-  it('give two corners of one edge their own inks, with no shade, where each reads', () => {
-    expect(judge([word('tl', LIGHT), word('tr', DARK)], SHADE)).toEqual({ tl: 'dark', tr: 'light', top: 0, bottom: 0 })
   })
   it('use the other ink on the whole edge before shading, where it reads everywhere', () => {
     const gray: Rgb = [117, 117, 117]

@@ -112,18 +112,14 @@ const rows: Row[] = [
   },
 ]
 
-describe('zero acceptance rate and rating', () => {
-  it.each(rows)('$page page shows 0 as data', ({ Page, setup, hasData, noData }) => {
+describe('acceptance rate and rating', () => {
+  it.each(rows)('$page page distinguishes zero from missing data', ({ Page, setup, hasData, noData }) => {
     setup(0, 0)
-    render(<Page />)
+    const { unmount } = render(<Page />)
 
     hasData.forEach((key) => expect(screen.getByText(key)).toBeInTheDocument())
     noData.forEach((key) => expect(screen.queryByText(key)).not.toBeInTheDocument())
-  })
-})
-
-describe('null acceptance rate and rating', () => {
-  it.each(rows)('$page page shows no data', ({ Page, setup, hasData, noData }) => {
+    unmount()
     setup(null, null)
     render(<Page />)
 

@@ -112,27 +112,20 @@ describe('ItemUsage', () => {
     })
   })
 
-  it('lists each outfit with a link to its page', async () => {
+  it('lists outfit links and labels only saved outfits as Lookbook', async () => {
     mockApi({
-      outfits: () =>
-        page(
-          'outfits',
-          [
-            outfit('o1', 'Office look', '2026-12-01'),
-            { ...outfit('o2', 'Weekend', null), saved_at: '2026-10-01' },
-            // As after the cutover: no planned date, worn, never saved.
-            { ...outfit('o3', 'Errands', null), feedback: { worn_at: '2026-09-14' } },
-          ],
-          1,
-          3,
-        ),
+      outfits: () => page('outfits', [
+        outfit('o1', 'Office look', '2026-12-01'),
+        { ...outfit('o2', 'Weekend', null), saved_at: '2026-10-01' },
+        // As after the cutover: no planned date, worn, never saved.
+        { ...outfit('o3', 'Errands', null), feedback: { worn_at: '2026-09-14' } },
+        outfit('o4', 'Never saved', null),
+      ], 1, 4),
     })
 
     renderUsage()
 
-    const outfits = await screen.findByRole('list', {
-      name: 'Outfits (3)',
-    })
+    const outfits = await screen.findByRole('list', { name: 'Outfits (4)' })
     expect(within(outfits).getByRole('link', { name: /Office look/ })).toHaveAttribute(
       'href',
       '/dashboard/outfits/o1',
@@ -145,29 +138,11 @@ describe('ItemUsage', () => {
     const errands = within(outfits).getByRole('link', { name: /Errands/ })
     expect(errands).toHaveTextContent(/Sep 14, 2026|9\/14\/2026/)
     expect(errands).not.toHaveTextContent(usage.lookbook)
-    expect(screen.getByText('Outfits (3)')).toBeInTheDocument()
-  })
-
-  it('says Lookbook for an undated outfit only when it was saved', async () => {
-    mockApi({
-      outfits: () =>
-        page(
-          'outfits',
-          [
-            { ...outfit('o1', 'Saved look', null), saved_at: '2026-12-01T00:00:00Z' },
-            outfit('o2', 'Never saved', null),
-          ],
-          1,
-          2,
-        ),
-    })
-
-    renderUsage()
-
-    const saved = await screen.findByRole('link', { name: /Saved look/ })
+    const saved = within(outfits).getByRole('link', { name: /Weekend/ })
     expect(within(saved).getByText(usage.lookbook)).toBeInTheDocument()
     const unsaved = screen.getByRole('link', { name: /Never saved/ })
     expect(within(unsaved).queryByText(usage.lookbook)).not.toBeInTheDocument()
+    expect(screen.getByText('Outfits (4)')).toBeInTheDocument()
   })
 
   it('loads the next page of outfits on request', async () => {

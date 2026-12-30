@@ -90,25 +90,17 @@ beforeEach(() => {
 })
 
 describe('leg length and sock height', () => {
-  it('shows a guess on the item page as automatic', () => {
-    open(chinos)
-    expect(screen.getByText('Leg length').parentElement).toHaveTextContent('Automatic: Cropped')
-    expect(screen.queryByText('Sock height')).not.toBeInTheDocument()
-  })
-
-  it('shows a choice without the word automatic', () => {
-    open(socks)
-    expect(screen.getByText('Sock height').parentElement).toHaveTextContent('Sock heightCrew')
-  })
-
   it('shows neither on other pieces', () => {
     open({ ...chinos, type: 'skirt', leg_length: null } as Item, { edit: true })
     expect(screen.queryByLabelText('Leg length')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Sock height')).not.toBeInTheDocument()
   })
 
-  it('starts the form on the guess and saves a correction', async () => {
-    open(chinos, { edit: true })
+  it('shows the automatic guess and saves a correction', async () => {
+    open(chinos)
+    expect(screen.getByText('Leg length').parentElement).toHaveTextContent('Automatic: Cropped')
+    expect(screen.queryByText('Sock height')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTitle(messages.wardrobe.itemDetail.actions.editItem))
     expect(screen.getByLabelText('Leg length')).toHaveTextContent('Automatic: Cropped')
     pick('Leg length', 'Full length')
     expect(await savedTags()).toEqual({ leg_length: 'full' })
@@ -120,8 +112,10 @@ describe('leg length and sock height', () => {
     expect(await savedTags()).toEqual({ leg_length: 'cropped' })
   })
 
-  it('goes back to automatic with a null', async () => {
-    open(socks, { edit: true })
+  it('shows a chosen sock height and returns to automatic with a null', async () => {
+    open(socks)
+    expect(screen.getByText('Sock height').parentElement).toHaveTextContent('Sock heightCrew')
+    fireEvent.click(screen.getByTitle(messages.wardrobe.itemDetail.actions.editItem))
     expect(screen.getByLabelText('Sock height')).toHaveTextContent('Crew')
     pick('Sock height', 'Automatic')
     expect(await savedTags()).toEqual({ sock_height: null })
