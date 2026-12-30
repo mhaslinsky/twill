@@ -6,8 +6,9 @@ queue_rules:
     queue_conditions:
       - base = main
       - check-success = ci-result
-      # Workflow changes are read, then merged by hand.
+      # Changes to the workflows and their scripts are read, then merged by hand.
       - '-files ~= ^\.github/'
+      - '-files ~= ^scripts/ci-'
     merge_conditions:
       - check-success = ci-result
       # The nightly journeys run only on pull requests that change them.
