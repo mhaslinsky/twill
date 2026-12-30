@@ -247,12 +247,15 @@ def test_follow_a_personal_outfit_rule(account):
         )["hints"]
         == []
     )
-    assert request(
-        account,
-        "GET",
-        "/outfit-hints",
-        params={"items": [cropped["id"], low_shoes["id"], low_socks["id"]]},
-    )["hints"] == []
+    assert (
+        request(
+            account,
+            "GET",
+            "/outfit-hints",
+            params={"items": [cropped["id"], low_shoes["id"], low_socks["id"]]},
+        )["hints"]
+        == []
+    )
     assert (
         request(
             account, "GET", "/outfit-hints", params={"items": [cropped["id"], ankle_socks["id"]]}
