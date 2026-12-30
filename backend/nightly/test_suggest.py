@@ -1010,6 +1010,14 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
         request(account, "GET", "/users/me/preferences")["standing_rules"]
         == preferences["standing_rules"]
     )
+    assert not request(account, "GET", "/users/me")["body_measurements"]
+    profile = request(
+        account,
+        "PATCH",
+        "/users/me",
+        json={"body_measurements": {"dress_size": "8", "shoe_size": "10"}},
+    )
+    assert profile["body_measurements"] == {"dress_size": "8", "shoe_size": "10"}
     after = request(account, "POST", "/outfits/suggest-options", json=body)
     assert len(after) == 1
     assert {piece["id"] for piece in after[0]["items"]} == {

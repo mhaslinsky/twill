@@ -404,6 +404,7 @@ class AIHandler(BaseHTTPRequestHandler):
                         "Oxford",
                         "blue",
                         "shirt",
+                        "- Body: dress size 8, shoe size 10",
                     )
                 )
             shoe = "preferred shoes" if has_preferences else "other shoes"
