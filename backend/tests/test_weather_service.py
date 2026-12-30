@@ -231,6 +231,18 @@ class TestGetCurrentWeather:
             with pytest.raises(WeatherServiceError, match=message):
                 await getattr(weather_service, method)(40.71, -74.01)
 
+    @pytest.mark.asyncio
+    async def test_handles_missing_hourly_precipitation(self, weather_service, mock_redis):
+        response_data = {
+            "current": SAMPLE_API_RESPONSE["current"],
+            "hourly": {"precipitation_probability": []},
+        }
+        mock_response = _mock_response(json_data=response_data)
+        with patch("httpx.AsyncClient.get", return_value=mock_response):
+            result = await weather_service.get_current_weather(40.71, -74.01)
+
+        assert result.precipitation_chance == 0
+
 
 class TestGetCurrentWeatherRange:
     @pytest.mark.parametrize(

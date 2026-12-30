@@ -493,6 +493,19 @@ class TestMultiOutfitParse:
         assert "items" in result[0]
 
 
+class TestFormatItemsEnriched:
+    def test_pair_annotation(self):
+        service = RecommendationService.__new__(RecommendationService)
+        item1 = _make_item()
+        item2 = _make_item()
+        scored = [ScoredItem(item=item1), ScoredItem(item=item2)]
+        pairs = {item1.id: [item2.id]}
+        today = date(2026, 3, 8)
+
+        text, _ = service._format_items_for_prompt(scored, pairs, today)
+        assert "pairs well with:" in text
+
+
 class TestFormatPrefsOccasion:
     def test_occasion_insights(self):
         service = RecommendationService.__new__(RecommendationService)
@@ -504,6 +517,15 @@ class TestFormatPrefsOccasion:
         text = service._format_preferences_for_prompt(None, learned, None, None, occasion="work")
         assert "For work, user prefers: blue, gray" in text
         assert "Low success rate" in text
+
+
+class TestFormatPrefsBody:
+    def test_dress_size_included(self):
+        service = RecommendationService.__new__(RecommendationService)
+        text = service._format_preferences_for_prompt(
+            None, body_measurements={"dress_size": "8", "shoe_size": "10"}
+        )
+        assert "- Body: dress size 8, shoe size 10" in text
 
 
 class TestIncludeItems:
