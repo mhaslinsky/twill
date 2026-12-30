@@ -343,6 +343,9 @@ def test_add_and_rotate_photo(account, local_ai, server):
     )
     detection = request(account, "POST", f"/items/{item_id}/detect-garments")
     assert len(detection["garments"]) == MAX_GARMENTS
+    assert all(
+        garment["width"] > 0.02 and garment["height"] > 0.02 for garment in detection["garments"]
+    )
     garment = detection["garments"][0]
     assert garment["type"] == "unknown"
     assert garment["colors"] == ["blue"]
