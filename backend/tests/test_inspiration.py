@@ -192,6 +192,25 @@ async def match_shirt(inspiration, db_session):
     return shirt
 
 
+async def test_import_writes_explicit_image_and_inspiration_suggestion(inspiration, db_session):
+    shirt = await match_shirt(inspiration, db_session)
+    response = await upload_look(inspiration)
+    look = await db_session.get(InspirationImport, UUID(response["id"]))
+    outfit = await db_session.get(Outfit, look.outfit_id)
+    assert outfit.id == UUID(response["outfit_id"])
+    assert outfit.saved_at is not None
+    assert outfit.image_path == look.image_path
+    assert (inspiration.path / look.image_path).is_file()
+    assert look.payload["slots"][0]["item_id"] == str(shirt.id)
+    suggestion = await db_session.scalar(
+        select(OutfitSuggestion).where(OutfitSuggestion.outfit_id == outfit.id)
+    )
+    assert suggestion.origin == "inspiration"
+    assert suggestion.proposed_items == [
+        {"item_id": str(shirt.id), "position": 0, "layer_type": None}
+    ]
+
+
 @pytest.mark.usefixtures("before_cutover")
 async def test_merged_import_keeps_its_original_list_entry_and_image(
     inspiration, client, auth_headers, db_session

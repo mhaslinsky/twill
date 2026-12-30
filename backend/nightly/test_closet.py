@@ -871,6 +871,13 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         assert sent.getpixel((25, 20))[0] > 200 and sent.getpixel((25, 80))[2] > 200
         request(account, "DELETE", f"/items/{uploaded['id']}", expected=204)
 
+    pending_example = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={"items": [black_pants["id"]], "occasion": "casual"},
+    )
     request(account, "PATCH", "/users/me", json={"location_lat": 40, "location_lon": -74})
     analysis = {
         "slots": [
@@ -911,6 +918,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     ]
     pending = request(account, "GET", "/outfits", params={"status": "pending"})
     assert look["outfit_id"] not in {entry["id"] for entry in pending["outfits"]}
+    assert pending_example["id"] in {entry["id"] for entry in pending["outfits"]}
 
 
 @pytest.mark.requires_ai
