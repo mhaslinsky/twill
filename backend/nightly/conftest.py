@@ -423,7 +423,10 @@ class AIHandler(BaseHTTPRequestHandler):
                         "- Body: dress size 8, shoe size 10",
                     )
                 )
-            shoe = "preferred shoes" if has_preferences else "other shoes"
+            unexpected_rejection = (
+                "Check my style notes" in prompt and "Pairings the user rejected" in prompt
+            )
+            shoe = "preferred shoes" if has_preferences or unexpected_rejection else "other shoes"
             content = json.dumps(
                 {
                     "items": [
