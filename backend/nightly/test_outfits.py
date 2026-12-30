@@ -284,7 +284,7 @@ def test_rate_a_look_before_and_after_wearing_it(account):
         expected=201,
         json={
             "items": [shoes["id"], jeans["id"], shirt["id"]],
-            "occasion": "casual",
+            "occasion": "work",
             "name": "Afternoon look",
             "season": "summer",
             "formality": "smart-casual",
@@ -295,7 +295,7 @@ def test_rate_a_look_before_and_after_wearing_it(account):
     assert (outfit["source"], outfit["name"], outfit["occasion"], outfit["scheduled_for"]) == (
         "manual",
         "Afternoon look",
-        "casual",
+        "work",
         None,
     )
     assert [item["type"] for item in outfit["items"]] == ["t-shirt", "jeans", "sneakers"]
@@ -311,6 +311,18 @@ def test_rate_a_look_before_and_after_wearing_it(account):
         assert refused.status_code == 409, refused.text
         assert refused.json()["detail"]["error_code"] == "NOT_WORN"
     assert request(account, "GET", f"/outfit-records/{outfit_id}")["rating"] is None
+    request(account, "PUT", f"/outfits/{outfit_id}/rating", json={"rating": 1})
+    profile = request(account, "GET", "/learning")["profile"]
+    assert (
+        next(color for color in profile["color_preferences"] if color["color"] == "navy")["score"]
+        < 0
+    )
+    assert (
+        next(pattern for pattern in profile["occasion_patterns"] if pattern["occasion"] == "work")[
+            "preferred_colors"
+        ]
+        == []
+    )
     rated = request(account, "PUT", f"/outfits/{outfit_id}/rating", json={"rating": 4})
     assert rated["rating"] == 4
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
