@@ -75,6 +75,19 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path.startswith("/v1beta/models/"):
+            if b"Block this look" in body:
+                self.respond({"promptFeedback": {"blockReason": "SAFETY"}})
+                return
+            payload = json.loads(body)
+            if payload.get("generationConfig", {}).get("responseModalities") == ["TEXT"]:
+                self.respond(
+                    {
+                        "candidates": [
+                            {"content": {"parts": [{"text": '```json\n["Shorten the hem"]\n```'}]}}
+                        ]
+                    }
+                )
+                return
             picture = BytesIO()
             Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
             encoded = base64.b64encode(picture.getvalue()).decode()
@@ -103,7 +116,7 @@ class AIHandler(BaseHTTPRequestHandler):
                 except (ValueError, TypeError):
                     continue
                 if isinstance(note, dict) and "note_kind" in note:
-                    content = json.dumps(
+                    plan = json.dumps(
                         {
                             "add": [note["note"]],
                             "change": [],
@@ -112,6 +125,7 @@ class AIHandler(BaseHTTPRequestHandler):
                             "shirts": None,
                         }
                     )
+                    content = f"```json\n{plan}\n```"
         self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
 
     def respond(self, payload):

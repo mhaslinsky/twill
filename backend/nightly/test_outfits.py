@@ -223,6 +223,23 @@ def test_draw_choose_and_remove_a_picture(account):
     drawn = request(account, "POST", preview_path, json={"note": "Stand tall"})
     assert drawn["medium_url"]
     wait_for_preference(account, "Stand tall")
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    while time.monotonic() < deadline:
+        calls = request(account, "GET", "/ai-calls")["items"]
+        image_calls = [call for call in calls if call["feature"] == "preview"]
+        if len(image_calls) >= 2:
+            break
+        Event().wait(0.1)
+    else:
+        pytest.fail("The two picture calls were not recorded")
+    assert len(image_calls) == 2
+    assert all(call["outcome"] == "success" for call in image_calls)
+    blocked = account.post(
+        f"/api/v1{preview_path}?regenerate=true", json={"note": "Block this look"}
+    )
+    assert blocked.status_code == 422, blocked.text
+    assert blocked.json()["detail"] == "PREVIEW_REFUSED"
+    assert request(account, "GET", preview_path)["image_url"] == drawn["image_url"]
     [record] = request(account, "GET", "/outfit-records")["outfits"]
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_url"] == drawn["medium_url"]
@@ -269,7 +286,32 @@ def test_draw_choose_and_remove_a_picture(account):
         assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
         image_url = drawn["image_url"].replace("/photos/", "/api/v1/", 1)
         assert account.get(image_url).status_code == 200
+    request(
+        account,
+        "PUT",
+        f"/outfits/{outfit_id}/photo",
+        files={"image": ("outfit.jpg", photo.getvalue(), "image/jpeg")},
+    )
+    comparison = request(account, "POST", f"{preview_path}/compare")
+    assert comparison["note"] == "Shorten the hem"
+    assert comparison["call_id"]
     request(account, "DELETE", preview_path, expected=204)
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_drawn"] is False
+
+    other = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={"items": [jeans["id"], jacket["id"]], "occasion": "casual"},
+    )
+    first_redraw = request(
+        account,
+        "POST",
+        f"/outfits/{other['id']}/preview?regenerate=true",
+        json={"note": "Look relaxed"},
+    )
+    assert first_redraw["image_url"]
+    wait_for_preference(account, "Look relaxed")
