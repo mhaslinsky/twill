@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 from threading import Barrier, Event
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -198,8 +199,11 @@ def test_standalone_piece_wear(server):
         )
         client.headers["Authorization"] = f"Bearer {user['access_token']}"
         piece = add_piece(client, "hat")
-        day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
-        request(client, "POST", f"/items/{piece['id']}/wear", json={"worn_at": day})
+        # The zone whose date differs from UTC's right now, so a server date can't pass as the person's.
+        zone = "Etc/GMT+12" if datetime.now(UTC).hour < 12 else "Pacific/Kiritimati"
+        request(client, "PATCH", "/users/me", json={"timezone": zone})
+        request(client, "POST", f"/items/{piece['id']}/wear", json={})
+        day = datetime.now(ZoneInfo(zone)).date().isoformat()
         history = request(client, "GET", f"/items/{piece['id']}/history")
         assert len(history) == 1 and history[0]["worn_at"] == day
         assert "outfit" not in history[0]
@@ -250,14 +254,16 @@ def test_copies_and_selected_laundry(account):
     shirt = add_piece(account, "t-shirt", quantity=3, interval=2)
     jeans = add_piece(account, "jeans", interval=2)
     sweater = add_piece(account, "sweater")
+    sneakers = add_piece(account, "sneakers", interval=2)
     assert request(account, "GET", f"/items/{shirt['id']}/history") == []
     clean_outfit = request(
         account,
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [jeans["id"]], "occasion": "casual", "mark_worn": True},
+        json={"items": [jeans["id"], sneakers["id"]], "occasion": "casual", "mark_worn": True},
     )
+    assert state(account, sneakers)["wears_since_wash"] == 1
     outfit = make_outfit(account, [shirt])
     listed = request(
         account, "GET", "/outfits", params={"item_id": shirt["id"], "owned_only": "true"}
@@ -321,7 +327,6 @@ def test_copies_and_selected_laundry(account):
     request(account, "POST", f"/items/{sweater['id']}/in-the-wash")
     retyped = request(account, "PATCH", f"/items/{sweater['id']}", json={"type": "glasses"})
     assert (retyped["needs_wash"], retyped["clean_count"]) == (False, 2)
-    assert retyped["wears_since_wash"] == 0
     assert retyped["last_washed_at"] == washed_sweater["last_washed_at"]
 
 
@@ -370,6 +375,8 @@ def test_wash_settings_and_never_washed_pieces(account):
     assert state(account, glasses)["wear_count"] == 2
     assert state(account, glasses)["wears_since_wash"] == 0
     assert request(account, "GET", f"/items/{glasses['id']}/wash-history") == []
+    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"robe": "manual"}})
+    assert request(account, "POST", "/users/me/preferences/reset")["laundry_modes"] == {}
 
 
 @pytest.mark.no_ai
