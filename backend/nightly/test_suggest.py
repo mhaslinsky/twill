@@ -1,11 +1,14 @@
+import json
 import time
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from threading import Event
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from PIL import Image
 from test_journeys import add_piece, make_outfit, new_account, request
 
 pytest_plugins = ("test_journeys",)
@@ -1071,7 +1074,7 @@ def test_pairing_rules_change_a_suggestion(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
-def test_choose_layers_for_the_day(account):
+def test_choose_layers_for_the_day(account, notification_stub):
     kinds = {
         "dress": "dress",
         "jumpsuit": "jumpsuit",
@@ -1129,6 +1132,54 @@ def test_choose_layers_for_the_day(account):
         ["skirt", "tights", "socks", "shoes"],
     )
     choose(["dress", "tights", "shoes"], ["dress", "tights", "shoes"])
+
+    request(account, "PATCH", "/users/me", json={"location_lat": 40.71, "location_lon": -74.01})
+    picture = BytesIO()
+    Image.new("RGB", (64, 64), "blue").save(picture, format="JPEG")
+
+    slot = {
+        "type": "t-shirt",
+        "color": "blue",
+        "fit": "regular",
+        "pattern": "solid",
+        "item_id": pieces["tee"],
+        "match_strength": 0.9,
+    }
+    reply = httpx.post(
+        f"{notification_stub}/reply",
+        json={
+            "content": json.dumps({"slots": [slot], "allowed_item_ids": [pieces["tee"]]}),
+            "failures": 0,
+        },
+        timeout=30,
+        trust_env=False,
+    )
+    reply.raise_for_status()
+    look = request(
+        account,
+        "POST",
+        "/inspiration",
+        expected=201,
+        files={"image": ("look.jpg", picture.getvalue(), "image/jpeg")},
+    )
+    assert [item["id"] for item in look["items"]] == [pieces["tee"]]
+    day = (account.nightly_today + timedelta(days=1)).isoformat()
+    authored = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={
+            "items": [item["id"] for item in look["items"]],
+            "occasion": "dinner",
+            "scheduled_for": day,
+        },
+    )
+    assert authored["id"] == look["outfit_id"]
+    cards = request(account, "GET", "/suggestions", params={"date": day})
+    assert [(card["outfit_id"], card["occasion"]) for card in cards] == [
+        (look["outfit_id"], "dinner")
+    ]
 
 
 @pytest.mark.requires_ai
