@@ -56,14 +56,20 @@ it('loads through pages hidden by the selected slot', async () => {
   await waitFor(() => expect(screen.getByText('Later socks')).toBeInTheDocument());
   expect(mock.page).toBe(2);
 });
-it('handles unknown types and empty results without hiding All items', () => {
-  mock.pages = [[{ id: 'unknown', name: 'Mystery', type: 'unknown' }]];
+it.each([
+  { name: 'unknown type', items: [{ id: 'unknown', name: 'Mystery', type: 'unknown' }] },
+  { name: 'empty wardrobe', items: [] },
+])('handles $name without requesting more pages', ({ items }) => {
+  mock.pages = [items];
   picker();
-  expect(screen.getByText('Mystery')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'slots.layers' }));
-  expect(screen.getByText('noItems')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'slots.all' }));
-  expect(screen.getByText('Mystery')).toBeInTheDocument();
+  if (items.length) {
+    expect(screen.getByText('Mystery')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'slots.layers' }));
+    expect(screen.getByText('noItems')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'slots.all' }));
+    expect(screen.getByText('Mystery')).toBeInTheDocument();
+  } else expect(screen.getByText('noItems')).toBeInTheDocument();
+  expect(mock.page).toBe(1);
 });
 it('lists hoodies under Layers and keeps them out of Jackets', () => {
   mock.pages = [[{ id: 'hoodie', name: 'Waffle hoodie', type: 'hoodie' },
@@ -73,13 +79,6 @@ it('lists hoodies under Layers and keeps them out of Jackets', () => {
   expect(screen.getByText('Bomber')).toBeInTheDocument();
   expect(screen.queryByText('Waffle hoodie')).not.toBeInTheDocument();
 });
-it('renders an empty wardrobe without requesting another page', () => {
-  mock.pages = [[]];
-  picker();
-  expect(screen.getByText('noItems')).toBeInTheDocument();
-  expect(mock.page).toBe(1);
-});
-
 it('keeps loaded pages when the initial search debounce would expire', async () => {
   vi.useFakeTimers();
   mock.pages = [mock.pages[0], [{ id: 'later', name: 'Later socks', type: 'socks' }]];

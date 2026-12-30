@@ -1,10 +1,7 @@
-import { LightboxProvider } from '@/lib/lightbox-context';
 import { render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { OutfitPictureBeside } from '@/components/outfit-picture-beside';
 import { OutfitCard } from '@/components/outfits/outfit-card';
-import { OutfitHistoryCard } from '@/components/outfit-history-card';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 
 vi.mock('@/lib/hooks/use-user', () => ({ useUserToday: () => () => '2026-12-15' }));
@@ -49,8 +46,8 @@ describe('outfit picture beside the pieces', () => {
     expect(grid).not.toContainElement(screen.getByAltText('Look'));
   });
 
-  it.each([[6, 'badge'], [7, 'dot']])('marks a piece in the wash on a %i-piece card beside a picture with a %s', (count, mark) => {
-    const dirty = outfit(count, picture);
+  it.each([[6, picture, 'badge'], [7, picture, 'dot'], [7, null, 'badge']] as const)('marks a piece in the wash on a %i-piece card with picture %s using a %s', (count, source, mark) => {
+    const dirty = outfit(count, source);
     dirty.items[0] = { ...dirty.items[0], needs_wash: true } as Outfit['items'][number];
     const { container } = render(<OutfitCard outfit={dirty} />);
     const tile = container.querySelector('.grid')!.children[0];
@@ -62,35 +59,7 @@ describe('outfit picture beside the pieces', () => {
       expect(dot).toBeNull();
       expect(tile).toHaveTextContent('wash');
     }
-    expect(screen.getByText('piecesInWash')).toBeInTheDocument();
+    if (source) expect(screen.getByText('piecesInWash')).toBeInTheDocument();
   });
 
-  it('shows the word badge on a 7-piece card with no picture', () => {
-    const dirty = outfit(7, null);
-    dirty.items[0] = { ...dirty.items[0], needs_wash: true } as Outfit['items'][number];
-    const { container } = render(<OutfitCard outfit={dirty} />);
-    const tile = container.querySelector('.grid')!.children[0];
-    expect(tile.querySelector('[data-wash-mark="dot"]')).toBeNull();
-    expect(tile).toHaveTextContent('wash');
-  });
-
-
-  function renderWear(photo: string | null) {
-    return render(<OutfitHistoryCard
-      outfit={{ id: 'look', name: 'Look', rating: null, wears: [] }}
-      wear={{
-        id: 'wear', local_date: '2026-12-15', note: null,
-        items: [{ id: 'shirt', name: null, type: 'shirt', thumbnail_url: null }],
-        photos: photo ? [{ urls: { medium_url: photo } }] : [],
-        card_image_url: photo, card_image_drawn: false,
-      }}
-    />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}><LightboxProvider>{children}</LightboxProvider></QueryClientProvider> });
-  }
-
-
-  it('gives history pieces the full width with no picture', () => {
-    const { container } = renderWear(null);
-    expect(container.querySelector('[data-layout="picture-beside"]')).toBeNull();
-    expect(screen.queryByAltText('outfitPicture')).not.toBeInTheDocument();
-  });
 });

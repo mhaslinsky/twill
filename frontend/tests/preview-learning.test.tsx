@@ -58,20 +58,16 @@ it('shows the new list and where it came from once a waiting note is merged', as
 });
 
 it.each([
+  [quiet, null],
   [{ ...quiet, added: 0 }, 'Updated from your note'],
   [{ ...quiet, added: 2 }, '2 lines added from your note'],
   [{ ...quiet, added: 2, failed: true }, 'Could not learn from your last note'],
 ])('says what the last note did: %o', async (learning, words) => {
   stored.learning = learning;
   render(<PreviewPhotoSettings />, { wrapper });
-  expect(await screen.findByText(words)).toBeVisible();
-  expect(screen.getAllByText(/your (last )?note$/)).toHaveLength(1);
-});
-
-it('says nothing about notes when none was used', async () => {
-  render(<PreviewPhotoSettings />, { wrapper });
   await editor();
-  expect(screen.queryByText(/your (last )?note$/)).not.toBeInTheDocument();
+  if (words) expect(await screen.findByText(words)).toBeVisible();
+  expect(screen.queryAllByText(/your (last )?note$/)).toHaveLength(words ? 1 : 0);
 });
 
 it('joins a change from a note to an open edit, then saves both', async () => {

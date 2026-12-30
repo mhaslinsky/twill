@@ -122,32 +122,23 @@ describe('outfit detail source label', () => {
     Object.assign(outfit, { scheduled_for: '2026-10-05', unowned_item_ids: [] })
   })
 
-  it('shows the translated occasion and no source label on the German locale', () => {
+  it('translates the occasion and replacement title without a source label', () => {
     const de = {
       outfits: messages('de', 'outfits'),
       common: messages('de', 'common'),
       history: messages('de', 'history'),
       constants: messages('de', 'constants'),
     }
-    render(
+    const view = render(
       <NextIntlClientProvider locale="de" messages={de} onError={() => {}}>
         <OutfitDetailPage />
       </NextIntlClientProvider>,
     )
     expect(screen.getByText(de.constants.occasions.casual)).toBeInTheDocument()
     expect(screen.queryByText(de.constants.outfitSources.onDemand)).not.toBeInTheDocument()
-  })
-
-  it('shows the translated wore-instead title for an unnamed replacement', () => {
     outfit.name = null
     outfit.is_replacement = true
-    const de = {
-      outfits: messages('de', 'outfits'),
-      common: messages('de', 'common'),
-      history: messages('de', 'history'),
-      constants: messages('de', 'constants'),
-    }
-    render(
+    view.rerender(
       <NextIntlClientProvider locale="de" messages={de} onError={() => {}}>
         <OutfitDetailPage />
       </NextIntlClientProvider>,
@@ -165,32 +156,20 @@ function purchasePage() {
   return <NextIntlClientProvider locale="en" messages={en}><OutfitDetailPage /></NextIntlClientProvider>
 }
 
-it('purchase membership disables both wear buttons', () => {
-  outfit.scheduled_for = null
-  try {
-    const view = render(purchasePage())
-    choose('Wear on…')
-    outfit.unowned_item_ids = ['shirt-1']
-    view.rerender(purchasePage())
-    expect(screen.getByRole('button', { name: 'Wear today', hidden: true })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Log wear' })).toBeDisabled()
-  } finally {
-    outfit.scheduled_for = '2026-10-05'
-    outfit.unowned_item_ids = []
-  }
-})
-
-it('purchase membership prevents the wear handler from sending a request', () => {
+it('purchase membership blocks wear before and after the controls update', () => {
   outfit.scheduled_for = null
   wearRequest.mockClear()
   try {
-    render(purchasePage())
+    const view = render(purchasePage())
     choose('Wear on…')
     const submit = screen.getByRole('button', { name: 'Log wear' })
     expect(submit).toBeEnabled()
     outfit.unowned_item_ids = ['shirt-1']
     fireEvent.click(submit)
     expect(wearRequest).not.toHaveBeenCalled()
+    view.rerender(purchasePage())
+    expect(screen.getByRole('button', { name: 'Wear today', hidden: true })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Log wear' })).toBeDisabled()
   } finally {
     outfit.scheduled_for = '2026-10-05'
     outfit.unowned_item_ids = []

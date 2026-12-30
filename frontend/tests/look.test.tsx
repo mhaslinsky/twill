@@ -37,7 +37,11 @@ afterEach(() => {
 
 describe('Look settings', () => {
   it('changes the page at once and keeps the choice over a reload', () => {
+    localStorage.setItem(ACCENT_STORAGE_KEY, 'plaid');
+    firstPaint();
+    expect(root).toHaveAttribute('data-accent', 'orange');
     const view = app(<LookSettings />);
+    expect(screen.getByRole('radio', { name: 'colors.orange' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'modes.dark' }));
     fireEvent.click(screen.getByRole('radio', { name: 'colors.teal' }));
     expect(root).toHaveClass('dark');
@@ -72,14 +76,18 @@ describe('Look settings', () => {
     expect(root).toHaveAttribute('data-accent', 'violet');
   });
 
-  it('shows the accent in use after leaving and coming back with storage blocked', () => {
+  it('keeps the selected look when storage throws and settings reopen', () => {
     const blocked = () => {
       throw new Error('blocked');
     };
     vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
     firstPaint();
+    expect(root).toHaveAttribute('data-accent', 'orange');
     const view = app(<LookSettings />);
     fireEvent.click(screen.getByRole('radio', { name: 'colors.blue' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'modes.dark' }));
+    expect(root).toHaveAttribute('data-accent', 'blue');
+    expect(root).toHaveClass('dark');
     const page = (children: React.ReactNode) => (
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
         {children}
@@ -88,28 +96,6 @@ describe('Look settings', () => {
     view.rerender(page(null));
     view.rerender(page(<LookSettings />));
     expect(screen.getByRole('radio', { name: 'colors.blue' })).toBeChecked();
-  });
-
-  it('falls back to orange for an accent it does not know', () => {
-    localStorage.setItem(ACCENT_STORAGE_KEY, 'plaid');
-    firstPaint();
-    expect(root).toHaveAttribute('data-accent', 'orange');
-    app(<LookSettings />);
-    expect(screen.getByRole('radio', { name: 'colors.orange' })).toBeChecked();
-  });
-
-  it('still works when storage throws', () => {
-    const blocked = () => {
-      throw new Error('blocked');
-    };
-    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
-    firstPaint();
-    expect(root).toHaveAttribute('data-accent', 'orange');
-    app(<LookSettings />);
-    fireEvent.click(screen.getByRole('radio', { name: 'colors.blue' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'modes.dark' }));
-    expect(root).toHaveAttribute('data-accent', 'blue');
-    expect(root).toHaveClass('dark');
   });
 });
 

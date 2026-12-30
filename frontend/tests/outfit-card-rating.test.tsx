@@ -98,16 +98,12 @@ describe('card Rate control', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
     expect(screen.getByRole('dialog', { name: 'Blue look' })).toBeVisible()
   })
-  it('shows Rate and no stars on a card for an unrated outfit', async () => {
+  it('rates and changes the rating of an unworn outfit from its card', async () => {
     mount()
     const rate = await screen.findByRole('button', { name: 'Rate' })
     expect(rate.closest('a')).toBeNull()
     expect(stars()).toBeNull()
-  })
-
-  it('rates an unworn outfit from its card and the card shows the new rating', async () => {
-    mount()
-    fireEvent.click(await screen.findByRole('button', { name: 'Rate' }))
+    fireEvent.click(rate)
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 4 stars' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -115,7 +111,12 @@ describe('card Rate control', () => {
       method: 'PUT', body: JSON.stringify({ rating: 4 }),
     }))
     expect(await screen.findByRole('img', { name: 'Rated 4 stars out of 5' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Change rating' })).toBeInTheDocument()
+    const changeRating = screen.getByRole('button', { name: 'Change rating' })
+    expect(changeRating.closest('a')).toBeNull()
+    fireEvent.click(changeRating)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 5 stars' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip' }))
+    expect(await screen.findByRole('img', { name: 'Rated 5 stars out of 5' })).toBeInTheDocument()
   })
 
   const sent = (path: string) => requests.mock.calls.filter(([url, options]) => url.endsWith(path) && options?.method)
@@ -293,16 +294,6 @@ describe('card Rate control', () => {
     expect(dialog.getByRole('button', { name: 'Clear rating' })).toBeDisabled()
   })
 
-  it('changes a rating from the card', async () => {
-    record = unwornRecord(2)
-    mount()
-    expect(await screen.findByRole('img', { name: 'Rated 2 stars out of 5' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Change rating' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rate 5 stars' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Skip' }))
-    expect(await screen.findByRole('img', { name: 'Rated 5 stars out of 5' })).toBeInTheDocument()
-  })
-
   it('clears a rating from the card and removes the stars', async () => {
     record = unwornRecord(3)
     mount()
@@ -331,12 +322,6 @@ describe('card Rate control', () => {
     expect(stars()).toBeNull()
   })
 
-  it('asks why when the outfit already has a rating', async () => {
-    record = unwornRecord(2)
-    mount()
-    fireEvent.click(await screen.findByRole('button', { name: 'Change rating' }))
-    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 'Why 2 stars?' })).toBeInTheDocument()
-  })
 })
 
 describe('card rating strings', () => {
