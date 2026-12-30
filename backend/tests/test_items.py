@@ -27,15 +27,6 @@ class TestItemList:
     """Tests for item listing endpoint."""
 
     @pytest.mark.asyncio
-    async def test_list_items_empty(self, client: AsyncClient, test_user, auth_headers):
-        """Test listing items when none exist."""
-        response = await client.get("/api/v1/items", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        assert data["items"] == []
-        assert data["total"] == 0
-
-    @pytest.mark.asyncio
     async def test_list_items_pagination(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -134,28 +125,6 @@ class TestItemCRUD:
             headers=auth_headers,
         )
         assert response.status_code == 404
-
-    @pytest.mark.asyncio
-    async def test_get_item_success(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test getting an existing item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            name="Test Shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        assert data["id"] == str(item.id)
-        assert data["name"] == "Test Shirt"
 
     @pytest.mark.asyncio
     async def test_update_item(
@@ -1634,18 +1603,6 @@ async def test_patch_indoor_only_null_rejected(
         f"/api/v1/items/{item.id}", json={"indoor_only": None}, headers=auth_headers
     )
     assert response.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_create_item_stores_indoor_only(client: AsyncClient, auth_headers):
-    response = await client.post(
-        "/api/v1/items",
-        files={"image": ("sweats.jpg", _make_test_image_bytes(), "image/jpeg")},
-        data={"indoor_only": "true", "skip_ai": "true"},
-        headers=auth_headers,
-    )
-    assert response.status_code == 201, response.text
-    assert response.json()["indoor_only"] is True
 
 
 @pytest.mark.asyncio

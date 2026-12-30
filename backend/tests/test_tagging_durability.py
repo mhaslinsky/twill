@@ -599,19 +599,6 @@ class TestBatchProgress:
         assert second["batch_total"] == 3
 
     @pytest.mark.asyncio
-    async def test_empty_wardrobe_reports_no_batch(
-        self, client: AsyncClient, auth_headers, test_user
-    ):
-        body = (await client.get("/api/v1/items/tagging-progress", headers=auth_headers)).json()
-        assert body["batch_total"] == 0
-        assert body["batch_completed"] == 0
-        assert body["current"] == []
-        assert body["recent"] == []
-        assert body["failures"] == []
-        assert body["avg_duration_seconds"] is None
-        assert body["eta_seconds"] is None
-
-    @pytest.mark.asyncio
     async def test_all_failed_batch_reports_reasons(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
     ):

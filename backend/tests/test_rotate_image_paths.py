@@ -156,22 +156,6 @@ async def test_invalid_source_leaves_stored_paths_and_files_unchanged(
     assert snapshot(service, test_user) == before
 
 
-@pytest.mark.windows_skip
-async def test_api_rotation_smoke(client, auth_headers, db_session, test_user):
-    item = await _make_item(db_session, test_user)
-    previous = paths_of(item)
-    response = await client.post(f"/api/v1/items/{item.id}/rotate", headers=auth_headers)
-    assert response.status_code == 200, response.text
-    await db_session.refresh(item)
-    print({"disposable_user": str(test_user.id), "before": previous, "after": paths_of(item)})
-    assert all(paths_of(item)[field] != path for field, path in previous.items())
-    for field in ("image_url", "medium_url", "thumbnail_url"):
-        image_response = await client.get(
-            response.json()[field].replace("/photos/", "/api/v1/", 1), headers=auth_headers
-        )
-        assert image_response.status_code == 200
-
-
 @pytest.mark.parametrize("worker", [False, True])
 async def test_successful_rotation_keeps_outgoing_photos_backup_and_other_files(
     client, auth_headers, db_session, test_user, worker

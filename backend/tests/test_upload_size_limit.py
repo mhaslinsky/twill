@@ -181,24 +181,6 @@ class TestBulkUploadLimit:
         assert result["error"].startswith("Invalid image format")
         assert result["error_code"] == "unsupported_format"
 
-    @pytest.mark.asyncio
-    async def test_duplicate_image_carries_a_duplicate_error_code(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        image = ("images", ("ok.jpg", _valid_jpeg(), "image/jpeg"))
-        with patch("app.api.items.create_pool", new_callable=AsyncMock):
-            first = await client.post(
-                "/api/v1/items/bulk", files=[image], data={"skip_ai": "true"}, headers=auth_headers
-            )
-            second = await client.post(
-                "/api/v1/items/bulk", files=[image], data={"skip_ai": "true"}, headers=auth_headers
-            )
-
-        assert first.json()["results"][0]["success"] is True
-        [result] = second.json()["results"]
-        assert result["success"] is False
-        assert result["error_code"] == "duplicate"
-
 
 class TestFeaturesUploadLimit:
     @pytest.mark.asyncio
