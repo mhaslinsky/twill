@@ -490,6 +490,47 @@ def test_choose_between_suggested_socks(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_weather_change_refreshes_cached_suggestions(account):
+    pieces = {}
+    for label, kind in (
+        ("tee", "t-shirt"),
+        ("shirt", "shirt"),
+        ("jeans", "jeans"),
+        ("trousers", "trousers"),
+        ("shoes", "sneakers"),
+    ):
+        item = add_piece(account, kind, label=label)
+        pieces[label] = request(
+            account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly cache {label}"}
+        )["id"]
+
+    def suggest(temperature):
+        return request(
+            account,
+            "POST",
+            "/outfits/suggest",
+            json={
+                "occasion": "casual",
+                "weather_override": {"temperature": temperature, "condition": "clear"},
+            },
+        )
+
+    first = suggest(12)
+    second = suggest(12)
+    hot = suggest(30)
+    assert {piece["id"] for piece in first["items"]} == {
+        pieces[name] for name in ("tee", "jeans", "shoes")
+    }
+    assert {piece["id"] for piece in second["items"]} == {
+        pieces[name] for name in ("shirt", "jeans", "shoes")
+    }
+    assert {piece["id"] for piece in hot["items"]} == {
+        pieces[name] for name in ("shirt", "trousers", "shoes")
+    }
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_not_today_and_reject_shape_next_suggestion(account):
     original = [add_piece(account, kind) for kind in ("t-shirt", "jeans", "sneakers")]
     body = {
