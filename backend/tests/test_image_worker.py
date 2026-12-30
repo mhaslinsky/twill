@@ -64,7 +64,7 @@ def _job_on(db_session: AsyncSession):
 
 
 class TestWorkerSplit:
-    def test_worker_queues_route_jobs_to_the_right_worker(self):
+    def test_image_worker_queue_and_job_configuration(self):
         assert queue_for_kind("rotate") == IMAGE_QUEUE
         assert queue_for_kind("background_removal") == IMAGE_QUEUE
         assert queue_for_kind(None) == TAGGING_QUEUE
@@ -77,9 +77,6 @@ class TestWorkerSplit:
         }
         assert rotate_item_image_job not in WorkerSettings.functions
         assert remove_item_background_job not in WorkerSettings.functions
-
-    def test_image_worker_can_abort_jobs(self):
-        # cancel-analysis aborts a queued rotate or background removal.
         assert ImageWorkerSettings.allow_abort_jobs is True
 
 
@@ -127,22 +124,6 @@ class TestRotateItemImageJob:
             await rotate_item_image_job(CTX, str(item.id), "cw")
 
         assert seen["ai_started_at"] is not None
-
-    @pytest.mark.asyncio
-    async def test_failure_leaves_ai_bookkeeping_untouched(
-        self, db_session: AsyncSession, test_user: User
-    ):
-        # ai_failed_at drives the AI retry cooldown, so a rotate failure must
-        # not start one.
-        item = await _make_item(db_session, test_user, image_path="nobody/missing.jpg")
-
-        get_db, close_db = _job_on(db_session)
-        with get_db, close_db:
-            await rotate_item_image_job(CTX, str(item.id), "cw")
-
-        refreshed = await _get_item(db_session, item.id)
-        assert refreshed.ai_failed_at is None
-        assert refreshed.ai_raw_response is None
 
     @pytest.mark.asyncio
     async def test_missing_item_returns_an_error_without_raising(self, db_session: AsyncSession):
@@ -227,7 +208,7 @@ class TestImageJobFinish:
 
     @pytest.mark.parametrize("kind", IMAGE_KINDS)
     @pytest.mark.asyncio
-    async def test_failure_keeps_the_kind_and_clears_the_job(
+    async def test_failure_keeps_the_kind_without_recording_an_ai_failure(
         self, db_session: AsyncSession, test_user: User, kind
     ):
         item = await _make_item(
@@ -242,6 +223,9 @@ class TestImageJobFinish:
         assert refreshed.processing_kind == kind
         assert refreshed.ai_job_id is None
         assert refreshed.ai_started_at is None
+        if kind == "rotate":
+            assert refreshed.ai_failed_at is None
+            assert refreshed.ai_raw_response is None
 
     @pytest.mark.asyncio
     async def test_a_removal_cancelled_mid_job_leaves_the_row_but_records_the_backup(

@@ -177,20 +177,31 @@ async def test_an_existing_map_row_is_updated_and_keeps_its_payload(db_session, 
     assert row.merged_payload == {"source_payload": AUTHORED}
 
 
-@pytest.mark.parametrize("held", [False, True], ids=["only-the-loser", "survivor-holds-it"])
-async def test_a_payload_the_survivor_does_not_hold_is_kept(db_session, tmp_path, held):
+@pytest.mark.parametrize("holder", ["none", "survivor", "suggestion"])
+async def test_a_payload_is_kept_only_when_no_other_row_holds_it(db_session, tmp_path, holder):
     user = await seed_user(db_session)
     items = await closet(db_session, user)
     payload = AUTHORED
-    survivor = await outfit(db_session, user, items, source_payload=payload if held else None)
+    survivor = await outfit(
+        db_session, user, items, source_payload=payload if holder == "survivor" else None
+    )
     merged = await outfit(
         db_session, user, items, 1, source=OutfitSource.external, source_payload=payload
     )
+    if holder == "suggestion":
+        link = await suggestion(db_session, user, merged)
+        await db_session.execute(
+            OutfitSuggestion.__table__.update()
+            .where(OutfitSuggestion.id == link)
+            .values(ai_raw_response=AUTHORED)
+        )
 
     await merge(db_session, user, survivor, merged, root=tmp_path)
 
     [row] = await rows(db_session, OutfitIdMap, user)
-    assert row.merged_payload == (None if held else {"source_payload": {"notes": "agent words"}})
+    assert row.merged_payload == (
+        {"source_payload": {"notes": "agent words"}} if holder == "none" else None
+    )
 
 
 async def test_a_cleared_newer_rating_does_not_beat_an_older_five(db_session, tmp_path):
@@ -749,26 +760,6 @@ async def test_times_and_ratings_follow_the_last_edit(db_session, tmp_path):
     assert stamped[survivor] > EARLY + timedelta(days=1)
     [kept] = await rows(db_session, OutfitWear, user)
     assert (kept.comfort_rating, kept.updated_at) == (5, edited)
-
-
-async def test_a_payload_a_moved_suggestion_holds_is_not_kept_twice(db_session, tmp_path):
-    user = await seed_user(db_session)
-    items = await closet(db_session, user)
-    survivor = await outfit(db_session, user, items)
-    merged = await outfit(
-        db_session, user, items, 1, source=OutfitSource.external, source_payload=AUTHORED
-    )
-    link = await suggestion(db_session, user, merged)
-    await db_session.execute(
-        OutfitSuggestion.__table__.update()
-        .where(OutfitSuggestion.id == link)
-        .values(ai_raw_response=AUTHORED)
-    )
-
-    await merge(db_session, user, survivor, merged, root=tmp_path)
-
-    [row] = await rows(db_session, OutfitIdMap, user)
-    assert row.merged_payload is None
 
 
 async def test_a_repeat_import_holds_the_merged_rows_inspiration(db_session, tmp_path):

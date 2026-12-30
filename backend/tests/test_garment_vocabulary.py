@@ -63,23 +63,6 @@ def test_vocabulary_entries_are_unique():
     assert len(set(ROLES)) == len(ROLES)
 
 
-def test_prompt_template_tokens_are_all_rendered():
-    template = load_prompt("clothing_analysis")
-    for token in (
-        "<<TYPES>>",
-        "<<SUBTYPES>>",
-        "<<MATERIALS>>",
-        "<<FORMALITY>>",
-        "<<COLORS>>",
-        "<<PATTERNS>>",
-        "<<STYLES>>",
-        "<<SEASONS>>",
-        "<<FITS>>",
-    ):
-        assert token in template
-    assert "<<" not in render_tagging_prompt(template)
-
-
 def test_prompt_suggests_exactly_the_vocabulary_subtypes():
     match = re.search(r"^SUBTYPE \([^)]*\):[^\n]*\n((?:- .+\n)+)", TAGGING_PROMPT, re.MULTILINE)
     assert match, "SUBTYPE examples not found in clothing_analysis prompt"
@@ -121,13 +104,27 @@ def test_tag_lists_in_the_prompt_come_from_the_vocabulary(heading, values):
     assert all(value == value.strip().lower() for value in values)
 
 
-def test_type_lists_agree():
+def test_tagging_prompt_uses_garment_vocabulary():
     prompt_types = _prompt_options("TYPE")
     assert prompt_types == VALID_TYPES
     assert prompt_types == set(ITEM_ROLE)
     assert prompt_types == set(DEFAULT_WASH_INTERVALS)
     assert set(ITEM_ROLE.values()) <= set(ROLES)
     assert all(interval > 0 for interval in DEFAULT_WASH_INTERVALS.values())
+    template = load_prompt("clothing_analysis")
+    for token in (
+        "<<TYPES>>",
+        "<<SUBTYPES>>",
+        "<<MATERIALS>>",
+        "<<FORMALITY>>",
+        "<<COLORS>>",
+        "<<PATTERNS>>",
+        "<<STYLES>>",
+        "<<SEASONS>>",
+        "<<FITS>>",
+    ):
+        assert token in template
+    assert "<<" not in render_tagging_prompt(template)
 
 
 def test_the_outfit_prompt_lists_the_vocabulary_for_each_silhouette_role():

@@ -1056,22 +1056,24 @@ class TestOvershirtNeedsATopUnderIt:
             )
         return items, [{oi.item_id for oi in o.items} for o in outfits]
 
-    @pytest.mark.asyncio
-    async def test_an_overshirt_as_the_only_top_gets_a_top_under_it(self, db_session, test_user):
-        items, outfits = await self._outfits(
-            db_session, test_user, {"outfits": [{"items": [1, 3, 4]}]}
-        )
-        assert outfits == [{item.id for item in items}]
-
-    @pytest.mark.parametrize("cached", [None, [1, 3, 4]])
-    async def test_overshirt_type_repairs_fresh_and_cached_suggestions(
-        self, db_session, test_user, cached
+    @pytest.mark.parametrize(
+        ("kind", "subtype", "cached", "picked"),
+        [
+            ("shirt", "overshirt", None, [1, 3, 4]),
+            ("shirt", "overshirt", None, [1, 2, 3, 4]),
+            ("overshirt", None, None, [1, 3, 4]),
+            ("overshirt", None, [1, 3, 4], [1, 3, 4]),
+        ],
+        ids=["subtype-missing-top", "subtype-with-top", "type-fresh", "type-cached"],
+    )
+    async def test_overshirt_has_a_top_under_it(
+        self, db_session, test_user, kind, subtype, cached, picked
     ):
         items, outfits = await self._outfits(
             db_session,
             test_user,
-            {"outfits": [{"items": [1, 3, 4]}]},
-            kinds=[("overshirt", None), ("t-shirt", None), ("pants", None), ("sneakers", None)],
+            {"outfits": [{"items": picked}]},
+            kinds=[(kind, subtype), ("t-shirt", None), ("pants", None), ("sneakers", None)],
             cached=cached,
         )
         assert outfits == [{item.id for item in items}]
@@ -1098,22 +1100,25 @@ class TestOvershirtNeedsATopUnderIt:
         assert items[1].id in outfits[0]
         assert items[0].id in outfits[0]
 
-    @pytest.mark.asyncio
-    async def test_an_overshirt_over_a_tee_is_kept_as_chosen(self, db_session, test_user):
-        items, outfits = await self._outfits(
-            db_session, test_user, {"outfits": [{"items": [1, 2, 3, 4]}]}
-        )
-        assert outfits == [{item.id for item in items}]
-
-    @pytest.mark.parametrize("layer", ["sweater", "hoodie", "cardigan"])
-    async def test_sweater_types_get_the_best_ranked_base_top(self, db_session, test_user, layer):
+    @pytest.mark.parametrize(
+        ("layer", "subtype", "base_subtype"),
+        [
+            ("sweater", None, "button-down"),
+            ("hoodie", None, "button-down"),
+            ("cardigan", None, "button-down"),
+            ("cardigan", "hooded", "henley"),
+        ],
+    )
+    async def test_sweater_types_get_the_best_ranked_base_top(
+        self, db_session, test_user, layer, subtype, base_subtype
+    ):
         items, outfits = await self._outfits(
             db_session,
             test_user,
             {"outfits": [{"items": [1, 4, 5]}]},
             kinds=[
-                (layer, None),
-                ("shirt", "button-down"),
+                (layer, subtype),
+                ("shirt", base_subtype),
                 ("t-shirt", None),
                 ("pants", None),
                 ("sneakers", None),
@@ -1239,21 +1244,6 @@ class TestOvershirtNeedsATopUnderIt:
             pinned=(2,),
         )
         assert outfits == [{items[index].id for index in [0, 1, 2, 3]}]
-
-    async def test_cardigan_alone_gets_best_ranked_base_top(self, db_session, test_user):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 4, 5]}]},
-            kinds=[
-                ("cardigan", "hooded"),
-                ("shirt", "henley"),
-                ("t-shirt", None),
-                ("pants", None),
-                ("sneakers", None),
-            ],
-        )
-        assert outfits == [{items[index].id for index in [0, 1, 3, 4]}]
 
     async def test_unrelated_pinned_slot_conflict_keeps_existing_dedup_behavior(
         self, db_session, test_user

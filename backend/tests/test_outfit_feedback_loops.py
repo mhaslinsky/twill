@@ -268,41 +268,30 @@ class TestThumbsButtonsReachPairScores:
         assert (feedback.accepted, feedback.rating) == (False, 4)
 
     @pytest.mark.asyncio
-    async def test_a_note_added_later_dates_the_answer(
-        self, client, db_session, test_user, auth_headers
+    @pytest.mark.parametrize(
+        ("comment", "existing", "changed"),
+        [
+            ("too warm by noon", None, True),
+            ("   ", "already said", False),
+            ("already said", "already said", False),
+        ],
+        ids=["new", "blank", "unchanged"],
+    )
+    async def test_only_a_changed_note_updates_the_answer_date(
+        self, client, db_session, test_user, auth_headers, comment, existing, changed
     ):
         outfit = await _two_item_outfit(db_session, test_user.id, status=OutfitStatus.accepted)
         long_ago = datetime.now(UTC) - timedelta(days=90)
-        db_session.add(UserFeedback(outfit_id=outfit.id, accepted=True, rating=4))
+        db_session.add(
+            UserFeedback(
+                outfit_id=outfit.id, accepted=True, rating=4 if changed else None, comment=existing
+            )
+        )
         stored = await db_session.get(Outfit, outfit.id)
         stored.responded_at = long_ago
         await db_session.commit()
         db_session.expunge_all()
         before = datetime.now(UTC)
-
-        response = await client.post(
-            f"/api/v1/outfits/{outfit.id}/feedback",
-            json={"comment": "too warm by noon"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.text
-        db_session.expire_all()
-        responded_at = (await db_session.get(Outfit, outfit.id)).responded_at
-        assert before <= responded_at <= datetime.now(UTC)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("comment", ["   ", "already said"], ids=["blank", "unchanged"])
-    async def test_a_blank_or_unchanged_note_keeps_the_answer_date(
-        self, client, db_session, test_user, auth_headers, comment
-    ):
-        outfit = await _two_item_outfit(db_session, test_user.id, status=OutfitStatus.accepted)
-        long_ago = datetime.now(UTC) - timedelta(days=90)
-        db_session.add(UserFeedback(outfit_id=outfit.id, accepted=True, comment="already said"))
-        stored = await db_session.get(Outfit, outfit.id)
-        stored.responded_at = long_ago
-        await db_session.commit()
-        db_session.expunge_all()
 
         response = await client.post(
             f"/api/v1/outfits/{outfit.id}/feedback",
@@ -312,7 +301,11 @@ class TestThumbsButtonsReachPairScores:
 
         assert response.status_code == 200, response.text
         db_session.expire_all()
-        assert (await db_session.get(Outfit, outfit.id)).responded_at == long_ago
+        responded_at = (await db_session.get(Outfit, outfit.id)).responded_at
+        if changed:
+            assert before <= responded_at <= datetime.now(UTC)
+        else:
+            assert responded_at == long_ago
 
     @pytest.mark.asyncio
     async def test_a_recompute_counts_rejections_made_before_this_change(
@@ -509,12 +502,6 @@ class TestInsightsAfterAnswers:
         )
 
     @pytest.mark.asyncio
-    async def test_insights_run_when_the_answer_already_refreshed_the_profile(
-        self, db_session, test_user
-    ):
-        assert await self._insights_after_worker(db_session, test_user, recent_insight=False) > 0
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "profile_age", [timedelta(0), timedelta(hours=2)], ids=["fresh-profile", "stale-profile"]
     )
@@ -527,15 +514,17 @@ class TestInsightsAfterAnswers:
         assert count == 1
 
     @pytest.mark.asyncio
-    async def test_refreshed_insights_replace_the_ones_showing(self, db_session, test_user):
-        await self._insights_after_worker(
-            db_session, test_user, recent_insight=True, insight_age=timedelta(minutes=30)
+    @pytest.mark.parametrize("recent_insight", [False, True])
+    async def test_insights_refresh_after_feedback(self, db_session, test_user, recent_insight):
+        count = await self._insights_after_worker(
+            db_session, test_user, recent_insight=recent_insight, insight_age=timedelta(minutes=30)
         )
+        assert count > 0
 
-        showing = await LearningService(db_session).get_active_insights(test_user.id)
-
-        titles = [insight.title for insight in showing]
-        assert titles and "Navy suits you" not in titles
+        if recent_insight:
+            showing = await LearningService(db_session).get_active_insights(test_user.id)
+            titles = [insight.title for insight in showing]
+            assert titles and "Navy suits you" not in titles
 
 
 class TestDaySuggestionOrder:

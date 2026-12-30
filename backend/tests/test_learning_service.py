@@ -672,20 +672,6 @@ async def test_learning_api_sends_insight_keys_alongside_the_english_text(
     assert insight["title"] == "You love navy!"
 
 
-@pytest.mark.parametrize(
-    ("score", "key"),
-    [
-        (0.5, "stronglyLiked"),
-        (0.2, "liked"),
-        (0.0, "neutral"),
-        (-0.3, "disliked"),
-        (-0.9, "stronglyDisliked"),
-    ],
-)
-def test_score_interpretation_keys(score, key):
-    assert score_interpretation(score) == key
-
-
 @pytest.mark.asyncio
 async def test_learning_api_sends_colour_interpretation_keys(
     client, db_session, test_user, auth_headers
@@ -707,6 +693,14 @@ async def test_learning_api_sends_colour_interpretation_keys(
         ("navy", "strongly liked", "stronglyLiked"),
         ("orange", "disliked", "disliked"),
     ]
+    for score, key in (
+        (0.5, "stronglyLiked"),
+        (0.2, "liked"),
+        (0.0, "neutral"),
+        (-0.3, "disliked"),
+        (-0.9, "stronglyDisliked"),
+    ):
+        assert score_interpretation(score) == key
 
 
 @pytest.mark.parametrize("shoes", ["sneakers", "heels"])
