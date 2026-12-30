@@ -524,6 +524,81 @@ def test_choose_socks_for_cropped_trousers(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_choose_between_casual_and_dressy_outfits(account):
+    pieces = {}
+    for label, kind, formality in (
+        ("tee", "t-shirt", "casual"),
+        ("sweats", "pants", "very-casual"),
+        ("boots", "boots", "smart-casual"),
+        ("jeans", "jeans", "casual"),
+        ("sneakers", "sneakers", "casual"),
+        ("suit", "suit", "formal"),
+        ("dress shoes", "boots", "formal"),
+        ("coat", "coat", "casual"),
+        ("bag", "bag", "very-formal"),
+    ):
+        item = add_piece(account, kind, label=label)
+        pieces[label] = request(
+            account,
+            "PATCH",
+            f"/items/{item['id']}",
+            json={"name": f"Nightly dress {label}", "tags": {"formality": formality}},
+        )["id"]
+    groups = (
+        ("tee", "sweats", "boots"),
+        ("suit", "dress shoes", "coat"),
+        ("tee", "jeans", "bag"),
+        ("tee", "jeans", "sneakers"),
+    )
+    expected = [frozenset(pieces[label] for label in group) for group in groups]
+    weather = {"temperature": 20, "condition": "clear"}
+    offered = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"occasion": "casual", "mood": "Dressiness check", "weather_override": weather},
+    )
+    assert {frozenset(item["id"] for item in outfit["items"]) for outfit in offered} == set(
+        expected[1:]
+    )
+    only = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={"occasion": "casual", "mood": "Only clash", "weather_override": weather},
+    )
+    assert {item["id"] for item in only["items"]} == expected[0]
+
+    day = (account.nightly_today + timedelta(days=2)).isoformat()
+    request(account, "PATCH", "/users/me/preferences", json={"options_per_day": 4})
+    authored = [
+        request(
+            account,
+            "POST",
+            "/outfits/suggestions",
+            expected=201,
+            json={
+                "items": [pieces[label] for label in group],
+                "occasion": "casual",
+                "scheduled_for": day,
+            },
+        )
+        for group in groups
+    ]
+    ordered = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"date": day, "occasion": "casual", "weather_override": weather},
+    )
+    assert {outfit["suggestion_id"] for outfit in ordered} == {
+        outfit["suggestion_id"] for outfit in authored
+    }
+    assert ordered[-1]["suggestion_id"] == authored[0]["suggestion_id"]
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_pairing_rules_change_a_suggestion(account):
     def piece(kind, label):
         made = add_piece(account, kind, label=label)

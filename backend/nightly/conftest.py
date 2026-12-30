@@ -184,6 +184,18 @@ class AIHandler(BaseHTTPRequestHandler):
                     ]
                 }
             )
+        elif mood in ("Dressiness check", "Only clash"):
+            number_for = {name: int(number) for number, name in entries}
+            groups = (
+                ("tee", "sweats", "boots"),
+                ("suit", "dress shoes", "coat"),
+                ("tee", "jeans", "bag"),
+                ("tee", "jeans", "sneakers"),
+            )
+            outfits = [
+                {"items": [number_for[f"dress {name}"] for name in group]} for group in groups
+            ]
+            content = json.dumps(outfits[0] if mood == "Only clash" else {"outfits": outfits})
         elif mood == "Sock advice":
             number_for = {name: int(number) for number, name in entries}
             content = json.dumps(
