@@ -116,6 +116,34 @@ def test_suggestion_dismiss_and_undo(account):
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only
+def test_choose_between_suggested_socks(account):
+    shirt = add_piece(account, "t-shirt")
+    jeans = add_piece(account, "jeans")
+    shoes = add_piece(account, "sneakers")
+    socks = [add_piece(account, "socks", label=label) for label in ("white", "grey")]
+    options = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
+    )
+    assert len(options) == 2
+    assert options[0]["id"] == options[1]["id"]
+    assert options[0]["suggestion_id"] != options[1]["suggestion_id"]
+    assert {frozenset(piece["id"] for piece in option["items"]) for option in options} == {
+        frozenset({shirt["id"], jeans["id"], shoes["id"], pair["id"]}) for pair in socks
+    }
+    skipped = request(account, "POST", f"/suggestions/{options[0]['suggestion_id']}/skip")
+    assert skipped["status"] == "skipped"
+    cards = request(
+        account, "GET", "/suggestions", params={"date": account.nightly_today.isoformat()}
+    )
+    assert [card["id"] for card in cards] == [options[1]["suggestion_id"]]
+    assert request(account, "GET", f"/outfits/{options[0]['id']}")["status"] == "pending"
+
+
+@pytest.mark.requires_ai
+@pytest.mark.local_only
 def test_plan_trip_and_check_calendar(account):
     shirts = [add_piece(account, "t-shirt", label=f"trip-{index}") for index in range(4)]
     dirty_shirt = add_piece(account, "t-shirt", label="trip-dirty")
@@ -143,19 +171,33 @@ def test_plan_trip_and_check_calendar(account):
         ]
         assert all(day["outfit_id"] and day["suggestion_id"] for day in trip["days"])
         assert all(day["weather_source"] == "forecast" for day in trip["days"])
+        assert all((day["low"], day["high"]) == (18, 18) for day in trip["days"])
         packing = {entry["item_id"]: entry for entry in trip["packing"]}
         assert set(packing) == {*(shirt["id"] for shirt in shirts), jeans["id"], jacket["id"]}
         assert dirty_shirt["id"] not in packing
         assert packing[jeans["id"]]["days_worn"] == 4
         assert [entry["id"] for entry in request(account, "GET", "/trips")] == [trip["id"]]
         calendar = request(
-            account, "GET", "/suggestions", params={"date_from": start, "date_to": end}
+            account,
+            "GET",
+            "/suggestions",
+            params={"date_from": start, "date_to": end, "with_outfits": "true"},
         )
         assert [card["id"] for card in calendar] == [day["suggestion_id"] for day in trip["days"]]
         assert [card["outfit_id"] for card in calendar] == [
             day["outfit_id"] for day in trip["days"]
         ]
         assert [card["occasion"] for card in calendar] == ["casual", "work", "casual", "work"]
+        assert all(card["origin"] == "on_demand" for card in calendar)
+        assert all(card["outfit"]["weather"]["temperature"] == 18 for card in calendar)
+        assert [card["suggested_for"] for card in calendar] == [day["date"] for day in trip["days"]]
+        proposed = [{piece["item_id"] for piece in card["proposed_items"]} for card in calendar]
+        assert all(
+            len(pieces) == 3 and {jeans["id"], jacket["id"]} <= pieces for pieces in proposed
+        )
+        assert {next(iter(pieces - {jeans["id"], jacket["id"]})) for pieces in proposed} == {
+            shirt["id"] for shirt in shirts
+        }
     finally:
         request(account, "DELETE", f"/trips/{trip['id']}", expected=204)
     assert request(account, "GET", "/trips") == []

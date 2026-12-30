@@ -100,8 +100,14 @@ class AIHandler(BaseHTTPRequestHandler):
             for message in payload.get("messages", [])
             if isinstance(message.get("content"), str)
         )
-        numbers = [int(match) for match in re.findall(r'^\[(\d+)\] "Nightly ', prompt, re.M)]
-        content = json.dumps({"items": numbers}) if numbers else "{}"
+        entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
+        numbers = [int(number) for number, _ in entries]
+        socks = [int(number) for number, name in entries if name == "socks"]
+        if len(socks) >= 2 and "exactly 3 distinct" in prompt:
+            base = [number for number in numbers if number not in socks]
+            content = json.dumps({"outfits": [{"items": [*base, pair]} for pair in socks[:2]]})
+        else:
+            content = json.dumps({"items": numbers}) if numbers else "{}"
         self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
 
     def respond(self, payload):
