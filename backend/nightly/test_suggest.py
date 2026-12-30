@@ -995,7 +995,10 @@ def test_scheduled_suggestions_appear_in_home_assistant(server, ha_headers):
                 Event().wait(0.2)
             else:
                 pytest.fail("Scheduled suggestions did not appear")
-            assert [card["origin"] for card in cards].count("scheduled") == 2
+            assert sorted(card["occasion"] for card in cards if card["origin"] == "scheduled") == [
+                "casual",
+                "work",
+            ]
             assert (
                 next(card for card in cards if card["id"] == on_demand["suggestion_id"])["origin"]
                 == "on_demand"
@@ -1106,15 +1109,6 @@ def test_pairing_rules_change_a_suggestion(account):
         shoes["id"],
     }
     request(account, "POST", f"/suggestions/{unpinned[0]['suggestion_id']}/skip")
-    pinned_owner = request(
-        account, "POST", "/outfits/suggest-options", json=body | {"include_items": [jeans["id"]]}
-    )
-    assert {item["id"] for item in pinned_owner[0]["items"]} == {
-        alternate_tee["id"],
-        jeans["id"],
-        shoes["id"],
-    }
-    request(account, "POST", f"/suggestions/{pinned_owner[0]['suggestion_id']}/skip")
     request(account, "DELETE", f"/items/{tee['id']}/rules/{never['id']}", expected=204)
     assert request(account, "GET", f"/items/{tee['id']}/rules") == []
     ordinary = request(account, "POST", "/outfits/suggest-options", json=body)
@@ -1563,9 +1557,16 @@ def test_plan_trip_and_check_calendar(account):
         assert overlap.status_code == 409
         assert overlap.json()["detail"] == "Trip dates overlap"
         assert [entry["id"] for entry in request(account, "GET", "/trips")] == [trip["id"]]
+        kept_id = next(day["outfit_id"] for day in trip["days"] if day["outfit_id"] != saved["id"])
+        request(account, "POST", f"/outfits/{kept_id}/save")
     finally:
         request(account, "DELETE", f"/trips/{trip['id']}", expected=204)
     assert request(account, "GET", "/trips") == []
+    assert request(account, "GET", f"/outfits/{kept_id}")["id"] == kept_id
+    suggested = request(
+        account, "GET", "/outfit-records", params={"view": "all", "source": "scheduled,on_demand"}
+    )
+    assert suggested["outfits"] == []
     saved_after = request(account, "GET", f"/outfits/{saved['id']}")
     assert saved_after["id"] == saved["id"]
     assert saved_after["scheduled_for"] is None

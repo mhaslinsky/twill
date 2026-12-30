@@ -133,8 +133,11 @@ class AIHandler(BaseHTTPRequestHandler):
             ):
                 hourly[field] = [value] * len(times)
             if query.get("latitude") == ["40.71"]:
-                hourly["temperature_2m"] = [14, 20] * (len(times) // 2)
-                hourly["apparent_temperature"] = [13, 19] * (len(times) // 2)
+                daytime = [2] * 10 + [14, 20] * 4 + [2] * 6
+                hourly["temperature_2m"] = daytime * 16
+                hourly["apparent_temperature"] = [value - 1 for value in daytime] * 16
+            if query.get("latitude") == ["48.8566"]:
+                hourly["temperature_2m"] = [17] * len(times)
             if query.get("latitude") == ["40.72"] and "daily" not in query:
                 hourly = {}
             self.respond(
