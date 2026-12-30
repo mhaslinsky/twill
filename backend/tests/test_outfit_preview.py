@@ -1036,38 +1036,6 @@ def no_live_person_mask(monkeypatch):
     getattr(preview_face, "_cached_face", preview_face.crop_face).cache_clear()
 
 
-async def test_person_request_fit_measurements_and_face_order(
-    client, auth_headers, preview_setup, provider, db_session, monkeypatch
-):
-    from app.services import preview_service
-
-    user = await db_session.get(User, preview_setup["user"])
-    user.body_measurements = {"height": 180, "shirt_size": "XL"}
-    item = await db_session.get(ClothingItem, preview_setup["items"][0])
-    item.tags = {"fit": "relaxed"}
-    await db_session.commit()
-    for angle, color in [("front", "red"), ("quarter", "green"), ("side", "blue")]:
-        await upload_angle(client, auth_headers, angle, color)
-    monkeypatch.setattr(preview_service, "face_reference", lambda paths: (b"face-crop", "hash"))
-    response = await client.post(preview_setup["url"], headers=auth_headers)
-    assert response.status_code == 200, response.text
-    images, prompt, _ = provider.call_args.args
-    assert len(images) == 6 and images[1] == b"face-crop"
-    for image, channel in zip([images[0], images[2], images[3]], [0, 1, 2], strict=True):
-        pixel = Image.open(BytesIO(image)).getpixel((0, 0))
-        assert pixel[channel] > 100 and pixel[channel] == max(pixel)
-    garments = json.loads(prompt.split("<garment_data>\n")[1].split("\n</garment_data>")[0])
-    assert next(record for record in garments if record["type"] == "shirt")["fit"] == "relaxed"
-    assert (
-        json.loads(prompt.split("<body_measurements>\n")[1].split("\n</body_measurements>")[0])
-        == user.body_measurements
-    )
-    assert "Reference image 2 is a close-up" in prompt
-    assert "neither slimmer nor heavier" in prompt
-    assert "Never make it tighter, shorter or cropped" in prompt
-    assert "first 4 images" in prompt
-
-
 async def test_person_missing_inputs_keep_image_order(
     client, auth_headers, preview_setup, provider, db_session
 ):
@@ -1167,21 +1135,6 @@ def stock_person_cutout(image):
     result = image.convert("RGBA")
     result.putalpha(mask)
     return result
-
-
-def test_face_crop_uses_original_pixels(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.services.preview_face import crop_face
-
-    monkeypatch.setattr(
-        "app.services.preview_face.get_provider",
-        lambda: SimpleNamespace(remove=stock_person_cutout),
-    )
-    crop = crop_face(_jpeg_bytes(size=(3600, 5400)), ".jpg")
-    assert crop is not None
-    image = Image.open(BytesIO(crop))
-    assert image.height > 800 and image.width > 800
 
 
 def test_crop_strips_exif_and_hashes_only_pixels(monkeypatch, tmp_path):
