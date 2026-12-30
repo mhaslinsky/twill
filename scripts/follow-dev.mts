@@ -53,7 +53,7 @@ export function follow({ runner, deploy, alert, read, write, log }: Parts): numb
     // Read without the deploy lock, so a check never gets in the way of a release.
     current = call("ssh", ["wardrobe-ct", "cat /opt/wardrowbe-deploy/dev-sha 2>/dev/null || true"]);
   } catch (error) {
-    delete state.locked;
+    if (state.locked) state.locked.failures = 0;
     failed("look", error);
     if (state.look.failures >= triesBeforeAlert) alertOnce("look");
     return 1;

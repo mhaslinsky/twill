@@ -124,7 +124,8 @@ test("a lock held by another deploy is waited for, and alerted once when it stay
   host.reachable = false;
   check();
   host.reachable = true;
-  assert.deepEqual([check(), check()], [0, 0]);
+  assert.deepEqual([check(), check(), check()], [0, 0, 1]);
+  assert.deepEqual(seen.alerts, [tip]);
   host.deployStatus = 0;
   assert.equal(check(), 0);
 });
