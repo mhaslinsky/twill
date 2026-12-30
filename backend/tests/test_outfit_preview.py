@@ -599,7 +599,7 @@ async def test_cache_regenerate_stale_and_prompt(
     assert (await client.get(url, headers=auth_headers)).json()["stale"] is True
 
 
-async def test_preview_present_slots_and_bare_slot_rule(
+async def test_preview_slots_and_bare_rule_update_on_regenerate(
     client, auth_headers, preview_setup, provider, db_session
 ):
     item = await db_session.get(ClothingItem, preview_setup["items"][1])
@@ -616,14 +616,6 @@ async def test_preview_present_slots_and_bare_slot_rule(
     assert "shoes, socks, outerwear, hats, bags, jewellery" in prompt
     assert "Do not copy clothing or accessories from the reference photo" in prompt
     assert provider.await_count == 1
-
-
-async def test_preview_slots_update_on_regenerate(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    await upload(client, auth_headers)
-    assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
-    item = await db_session.get(ClothingItem, preview_setup["items"][1])
     item.type = "shoes"
     await db_session.commit()
     response = await client.post(preview_setup["url"] + "?regenerate=true", headers=auth_headers)
@@ -1656,7 +1648,7 @@ async def test_delete_preview_other_user_untouched(client, auth_headers, db_sess
     }
 
 
-@pytest.mark.parametrize("changes", [("clothes",), ("person",), ("clothes", "person")])
+@pytest.mark.parametrize("changes", [("clothes",), ("person",), ("clothes", "person"), ("photo",)])
 async def test_stale_reasons_inputs_and_feedback(
     changes, client, auth_headers, preview_setup, provider, db_session
 ):
@@ -1668,19 +1660,24 @@ async def test_stale_reasons_inputs_and_feedback(
         item = await db_session.get(ClothingItem, preview_setup["items"][0])
         item.medium_path = item.image_path
         item.colors = ["purple"]
+    if "photo" in changes:
+        item = await db_session.get(ClothingItem, preview_setup["items"][0])
+        path = ImageService().get_image_path(item.medium_path or item.image_path)
+        path.write_bytes(_jpeg_bytes(color="purple"))
     if "person" in changes:
         user = await db_session.get(User, preview_setup["user"])
         user.body_measurements = {"height": 181}
     await db_session.commit()
     saved = (await client.get(url, headers=auth_headers)).json()
-    assert saved["stale_reasons"] == list(changes) and saved["stale"] is True
+    expected = ["clothes"] if changes == ("photo",) else list(changes)
+    assert saved["stale_reasons"] == expected and saved["stale"] is True
     commented = await client.post(
         url + "/feedback",
         headers=auth_headers,
         json={"kind": "comment", "note": "", "preview_created_at": fresh["created_at"]},
     )
     assert commented.status_code == 200, commented.text
-    assert commented.json()["stale_reasons"] == list(changes)
+    assert commented.json()["stale_reasons"] == expected
     redrawn = (await client.post(url, headers=auth_headers)).json()
     assert redrawn["stale_reasons"] == [] and redrawn["stale"] is False
     cached = (await client.post(url, headers=auth_headers)).json()
@@ -1736,19 +1733,6 @@ async def test_stale_reasons_during_draw(
     assert result["stale_reasons"] == list(changes) and result["stale"] is True
     saved = (await client.get(preview_setup["url"], headers=auth_headers)).json()
     assert saved["stale_reasons"] == result["stale_reasons"]
-
-
-async def test_stale_reasons_photo_redraw(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    await upload(client, auth_headers)
-    url = preview_setup["url"]
-    assert (await client.post(url, headers=auth_headers)).status_code == 200
-    item = await db_session.get(ClothingItem, preview_setup["items"][0])
-    path = ImageService().get_image_path(item.medium_path or item.image_path)
-    path.write_bytes(_jpeg_bytes(color="purple"))
-    saved = (await client.get(url, headers=auth_headers)).json()
-    assert saved["stale_reasons"] == ["clothes"] and saved["stale"] is True
 
 
 @pytest.mark.parametrize(

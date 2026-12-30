@@ -144,15 +144,17 @@ async def test_undo_collapsed_wear_with_two_history_rows_for_one_item(
     assert await counts(db_session, shirt, jeans) == [(1, previous), (1, previous)]
 
 
-@pytest.mark.parametrize("pieces_left", [0, 1])
-async def test_undo_wear_with_missing_history(
-    client, db_session, studio_user, wardrobe_items, pieces_left
+@pytest.mark.parametrize("history_case", ["empty", "partial", "extra"])
+async def test_undo_wear_with_missing_or_extra_history(
+    client, db_session, studio_user, wardrobe_items, history_case
 ):
     today = get_user_today(studio_user)
-    shirt, jeans = wardrobe_items[:2]
-    jeans.wears_since_wash = 2
+    shirt, jeans, socks = wardrobe_items[:3]
+    if history_case != "extra":
+        jeans.wears_since_wash = 2
     outfit = await record(db_session, studio_user, [shirt, jeans])
-    await worn(db_session, outfit, today, [shirt][:pieces_left])
+    history = {"empty": [], "partial": [shirt], "extra": [shirt, jeans, socks]}[history_case]
+    await worn(db_session, outfit, today, history)
     before = jeans.wears_since_wash
 
     response = await undo(client, outfit)
@@ -160,19 +162,10 @@ async def test_undo_wear_with_missing_history(
     assert response.status_code == 200, response.text
     assert await wear_ids(db_session, outfit) == set()
     assert await counts(db_session, shirt, jeans) == [(0, None), (0, None)]
-    assert jeans.wears_since_wash == before
-
-
-async def test_undo_after_a_ride_along_change(client, db_session, studio_user, wardrobe_items):
-    today = get_user_today(studio_user)
-    shirt, jeans, socks = wardrobe_items[:3]
-    outfit = await record(db_session, studio_user, [shirt, jeans])
-    await worn(db_session, outfit, today, [shirt, jeans, socks])
-
-    response = await undo(client, outfit)
-
-    assert response.status_code == 200, response.text
-    assert await counts(db_session, shirt, jeans, socks) == [(0, None)] * 3
+    if history_case == "extra":
+        assert await counts(db_session, socks) == [(0, None)]
+    else:
+        assert jeans.wears_since_wash == before
 
 
 async def test_undo_with_two_wears_and_no_selector_names_the_dates(

@@ -155,20 +155,6 @@ async def test_a_never_mark_is_lost_only_when_the_merged_outfit_was_worn(db_sess
     assert worn.lost.never_marks == [first]
 
 
-async def test_the_token_changes_when_what_the_plan_would_do_changes(db_session, test_user):
-    _first, _second, grey, _navy = await sock_pair(db_session, test_user)
-    settings = {"socks": False}
-    rule = counting_rule(settings)
-    before = (await plan_regroup(db_session, test_user.id, rule)).token(settings)
-    same = (await plan_regroup(db_session, test_user.id, rule)).token(settings)
-
-    (red,) = await closet(db_session, test_user, "socks")
-    await keyed(db_session, test_user, [*grey[:2], red], day=2)
-    after = (await plan_regroup(db_session, test_user.id, rule)).token(settings)
-
-    assert before == same != after
-
-
 async def test_a_worn_suggestion_follows_its_wear_and_another_stays(db_session, test_user):
     shirt, pants, brown, black = await closet(
         db_session, test_user, "shirt", "pants", "belt", "belt"
@@ -423,18 +409,31 @@ async def test_an_item_list_leaves_other_outfits_suggestions_alone(db_session, t
     assert plan.suggestion_moves == []
 
 
-async def test_an_edit_that_the_report_does_not_show_still_changes_the_token(db_session, test_user):
-    first, _second, _grey, _navy = await sock_pair(db_session, test_user)
+async def test_regroup_token_tracks_edits_and_new_outfits(db_session, test_user):
+    first, _second, grey, _navy = await sock_pair(db_session, test_user)
     settings = {"socks": False}
     rule = counting_rule(settings)
     tokens = []
-    for name, value in (("season", "winter"), ("name", "Office"), ("notes", "itchy")):
+    for name, value in (
+        ("season", "winter"),
+        ("name", "Office"),
+        ("notes", "itchy"),
+    ):
         tokens.append((await plan_regroup(db_session, test_user.id, rule)).token(settings))
         setattr(await db_session.get(Outfit, first), name, value)
         await db_session.flush()
     tokens.append((await plan_regroup(db_session, test_user.id, rule)).token(settings))
 
     assert len(set(tokens)) == 4
+    await db_session.commit()
+    assert (await plan_regroup(db_session, test_user.id, rule)).token(settings) == tokens[-1]
+    (await db_session.get(Outfit, first)).reasoning = "warm enough"
+    await db_session.flush()
+    after_reasoning = (await plan_regroup(db_session, test_user.id, rule)).token(settings)
+    assert after_reasoning != tokens[-1]
+    (red,) = await closet(db_session, test_user, "socks")
+    await keyed(db_session, test_user, [*grey[:2], red], day=2)
+    assert (await plan_regroup(db_session, test_user.id, rule)).token(settings) != after_reasoning
 
 
 async def test_a_new_outfit_keeps_the_source_order_of_its_pieces(db_session, test_user):
@@ -476,20 +475,6 @@ async def test_a_wear_taken_from_two_same_day_wears_keeps_the_occasion_wears_sho
 
     [shown] = [entry for entry in listed if entry["wear_id"] == str(wear_id)]
     assert plan.moves[0].occasion == shown["outfit"]["occasion"] == "party"
-
-
-async def test_an_edit_to_any_member_changes_the_token(db_session, test_user):
-    first, _second, _grey, _navy = await sock_pair(db_session, test_user)
-    settings = {"socks": False}
-    rule = counting_rule(settings)
-    await db_session.commit()
-    before = (await plan_regroup(db_session, test_user.id, rule)).token(settings)
-
-    # Not a column the merge copies, but it decides which member is the newest.
-    (await db_session.get(Outfit, first)).reasoning = "warm enough"
-    await db_session.flush()
-
-    assert (await plan_regroup(db_session, test_user.id, rule)).token(settings) != before
 
 
 async def test_a_source_left_with_no_wear_is_named_and_the_shared_day_has_its_pieces(

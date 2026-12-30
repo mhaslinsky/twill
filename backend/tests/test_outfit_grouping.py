@@ -179,15 +179,19 @@ async def test_family_edges_preserve_independent_templates(
 
 
 @pytest.mark.parametrize(
-    "scenario", ["newest", "accepted", "worn", "empty", "occasion", "unrelated", "tie"]
+    "scenario",
+    ["newest", "accepted", "worn", "worn-over-accepted", "empty", "occasion", "unrelated", "tie"],
 )
 async def test_ai_sets_choose_representative_without_merging_unrelated_records(
     client, db_session, test_user, auth_headers, scenario
 ):
     first = {"status": OutfitStatus.accepted} if scenario == "accepted" else {}
-    if scenario == "worn":
+    if scenario in {"worn", "worn-over-accepted"}:
         first["worn"] = True
     second = {"items": [1, 0]}
+    if scenario == "worn-over-accepted":
+        second["status"] = OutfitStatus.accepted
+        second["items"] = [0, 1]
     if scenario == "empty":
         first["items"] = second["items"] = []
     elif scenario == "occasion":
@@ -205,7 +209,9 @@ async def test_ai_sets_choose_representative_without_merging_unrelated_records(
         assert card["id"] == (
             min(ids.values())
             if scenario == "tie"
-            else ids["first" if scenario in {"accepted", "worn"} else "second"]
+            else ids[
+                "first" if scenario in {"accepted", "worn", "worn-over-accepted"} else "second"
+            ]
         )
     await assert_partition(client, auth_headers, grouped)
 
@@ -308,19 +314,6 @@ async def test_wears_belong_to_their_original_template(
     assert first["wear_count"] == 1
     assert set(first["hidden_member_ids"]) == {ids["original"], ids["wear"]}
     assert grouped["total"] == len(entries) - 2
-
-
-async def test_worn_ai_tier_precedes_newer_accepted_record(
-    client, db_session, test_user, auth_headers
-):
-    ids = await seed(
-        db_session,
-        test_user.id,
-        [("worn", {"worn": True}), ("accepted", {"status": OutfitStatus.accepted})],
-    )
-    grouped = await listed(client, auth_headers, group=True)
-    await assert_partition(client, auth_headers, grouped)
-    assert grouped["outfits"][0]["id"] == ids["worn"]
 
 
 async def test_grouped_select_all_is_rejected_without_deleting_records(

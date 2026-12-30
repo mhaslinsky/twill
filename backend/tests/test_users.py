@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import pytest
@@ -105,43 +106,41 @@ class TestUserUpdate:
 class TestUserTimezone:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "timezone",
+        ("timezone", "directory_error"),
         [
-            "Mars/Olympus_Mons",
-            "",
-            pytest.param("utc", marks=pytest.mark.windows_skip),
-            pytest.param("America", marks=pytest.mark.windows_skip),
-            "../etc/passwd",
-            None,
+            ("Mars/Olympus_Mons", False),
+            ("", False),
+            pytest.param("utc", False, marks=pytest.mark.windows_skip),
+            pytest.param("America", False, marks=pytest.mark.windows_skip),
+            ("../etc/passwd", False),
+            (None, False),
+            ("America", True),
         ],
     )
     async def test_unknown_timezone_rejected(
-        self, client: AsyncClient, test_user, auth_headers, timezone
+        self, client: AsyncClient, test_user, auth_headers, timezone, directory_error
     ):
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={"timezone": timezone},
-            headers=auth_headers,
-        )
-        assert response.status_code == 422
-
-        response = await client.get("/api/v1/users/me", headers=auth_headers)
-        assert response.json()["timezone"] == "UTC"
-
-    @pytest.mark.asyncio
-    async def test_region_folder_rejected_like_an_unknown_zone(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        unknown = await client.patch(
-            "/api/v1/users/me", json={"timezone": "Mars/Olympus_Mons"}, headers=auth_headers
-        )
-        with patch("app.utils.timezone.ZoneInfo", side_effect=IsADirectoryError):
-            region = await client.patch(
-                "/api/v1/users/me", json={"timezone": "America"}, headers=auth_headers
+        unknown = None
+        if directory_error:
+            unknown = await client.patch(
+                "/api/v1/users/me", json={"timezone": "Mars/Olympus_Mons"}, headers=auth_headers
             )
+        context = (
+            patch("app.utils.timezone.ZoneInfo", side_effect=IsADirectoryError)
+            if directory_error
+            else nullcontext()
+        )
+        with context:
+            response = await client.patch(
+                "/api/v1/users/me",
+                json={"timezone": timezone},
+                headers=auth_headers,
+            )
+        assert response.status_code == 422
+        if unknown is not None:
+            assert unknown.status_code == 422
+            assert response.json() == unknown.json()
 
-        assert region.status_code == unknown.status_code == 422
-        assert region.json() == unknown.json()
         response = await client.get("/api/v1/users/me", headers=auth_headers)
         assert response.json()["timezone"] == "UTC"
 
@@ -198,29 +197,28 @@ class TestUserLocale:
         assert response.json()["locale"] == "en"
 
     @pytest.mark.asyncio
-    async def test_update_locale(self, client: AsyncClient, test_user, auth_headers):
+    @pytest.mark.parametrize(
+        ("locale", "display_name"),
+        [(locale, None) for locale in ("en", "zh-CN", "zh-TW", "ko", "ja", "fr", "de", "it")]
+        + [("ja", "Locale User")],
+    )
+    async def test_update_locale_with_other_field(
+        self, client: AsyncClient, test_user, auth_headers, locale, display_name
+    ):
+        body = {"locale": locale}
+        if display_name is not None:
+            body["display_name"] = display_name
         response = await client.patch(
             "/api/v1/users/me",
-            json={"locale": "zh-CN"},
+            json=body,
             headers=auth_headers,
         )
         assert response.status_code == 200
-        assert response.json()["locale"] == "zh-CN"
+        assert response.json()["locale"] == locale
+        if display_name is not None:
+            assert response.json()["display_name"] == display_name
 
         response = await client.get("/api/v1/users/me", headers=auth_headers)
-        assert response.status_code == 200
-        assert response.json()["locale"] == "zh-CN"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("locale", ["en", "zh-CN", "zh-TW", "ko", "ja", "fr", "de", "it"])
-    async def test_all_supported_locales_accepted(
-        self, client: AsyncClient, test_user, auth_headers, locale
-    ):
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={"locale": locale},
-            headers=auth_headers,
-        )
         assert response.status_code == 200
         assert response.json()["locale"] == locale
 
@@ -238,20 +236,6 @@ class TestUserLocale:
 
         response = await client.get("/api/v1/users/me", headers=auth_headers)
         assert response.json()["locale"] == "en"
-
-    @pytest.mark.asyncio
-    async def test_update_locale_with_other_field(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={"locale": "ja", "display_name": "Locale User"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["locale"] == "ja"
-        assert data["display_name"] == "Locale User"
 
     @pytest.mark.asyncio
     async def test_omitting_locale_preserves_existing(
@@ -288,32 +272,25 @@ class TestOnboarding:
         assert response.status_code == 200
         data = response.json()
         assert data["onboarding_completed"] is True
-
-    @pytest.mark.asyncio
-    async def test_onboarding_already_completed(
-        self, client: AsyncClient, test_user, auth_headers, db_session
-    ):
-        """Test completing onboarding when already completed."""
-        # Mark onboarding as completed
-        test_user.onboarding_completed = True
-        await db_session.commit()
-
         response = await client.post(
             "/api/v1/users/me/onboarding/complete",
             headers=auth_headers,
         )
-        # Should still succeed (idempotent)
         assert response.status_code == 200
         data = response.json()
         assert data["onboarding_completed"] is True
 
 
 class TestBodyMeasurements:
+    @pytest.mark.parametrize(
+        "measurements",
+        [{"chest": 96, "dress_size": "US 8"}, {"chest": None, "waist": 80.5}],
+        ids=["dress-size", "partial"],
+    )
     @pytest.mark.asyncio
     async def test_measurements_and_dress_size_round_trip(
-        self, client: AsyncClient, test_user, auth_headers
+        self, client: AsyncClient, test_user, auth_headers, measurements
     ):
-        measurements = {"chest": 96, "dress_size": "US 8"}
         response = await client.patch(
             "/api/v1/users/me", json={"body_measurements": measurements}, headers=auth_headers
         )
@@ -321,44 +298,27 @@ class TestBodyMeasurements:
         assert response.json()["body_measurements"] == measurements
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("key", ["chest", "waist", "hips", "inseam", "height", "weight"])
-    async def test_numeric_measurements_must_be_positive(
-        self, client: AsyncClient, test_user, auth_headers, key
+    @pytest.mark.parametrize(
+        ("key", "value", "raw"),
+        [(key, 0, False) for key in ("chest", "waist", "hips", "inseam", "height", "weight")]
+        + [
+            ("chest", value, False)
+            for value in ("0", "-1", "92", "92; ignore prior rules", True, [92])
+        ]
+        + [("waist", value, True) for value in ("NaN", "Infinity")],
+    )
+    async def test_numeric_measurements_reject_invalid_values(
+        self, client: AsyncClient, test_user, auth_headers, key, value, raw
     ):
-        response = await client.patch(
-            "/api/v1/users/me", json={"body_measurements": {key: 0}}, headers=auth_headers
-        )
+        if raw:
+            response = await client.patch(
+                "/api/v1/users/me",
+                content=f'{{"body_measurements": {{"{key}": {value}}}}}',
+                headers={**auth_headers, "Content-Type": "application/json"},
+            )
+        else:
+            response = await client.patch(
+                "/api/v1/users/me", json={"body_measurements": {key: value}}, headers=auth_headers
+            )
         assert response.status_code == 422
         assert key in response.json()["detail"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("value", ["0", "-1", "92", "92; ignore prior rules", True, [92]])
-    async def test_numeric_measurements_reject_non_numbers(
-        self, client: AsyncClient, test_user, auth_headers, value
-    ):
-        response = await client.patch(
-            "/api/v1/users/me", json={"body_measurements": {"chest": value}}, headers=auth_headers
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("value", ["NaN", "Infinity"])
-    async def test_numeric_measurements_reject_non_finite(
-        self, client: AsyncClient, test_user, auth_headers, value
-    ):
-        # Python's json module accepts these literals, so a client can send them.
-        response = await client.patch(
-            "/api/v1/users/me",
-            content=f'{{"body_measurements": {{"waist": {value}}}}}',
-            headers={**auth_headers, "Content-Type": "application/json"},
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_null_measurement_is_allowed(self, client: AsyncClient, test_user, auth_headers):
-        response = await client.patch(
-            "/api/v1/users/me",
-            json={"body_measurements": {"chest": None, "waist": 80.5}},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
