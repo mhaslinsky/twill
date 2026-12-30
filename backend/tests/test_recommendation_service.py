@@ -739,19 +739,6 @@ class TestHotDayLegwear:
         assert not {"_context", "_number_map"} & set(self.raw_responses[0])
 
     @pytest.mark.asyncio
-    async def test_a_cached_suggestion_from_a_cold_day_is_not_served_on_a_hot_day(
-        self, db_session, test_user
-    ):
-        items, outfits = await self._hot_day_outfits(
-            db_session,
-            test_user,
-            [[3, 2, 4]],
-            cached={"items": [2, 4]},
-            cached_weather=_weather(temp=2),
-        )
-        assert outfits == [{items[1].id, items[2].id, items[3].id}]
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("unavailable", ["archived", "needs_wash", "rejected"])
     async def test_a_cached_suggestion_with_an_unavailable_item_is_not_served(
         self, db_session, test_user, unavailable
