@@ -1,7 +1,9 @@
 import asyncio
+import base64
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -16,6 +19,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from PIL import Image
 from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -94,6 +98,12 @@ class AIHandler(BaseHTTPRequestHandler):
         if self.path == "/deliveries":
             self.respond(self.server.deliveries)
             return
+        if self.path == "/pushes":
+            self.respond(self.server.pushes)
+            return
+        if self.path == "/mail":
+            self.respond(self.server.mail)
+            return
         if self.path == "/messages":
             self.respond(self.server.messages)
             return
@@ -128,6 +138,18 @@ class AIHandler(BaseHTTPRequestHandler):
                     "click": self.headers.get("Click"),
                 }
             )
+        elif self.path in ("/hooks/nightly", "/--/api/v2/push/send"):
+            self.server.pushes.append({"path": self.path, "payload": json.loads(body)})
+            self.respond({"data": {"status": "ok", "id": "nightly"}})
+            return
+        elif self.path.startswith("/v1beta/models/"):
+            picture = BytesIO()
+            Image.new("RGB", (600, 600), "purple").save(picture, format="JPEG")
+            image = base64.b64encode(picture.getvalue()).decode()
+            self.respond(
+                {"candidates": [{"content": {"parts": [{"inlineData": {"data": image}}]}}]}
+            )
+            return
         elif self.path.startswith("/v1/"):
             if not self.server.ai_release.wait(HANG_CEILING):
                 self.send_error(503, "AI stand-in was not released")
@@ -149,6 +171,31 @@ class AIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+class MailHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 nightly ESMTP\r\n")
+        while line := self.rfile.readline():
+            verb = line.split(b" ", 1)[0].strip().upper()
+            if verb == b"EHLO":
+                self.wfile.write(b"250-nightly\r\n250 AUTH PLAIN\r\n")
+            elif verb == b"AUTH":
+                self.wfile.write(b"235 accepted\r\n")
+            elif verb == b"DATA":
+                self.wfile.write(b"354 send message\r\n")
+                content = []
+                while (line := self.rfile.readline()) != b".\r\n":
+                    if not line:
+                        return
+                    content.append(line)
+                self.server.mail.append(b"".join(content).decode("utf-8"))
+                self.wfile.write(b"250 queued\r\n")
+            elif verb == b"QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"250 ok\r\n")
 
 
 def unused_port():
@@ -231,6 +278,8 @@ def server():
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
         stub.messages = []
         stub.deliveries = []
+        stub.pushes = []
+        stub.mail = []
         stub.ai_reply = "{}"
         stub.ai_failures = 0
         stub.ai_events = []
@@ -239,6 +288,11 @@ def server():
         stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
+        mail = socketserver.ThreadingTCPServer(("127.0.0.1", 0), MailHandler)
+        mail.daemon_threads = True
+        mail.mail = stub.mail
+        mail_thread = threading.Thread(target=mail.serve_forever, daemon=True)
+        mail_thread.start()
         port = unused_port()
         address = f"http://127.0.0.1:{port}"
         denied = directory / "blocked.txt"
@@ -257,9 +311,18 @@ def server():
             "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
+            "AI_IMAGE_MODEL": "nightly",
+            "AI_PREVIEW_MODEL": "nightly",
+            "AI_API_KEY": "nightly",
+            "SMTP_HOST": "127.0.0.1",
+            "SMTP_PORT": str(mail.server_address[1]),
+            "SMTP_USER": "nightly@example.com",
+            "SMTP_PASSWORD": "nightly",
+            "SMTP_FROM_EMAIL": "nightly@example.com",
+            "SMTP_USE_TLS": "false",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
-            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
+            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port},{mail.server_address[1]}",
             "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
         }
@@ -333,6 +396,9 @@ def server():
             stub.shutdown()
             stub.server_close()
             stub_thread.join()
+            mail.shutdown()
+            mail.server_close()
+            mail_thread.join()
             if database_created:
                 asyncio.run(
                     database_command(database_url, f'DROP DATABASE "{database_name}" WITH (FORCE)')

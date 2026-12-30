@@ -2,6 +2,8 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from email.header import decode_header, make_header
+from email.parser import Parser
+from email.policy import default
 from io import BytesIO
 from threading import Event
 from uuid import uuid4
@@ -588,6 +590,61 @@ def test_update_preferences_and_reset(server, notification_stub):
         assert reset["color_avoid"] == [] and reset["color_avoid_scopes"] == {}
         assert reset["wash_intervals"] == {} and reset["laundry_modes"] == {}
 
+    with new_account(server, "account_preview_preferences") as client:
+        _, outfit = create_outfit(client)
+        picture = BytesIO()
+        Image.new("RGB", (1800, 2400), "blue").save(picture, format="JPEG")
+        request(
+            client,
+            "PUT",
+            "/users/me/preview-photo",
+            files={"image": ("reference.jpg", picture.getvalue(), "image/jpeg")},
+        )
+        preview_path = f"/outfits/{outfit['id']}/preview"
+        preview = request(client, "POST", preview_path)
+        plan = {"add": ["Look happy"], "change": [], "drop": [], "restore": [], "shirts": None}
+        httpx.post(
+            f"{notification_stub}/reply",
+            json={"content": json.dumps(plan), "failures": 0},
+            timeout=30,
+            trust_env=False,
+        ).raise_for_status()
+        try:
+            request(
+                client,
+                "POST",
+                preview_path + "/feedback",
+                json={
+                    "kind": "comment",
+                    "note": "Look happy",
+                    "preview_created_at": preview["created_at"],
+                },
+            )
+            deadline = time.monotonic() + HANG_CEILING
+            while time.monotonic() < deadline:
+                preferences = request(client, "GET", "/users/me/preferences")["preview_preferences"]
+                if preferences["learning"]["added"] == 1:
+                    break
+                assert not preferences["learning"]["failed"], preferences
+                Event().wait(0.1)
+            else:
+                pytest.fail("Preview note was not learned")
+            assert preferences["lines"] == ["Look happy"]
+            saved = request(
+                client,
+                "PATCH",
+                "/users/me/preferences",
+                json={"preview_preferences": preferences},
+            )["preview_preferences"]
+            assert saved["learning"]["added"] is None
+        finally:
+            httpx.post(
+                f"{notification_stub}/reply",
+                json={"content": "{}", "failures": 0},
+                timeout=30,
+                trust_env=False,
+            ).raise_for_status()
+
 
 @pytest.mark.local_only
 def test_manage_notification_schedule(server, notification_stub):
@@ -603,8 +660,7 @@ def test_manage_notification_schedule(server, notification_stub):
             expected=201,
             json={"channel": "email", "config": {"address": "nightly@example.com"}},
         )
-        unavailable = request(client, "POST", f"{settings_path}/{email['id']}/test", expected=400)
-        assert "SMTP not configured" in unavailable["detail"]
+        assert request(client, "POST", f"{settings_path}/{email['id']}/test")["success"] is True
         request(client, "DELETE", f"{settings_path}/{email['id']}")
         for channel, config in (
             ("expo_push", {"push_token": "nope"}),
@@ -725,7 +781,12 @@ def test_manage_notification_schedule(server, notification_stub):
 @pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_scheduled_notification_on_a_planned_day(server, notification_stub):
-    with new_account(server, "account_scheduled_notification") as client:
+    with (
+        new_account(server, "account_scheduled_notification") as client,
+        new_account(server, "account_scheduled_email") as email_client,
+        new_account(server, "account_scheduled_expo") as expo_client,
+        new_account(server, "account_scheduled_chat") as chat_client,
+    ):
         request(
             client,
             "PATCH",
@@ -740,6 +801,36 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
         )
         pieces = [add_piece(client, kind) for kind in ("t-shirt", "jeans", "sneakers")]
         outfit = make_outfit(client, pieces[:2])
+        channels = (
+            (email_client, "email", {"address": "nightly-scheduled@example.com"}),
+            (expo_client, "expo_push", {"push_token": "ExponentPushToken[nightly]"}),
+            (chat_client, "mattermost", {"webhook_url": "https://nightly.invalid/hooks/nightly"}),
+        )
+        channel_settings = []
+        for other, channel, config in channels:
+            request(
+                other,
+                "PATCH",
+                "/users/me",
+                json={"timezone": "UTC", "location_lat": 40, "location_lon": -74},
+            )
+            request(
+                other,
+                "PATCH",
+                "/users/me/preferences",
+                json={"active_start_hour": 12, "active_end_hour": 14, "options_per_day": 1},
+            )
+            for kind in ("t-shirt", "jeans", "sneakers"):
+                add_piece(other, kind)
+            channel_settings.append(
+                request(
+                    other,
+                    "POST",
+                    "/notifications/settings",
+                    expected=201,
+                    json={"channel": channel, "config": config},
+                )
+            )
         send_at = datetime.now(UTC) + timedelta(minutes=1)
         target = send_at.date() + timedelta(days=1)
         planned = request(
@@ -759,7 +850,11 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
                 "config": {"server": notification_stub, "topic": "nightly-notifications"},
             },
         )
-        reply = {"outfits": [{"items": [1, 2, 3], "reasoning": "Light layers"}]}
+        reply = {
+            "outfits": [
+                {"items": [1, 2, 3], "reasoning": "Light layers", "styling_tip": "Roll sleeves"}
+            ]
+        }
         httpx.post(
             f"{notification_stub}/reply",
             json={"content": json.dumps(reply), "failures": 0},
@@ -778,12 +873,32 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
                 "notify_day_before": True,
             },
         )
+        other_schedules = [
+            request(
+                other,
+                "POST",
+                "/notifications/schedules",
+                expected=201,
+                json={
+                    "day_of_week": target.weekday(),
+                    "notification_time": send_at.strftime("%H:%M"),
+                    "occasion": "casual",
+                    "notify_day_before": True,
+                },
+            )
+            for other, channel, config in channels
+        ]
         try:
             deadline = time.monotonic() + HANG_CEILING
             while time.monotonic() < deadline:
                 history = request(client, "GET", "/notifications/history")
                 sent = [row for row in history if row["status"] == "sent"]
-                if sent:
+                channel_history = [
+                    request(other, "GET", "/notifications/history") for other, _, _ in channels
+                ]
+                if sent and all(
+                    any(row["status"] == "sent" for row in rows) for rows in channel_history
+                ):
                     break
                 Event().wait(0.5)
             else:
@@ -811,9 +926,45 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
             assert delivery["title"].startswith("=?UTF-8?B?")
             title = str(make_header(decode_header(delivery["title"])))
             assert title == "Tomorrow's Casual Outfit - 13°C"
+            push_rows = httpx.get(f"{notification_stub}/pushes", timeout=30, trust_env=False).json()
+            [expo] = [row["payload"] for row in push_rows if row["path"].startswith("/--/")]
+            [chat] = [row["payload"] for row in push_rows if row["path"] == "/hooks/nightly"]
+            expo_sent = next(row for row in channel_history[1] if row["status"] == "sent")
+            chat_sent = next(row for row in channel_history[2] if row["status"] == "sent")
+            assert expo["to"] == "ExponentPushToken[nightly]"
+            assert expo["title"] == "Tomorrow's Casual Outfit - 13°C"
+            assert expo["body"] == "Light layers • Tip: Roll sleeves"
+            assert expo["data"] == {
+                "outfit_id": expo_sent["outfit_id"],
+                "suggestion_id": expo_sent["suggestion_id"],
+                "screen": "history",
+            }
+            assert (
+                chat["text"]
+                == "Good evening, Nightly journey! Here's your outfit suggestion for tomorrow:"
+            )
+            [attachment] = chat["attachments"]
+            assert attachment["title"] == "Tomorrow's Outfit: Casual | 13°C sunny"
+            assert attachment["title_link"].endswith(f"/dashboard/outfits/{chat_sent['outfit_id']}")
+            assert "Light layers" in attachment["text"]
+            mail_rows = httpx.get(f"{notification_stub}/mail", timeout=30, trust_env=False).json()
+            [mail] = [
+                Parser(policy=default).parsestr(row)
+                for row in mail_rows
+                if "nightly-scheduled@example.com" in row
+            ]
+            assert mail["Subject"] == "Tomorrow's Outfit: Casual"
+            html = mail.get_body(preferencelist=("html",)).get_content()
+            assert "Tomorrow's Outfit: Casual" in html and "13°C, sunny (forecast)" in html
         finally:
             request(client, "DELETE", f"/notifications/schedules/{schedule['id']}")
             request(client, "DELETE", f"/notifications/settings/{setting['id']}")
+            for entry, other_schedule, other_setting in zip(
+                channels, other_schedules, channel_settings, strict=True
+            ):
+                other = entry[0]
+                request(other, "DELETE", f"/notifications/schedules/{other_schedule['id']}")
+                request(other, "DELETE", f"/notifications/settings/{other_setting['id']}")
             httpx.post(
                 f"{notification_stub}/reply",
                 json={"content": "{}", "failures": 0},
