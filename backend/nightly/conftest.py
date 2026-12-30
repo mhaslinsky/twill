@@ -105,7 +105,16 @@ class AIHandler(BaseHTTPRequestHandler):
         socks = [int(number) for number, name in entries if name == "socks"]
         if len(socks) >= 2 and "exactly 3 distinct" in prompt:
             base = [number for number in numbers if number not in socks]
-            content = json.dumps({"outfits": [{"items": [*base, pair]} for pair in socks[:2]]})
+            content = json.dumps(
+                {
+                    "outfits": [
+                        {"items": [*base, socks[0]]},
+                        {"items": [*base, socks[0]]},
+                        {"items": [*base, socks[1]]},
+                        {"items": base},
+                    ]
+                }
+            )
         else:
             content = json.dumps({"items": numbers}) if numbers else "{}"
         self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})

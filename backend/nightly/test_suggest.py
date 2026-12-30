@@ -144,19 +144,30 @@ def test_choose_between_suggested_socks(account):
         "/outfits/suggest-options",
         json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
     )
-    assert len(options) == 2
-    assert options[0]["id"] == options[1]["id"]
-    assert options[0]["suggestion_id"] != options[1]["suggestion_id"]
+    assert len(options) == 3
+    assert len({option["id"] for option in options}) == 1
+    assert len({option["suggestion_id"] for option in options}) == 3
     assert {frozenset(piece["id"] for piece in option["items"]) for option in options} == {
-        frozenset({shirt["id"], jeans["id"], shoes["id"], pair["id"]}) for pair in socks
+        *(frozenset({shirt["id"], jeans["id"], shoes["id"], pair["id"]}) for pair in socks),
+        frozenset({shirt["id"], jeans["id"], shoes["id"]}),
     }
     skipped = request(account, "POST", f"/suggestions/{options[0]['suggestion_id']}/skip")
     assert skipped["status"] == "skipped"
     cards = request(
         account, "GET", "/suggestions", params={"date": account.nightly_today.isoformat()}
     )
-    assert [card["id"] for card in cards] == [options[1]["suggestion_id"]]
+    assert {card["id"] for card in cards} == {option["suggestion_id"] for option in options[1:]}
     assert request(account, "GET", f"/outfits/{options[0]['id']}")["status"] == "pending"
+    again = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
+    )
+    assert {option["id"] for option in again} == {options[0]["id"]}
+    assert {option["suggestion_id"] for option in again}.isdisjoint(
+        {option["suggestion_id"] for option in options}
+    )
 
 
 @pytest.mark.requires_ai
