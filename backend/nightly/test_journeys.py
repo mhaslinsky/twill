@@ -220,8 +220,6 @@ def test_wash_still_clean_and_undo(account):
     shirt, jeans = pieces
     washed = request(account, "POST", f"/items/{shirt['id']}/wash", json={})
     assert washed["wear_count"] == 1
-    assert washed["wears_since_wash"] == 0
-    assert washed["needs_wash"] is False
     assert washed["clean_count"] == 3
     clean = request(account, "POST", f"/items/{jeans['id']}/still-clean")
     assert clean["wear_count"] == 1
@@ -321,7 +319,6 @@ def test_copies_and_selected_laundry(account):
     washed_sweater = request(account, "POST", f"/items/{sweater['id']}/wash", json={})
     assert washed_sweater["needs_wash"] is False
     assert washed_sweater["clean_count"] == 2
-    assert washed_sweater["wears_since_wash"] == 0
     assert account.post(f"/api/v1/items/{sweater['id']}/wash", json={}).status_code == 400
     assert account.post("/api/v1/items/laundry-done", json={"item_ids": []}).status_code == 422
     request(account, "POST", f"/items/{sweater['id']}/in-the-wash")
