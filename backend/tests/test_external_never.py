@@ -79,14 +79,7 @@ async def test_a_never_outfit_is_refused_and_nothing_is_stored(
 
     assert_refused(response)
     assert await stored(db_session, test_user) == before
-
-
-async def test_a_different_counting_piece_is_accepted(client, auth_headers, db_session, pieces):
-    shirt, trousers, other_trousers = pieces[:3]
-    await never_outfit(client, auth_headers, db_session, [shirt, trousers])
-
-    response = await suggest(client, auth_headers, [shirt, other_trousers])
-
+    response = await suggest(client, auth_headers, [shirt, pieces[2]])
     assert response.status_code == 201, response.text
 
 

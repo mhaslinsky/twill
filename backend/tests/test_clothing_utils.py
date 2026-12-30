@@ -447,13 +447,18 @@ def test_overshirts_use_henleys_but_not_button_shirts(subtype, henley_type):
 
 
 def test_overshirt_replacement_uses_highest_ranked_eligible_top():
-    overshirt, polo, henley, tee = _ids(4)
-    types = {overshirt: "shirt", polo: "polo", henley: "shirt", tee: "t-shirt"}
+    overshirt, polo, henley, tee, pants = _ids(5)
+    types = {overshirt: "shirt", polo: "polo", henley: "shirt", tee: "t-shirt", pants: "pants"}
     subtypes = {overshirt: "overshirt", henley: "henley"}
     assert repair_top_layers([overshirt, polo], [polo, henley, tee], types, subtypes) == [
         overshirt,
         henley,
     ]
+    types[overshirt] = "overshirt"
+    repaired = repair_top_layers([overshirt, pants, polo], [polo, tee, overshirt], types, {})
+    assert repaired == [overshirt, pants, tee]
+    assert repair_top_layers(repaired, [polo, tee, overshirt], types, {}) == repaired
+    assert canonical_item_order(repaired, types) == [tee, overshirt, pants]
 
 
 def test_pinned_layer_conflict_drops_extra_unpinned_outerwear():
@@ -555,16 +560,6 @@ def test_a_new_base_top_and_a_tee_are_never_in_one_outfit(one_piece_top):
     assert deduplicate_by_body_slot([tee, top, jeans], types) == [tee, jeans]
     repaired = repair_top_layers([top, tee, jeans], [top, tee, jeans], types, {})
     assert sorted(map(str, repaired)) == sorted(map(str, [top, jeans]))
-
-
-def test_overshirt_type_gets_a_thin_base_top():
-    layer, tee, pants, polo = [uuid4() for _ in range(4)]
-    types = {layer: "overshirt", tee: "t-shirt", pants: "pants", polo: "polo"}
-    subtypes = {}
-    repaired = repair_top_layers([layer, pants, polo], [polo, tee, layer], types, subtypes)
-    assert repaired == [layer, pants, tee]
-    assert repair_top_layers(repaired, [polo, tee, layer], types, subtypes) == repaired
-    assert canonical_item_order(repaired, types) == [tee, layer, pants]
 
 
 def test_overshirt_does_not_claim_base_top_or_outerwear_slots():
