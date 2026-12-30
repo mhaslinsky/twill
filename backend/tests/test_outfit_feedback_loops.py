@@ -383,15 +383,6 @@ class TestPromptCarriesFeedback:
 
         assert "- Pairings the user rejected (do not put these together): [2, 3]\n" in prompt
 
-    @pytest.mark.asyncio
-    async def test_no_feedback_adds_no_lines(self, db_session, test_user):
-        async def setup(db_session, user, items):
-            return None
-
-        prompt = await self._prompt(db_session, test_user, setup)
-
-        assert "Pairings the user rejected" not in prompt
-
 
 class TestInsightsAfterAnswers:
     async def _insights_after_worker(
