@@ -104,9 +104,109 @@ def set_ai_replies(address, replies):
     response.raise_for_status()
 
 
+def wait_for_calls(client, item_id, count):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        calls = [
+            call
+            for call in request(client, "GET", "/ai-calls", params={"limit": 100})["items"]
+            if call["resource_id"] == item_id
+        ]
+        if len(calls) >= count:
+            return calls
+        Event().wait(0.1)
+    pytest.fail(f"Analysis calls did not appear: {calls}")
+
+
 @pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_bulk_photo_edits_and_restore(account, local_ai):
+    blocking, rotating, queued_removal = [
+        request(
+            account,
+            "POST",
+            "/items",
+            expected=201,
+            files={"image": (f"{color}.jpg", orientation_photo(color), "image/jpeg")},
+            data={"skip_ai": "true"},
+        )
+        for color in ("black", "white", "tan")
+    ]
+    set_ai_replies(local_ai, [{"content": "", "finish_reason": "length"}] * 2)
+    failed = request(
+        account,
+        "POST",
+        "/items",
+        expected=201,
+        files={"image": ("failed.jpg", photo("pink"), "image/jpeg")},
+    )
+    wait_for_error(account, failed["id"])
+    progress = request(account, "GET", "/items/tagging-progress")
+    assert any(entry["item_id"] == failed["id"] for entry in progress["failures"])
+    httpx.post(
+        f"{local_ai}/background", json={"status": 503}, timeout=5, trust_env=False
+    ).raise_for_status()
+    request(account, "POST", f"/items/{failed['id']}/remove-background", json={})
+    assert wait_for_error(account, failed["id"])["processing_kind"] == "background_removal"
+    httpx.post(
+        f"{local_ai}/background", json={"status": 503, "hold": True}, timeout=5, trust_env=False
+    ).raise_for_status()
+    job = request(account, "POST", f"/items/{blocking['id']}/remove-background", json={})
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if httpx.get(f"{local_ai}/background", timeout=5, trust_env=False).json()["started"]:
+            break
+        Event().wait(0.1)
+    else:
+        pytest.fail("Background removal did not reach the stand-in")
+    processing = request(account, "GET", f"/items/{blocking['id']}")
+    assert job["status"] == "queued" and job["job_id"]
+    assert processing["status"] == "processing"
+    assert processing["processing_kind"] == "background_removal"
+    assert processing["ai_started_at"] is not None
+    job = request(account, "POST", f"/items/{queued_removal['id']}/remove-background", json={})
+    waiting = request(account, "GET", f"/items/{queued_removal['id']}")
+    assert job["status"] == "queued" and job["job_id"]
+    assert waiting["status"] == "processing" and waiting["processing_kind"] == "background_removal"
+    assert waiting["ai_started_at"] is None
+    queued = request(
+        account,
+        "POST",
+        "/items/bulk/rotate",
+        json={"item_ids": [rotating["id"]], "direction": "cw"},
+    )
+    assert queued["queued"] == 1 and queued["failed"] == queued["skipped"] == 0
+    assert queued["errors"] == [] and queued["next_cursor"] is None and queued["has_more"] is False
+    waiting = request(account, "GET", f"/items/{rotating['id']}")
+    assert waiting["status"] == "processing" and waiting["processing_kind"] == "rotate"
+    assert waiting["image_path"] == rotating["image_path"]
+    set_ai_replies(local_ai, [{"hold": True, "content": '{"type":"shirt"}'}])
+    analyzing = request(
+        account,
+        "POST",
+        "/items",
+        expected=201,
+        files={"image": ("analysis.jpg", photo("aqua"), "image/jpeg")},
+    )
+    progress = wait_for_progress(account, lambda value: value["analyzing"] == 1)
+    assert progress["batch_total"] == 1 and progress["batch_failed"] == 0
+    assert progress["current"][0]["item_id"] == analyzing["id"]
+    httpx.post(
+        f"{local_ai}/background", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{local_ai}/release", json={"gate": "second"}, timeout=5, trust_env=False
+    ).raise_for_status()
+    wait_for_ready(account, f"/items/{blocking['id']}")
+    wait_for_ready(account, f"/items/{queued_removal['id']}")
+    wait_for_photo_changes(account, [rotating], {rotating["id"]: rotating["image_path"]}, 1)
+    progress = request(account, "GET", "/items/tagging-progress")
+    assert progress["batch_total"] == 1 and progress["batch_failed"] == 0
+    assert progress["failures"] == []
+    httpx.post(f"{local_ai}/release", timeout=5, trust_env=False).raise_for_status()
+    wait_for_ready(account, f"/items/{analyzing['id']}")
+    for item in (blocking, rotating, failed, queued_removal, analyzing):
+        request(account, "DELETE", f"/items/{item['id']}", expected=204)
     items = []
     for color in ("red", "green", "blue", "purple", "yellow"):
         items.append(
@@ -552,19 +652,9 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     assert analyzed["ai_description"] == "Gray pants"
     assert analyzed["tagging_status"] == "tagged"
     assert analyzed["tagged_by"] == "auto" and analyzed["tagged_at"] is not None
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        calls = [
-            call
-            for call in request(account, "GET", "/ai-calls", params={"limit": 100})["items"]
-            if call["resource_id"] == single["id"]
-        ]
-        if {call["feature"] for call in calls} == {"item_tagging", "item_description"}:
-            break
-        Event().wait(0.1)
-    else:
-        pytest.fail(f"Analysis calls did not appear: {calls}")
+    calls = wait_for_calls(account, single["id"], 2)
     assert len(calls) == 2
+    assert {call["feature"] for call in calls} == {"item_tagging", "item_description"}
     prompts = httpx.get(local_ai, timeout=5, trust_env=False)
     prompts.raise_for_status()
     assert "German" not in prompts.json()["prompts"][0]
@@ -703,6 +793,35 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         partial = wait_for_ready(account, f"/items/{uploaded['id']}")
         assert partial["type"] == "unknown" and partial[field] == expected
         request(account, "DELETE", f"/items/{uploaded['id']}", expected=204)
+    request(
+        account,
+        "PATCH",
+        "/users/me/preferences",
+        json={
+            "ai_endpoints": [
+                {"name": "local", "url": f"http://127.0.0.1:{httpx.URL(local_ai).port}/v1"}
+            ]
+        },
+    )
+    set_ai_replies(
+        local_ai,
+        [{"error": "unavailable"}, {"error": "unavailable"}, {"content": "A blue shirt"}],
+    )
+    uploaded = request(
+        account,
+        "POST",
+        "/items",
+        expected=201,
+        files={"image": ("description.jpg", photo("indigo"), "image/jpeg")},
+    )
+    partial = wait_for_ready(account, f"/items/{uploaded['id']}")
+    assert partial["ai_description"] == "A blue shirt"
+    calls = wait_for_calls(account, uploaded["id"], 3)
+    assert len(calls) == 3
+    description = next(call for call in calls if call["feature"] == "item_description")
+    assert description["previous_call_id"] is description["fallback_reason"] is None
+    request(account, "PATCH", "/users/me/preferences", json={"ai_endpoints": []})
+    request(account, "DELETE", f"/items/{uploaded['id']}", expected=204)
     for mode, extension, media_type in (
         ("RGB", "jpg", "image/jpeg"),
         ("RGBA", "png", "image/png"),

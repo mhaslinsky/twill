@@ -76,6 +76,8 @@ class AIHandler(BaseHTTPRequestHandler):
     release = threading.Event()
     release_second = threading.Event()
     background_status = 200
+    background_hold = False
+    background_started = threading.Event()
     product_status = 200
     port = None
 
@@ -83,6 +85,9 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/control/background":
+            self.respond({"started": self.background_started.is_set()})
+            return
         if self.path == "/control":
             with self.replies_lock:
                 self.respond({"prompts": self.prompts, "images": self.images})
@@ -123,6 +128,10 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/api/remove-background":
+            self.background_started.set()
+            if self.background_hold and not self.release_second.wait(timeout=90):
+                self.respond({"error": "Background service was not released"}, status=503)
+                return
             if self.background_status != 200:
                 self.respond(
                     {"error": "Background service unavailable"}, status=self.background_status
@@ -150,7 +159,12 @@ class AIHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if self.path == "/control/background":
-            AIHandler.background_status = json.loads(body)["status"]
+            control = json.loads(body)
+            AIHandler.background_status = control["status"]
+            AIHandler.background_hold = control.get("hold", False)
+            self.background_started.clear()
+            if self.background_hold:
+                self.release_second.clear()
             self.respond({"ok": True})
             return
         if self.path == "/control/product":
@@ -190,6 +204,9 @@ class AIHandler(BaseHTTPRequestHandler):
         gate = self.release_second if reply.get("hold") == "second" else self.release
         if reply.get("hold") and not gate.wait(timeout=90):
             self.respond({"error": "AI stand-in was not released"}, status=503)
+            return
+        if "error" in reply:
+            self.respond({"error": {"message": reply["error"]}})
             return
         self.respond(
             {
