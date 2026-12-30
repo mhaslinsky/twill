@@ -89,6 +89,66 @@ class AIHandler(BaseHTTPRequestHandler):
                 )
                 return
             prompt = payload["contents"][0]["parts"][0]["text"]
+            dressed_start = '"size": "58x88"' in prompt
+            dressed_finish = getattr(self.server, "dressed_pending", False)
+            if dressed_start or dressed_finish:
+                if dressed_start:
+                    required = (
+                        "Draw the glasses on the face exactly as in their photo",
+                        "If long bottoms or shorts are present",
+                        "briefs, trunks, and boxer briefs reaching mid-thigh",
+                        "Follow them here for how the clothes are worn and for build",
+                        "No wish makes any part of the person wider than in the photo",
+                        "or shorter, unless a standing wish or <change_request> asks for a leaner look.",
+                    )
+                    garments = json.loads(
+                        prompt.split("<garment_data>\n", 1)[1].split("\n</garment_data>", 1)[0]
+                    )
+                    has_jacket = any(piece["type"] == "jacket" for piece in garments)
+                    valid = (
+                        "Change only what they wear and the background" in prompt
+                        and all(text in prompt for text in required)
+                        and ("outer layer open" in prompt) is has_jacket
+                        and "left wrist" not in prompt
+                    )
+                    underwear = (
+                        "If long bottoms or shorts are present, underwear is worn underneath them, "
+                        "drawn only where nothing covers it, never over long bottoms or shorts. "
+                        "Otherwise, draw underwear as the visible bottom garment on the person in the "
+                        "base photo. Preserve the selected underwear's cut and full length from its "
+                        "garment image: briefs, trunks, and boxer briefs reaching mid-thigh. Keep the "
+                        "waistband height (rise) and leg-opening cut exactly as shown in the garment "
+                        "photo; briefs and trunks sit low on the hips with the leg openings shown; "
+                        "never raise the rise or add coverage. Do not replace it with the underwear "
+                        "in the base photo or invent trousers or shorts."
+                    )
+                    valid = valid and underwear in prompt
+                else:
+                    self.server.dressed_pending = False
+                    valid = (
+                        "Follow them here for expression, gaze and framing" in prompt
+                        and "The stance above wins over any wish about pose." in prompt
+                        and "A pose asked for in <change_request> replaces the pose" not in prompt
+                    )
+                try:
+                    wishes = json.loads(
+                        prompt.split("<preview_preferences>\n", 1)[1].split(
+                            "\n</preview_preferences>", 1
+                        )[0]
+                    )
+                except (IndexError, ValueError):
+                    wishes = None
+                if not valid or wishes != [
+                    "Look thinner",
+                    "Look away from the camera",
+                    "Jackets zipped",
+                ]:
+                    self.send_error(
+                        422, "The selected clothing and wishes did not reach the picture"
+                    )
+                    return
+                if dressed_start:
+                    self.server.dressed_pending = True
             if '<change_request>\n"Stand tall"\n</change_request>' in prompt:
                 try:
                     garments = json.loads(

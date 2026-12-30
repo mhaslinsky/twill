@@ -21,6 +21,23 @@ def wait_for_preference(account, note):
     pytest.fail(f"The worker did not learn the picture note: {note}")
 
 
+def wait_for_picture_calls(account, outfit_id):
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    while time.monotonic() < deadline:
+        calls = request(account, "GET", "/ai-calls")["items"]
+        image_calls = [
+            call
+            for call in calls
+            if call["feature"] == "preview" and call["resource_id"] == outfit_id
+        ]
+        if len(image_calls) >= 2:
+            assert len(image_calls) == 2
+            assert all(call["outcome"] == "success" for call in image_calls)
+            return
+        Event().wait(0.1)
+    pytest.fail("The two picture calls were not recorded")
+
+
 @pytest.mark.local_only
 def test_build_and_save_a_look(account):
     shirt = add_piece(account, "t-shirt")
@@ -405,17 +422,7 @@ def test_draw_choose_and_remove_a_picture(account):
     drawn = request(account, "POST", preview_path, json={"note": "Stand tall"})
     assert drawn["medium_url"]
     wait_for_preference(account, "Stand tall")
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
-    while time.monotonic() < deadline:
-        calls = request(account, "GET", "/ai-calls")["items"]
-        image_calls = [call for call in calls if call["feature"] == "preview"]
-        if len(image_calls) >= 2:
-            break
-        Event().wait(0.1)
-    else:
-        pytest.fail("The two picture calls were not recorded")
-    assert len(image_calls) == 2
-    assert all(call["outcome"] == "success" for call in image_calls)
+    wait_for_picture_calls(account, outfit_id)
     blocked = account.post(
         f"/api/v1{preview_path}?regenerate=true", json={"note": "Block this look"}
     )
@@ -505,3 +512,65 @@ def test_draw_choose_and_remove_a_picture(account):
     )
     assert first_redraw["image_url"]
     wait_for_preference(account, "Look relaxed")
+
+
+@pytest.mark.requires_ai
+def test_draw_with_a_dressed_reference_and_preferences(account):
+    shirt = add_piece(account, "t-shirt")
+    jeans = add_piece(account, "jeans")
+    glasses = add_piece(account, "glasses")
+    underwear = add_piece(account, "underwear")
+    request(account, "PATCH", f"/items/{shirt['id']}", json={"notes": "Size: 58x88"})
+    request(account, "PATCH", f"/items/{glasses['id']}", json={"always_in_preview": True})
+    dressed = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={"items": [shirt["id"], underwear["id"]], "occasion": "casual"},
+    )
+    photo = BytesIO()
+    Image.new("RGB", (600, 800), "red").save(photo, format="JPEG")
+    request(
+        account,
+        "PUT",
+        "/users/me/preview-photo",
+        files={"image": ("front.jpg", photo.getvalue(), "image/jpeg")},
+    )
+    request(
+        account,
+        "PUT",
+        "/users/me/preview-photo?angle=dressed",
+        files={"image": ("dressed.jpg", photo.getvalue(), "image/jpeg")},
+    )
+    preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
+    request(
+        account,
+        "PATCH",
+        "/users/me/preferences",
+        json={
+            "preview_preferences": {
+                "lines": ["Look thinner", "Look away from the camera", "Jackets zipped"],
+                "tuck": "outfit",
+                "pose": preferences["pose"],
+                "rev": preferences["rev"],
+            }
+        },
+    )
+    dressed_picture = request(account, "POST", f"/outfits/{dressed['id']}/preview", json={})
+    assert dressed_picture["image_url"]
+    wait_for_picture_calls(account, dressed["id"])
+    jacket = add_piece(account, "jacket")
+    layered = request(
+        account,
+        "POST",
+        "/outfits/studio",
+        expected=201,
+        json={
+            "items": [shirt["id"], jeans["id"], jacket["id"], underwear["id"]],
+            "occasion": "casual",
+        },
+    )
+    layered_picture = request(account, "POST", f"/outfits/{layered['id']}/preview", json={})
+    assert layered_picture["image_url"]
+    wait_for_picture_calls(account, layered["id"])
