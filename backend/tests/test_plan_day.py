@@ -280,6 +280,19 @@ async def test_today_is_the_persons_own_day(api, db_session, test_user, closet):
     assert (yesterday_there.status_code, today_there.status_code) == (422, 201)
 
 
+async def test_plan_refuses_extra_fields(api, db_session, test_user, closet):
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    response = await api.post(
+        PLAN,
+        json={
+            "outfit_id": str(outfit.id),
+            "date": get_user_today(test_user).isoformat(),
+            "occasion": "casual",
+        },
+    )
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize("whose", ["missing", "someone_elses"])
 async def test_plan_needs_the_callers_outfit(api, db_session, test_user, whose):
     outfit_id = uuid4()

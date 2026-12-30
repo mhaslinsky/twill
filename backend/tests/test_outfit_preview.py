@@ -243,6 +243,43 @@ def request_images(body):
     ]
 
 
+def test_layered_snapshot_keeps_existing_cache_key(monkeypatch):
+    from app.services import preview_service
+
+    monkeypatch.setattr(
+        ImageService, "get_image_path", lambda self, path: SimpleNamespace(is_file=lambda: True)
+    )
+    monkeypatch.setattr(
+        preview_service,
+        "jpeg",
+        lambda path, size: b"base-image" if path == "tee.jpg" else b"layer-image",
+    )
+    items = [
+        SimpleNamespace(
+            item_id=name,
+            layer_type=layer,
+            item=SimpleNamespace(
+                medium_path=None,
+                image_path=path,
+                type=kind,
+                colors=["black"],
+                primary_color="black",
+                tags={"fit": "relaxed"},
+                notes="Size: XL",
+            ),
+        )
+        for name, layer, path, kind in [
+            ("base", "base", "tee.jpg", "t-shirt"),
+            ("layer", "outer", "jacket.jpg", "jacket"),
+        ]
+    ]
+    key, _, records = preview_service.snapshot(
+        SimpleNamespace(items=items, style_notes="Wear open")
+    )
+    assert key == "25c9d59a749fe1bb69683b1d14cbe87b6198a5a4328cace2d29110eecdc51b46"
+    assert [record["layer"] for record in records] == ["base", "outer"]
+
+
 @pytest.mark.parametrize(
     ("pieces", "layers"),
     [
@@ -1002,6 +1039,15 @@ async def test_failed_commit_keeps_old_files(
     ).status_code == 200
     assert "Preview failed: RuntimeError status=None" in caplog.text
     assert "private request body" not in caplog.text
+
+
+def test_unlink_warning_names_path(caplog):
+    from app.models.preview import delete_preview_files
+
+    with patch.object(ImageService, "delete_images", side_effect=OSError("private data")):
+        delete_preview_files({"image_path": "owner/previews/example.jpg"})
+    assert "Preview file cleanup failed: owner/previews/example.jpg" in caplog.text
+    assert "private data" not in caplog.text
 
 
 @pytest.mark.parametrize("bulk", [False, True])
@@ -1793,6 +1839,17 @@ def test_preview_tuck_phrases(phrase, expected):
     assert resolve_tucking(phrase, contrary, "untucked" if expected else "tucked") is expected
 
 
+def test_preview_hash_empty_and_revision_independent():
+    from app.services.preview_service import preferences_hash, with_preferences
+
+    assert (
+        with_preferences("old-key", preferences_hash({"lines": [], "tuck": "outfit"})) == "old-key"
+    )
+    first = {"lines": ["Loose fit"], "tuck": "outfit", "rev": "first"}
+    assert preferences_hash(first) == preferences_hash({**first, "rev": "second"})
+    assert preferences_hash(first) != preferences_hash({**first, "tuck": "tucked"})
+
+
 @pytest.mark.parametrize("setting,keep_belt", [("tucked", True), ("untucked", False)])
 async def test_preview_preferences_provider_and_staleness(
     setting, keep_belt, client, auth_headers, preview_setup, provider, db_session
@@ -2003,6 +2060,48 @@ async def test_tuck_request_contract(
     ) == preferences_hash(prefs)
 
 
+async def test_empty_preferences_preserve_base_prompt(
+    client, auth_headers, preview_setup, provider, db_session
+):
+    import hashlib
+
+    from app.services.preview_service import snapshot
+
+    assert (
+        hashlib.sha256(load_prompt("outfit_preview").encode()).hexdigest()
+        == "2a562ac800b6e7aa39025819d61500253ef1cea049d7f7c1ca68bb7e6519c4b0"
+    )
+    style = "Tuck the shirt"
+    outfit = await db_session.get(Outfit, preview_setup["outfit"])
+    outfit.style_notes = style
+    await db_session.commit()
+    loaded = await PreviewService(db_session).outfit(outfit.id, preview_setup["user"])
+    _, _, records = snapshot(loaded)
+    garments = [
+        {
+            field: record[field]
+            for field in ("type", "colors", "primary_color", "layer", "fit", "size")
+            if field in record
+        }
+        for record in records
+    ]
+    base_prompt = (
+        load_prompt("outfit_preview").replace("{reference_count}", "1").replace("{face_note}", "")
+    )
+    base_prompt += (
+        "\n<present_slots>\n"
+        + json.dumps(sorted({garment["type"] for garment in garments}))
+        + "\n</present_slots>\n<garment_data>\n"
+        + json.dumps(garments)
+        + "\n</garment_data>"
+    )
+    base_prompt += "\n<style_notes>\n" + json.dumps(style) + "\n</style_notes>"
+    await upload(client, auth_headers)
+    result = await client.post(preview_setup["url"], headers=auth_headers)
+    assert result.status_code == 200, result.text
+    assert without_pose(provider.call_args.args[1]) == base_prompt
+
+
 async def test_underwear_preview_inputs_and_visible_cut(
     client, auth_headers, preview_setup, provider, db_session
 ):
@@ -2046,6 +2145,40 @@ async def test_underwear_preview_inputs_and_visible_cut(
     loaded = await PreviewService(db_session).outfit(preview_setup["outfit"], preview_setup["user"])
     reset_key, _, _ = snapshot(loaded)
     assert reset_key != original_key
+
+
+def test_without_underwear_preserves_snapshot_bytes():
+    from app.services.preview_service import snapshot
+
+    item = SimpleNamespace(
+        type="shirt",
+        image_path="fixture/shirt.jpg",
+        medium_path="fixture/shirt-medium.jpg",
+        notes=None,
+        tags={"fit": "regular"},
+        colors=["blue"],
+        primary_color="blue",
+    )
+    outfit = SimpleNamespace(
+        items=[
+            SimpleNamespace(
+                item_id="00000000-0000-0000-0000-000000000238",
+                item=item,
+                layer_type="base",
+            )
+        ],
+        style_notes=None,
+    )
+    with (
+        patch("app.services.preview_service.ImageService") as service,
+        patch("app.services.preview_service.jpeg", return_value=b"fixed-shirt-image") as encode,
+    ):
+        service.return_value.get_image_path.return_value.is_file.return_value = True
+        key, images, records = snapshot(outfit)
+    assert key == "8ed16c714f994fcc2954f168f35189a245087d9292afea3bceb967ee9992d548"
+    encode.assert_called_once_with("fixture/shirt-medium.jpg", 800)
+    assert images == [b"fixed-shirt-image"]
+    assert records[0]["type"] == "shirt"
 
 
 @pytest.mark.parametrize(

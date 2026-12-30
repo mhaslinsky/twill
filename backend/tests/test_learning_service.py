@@ -422,6 +422,25 @@ class TestAcceptanceRateOfZero:
         assert analytics.json()["wardrobe"]["acceptance_rate"] == pytest.approx(analytics_rate)
 
 
+@pytest.mark.asyncio
+async def test_a_stored_rate_of_zero_is_reported_as_zero_not_missing(
+    client, db_session, test_user_with_preferences, auth_headers
+):
+    db_session.add(
+        UserLearningProfile(
+            user_id=test_user_with_preferences.id,
+            overall_acceptance_rate=0,
+            last_computed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    response = await client.get("/api/v1/learning", headers=auth_headers)
+
+    assert response.json()["profile"]["overall_acceptance_rate"] == 0.0
+    assert response.json()["preference_suggestions"]["confidence"] == 0.0
+
+
 class TestLearnedColoursAreCanonical:
     @pytest.mark.asyncio
     async def test_recompute_stores_canonical_colours(self, db_session, test_user_for_learning):
@@ -557,6 +576,22 @@ class TestJunkLearnedProfileIsIgnored:
         assert "boho" not in seen
         assert "wedding" not in seen
         assert "freezing" not in seen
+
+
+class TestOccasionColours:
+    @pytest.mark.asyncio
+    async def test_recompute_ranks_by_count_then_name(self, db_session, test_user_for_learning):
+        user_id = test_user_for_learning.id
+        await _seed_outfit(db_session, user_id, ["navy", "red"], day=1)
+        await _seed_outfit(db_session, user_id, ["gray", "navy"], day=2)
+
+        profile = await LearningService(db_session).recompute_learning_profile(user_id)
+
+        assert profile.learned_occasion_patterns["work"]["preferred_colors"] == [
+            "navy",
+            "gray",
+            "red",
+        ]
 
 
 class TestInsightMessage:

@@ -481,6 +481,14 @@ async def test_configured_primary_notice_and_bounded_returned_model(
     assert "configured-primary" in provider[3].call_args.args[0].message
 
 
+async def test_openapi_describes_buy_check_response(client):
+    response = await client.get("/openapi.json")
+    operation = response.json()["paths"]["/api/v1/considering/{item_id}/buy-check"]["post"]
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/BuyCheckResponse"
+    )
+
+
 async def test_few_outfits_cites_count(client, auth_headers, shelf, provider):
     result = await check(client, auth_headers, shelf)
     reason = next(reason for reason in result["minuses"] if reason["kind"] == "few_outfits")
@@ -674,3 +682,15 @@ async def test_learned_colors_and_insights_respect_the_persons_choices(
 
     assert learned["color_scores"] == {"white": 0.4, "olive": 0.3, "pink": -0.4, "red": -0.5}
     assert learned["insights"] == ["gravitates towards minimalist styles"]
+
+
+async def test_learned_input_is_unchanged_without_learned_data(db_session, test_user, shelf):
+    db_session.add(UserPreference(user_id=test_user.id, color_avoid=["red"]))
+    await db_session.commit()
+
+    assert await built_learning(db_session, test_user.id, shelf.id) == {
+        "color_scores": None,
+        "style_scores": None,
+        "signal_counts": None,
+        "weight": "weaker than direct garment experience",
+    }

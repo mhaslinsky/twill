@@ -333,6 +333,17 @@ async def test_clearing_a_rating_sets_it_to_none(
     assert feedback.rating is None
 
 
+async def test_clearing_an_unrated_outfit_adds_no_feedback_row(
+    client, db_session, signed_in, wardrobe_items, no_learning
+):
+    outfit = await unworn(db_session, signed_in, wardrobe_items)
+
+    response = await put_rating(client, outfit.id, None)
+
+    assert response.status_code == 200, response.text
+    assert await feedback_rows(db_session, outfit.id) == 0
+
+
 @pytest.mark.parametrize("rating", [4, 5])
 async def test_rating_4_or_5_clears_never(
     client, db_session, signed_in, wardrobe_items, no_learning, rating
@@ -389,6 +400,14 @@ async def test_rating_outside_1_to_5_is_refused(
     assert put_response.status_code == 422
     assert feedback_response.status_code == 422
     assert (await stored(db_session, outfit.id)).rating is None
+
+
+async def test_rating_body_is_required(client, db_session, signed_in, wardrobe_items, no_learning):
+    outfit = await unworn(db_session, signed_in, wardrobe_items)
+
+    response = await client.put(f"/api/v1/outfits/{outfit.id}/rating", json={})
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize("owner", ["missing", "someone_else"])

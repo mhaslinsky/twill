@@ -50,6 +50,13 @@ def picks(monkeypatch):
     return offered
 
 
+def test_the_poses_people_can_choose():
+    assert list(POSES) == ["casual", "pockets", "relaxed", "walking", "power", "adjusting"]
+    for pose in ("casual", "pockets"):
+        assert "If the clothes have no pocket" in POSES[pose]
+    assert "crossed" not in " ".join(POSES.values())
+
+
 @pytest.mark.parametrize("last", [None, "retired-pose", *POSES])
 def test_surprise_offers_every_pose_but_the_last(last, picks):
     assert pose_to_draw("surprise", last) != last

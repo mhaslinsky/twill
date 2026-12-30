@@ -189,6 +189,10 @@ class TestWeatherScore:
         # temp=12 < 15 → cold weather, shorts get 0.05
         assert _weather_score(item, _weather(temp=12), prefs) == 0.05
 
+    def test_rain_boosts_jacket(self):
+        item = _item(type="jacket")
+        assert _weather_score(item, _weather(temp=18, precipitation=60), None) == 1.0
+
     def test_cold_wool_scores_high(self):
         item = _item(type="shirt", material="wool")
         assert _weather_score(item, _weather(temp=5), None) == 1.0
@@ -312,6 +316,9 @@ class TestWeatherScoreHeavyLayers:
 
 
 class TestScoringTempRange:
+    def test_none_without_window(self):
+        assert scoring_temp_range(_weather(temp=12, temp_min=5, temp_max=30)) is None
+
     def test_none_below_swing_threshold(self):
         assert scoring_temp_range(_weather(temp=18, window_min=15, window_max=20)) is None
 
@@ -452,6 +459,14 @@ class TestRecencyScore:
         today = date(2026, 3, 8)
         assert _recency_score(item, today, 7, {item.id: today}) == 0.1
 
+    def test_linear_interpolation(self):
+        item = _item()
+        today = date(2026, 3, 8)
+        worn = date(2026, 3, 4)
+        score = _recency_score(item, today, 7, {item.id: worn})
+        expected = 0.1 + 0.9 * (4 / 7)
+        assert abs(score - expected) < 0.001
+
     def test_beyond_avoid_days(self):
         item = _item()
         today = date(2026, 3, 8)
@@ -469,6 +484,17 @@ class TestPreferenceScore:
         item = _item(primary_color="orange")
         prefs = _prefs(color_avoid=["orange"])
         assert _preference_score(item, prefs, None) == 0.7
+
+    def test_clamped_bounds(self):
+        item = _item(primary_color="orange")
+        prefs = _prefs(color_avoid=["orange"])
+        learned = {
+            "learned_avoid_colors": ["orange"],
+            "learned_favorite_colors": [],
+        }
+        score = _preference_score(item, prefs, learned)
+        assert score >= 0.3
+        assert score <= 1.2
 
     def test_learned_fav_boost(self):
         item = _item(primary_color="blue")
@@ -549,6 +575,21 @@ class TestScoreItems:
         coat_pos = next(i for i, s in enumerate(result) if s.item.type == "coat")
         shorts_pos = next(i for i, s in enumerate(result) if s.item.type == "shorts")
         assert coat_pos < shorts_pos
+
+    def test_returns_top_n(self):
+        items = [_item() for _ in range(100)]
+        result = score_items(
+            items=items,
+            weather=_weather(),
+            occasion="casual",
+            preferences=None,
+            user_today=date(2026, 3, 8),
+            current_season="spring",
+            learned_prefs=None,
+            good_pairs={},
+            recently_worn_dates={},
+        )
+        assert len(result) <= 70
 
     def test_prioritizes_mandatory_items_into_top_n(self):
         items = [_item(type="shirt") for _ in range(100)]
@@ -639,6 +680,25 @@ class TestScoreItems:
         shirt_pos = next(i for i, s in enumerate(result) if s.item.id == shirt.id)
         sweater_pos = next(i for i, s in enumerate(result) if s.item.id == sweater.id)
         assert sweater_pos < shirt_pos
+
+    def test_ensures_footwear_represented_in_top_n(self):
+        # 75 shirts (scoring high) + 3 footwear (scoring lower)
+        shirts = [_item(type="shirt") for _ in range(75)]
+        shoes = [_item(type="sneakers") for _ in range(3)]
+        all_items = shirts + shoes
+        result = score_items(
+            items=all_items,
+            weather=_weather(temp=20),
+            occasion="casual",
+            preferences=None,
+            user_today=date(2026, 3, 8),
+            current_season="spring",
+            learned_prefs=None,
+            good_pairs={},
+            recently_worn_dates={},
+        )
+        footwear_in_result = [s for s in result if s.item.type == "sneakers"]
+        assert len(footwear_in_result) == 3
 
 
 class TestSeasonScoreThresholds:

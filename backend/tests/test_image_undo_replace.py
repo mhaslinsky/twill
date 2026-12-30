@@ -141,6 +141,22 @@ class TestRemoveBackgroundBackup:
             )
 
 
+class TestRemoveBackgroundEndpointBackup:
+    @pytest.mark.asyncio
+    async def test_the_queued_job_sets_original_image_path(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        db_session: AsyncSession,
+        item_with_image: ClothingItem,
+    ):
+        backup_path = await _remove_background(client, auth_headers, db_session, item_with_image.id)
+
+        assert backup_path is not None
+        assert backup_path.endswith("_orig.jpg")
+        assert ImageService().get_image_path(backup_path).exists()
+
+
 class TestRestoreOriginalEndpoint:
     @pytest.mark.asyncio
     async def test_restores_and_clears_backup(

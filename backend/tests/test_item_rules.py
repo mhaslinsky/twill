@@ -15,6 +15,7 @@ from app.schemas.item_rule import ItemRuleCreate
 from app.services.item_rule_service import ItemRuleService
 from app.services.item_service import ItemService
 from app.utils.timezone import get_user_today
+from tests.migration_helpers import migration_downgrade
 from tests.test_day_options import TEST_HANG_CEILING_SECONDS
 from tests.test_family_feed import family_viewer
 from tests.test_sock_suggestions import TEE, _save
@@ -337,3 +338,14 @@ async def test_the_table_refuses_a_bad_rule(db_session, test_user, bad):
     with pytest.raises(IntegrityError, match="(ck|uq)_item_rules"):
         await db_session.flush()
     await db_session.rollback()
+
+
+async def test_the_migration_goes_down_and_up(db_session, test_user, add, listed):
+    tee, jeans = await _save(db_session, test_user, TEE, JEANS)
+    await add(tee, "never", jeans)
+    async with migration_downgrade(db_session, "e327a1b2c3d4"):
+        assert await db_session.scalar(text("SELECT to_regclass('item_rules')")) is None
+    for item in (tee, jeans):
+        await db_session.refresh(item)
+    assert await listed(tee) == set()
+    await add(tee, "never", jeans)

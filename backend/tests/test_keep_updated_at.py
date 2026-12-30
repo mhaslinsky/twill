@@ -11,6 +11,7 @@ from app.models.outfit import Outfit
 from app.services.outfit_migration.rows import KeepUpdatedAtUnsupportedError
 from app.services.outfit_migration.runner import MigrationRefusedError, run_migration
 from app.services.outfit_repoint import keep_updated_at, repoint_outfits
+from tests.migration_helpers import alembic
 from tests.outfit_migration_helpers import seed_outfit, seed_user
 from tests.test_outfit_repoint import EARLY, _group
 
@@ -138,3 +139,19 @@ async def test_the_migration_refuses_a_function_that_ignores_the_setting(async_e
     finally:
         await db_session.execute(text(original))
         await db_session.commit()
+
+
+async def test_the_revision_downgrades_and_upgrades_again(session_maker):
+    async def knows_the_setting():
+        async with session_maker() as session:
+            source = await session.scalar(
+                text("SELECT prosrc FROM pg_proc WHERE proname = 'update_updated_at_column'")
+            )
+        return "wardrowbe.keep_updated_at" in source
+
+    try:
+        alembic("downgrade", "ac1070000002")
+        assert not await knows_the_setting()
+    finally:
+        alembic("upgrade", "head")
+    assert await knows_the_setting()

@@ -32,6 +32,31 @@ def _onnxruntime_stub():
 
 
 class TestRembgProvider:
+    @pytest.mark.parametrize("model", ["u2net", "isnet-general-use"])
+    def test_remove_calls_rembg(self, model):
+        provider = RembgProvider(model=model)
+        mock_result = _make_rgba_image()
+        mock_new_session = MagicMock(return_value="fake-session")
+        mock_remove = MagicMock(return_value=mock_result)
+        with (
+            patch.dict(
+                "sys.modules",
+                {
+                    "rembg": MagicMock(new_session=mock_new_session, remove=mock_remove),
+                    "onnxruntime": _onnxruntime_stub(),
+                },
+            ),
+        ):
+            result = provider.remove(_make_rgb_image())
+
+        assert mock_new_session.call_args.args == (model,)
+        options = mock_new_session.call_args.kwargs["sess_opts"]
+        assert options.intra_op_num_threads == 1
+        assert options.inter_op_num_threads == 1
+        assert not options.enable_cpu_mem_arena
+        assert not options.enable_mem_pattern
+        assert result.mode == "RGBA"
+
     def test_session_is_cached(self):
         provider = RembgProvider(model="u2net")
         mock_remove = MagicMock(return_value=_make_rgba_image())
@@ -104,6 +129,26 @@ class TestGetProvider:
 
         mod._provider = None
 
+    def test_rembg_provider(self):
+        settings = MagicMock()
+        settings.bg_removal_provider = "rembg"
+        settings.bg_removal_model = "u2net"
+        with patch("app.services.background_removal.get_settings", return_value=settings):
+            provider = get_provider()
+        assert isinstance(provider, RembgProvider)
+        assert provider.model == "u2net"
+
+    def test_http_provider(self):
+        settings = MagicMock()
+        settings.bg_removal_provider = "http"
+        settings.bg_removal_url = "http://withoutbg:5000"
+        settings.bg_removal_api_key = "key123"
+        with patch("app.services.background_removal.get_settings", return_value=settings):
+            provider = get_provider()
+        assert isinstance(provider, HttpProvider)
+        assert provider.url == "http://withoutbg:5000"
+        assert provider.api_key == "key123"
+
     def test_http_provider_requires_url(self):
         settings = MagicMock()
         settings.bg_removal_provider = "http"
@@ -122,3 +167,12 @@ class TestGetProvider:
             pytest.raises(ValueError, match="Unknown BG_REMOVAL_PROVIDER"),
         ):
             get_provider()
+
+    def test_provider_is_cached(self):
+        settings = MagicMock()
+        settings.bg_removal_provider = "rembg"
+        settings.bg_removal_model = "u2net"
+        with patch("app.services.background_removal.get_settings", return_value=settings):
+            p1 = get_provider()
+            p2 = get_provider()
+        assert p1 is p2

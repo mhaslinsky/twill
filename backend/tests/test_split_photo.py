@@ -20,7 +20,7 @@ from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemStatus
 from app.models.preference import UserPreference
 from app.models.user import User
-from app.services.ai_service import AIService, ClothingTags
+from app.services.ai_service import DETECTION_PROMPT, AIService, ClothingTags
 from app.services.garment_detector import (
     DETECTION_EXAMPLE,
     MAX_GARMENTS,
@@ -138,6 +138,10 @@ class TestParseDetection:
 
         assert edges == [pytest.approx(edge) for edge in expected]
 
+    def test_the_prompt_shows_the_example_the_parser_ignores(self):
+        assert json.dumps(DETECTION_EXAMPLE) in DETECTION_PROMPT
+        assert "<<" not in DETECTION_PROMPT
+
     def test_clamps_boxes_into_the_photo(self):
         [shirt] = parse_detection(_reply(_garment_box(-10, -5, 130, 120)))
 
@@ -234,6 +238,10 @@ class TestCropToJpeg:
 
         with Image.open(BytesIO(data)) as crop:
             assert crop.size == (400, 600)
+
+    def test_a_missing_photo_is_an_error(self):
+        with pytest.raises(ValueError, match="not found"):
+            ImageService().crop_to_jpeg("nowhere/missing.jpg", 0, 0, 0.5, 0.5)
 
 
 def _jpeg_bytes(size=(400, 600)) -> bytes:

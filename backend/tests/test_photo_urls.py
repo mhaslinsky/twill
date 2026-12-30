@@ -1,4 +1,9 @@
-from app.utils.photo_urls import optional_image_url
+from app.utils.photo_urls import image_url, optional_image_url
+
+
+def test_urls_have_no_signature_or_expiry():
+    assert image_url("u/a.jpg") == "/photos/images/u/a.jpg"
+    assert optional_image_url("u/a_thumb.jpg") == "/photos/images/u/a_thumb.jpg"
 
 
 def test_missing_paths_and_fallback():

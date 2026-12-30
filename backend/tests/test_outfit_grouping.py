@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -348,6 +348,36 @@ async def test_grouped_select_all_is_rejected_without_deleting_records(
     assert response.status_code == 422
     after = await listed(client, auth_headers)
     assert {card["id"] for card in before["outfits"]} == {card["id"] for card in after["outfits"]}
+
+
+async def test_grouped_page_hydrates_only_its_outfits(client, db_session, test_user, auth_headers):
+    from sqlalchemy import event
+
+    await seed(
+        db_session,
+        test_user.id,
+        [(str(index), {"source": OutfitSource.manual}) for index in range(200)],
+    )
+    db_session.expunge_all()
+    loaded = []
+
+    def track_loaded(outfit, context):
+        loaded.append(outfit.id)
+
+    event.listen(Outfit, "load", track_loaded)
+    try:
+        page = await listed(client, auth_headers, group=True, page_size=1)
+    finally:
+        event.remove(Outfit, "load", track_loaded)
+    assert page["total"] == 200
+    assert loaded == [UUID(page["outfits"][0]["id"])], (
+        f"Hydrated {len(loaded)} outfits for one card"
+    )
+    all_cards = []
+    for page_number in (1, 2):
+        result = await listed(client, auth_headers, group=True, page_size=100, page=page_number)
+        all_cards.extend(result["outfits"])
+    await assert_partition(client, auth_headers, {"outfits": all_cards, "total": 200})
 
 
 async def test_accepted_without_wear_stays_outside_template_wears(

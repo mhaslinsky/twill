@@ -319,6 +319,53 @@ async def test_unowned_source_refuses_wear_overrides_and_acceptance(
     assert allowed.status_code == 200, allowed.text
 
 
+async def test_suggest_options_batches_purchase_queries(
+    client, auth_headers, db_session, test_user
+):
+    from unittest.mock import AsyncMock, patch
+
+    from sqlalchemy import event
+
+    _, _, companion, *_rest = await fixture_items(db_session, test_user)
+    outfits = [
+        await StudioService(db_session).create_from_scratch(
+            test_user, [companion.id], "casual", None, None, False, None
+        )
+        for _index in range(3)
+    ]
+    await db_session.commit()
+    outfits = [await StudioService(db_session).get_full_outfit(outfit.id) for outfit in outfits]
+    membership_queries = []
+
+    def observe(_connection, _cursor, _statement, _parameters, context, _executemany):
+        statement = context.compiled.statement if context.compiled else None
+        if getattr(statement, "is_select", False) and any(
+            getattr(source, "name", None) == "item_purchases"
+            for source in statement.get_final_froms()
+        ):
+            membership_queries.append(statement)
+
+    event.listen(db_session.bind.sync_engine, "before_cursor_execute", observe)
+    try:
+        counts = []
+        for count in (1, 3):
+            membership_queries.clear()
+            with patch(
+                "app.services.recommendation_service.RecommendationService.generate_recommendations",
+                AsyncMock(return_value=outfits[:count]),
+            ):
+                response = await client.post(
+                    "/api/v1/outfits/suggest-options",
+                    headers=auth_headers,
+                    json={"occasion": "casual"},
+                )
+            assert response.status_code == 200, response.text
+            counts.append(len(membership_queries))
+        assert counts == [1, 1]
+    finally:
+        event.remove(db_session.bind.sync_engine, "before_cursor_execute", observe)
+
+
 @pytest.mark.parametrize("shelf_state", ["considering", "passed"])
 @pytest.mark.parametrize("signal", ["accepted", "rejected", "feedback", "worn", "none"])
 async def test_patch_shelf_membership_preserves_prior_signals(
@@ -664,6 +711,20 @@ async def buy(client, headers, item):
 
 async def saved_outfits(db, user_id):
     return {row.id: row for row in await outfit_rows(db, user_id) if row.saved_at is not None}
+
+
+async def test_buying_a_piece_gives_its_outfits_their_normal_key(
+    client, auth_headers, db_session, test_user
+):
+    _, _, pants, shoes, _ = await fixture_items(db_session, test_user)
+    [socks] = await considering(db_session, test_user, "socks")
+    preview_id = UUID((await preview(client, auth_headers, socks, pants, shoes))["id"])
+    normal_key = key_of(pants, shoes)
+
+    await buy(client, auth_headers, socks)
+
+    [row] = await outfit_rows(db_session, test_user.id)
+    assert (row.id, row.identity_key) == (preview_id, normal_key)
 
 
 @pytest.mark.parametrize("edit", ["name", "name-and-items"])

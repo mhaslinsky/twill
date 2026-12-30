@@ -5,11 +5,13 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from PIL import Image
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import ClothingItem, ItemStatus
 from app.models.user import User
+from app.schemas.item import RemoveBackgroundRequest
 from app.services.image_service import ImageService
 from app.workers.queues import IMAGE_QUEUE
 
@@ -71,6 +73,32 @@ async def _post(client: AsyncClient, headers, item_id, redis=None, **pool_kwargs
     return response
 
 
+class TestRemoveBackgroundRequest:
+    def test_no_colour_by_default(self):
+        req = RemoveBackgroundRequest()
+        assert req.bg_color is None
+
+    def test_valid_hex(self):
+        req = RemoveBackgroundRequest(bg_color="#FF0000")
+        assert req.bg_color == "#FF0000"
+
+    def test_lowercase_hex(self):
+        req = RemoveBackgroundRequest(bg_color="#aabbcc")
+        assert req.bg_color == "#aabbcc"
+
+    def test_rejects_short_hex(self):
+        with pytest.raises(ValidationError):
+            RemoveBackgroundRequest(bg_color="#FFF")
+
+    def test_rejects_no_hash(self):
+        with pytest.raises(ValidationError):
+            RemoveBackgroundRequest(bg_color="FFFFFF")
+
+    def test_rejects_invalid_chars(self):
+        with pytest.raises(ValidationError):
+            RemoveBackgroundRequest(bg_color="#GGGGGG")
+
+
 class TestRemoveBackgroundEndpoint:
     @pytest.mark.asyncio
     async def test_item_not_found(self, client: AsyncClient, test_user, auth_headers):
@@ -129,6 +157,23 @@ class TestRemoveBackgroundEndpoint:
         assert refreshed.processing_kind == "background_removal"
         assert refreshed.ai_job_id == body["job_id"]
         assert refreshed.ai_started_at is None
+
+    @pytest.mark.asyncio
+    async def test_forwards_the_requested_colour(
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+    ):
+        item = await _make_item(db_session, test_user)
+        redis = _redis()
+
+        with patch("app.api.items.create_pool", AsyncMock(return_value=redis)):
+            response = await client.post(
+                f"/api/v1/items/{item.id}/remove-background",
+                json={"bg_color": "#000000"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200
+        assert redis.enqueue_job.await_args.args[2] == "#000000"
 
     @pytest.mark.parametrize(
         "state",

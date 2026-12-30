@@ -173,6 +173,11 @@ def test_a_stored_off_cannot_switch_off_a_minimum_type(kind):
     assert outfit_identity_key([core, belt], {kind: False}, OUTFIT_ID) == str(core.id)
 
 
+def test_a_type_with_no_known_role_stays_the_persons_choice():
+    top, other = piece(1, "shirt"), piece(2, "mystery")
+    assert outfit_identity_key([top, other], {"mystery": False}, OUTFIT_ID) == str(top.id)
+
+
 @pytest.mark.parametrize("route", ["preview", "apply"])
 async def test_preview_and_apply_refuse_to_switch_off_a_minimum_type(client, auth_headers, route):
     response = await client.post(

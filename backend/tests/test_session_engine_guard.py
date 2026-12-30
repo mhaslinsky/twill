@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing
 from uuid import uuid4
 
 import asyncpg
@@ -8,6 +8,33 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def session_fixture_loop():
+    return asyncio.get_running_loop()
+
+
+@pytest_asyncio.fixture
+async def function_fixture_loop():
+    return asyncio.get_running_loop()
+
+
+async def test_session_and_function_fixtures_share_test_loop(
+    session_fixture_loop, function_fixture_loop
+):
+    assert asyncio.get_running_loop() is session_fixture_loop
+    assert function_fixture_loop is session_fixture_loop
+
+
+async def test_app_and_fixture_sessions_use_separate_connections(db_session):
+    from app.database import get_db
+
+    backend_pid = text("SELECT pg_backend_pid()")
+    async with aclosing(get_db()) as sessions:
+        app_session = await anext(sessions)
+        assert app_session.bind is db_session.bind
+        assert await app_session.scalar(backend_pid) != await db_session.scalar(backend_pid)
 
 
 @pytest_asyncio.fixture
