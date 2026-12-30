@@ -805,6 +805,25 @@ def test_choose_socks_for_cropped_trousers(account, notification_stub):
     assert {item["id"] for item in hot[0]["items"]} == {
         pieces[label] for label in ("tee", "skirt", "extra tights", "shoes")
     }
+    for label in ("cardigan", "shirt"):
+        pieces[label] = add_piece(account, label)["id"]
+        request(
+            account, "PATCH", f"/items/{pieces[label]}", json={"name": f"Nightly layer {label}"}
+        )
+    request(account, "PATCH", f"/items/{pieces['chinos']}", json={"name": "Nightly layer chinos"})
+    layers = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={
+            "occasion": "casual",
+            "mood": "Choose layers tee,cardigan,shirt,chinos",
+            "weather_override": {"temperature": 20, "condition": "clear"},
+        },
+    )
+    assert {item["id"] for item in layers[0]["items"]} == {
+        pieces[label] for label in ("tee", "cardigan", "chinos")
+    }
 
 
 @pytest.mark.requires_ai
