@@ -478,25 +478,18 @@ describe('what has left the view', () => {
     expect(await deleteSelected()).toMatchObject({ item_ids: ['i5'] })
   })
 
-  it('leaves an item archived from its dialog out of the next delete', async () => {
+  it.each(['archived', 'deleted'])('leaves an item %s from its dialog out of the next delete', async (action) => {
+    if (action === 'deleted') {
+      vi.mocked(api.delete).mockImplementation((async () => {
+        stored = stored.filter((one) => one.id !== 'i1')
+      }) as typeof api.delete)
+    }
     render(wrap(<WardrobePage />))
     await screen.findByText('Shirt i1')
     await select('Shirt i1', 'Shirt i2')
 
-    await archiveFromDialog('Shirt i1')
-
-    expect(await deleteSelected()).toMatchObject({ item_ids: ['i2'] })
-  })
-
-  it('leaves an item deleted from its dialog out of the next delete', async () => {
-    vi.mocked(api.delete).mockImplementation((async () => {
-      stored = stored.filter((one) => one.id !== 'i1')
-    }) as typeof api.delete)
-    render(wrap(<WardrobePage />))
-    await screen.findByText('Shirt i1')
-    await select('Shirt i1', 'Shirt i2')
-
-    await deleteFromDialog('Shirt i1')
+    if (action === 'archived') await archiveFromDialog('Shirt i1')
+    else await deleteFromDialog('Shirt i1')
     await waitFor(() => expect(screen.queryByText('Shirt i1')).not.toBeInTheDocument())
 
     expect(await deleteSelected()).toMatchObject({ item_ids: ['i2'] })

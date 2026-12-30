@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { captureProduct, validateCapture } from '../lib/extension-reader/capture';
 
 describe('product capture', () => {
-  it('reads nested JSON-LD variants and relative images without inventing missing fields', () => {
+  it('reads product JSON-LD, including after malformed data', () => {
     document.body.innerHTML = `<script type="application/ld+json">{"@graph":[{"@type":"Product","name":"Linen shirt","brand":{"name":"Example"},"image":["/shirt.jpg"],"material":"80% linen, 20% cotton","offers":{"price":"29.99","priceCurrency":"USD"},"hasVariant":[{"@type":"Product","size":"XL","color":"Blue"}]}]}</script>`;
     const result = captureProduct();
     expect(result).toMatchObject({ name: 'Linen shirt', brand: 'Example', price: '29.99', currency: 'USD', sizes: ['XL'], colors: ['Blue'], material_detail: '80% linen, 20% cotton' });
@@ -11,8 +11,6 @@ describe('product capture', () => {
     expect(result.selected_color).toBeUndefined();
     expect(result.size_chart).toBeUndefined();
     expect(validateCapture(result)).toEqual(result);
-  });
-  it('continues after malformed JSON-LD and rejects empty non-product pages', () => {
     document.body.innerHTML = '<script type="application/ld+json">{bad</script>';
     expect(() => captureProduct()).toThrow('No product');
     document.body.innerHTML += '<script type="application/ld+json">[{"@type":"Product","name":"Shirt"}]</script>';
@@ -140,6 +138,9 @@ describe('reviewed capture and confirmation contracts', () => {
     for (const [selected_color, expected] of [['Light Blue', 'light-blue'], ['Grey', 'gray'], ['  BLUE  ', 'blue']]) expect(confirmedPayload({ ...base, selected_color }).update.tags.colors).toEqual([expected]);
     const unknown = confirmedPayload({ ...base, selected_color: 'Moonlight Blue', colors: ['Moonlight Blue', 'Red'] });
     expect(unknown.update.tags.colors).toBeUndefined(); expect(unknown.update.notes).toContain('Available colors: Moonlight Blue, Red');
+    const unmapped = confirmedPayload({ ...base, selected_color: 'moon dust' });
+    expect(unmapped.update.tags.colors).toBeUndefined();
+    expect(unmapped.update.notes).toBe('Selected color: moon dust');
   });
   it('rejects blank scalar and list fields, trims values and omits empty notes', () => {
     for (const key of ['name', 'brand', 'price', 'currency', 'selected_size', 'selected_color', 'material_detail', 'care', 'fit', 'size_chart']) expect(() => validateCapture({ ...base, [key]: '  ' })).toThrow();
@@ -198,10 +199,4 @@ describe('page product and DOM offer resolution', () => {
     const result = capture(`<main><h1>Shirt</h1><img itemprop="image" src="/front.jpg"><p itemprop="description">${description}</p></main>`);
     expect(result.material_detail).toBe(description); expect(result.care).toBe(description); expect(result.fit).toBe(description);
   });
-});
-
-it('keeps an unmapped selected colour in notes', () => {
-  const payload = confirmedPayload({ source_url: 'https://store.example/shirt', images: ['https://store.example/shirt.jpg'], colors: [], sizes: [], selected_color: 'moon dust' });
-  expect(payload.update.tags.colors).toBeUndefined();
-  expect(payload.update.notes).toBe('Selected color: moon dust');
 });
