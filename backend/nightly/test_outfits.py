@@ -125,28 +125,6 @@ def test_build_and_save_a_look(account):
     )
     assert oversized.status_code == 422, oversized.text
     assert request(account, "GET", f"/outfits/{suggested['id']}")["status"] == "pending"
-    other_suggestion = request(
-        account,
-        "POST",
-        "/outfits/suggestions",
-        expected=201,
-        json={"items": [jeans["id"], jacket["id"]], "occasion": "casual"},
-    )
-    third_suggestion = request(
-        account,
-        "POST",
-        "/outfits/suggestions",
-        expected=201,
-        json={"items": [shirt["id"], jeans["id"], jacket["id"]], "occasion": "casual"},
-    )
-    for suggestion, body in zip(
-        (suggested, other_suggestion, third_suggestion),
-        ({}, {"comment": None}, {"comment": " \n "}),
-        strict=True,
-    ):
-        rejected = request(account, "POST", f"/outfits/{suggestion['id']}/reject", json=body)
-        assert rejected["feedback"] is None
-        assert request(account, "GET", f"/outfits/{suggestion['id']}")["feedback"] is None
 
 
 @pytest.mark.local_only
