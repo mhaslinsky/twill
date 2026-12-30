@@ -650,7 +650,6 @@ it('leaves the outfit alone when a row loads while the save dialog is open', asy
   expect(state.create.mock.calls[0][0].items).not.toContain('boots');
 });
 
-
 it('keeps a draft none of whose pieces it can read', async () => {
   draftOf(['theirs']);
   open();
@@ -1002,6 +1001,11 @@ it('keeps the same outfit when a merge adds nothing, so a later answer still lan
   const first = boardReducer(board, { type: 'MERGE', items: [...from], from });
   const second = boardReducer(first, { type: 'MERGE', items: [...from, coat], from });
   expect(savedIds(second)).toEqual(['coat', 'jeans', 'tee']);
+});
+
+it('puts a sweater on the layer row, so that it does not replace the shirt', () => {
+  expect(rowOfType('sweater')).toBe('layer');
+  expect(rowOfType('shirt')).toBe('top');
 });
 
 it('never shows one account the outfit another left half built', async () => {

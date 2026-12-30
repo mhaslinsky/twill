@@ -88,13 +88,11 @@ it('offers checked discard for an invalid stored capture and resets it', async (
   expect(sessionStorage.length).toBe(0); expect(screen.getByLabelText('link')).toBeEnabled();
 });
 
-it.each(['discard'])('keeps local %s on the fallback route', async action => {
-  if (action === 'discard') sessionStorage.setItem('considering-import:user', JSON.stringify({ capture: product, fileBacked: false, creating: true }));
-  else vi.mocked(api.post).mockResolvedValue(product);
+it('keeps a local discard on the fallback route', async () => {
+  sessionStorage.setItem('considering-import:user', JSON.stringify({ capture: product, fileBacked: false, creating: true }));
   render(<ImportPage />);
-  if (action === 'cancel') { readLink(); await screen.findByDisplayValue('Shirt'); }
-  else await screen.findByText('uncertain');
-  fireEvent.click(screen.getByText(action === 'cancel' ? 'cancel' : 'discardChecked'));
+  await screen.findByText('uncertain');
+  fireEvent.click(screen.getByText('discardChecked'));
   await screen.findByLabelText('link');
   await waitFor(() => expect(screen.queryByDisplayValue('Shirt')).not.toBeInTheDocument());
   expect(push).not.toHaveBeenCalled();

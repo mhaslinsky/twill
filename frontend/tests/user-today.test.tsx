@@ -48,6 +48,7 @@ describe('getTodayDateStringInTimezone', () => {
 describe('resolveTimezone', () => {
   it.each([
     ['Asia/Kathmandu', 'Asia/Kathmandu'],
+    ['Mars/Olympus_Mons', 'UTC'],
     ['', 'UTC'],
     [null, 'UTC'],
   ])('resolves %j to %s, as the backend does', (name, zone) => {
@@ -70,13 +71,9 @@ describe('useUserToday', () => {
 })
 
 describe('useUserTimezone', () => {
-  it.each([
-    ['Mars/Olympus_Mons', 'UTC'],
-  ])('reads the stored zone %s as %s', async (stored, zone) => {
-    vi.mocked(api.get).mockResolvedValue({ timezone: stored })
+  it('reads the stored zone', async () => {
+    vi.mocked(api.get).mockResolvedValue({ timezone: 'America/Los_Angeles' })
     const { result } = renderHook(() => useUserTimezone(), { wrapper })
-    await waitFor(() => expect(api.get).toHaveBeenCalled())
-    await waitFor(() => expect(result.current).toBe(zone))
+    await waitFor(() => expect(result.current).toBe('America/Los_Angeles'))
   })
-
 })
