@@ -15,6 +15,9 @@ it('identifies worn suggestions by their wear or status', () => {
   expect(isWornSuggestion(suggestion('one', ['shirt', 'red']), [wear(['shirt', 'blue'], 'one')])).toBe(true)
   expect(isWornSuggestion(suggestion('two', ['shirt', 'blue']), [wear(['shirt', 'red'], 'one')])).toBe(false)
   expect(isWornSuggestion(suggestion('one', ['shirt'], 'swapped'), [wear(['coat'], 'two', 'one')])).toBe(true)
-  expect(isWornSuggestion(suggestion('one', ['shirt'], 'worn'), [])).toBe(true)
   expect(isWornSuggestion(suggestion('one', ['shirt']), [wear(['shirt'], null)])).toBe(false)
+})
+
+it('recognizes an old worn row with no wear record', () => {
+  expect(isWornSuggestion(suggestion('one', ['shirt'], 'worn'), [])).toBe(true)
 })

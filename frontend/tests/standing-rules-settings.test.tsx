@@ -28,6 +28,14 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('rejects too many standing rules', async () => {
+  render(<SuggestionsPage />)
+  fireEvent.change(screen.getByLabelText('standingRules.label'), { target: { value: Array(21).fill('rule').join('\n') } })
+  fireEvent.blur(screen.getByLabelText('standingRules.label'))
+  expect(screen.getByText('standingRules.limit')).toBeInTheDocument()
+  expect(state.save).not.toHaveBeenCalled()
+})
+
 it.each([false, true])('omits unseeded standing rules when saving another field (late load: %s)', async (lateLoad) => {
   const original = state.preferences;
   try {
