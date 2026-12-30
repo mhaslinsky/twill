@@ -81,8 +81,8 @@ def photo_size(client, item, field="image_url"):
     return Image.open(BytesIO(response.content)).size
 
 
-def displayed_photo(client, item):
-    response = client.get(item["image_url"].replace("/photos/", "/api/v1/", 1))
+def displayed_photo(client, item, field="image_url"):
+    response = client.get(item[field].replace("/photos/", "/api/v1/", 1))
     assert response.status_code == 200, response.text
     return Image.open(BytesIO(response.content))
 
@@ -143,9 +143,15 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
     assert queued["queued"] == NIGHTLY_BULK_ACTION_LIMIT and queued["has_more"] is True
     cutouts = wait_for_photo_changes(account, items, previous, NIGHTLY_BULK_ACTION_LIMIT)
     for item in cutouts:
-        cutout = displayed_photo(account, item).convert("RGBA")
+        cutout = displayed_photo(account, item)
+        assert cutout.format == "PNG"
+        cutout = cutout.convert("RGBA")
         assert cutout.getpixel((2, 2))[3] == 0
         assert cutout.getpixel((cutout.width // 2, cutout.height // 2))[3] == 255
+        for field in ("medium_url", "thumbnail_url"):
+            preview = displayed_photo(account, item, field)
+            assert preview.format == "WEBP"
+            assert preview.convert("RGBA").getpixel((2, 2))[3] < 255
 
     selected_ids = {item["id"] for item in cutouts}
     fresh = next(item for item in items if item["id"] not in selected_ids)
@@ -380,6 +386,7 @@ def test_add_and_rotate_photo(account, local_ai, server):
     )
     assert refused["detail"] == f"Maximum {NIGHTLY_BULK_UPLOAD_LIMIT} images per bulk upload"
     assert request(account, "GET", "/items")["total"] == 1
+    assert request(account, "GET", f"/items/{item_id}")["is_archived"] is False
     split = request(
         account,
         "POST",
