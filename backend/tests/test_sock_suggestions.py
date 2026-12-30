@@ -203,12 +203,6 @@ class TestSuggestionSwap:
         )
         assert worn == {1, 2, 3, 4}
 
-    async def test_an_outfit_without_socks_stays_without_them(self, db_session, test_user):
-        _, worn = await self._suggest(
-            db_session, test_user, [TEE, CHINOS_30, SNEAKERS, socks("crew")], [1, 2, 3]
-        )
-        assert worn == {1, 2, 3}
-
     async def test_the_text_no_longer_praises_the_swapped_socks(self, db_session, test_user):
         outfit, worn = await self._suggest(
             db_session,

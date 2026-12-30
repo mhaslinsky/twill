@@ -25,6 +25,18 @@ async def rows(db, user):
     return outfits, suggestions
 
 
+async def test_the_same_pieces_twice_are_two_suggestions_on_one_outfit(
+    db_session, test_user, items
+):
+    await generate(db_session, test_user, items, [[1, 2, 3]])
+    await generate(db_session, test_user, items, [[1, 2, 3]])
+
+    outfits, suggestions = await rows(db_session, test_user)
+
+    assert len(outfits) == 1
+    assert [suggestion.outfit_id for suggestion in suggestions] == [outfits[0].id] * 2
+
+
 async def test_other_pieces_make_a_new_outfit_that_is_undated_and_unsaved(
     db_session, test_user, items
 ):
