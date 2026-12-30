@@ -1005,7 +1005,7 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
         account,
         "POST",
         "/outfits/suggest-options",
-        json={"date": day, "occasion": "casual", "mood": "Fahrenheit day"},
+        json={"date": day, "occasion": "casual", "mood": "  Fahrenheit day  "},
     )
     assert any(preferred["id"] in {piece["id"] for piece in outfit["items"]} for outfit in planned)
     assert len(planned) == 3
