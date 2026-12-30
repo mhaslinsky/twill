@@ -74,6 +74,22 @@ def test_add_and_rotate_photo(account):
 @pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_import_photos_and_complete_analysis(account):
+    progress = request(account, "GET", "/items/tagging-progress")
+    assert progress["batch_total"] == progress["batch_completed"] == 0
+    assert progress["current"] == progress["recent"] == progress["failures"] == []
+    assert progress["avg_duration_seconds"] is None
+    assert progress["eta_seconds"] is None
+    single = request(
+        account,
+        "POST",
+        "/items",
+        expected=201,
+        files={"image": ("blue.jpg", photo("blue"), "image/jpeg")},
+    )
+    assert single["status"] == "processing"
+    assert single["tagging_status"] == "pending"
+    assert single["tagged_by"] is None and single["tagged_at"] is None
+    wait_for_ready(account, f"/items/{single['id']}")
     files = [
         ("images", ("red.jpg", photo("red"), "image/jpeg")),
         ("images", ("green.jpg", photo("green"), "image/jpeg")),
@@ -91,8 +107,14 @@ def test_import_photos_and_complete_analysis(account):
         ready = wait_for_ready(account, f"/items/{item['id']}")
         assert ready["tagged_by"] == "auto"
     listed = request(account, "GET", "/items")
-    assert listed["total"] == 2
-    assert {item["id"] for item in listed["items"]} == {item["id"] for item in items}
+    assert listed["total"] == 3
+    assert {item["id"] for item in listed["items"]} == {
+        single["id"],
+        *(item["id"] for item in items),
+    }
+    duplicate = request(account, "POST", "/items/bulk", expected=201, files=[files[0]])
+    assert duplicate["results"][0]["success"] is False
+    assert duplicate["results"][0]["error_code"] == "duplicate"
 
 
 @pytest.mark.requires_ai
