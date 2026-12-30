@@ -1,12 +1,14 @@
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -66,11 +68,41 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/search":
+            self.respond([{"lat": "48.8566", "lon": "2.3522", "display_name": "Paris"}])
+            return
+        if path == "/forecast":
+            today = datetime.now(UTC).date()
+            times = [
+                f"{today + timedelta(days=day)}T{hour:02d}:00"
+                for day in range(16)
+                for hour in range(24)
+            ]
+            hourly = {"time": times}
+            for field, value in (
+                ("temperature_2m", 18),
+                ("apparent_temperature", 18),
+                ("relative_humidity_2m", 50),
+                ("precipitation_probability", 0),
+                ("wind_speed_10m", 5),
+                ("weather_code", 0),
+            ):
+                hourly[field] = [value] * len(times)
+            self.respond({"hourly": hourly})
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
+        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        prompt = "\n".join(
+            message.get("content", "")
+            for message in payload.get("messages", [])
+            if isinstance(message.get("content"), str)
+        )
+        numbers = [int(match) for match in re.findall(r'^\[(\d+)\] "Nightly ', prompt, re.M)]
+        content = json.dumps({"items": numbers}) if numbers else "{}"
+        self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
 
     def respond(self, payload):
         body = json.dumps(payload).encode()

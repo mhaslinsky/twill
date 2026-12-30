@@ -47,12 +47,24 @@ def check_http(request):
         reject((url.host, url.port))
 
 
+def route_weather(request):
+    url = request.url
+    if (url.scheme, url.host, url.path) in {
+        ("https", "nominatim.openstreetmap.org", "/search"),
+        ("https", "api.open-meteo.com", "/v1/forecast"),
+    }:
+        path = "/forecast" if url.path == "/v1/forecast" else url.path
+        request.url = url.copy_with(scheme="http", host="127.0.0.1", port=ai_port, path=path)
+
+
 def send(client, request, *args, **kwargs):
+    route_weather(request)
     check_http(request)
     return original_send(client, request, *args, **kwargs)
 
 
 async def async_send(client, request, *args, **kwargs):
+    route_weather(request)
     check_http(request)
     return await original_async_send(client, request, *args, **kwargs)
 
