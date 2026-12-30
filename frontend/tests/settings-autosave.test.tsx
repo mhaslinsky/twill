@@ -220,7 +220,7 @@ it('restores failed standing rules and accepts an empty rule list', async () => 
   const editor = screen.getByLabelText('standingRules.label');
   fireEvent.change(editor, { target: { value: 'Changed' } });
   fireEvent.blur(editor);
-  await screen.findByRole('alert');
+  expect(await screen.findByRole('alert')).toHaveTextContent('autosave.error');
   expect(editor).toHaveValue('Original');
   fireEvent.change(editor, { target: { value: '' } });
   fireEvent.blur(editor);
@@ -261,7 +261,7 @@ it('rolls back a failed profile field to its saved value', async () => {
   render(<AccountPage />);
   fireEvent.change(inputFor('location.cityLabel'), { target: { value: 'Paris' } });
   fireEvent.blur(inputFor('location.cityLabel'));
-  await screen.findByRole('alert');
+  expect(await screen.findByRole('alert')).toHaveTextContent('autosave.error');
   expect(inputFor('location.cityLabel')).toHaveValue('London');
 });
 
@@ -287,7 +287,7 @@ it('keeps converted measurement units when a save fails', async () => {
   expect(height).toHaveValue(70.1);
   fireEvent.change(height, { target: { value: '72' } });
   fireEvent.blur(height);
-  await screen.findByRole('alert');
+  expect(await screen.findByRole('alert')).toHaveTextContent('autosave.error');
   expect(height).toHaveValue(70.1);
 });
 
@@ -356,17 +356,6 @@ it('keeps a saved measurement when units change before the profile refetch', asy
   expect(state.profileSave.mock.calls[1][0].body_measurements.height).toBeCloseTo(180, 0);
 });
 
-it('clears the rules error when the editor returns to its saved value', () => {
-  render(<SuggestionsPage />);
-  const editor = screen.getByLabelText('standingRules.label');
-  fireEvent.change(editor, { target: { value: 'x'.repeat(301) } });
-  fireEvent.blur(editor);
-  expect(screen.getByText('standingRules.limit')).toBeInTheDocument();
-  fireEvent.change(editor, { target: { value: 'Original' } });
-  fireEvent.blur(editor);
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-});
-
 it('clears invalid coordinate errors when location detection supplies valid coordinates', async () => {
   state.profile = { location_lat: 1, location_lon: 2 };
   let locate!: PositionCallback;
@@ -402,6 +391,12 @@ it('saves valid rules after a limit error and warns before leaving an invalid dr
   vi.stubGlobal('confirm', confirm);
   render(<SuggestionsPage />);
   const editor = screen.getByLabelText('standingRules.label');
+  fireEvent.change(editor, { target: { value: 'x'.repeat(301) } });
+  fireEvent.blur(editor);
+  expect(screen.getByText('standingRules.limit')).toBeInTheDocument();
+  fireEvent.change(editor, { target: { value: 'Original' } });
+  fireEvent.blur(editor);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   fireEvent.change(editor, { target: { value: 'x'.repeat(301) } });
   fireEvent.blur(editor);
   fireEvent.change(editor, { target: { value: 'A valid rule' } });

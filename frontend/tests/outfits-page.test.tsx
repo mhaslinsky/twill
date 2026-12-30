@@ -70,14 +70,27 @@ describe('the Outfits page', () => {
     ['filters.lookbook', { view: 'all', is_lookbook: 'true' }, 'filter=my-looks'],
     ['filters.worn', { view: 'all', worn: 'true' }, 'filter=worn'],
   ])('asks for %s alone', async (word, params, query) => {
+    if (word === 'filters.readyToWear') {
+      vi.mocked(api.get).mockImplementation(async (_path, options) => {
+        const ready = (options as { params: Record<string, string> }).params.ready_to_wear
+        const outfits = ready ? [record('Blue day')] : [record('Blue day'), record('dirty')]
+        return { outfits, total: outfits.length, page: 1, has_more: false }
+      })
+    }
     render(<OutfitsPage />, { wrapper })
     await screen.findByText('Blue day')
+    if (word === 'filters.readyToWear') expect(await screen.findByText('dirty')).toBeInTheDocument()
     fireEvent.click(row(word))
     await waitFor(() => expect(lastAsked()).toEqual({ ...base, ...params }))
+    if (word === 'filters.readyToWear') {
+      await waitFor(() => expect(screen.queryByText('dirty')).not.toBeInTheDocument())
+      expect(screen.getByText('Blue day')).toBeInTheDocument()
+    }
     expect(window.location.search).toBe(`?${query}`)
     expect(row(word)).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(row('filters.all'))
     expect(window.location.search).toBe('')
+    if (word === 'filters.readyToWear') expect(await screen.findByText('dirty')).toBeInTheDocument()
   })
 
   it.each([

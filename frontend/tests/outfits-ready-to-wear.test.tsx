@@ -40,21 +40,6 @@ afterEach(() => {
 })
 
 describe('ready to wear', () => {
-  it('requests clean outfits and restores the full list when reset', async () => {
-    vi.mocked(api.get).mockImplementation(async (path, options) => {
-      const params = (options as { params: Record<string, string> }).params
-      const ids = path !== '/outfit-records' ? [] : params.ready_to_wear ? ['clean'] : ['clean', 'dirty']
-      return { outfits: ids.map(listed), total: ids.length, page: 1, page_size: 24, has_more: false }
-    })
-    render(<OutfitsPage />, { wrapper })
-    expect(await screen.findByText('dirty')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'filters.readyToWear' }))
-    await waitFor(() => expect(screen.queryByText('dirty')).not.toBeInTheDocument())
-    expect(await screen.findByText('clean')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'filters.all' }))
-    expect(await screen.findByText('dirty')).toBeInTheDocument()
-  })
-
   it('says worn outfits were kept when a bulk delete refuses them', async () => {
     at('filter=ai')
     const refused = vi.spyOn(toast, 'error')

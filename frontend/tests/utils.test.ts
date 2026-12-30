@@ -57,14 +57,12 @@ describe('chunkArray utility', () => {
 })
 
 describe('isDeliverableEmail', () => {
-  it.each([
-    ['user@example.com', true],
-    ['abc@detached.invalid', false],
-    [' ABC@Detached.INVALID ', false],
-    ['', false],
-    [undefined, false],
-  ])('%j -> %s', (email, expected) => {
-    expect(isDeliverableEmail(email)).toBe(expected)
+  it('recognizes valid notification addresses and rejects placeholders', () => {
+    expect(isDeliverableEmail('user@example.com')).toBe(true)
+    expect(isDeliverableEmail('abc@detached.invalid')).toBe(false)
+    expect(isDeliverableEmail(' ABC@Detached.INVALID ')).toBe(false)
+    expect(isDeliverableEmail('')).toBe(false)
+    expect(isDeliverableEmail(undefined)).toBe(false)
   })
 })
 
@@ -117,19 +115,12 @@ describe('date helpers', () => {
   describe('formatRelativeDate', () => {
     const today = '2026-10-05'
 
-    it.each([
-      ['en', ['in 3 days', '3 days ago', 'tomorrow', 'today']],
-      ['de', ['in 3 Tagen', 'vor 3 Tagen', 'morgen', 'heute']],
-      ['ja', ['3 日後', '3 日前', '明日', '今日']],
-    ])('words the distance in calendar days on the %s locale', (locale, expected) => {
-      expect(
-        ['2026-10-08', '2026-10-02', '2026-10-06', '2026-10-05'].map((key) =>
-          formatRelativeDate(key, locale as string, today)
-        )
-      ).toEqual(expected)
-    })
-
-    it('switches to weeks, months and years as the distance grows', () => {
+    it('words relative dates in each locale and switches units with distance', () => {
+      const dates = ['2026-10-08', '2026-10-02', '2026-10-06', '2026-10-05']
+      const format = (locale: string) => dates.map((key) => formatRelativeDate(key, locale, today))
+      expect(format('en')).toEqual(['in 3 days', '3 days ago', 'tomorrow', 'today'])
+      expect(format('de')).toEqual(['in 3 Tagen', 'vor 3 Tagen', 'morgen', 'heute'])
+      expect(format('ja')).toEqual(['3 日後', '3 日前', '明日', '今日'])
       expect(formatRelativeDate('2026-10-19', 'en', today)).toBe('in 2 weeks')
       expect(formatRelativeDate('2026-08-05', 'en', today)).toBe('2 months ago')
       expect(formatRelativeDate('2025-10-05', 'en', today)).toBe('last year')
