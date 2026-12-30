@@ -1,6 +1,15 @@
 import '@testing-library/jest-dom'
-import { vi } from 'vitest'
+import { configure } from '@testing-library/dom'
+import { inject, vi } from 'vitest'
 import type { Session } from 'next-auth'
+
+declare module 'vitest' {
+  interface ProvidedContext {
+    testHangCeilingMs: number
+  }
+}
+
+configure({ asyncUtilTimeout: inject('testHangCeilingMs') })
 
 export const sessionMock = { data: null as Session | null, status: 'unauthenticated' as 'loading' | 'authenticated' | 'unauthenticated' }
 export const translationMock = { includeNamespace: false }

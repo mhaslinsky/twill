@@ -1,10 +1,11 @@
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
 
 from app.main import app
-from app.models.item import ClothingItem, ItemHistory, ItemStatus
+from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
 from app.models.user import User
 from app.services.recommendation_service import RecommendationService
 from app.services.wear_service import WearService
@@ -121,3 +122,60 @@ async def test_manual_wash_database_default(db_session, test_user):
         )
         is False
     )
+
+
+@pytest.mark.parametrize("state", ["wear", "manual", "partial", "clean"])
+async def test_still_clean_preserves_wash_and_wear_history(client, db_session, test_user, state):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    item = await _item(db_session, test_user, "shirt")
+    today = get_user_today(test_user)
+    yesterday = today - timedelta(days=1)
+    item.last_washed_at = yesterday - timedelta(days=1)
+    item.wash_interval = 1
+    if state == "partial":
+        item.quantity = item.clean_count = 2
+    await db_session.commit()
+    if state in ("wear", "partial"):
+        outfit = await source(db_session, test_user, [item.id], day=yesterday)
+        await WearService(db_session).log_worn(test_user, outfit, yesterday, caller="test")
+        await db_session.commit()
+        await db_session.refresh(item)
+        assert item.clean_count == item.quantity - 1
+    if state == "manual":
+        await flag(client, item)
+        await db_session.refresh(item)
+        assert item.manually_needs_wash
+    path = f"/api/v1/items/{item.id}"
+    before = (await client.get(path)).json()
+    result = await client.post(f"{path}/still-clean")
+    assert result.status_code == 200, result.text
+    after = result.json()
+    if state != "clean":
+        before["updated_at"] = after["updated_at"]
+    assert after == {**before, "needs_wash": False, "clean_count": item.quantity}
+    await db_session.refresh(item)
+    assert not item.manually_needs_wash
+    assert (
+        await db_session.scalar(select(WashHistory.id).where(WashHistory.item_id == item.id))
+        is None
+    )
+    if state == "wear":
+        outfit = await source(db_session, test_user, [item.id], day=today)
+        await WearService(db_session).log_worn(test_user, outfit, today, caller="test")
+        await db_session.commit()
+        await db_session.refresh(item)
+        assert item.needs_wash
+
+
+@pytest.mark.parametrize(
+    "case,expected", [("other", 404), ("glasses", 422), ("missing", 404), ("bad", 422)]
+)
+async def test_still_clean_rejects_invalid_targets(client, db_session, test_user, case, expected):
+    item = await _item(db_session, test_user, "glasses" if case == "glasses" else "shirt")
+    other = User(id=uuid4(), email="other-still-clean@example.test")
+    app.dependency_overrides[get_current_user] = lambda: other if case == "other" else test_user
+    identifier = uuid4() if case == "missing" else "bad-id" if case == "bad" else item.id
+    result = await client.post(f"/api/v1/items/{identifier}/still-clean")
+    assert result.status_code == expected, result.text
+    if case in ("missing", "other"):
+        assert result.json()["detail"] == "Item not found"

@@ -26,7 +26,6 @@ from pydantic import ValidationError
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.pagination import PaginationParams
 from app.config import get_settings
@@ -99,7 +98,6 @@ from app.utils.photo_urls import optional_image_url, require_shown_photo
 from app.utils.rate_limit import rate_limit_by_user
 from app.utils.timezone import get_user_today
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
-from app.utils.washing import never_washed
 from app.workers.queues import IMAGE_PROCESSING_KINDS, IMAGE_QUEUE, TAGGING_QUEUE, queue_for_kind
 from app.workers.settings import get_redis_settings
 
@@ -1794,22 +1792,22 @@ async def put_item_in_the_wash(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ItemResponse:
-    item = await db.scalar(
-        select(ClothingItem)
-        .where(ClothingItem.id == item_id, ClothingItem.user_id == current_user.id, owned_item())
-        .options(selectinload(ClothingItem.additional_images))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
-    if never_washed(item):
-        raise HTTPException(422, "Glasses do not need washing")
+    item = await ItemService(db).get_wash_target(item_id, current_user.id)
     item.manually_needs_wash = True
     item.needs_wash = True
     item.clean_count = 0
     await db.flush()
     await db.refresh(item)
+    return ItemResponse.model_validate(item)
+
+
+@router.post("/{item_id}/still-clean", response_model=ItemResponse)
+async def mark_item_still_clean(
+    item_id: UUID,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ItemResponse:
+    item = await ItemService(db).mark_still_clean(item_id, current_user.id)
     return ItemResponse.model_validate(item)
 
 
@@ -1821,22 +1819,7 @@ async def log_item_wash(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ItemResponse:
     item_service = ItemService(db)
-    item = await db.scalar(
-        select(ClothingItem)
-        .where(ClothingItem.id == item_id, ClothingItem.user_id == current_user.id, owned_item())
-        .options(selectinload(ClothingItem.additional_images))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-
-    if not item:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Item not found",
-        )
-
-    if never_washed(item):
-        raise HTTPException(422, "Glasses do not need washing")
+    item = await item_service.get_wash_target(item_id, current_user.id)
     if item.wears_since_wash == 0 and not item.needs_wash and item.clean_count >= item.quantity:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
