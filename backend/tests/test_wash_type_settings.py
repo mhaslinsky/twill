@@ -178,6 +178,13 @@ async def test_missing_and_reset_preferences(client, test_user):
 @pytest.mark.parametrize("modes", [{"socks": "manual", "shirt": "count"}, {}])
 async def test_record_wears_uses_laundry_mode_by_type(client, db_session, test_user, modes):
     app.dependency_overrides[get_current_user] = lambda: test_user
+    assert await db_session.get(UserPreference, test_user.id) is None
+    initial_socks = await garment(db_session, test_user)
+    service = ItemService(db_session)
+    await service.record_wears(test_user.id, [initial_socks.id], date(2026, 10, 28))
+    await db_session.refresh(initial_socks)
+    assert initial_socks.wear_count == initial_socks.wears_since_wash == 1
+    assert initial_socks.needs_wash is True
     await setting(client, {"socks": 2, "shirt": 2})
     if modes:
         saved = await client.patch(PREFERENCES, json={"laundry_modes": modes})
@@ -188,7 +195,6 @@ async def test_record_wears_uses_laundry_mode_by_type(client, db_session, test_u
     socks = await garment(db_session, test_user, wears=1)
     shirt = await garment(db_session, test_user, kind="shirt", wears=1)
     sock_id, shirt_id = socks.id, shirt.id
-    service = ItemService(db_session)
     for wear_count in (1, 2):
         await service.record_wears(test_user.id, [sock_id, shirt_id], date(2026, 10, 28))
         await db_session.refresh(socks)
@@ -245,15 +251,6 @@ async def test_patch_without_laundry_modes_preserves_them(client, test_user):
     await setting(client, {"socks": 2})
     loaded = await client.get(PREFERENCES)
     assert loaded.json()["laundry_modes"] == modes
-
-
-async def test_record_wear_without_preference_row_counts_wears(db_session, test_user):
-    assert await db_session.get(UserPreference, test_user.id) is None
-    socks = await garment(db_session, test_user)
-    await ItemService(db_session).record_wears(test_user.id, [socks.id], date(2026, 10, 28))
-    await db_session.refresh(socks)
-    assert socks.wear_count == socks.wears_since_wash == 1
-    assert socks.needs_wash is True
 
 
 @pytest.mark.parametrize(
