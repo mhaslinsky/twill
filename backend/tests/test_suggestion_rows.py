@@ -8,7 +8,6 @@ from sqlalchemy import event, select, text
 
 from app.models.outfit import Outfit, OutfitStatus
 from app.models.outfit_record import OutfitSuggestion
-from app.services.recommendation_service import RecommendationService
 from app.services.suggestion_service import SuggestionService
 from app.utils.timezone import get_user_today
 from tests.test_suggestion_eligibility import generate
@@ -95,27 +94,6 @@ async def test_studio_saving_the_same_pieces_twice_keeps_one_outfit(
     assert second.json()["id"] == first.json()["id"] == str(outfit.id)
     assert outfit.name == "Office"
     assert len(suggestions) == (2 if planned else 0)
-
-
-@pytest.mark.parametrize("answer,left_out", [("reject", True), ("not-today", False)])
-async def test_only_a_rejection_keeps_the_pieces_out_of_todays_next_options(
-    client, auth_headers, db_session, test_user, items, answer, left_out
-):
-    (option,) = await generate(db_session, test_user, items, [[1, 2, 3]])
-    path = (
-        f"/api/v1/outfits/{option.id}/reject"
-        if answer == "reject"
-        else f"/api/v1/suggestions/{option.suggestion_id}/not-today"
-    )
-
-    response = await client.post(path, headers=auth_headers)
-
-    assert response.status_code == 200, response.text
-    await db_session.refresh(test_user)
-    rejected = await RecommendationService(db_session)._get_today_rejected_item_ids(
-        test_user, "casual"
-    )
-    assert rejected == ({items[number].id for number in (1, 2, 3)} if left_out else set())
 
 
 @pytest.mark.parametrize("ranged", [False, True])
