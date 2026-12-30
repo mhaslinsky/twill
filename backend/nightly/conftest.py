@@ -127,6 +127,16 @@ def server():
             "twill-dev.haslinsky.net",
         }:
             raise RuntimeError("NIGHTLY_SERVER_URL host is not an allowed test server")
+        try:
+            response = httpx.get(
+                f"{supplied.rstrip('/')}/api/v1/auth/config", timeout=10, trust_env=False
+            )
+            response.raise_for_status()
+            config = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise RuntimeError("Could not verify supplied server authentication mode") from None
+        if not isinstance(config, dict) or config.get("dev_mode") is not True:
+            raise RuntimeError("Supplied server must run in development authentication mode")
         yield supplied.rstrip("/")
         return
 

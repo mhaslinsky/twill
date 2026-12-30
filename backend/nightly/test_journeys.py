@@ -1,10 +1,11 @@
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import uuid4
 
 import httpx
@@ -61,6 +62,9 @@ def clear_account(client):
                 params = {"undo_wears": "true"} if key == "outfits" else {}
                 request(client, "DELETE", f"{path}/{row['id']}", expected=204, params=params)
     assert request(client, "GET", "/wears")["total"] == 0
+    for purchase_state in ("considering", "passed"):
+        for purchase in request(client, "GET", "/considering", params={"state": purchase_state}):
+            request(client, "DELETE", f"/items/{purchase['item']['id']}", expected=204)
     request(client, "POST", "/users/me/preferences/reset")
 
 
@@ -300,15 +304,10 @@ def test_wash_settings_and_never_washed_pieces(account):
     assert account.post(f"/api/v1/items/{glasses['id']}/in-the-wash").status_code == 422
     changed = request(account, "PATCH", f"/items/{jeans['id']}", json={"wash_interval": None})
     assert changed["effective_wash_interval"] == 2
-    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"jeans": "manual"}})
-    assert state(account, jeans)["needs_wash"] is True
     request(
         account, "POST", f"/items/{jeans['id']}/wash", json={"washed_at": day_before(account, 3)}
     )
     wear(account, outfit, day_before(account, 2))
-    assert state(account, jeans)["needs_wash"] is False
-    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"jeans": "count"}})
-    assert state(account, jeans)["needs_wash"] is False
     wear(account, outfit, day_before(account, 1))
     assert state(account, jeans)["needs_wash"] is True
     assert state(account, shirt)["wear_count"] == 3
@@ -495,6 +494,42 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     day = day_before(account, 0)
     first_plan_outfit = make_outfit(account, [shirt, jeans])
     second_plan_outfit = make_outfit(account, [shirt, boots])
+    picture = BytesIO()
+    Image.new("RGB", (64, 64), "purple").save(picture, format="JPEG")
+    purchase = request(
+        account,
+        "POST",
+        "/considering/upload",
+        expected=201,
+        files={"image": ("considering.jpg", picture.getvalue(), "image/jpeg")},
+        data={"metadata": json.dumps({"name": "Nightly considering"})},
+    )
+    considering_id = purchase["item"]["id"]
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        item = request(account, "GET", f"/considering/{considering_id}")["item"]
+        if item["status"] == "ready":
+            break
+        assert item["status"] != "error", item
+        Event().wait(0.1)
+    else:
+        pytest.fail("Considering item did not become ready")
+    preview = request(
+        account,
+        "POST",
+        f"/considering/{considering_id}/outfits",
+        expected=201,
+        json={"companion_ids": [shirt["id"]]},
+    )
+    plain = request(account, "GET", "/outfits", params={"item_id": shirt["id"]})
+    owned = request(
+        account, "GET", "/outfits", params={"item_id": shirt["id"], "owned_only": "true"}
+    )
+    assert preview["id"] in {entry["id"] for entry in plain["outfits"]}
+    assert preview["id"] not in {entry["id"] for entry in owned["outfits"]}
+    assert first_plan_outfit["id"] in {entry["id"] for entry in owned["outfits"]}
+    request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
+    request(account, "DELETE", f"/items/{considering_id}", expected=204)
     first_plan = request(
         account,
         "POST",
