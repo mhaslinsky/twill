@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import socket
 import socketserver
 import subprocess
@@ -10,6 +11,8 @@ import tempfile
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from email.parser import BytesParser
+from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -19,7 +22,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -27,7 +30,10 @@ GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
 HANG_CEILING = 90
-NIGHTLY_BULK_LIMIT = 25
+NIGHTLY_BULK_LIMIT = 2
+NIGHTLY_BULK_ACTION_LIMIT = NIGHTLY_BULK_LIMIT
+NIGHTLY_BULK_UPLOAD_LIMIT = 3
+NIGHTLY_UPLOAD_SIZE_MB = 1
 executed_journeys = 0
 stub_address = None
 
@@ -74,6 +80,41 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/background":
+            self.respond({"started": self.server.background_started.is_set()})
+            return
+        if self.path == "/ai-inputs":
+            with self.server.ai_lock:
+                self.respond({"prompts": self.server.ai_prompts, "images": self.server.ai_images})
+            return
+        if self.path == "/product":
+            if self.server.product_status != 200:
+                self.respond({"error": "Shop unavailable"}, status=self.server.product_status)
+                return
+            data = b"""<html><head><meta property="og:title" content="Linen shirt"></head>
+            <body><h1>Shop</h1><script type="application/ld+json">
+            {"@type":"ProductGroup","name":"Linen shirt","image":["/shirt.jpg"],
+            "hasVariant":[{"@type":"Product","size":"L",
+            "offers":{"price":"20","priceCurrency":"USD"}}]}
+            </script><select name="size"><option selected value="L">L</option></select></body></html>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if self.path == "/shirt.jpg":
+            image = Image.new("RGB", (80, 120), "white")
+            ImageDraw.Draw(image).rectangle((10, 20, 60, 90), fill="navy")
+            output = BytesIO()
+            image.save(output, format="JPEG")
+            data = output.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if urlsplit(self.path).path == "/v1/forecast":
             today = datetime.now(UTC).date()
             dates = [(today + timedelta(days=offset)).isoformat() for offset in range(2)]
@@ -115,10 +156,77 @@ class AIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/api/v1/systemone":
+            with self.server.ai_lock:
+                reply = (
+                    self.server.decision_replies.pop(0)
+                    if self.server.decision_replies
+                    else {"status": 503}
+                )
+            self.respond(reply.get("body", {}), status=reply.get("status", 200))
+            return
+        if self.path == "/api/remove-background":
+            self.server.background_started.set()
+            if self.server.background_hold and not self.server.ai_release_second.wait(HANG_CEILING):
+                self.respond({"error": "Background service was not released"}, status=503)
+                return
+            if self.server.background_status != 200:
+                self.respond(
+                    {"error": "Background service unavailable"},
+                    status=self.server.background_status,
+                )
+                return
+            message = BytesParser(policy=default).parsebytes(
+                f"Content-Type: {self.headers['Content-Type']}\r\nMIME-Version: 1.0\r\n\r\n".encode()
+                + body
+            )
+            image = Image.open(BytesIO(next(message.iter_parts()).get_payload(decode=True)))
+            cutout = image.convert("RGBA")
+            mask = Image.new("L", image.size, 0)
+            width, height = image.size
+            drawing = ImageDraw.Draw(mask)
+            drawing.rectangle((width // 4, height // 4, width * 3 // 4, height * 3 // 4), fill=255)
+            drawing.rectangle((1, 1, 4, 4), fill=255)
+            cutout.putalpha(mask)
+            output = BytesIO()
+            cutout.save(output, format="PNG")
+            data = output.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if self.path == "/background":
+            control = json.loads(body)
+            self.server.background_status = control["status"]
+            self.server.background_hold = control.get("hold", False)
+            self.server.background_started.clear()
+            if self.server.background_hold:
+                self.server.ai_release_second.clear()
+            self.respond({"ok": True})
+            return
+        if self.path == "/product":
+            self.server.product_status = json.loads(body)["status"]
+            self.respond({"ok": True})
+            return
+        if self.path == "/decision":
+            with self.server.ai_lock:
+                self.server.decision_replies = json.loads(body)
+            self.respond({"ok": True})
+            return
         if self.path == "/reply":
             config = json.loads(body)
-            self.server.ai_reply = config["content"]
-            self.server.ai_failures = config["failures"]
+            with self.server.ai_lock:
+                self.server.ai_replies = config.get("replies", [])
+                self.server.ai_prompts = []
+                self.server.ai_images = []
+                if any(reply.get("hold") is True for reply in self.server.ai_replies):
+                    self.server.ai_release.clear()
+                if any(reply.get("hold") == "second" for reply in self.server.ai_replies):
+                    self.server.ai_release_second.clear()
+            self.server.ai_reply = config.get("content", "{}")
+            self.server.ai_failures = config.get("failures", 0)
             self.server.ai_events = []
             self.respond({"ok": True})
             return
@@ -127,7 +235,8 @@ class AIHandler(BaseHTTPRequestHandler):
             self.respond({"ok": True})
             return
         if self.path == "/release":
-            self.server.ai_release.set()
+            gate = json.loads(body).get("gate") if body else None
+            (self.server.ai_release_second if gate == "second" else self.server.ai_release).set()
             self.respond({"ok": True})
             return
         if self.path == "/nightly-notifications":
@@ -152,7 +261,24 @@ class AIHandler(BaseHTTPRequestHandler):
             )
             return
         elif self.path.startswith("/v1/"):
-            if not self.server.ai_release.wait(HANG_CEILING):
+            messages = json.loads(body)["messages"]
+            with self.server.ai_lock:
+                self.server.ai_prompts.append(messages[0]["content"])
+                for message in messages:
+                    content = message.get("content")
+                    if isinstance(content, list):
+                        self.server.ai_images.extend(
+                            part["image_url"]["url"]
+                            for part in content
+                            if part.get("type") == "image_url"
+                        )
+                reply = self.server.ai_replies.pop(0) if self.server.ai_replies else {}
+            gate = (
+                self.server.ai_release_second
+                if reply.get("hold") == "second"
+                else self.server.ai_release
+            )
+            if not gate.wait(HANG_CEILING):
                 self.send_error(503, "AI stand-in was not released")
                 return
             if self.server.ai_failures:
@@ -161,13 +287,38 @@ class AIHandler(BaseHTTPRequestHandler):
                 self.send_error(503, "Temporary stand-in failure")
                 return
             self.server.ai_events.append(200)
+            if "select_types" in reply:
+                prompt = next(
+                    message["content"] for message in messages if message["role"] == "user"
+                )
+                numbers = [
+                    int(number)
+                    for number, line in re.findall(r"^\[(\d+)\] (.*)$", prompt, re.MULTILINE)
+                    if any(kind in line.lower() for kind in reply["select_types"])
+                ]
+                reply = {"content": json.dumps({"outfits": [{"items": numbers}]})}
+            if "error" in reply:
+                self.respond({"error": {"message": reply["error"]}})
+                return
+            self.respond(
+                {
+                    "choices": [
+                        {
+                            "message": {"content": reply.get("content", self.server.ai_reply)},
+                            "finish_reason": reply.get("finish_reason", "stop"),
+                        }
+                    ]
+                },
+                status=reply.get("status", 200),
+            )
+            return
         self.respond(
             {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
         )
 
-    def respond(self, payload):
+    def respond(self, payload, status=200):
         body = json.dumps(payload).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -286,6 +437,17 @@ def server():
         stub.ai_events = []
         stub.ai_release = threading.Event()
         stub.ai_release.set()
+        stub.ai_release_second = threading.Event()
+        stub.ai_release_second.set()
+        stub.ai_lock = threading.Lock()
+        stub.ai_replies = []
+        stub.ai_prompts = []
+        stub.ai_images = []
+        stub.background_status = 200
+        stub.background_hold = False
+        stub.background_started = threading.Event()
+        stub.product_status = 200
+        stub.decision_replies = []
         stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
@@ -315,7 +477,14 @@ def server():
             "AI_IMAGE_MODEL": "nightly",
             "AI_PREVIEW_MODEL": "nightly",
             "AI_API_KEY": "nightly",
+            "AI_MAX_RETRIES": "2",
+            "AI_RETRY_COOLDOWN_SECONDS": "0",
+            "WARDROWBE_OPENROUTER_API_KEY": "nightly-local-only",
+            "BG_REMOVAL_PROVIDER": "http",
+            "BG_REMOVAL_URL": f"http://127.0.0.1:{stub.server_port}",
             "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
+            "MAX_BULK_UPLOAD_COUNT": str(NIGHTLY_BULK_UPLOAD_LIMIT),
+            "MAX_UPLOAD_SIZE_MB": str(NIGHTLY_UPLOAD_SIZE_MB),
             "SMTP_HOST": "127.0.0.1",
             "SMTP_PORT": str(mail.server_address[1]),
             "SMTP_USER": "nightly@example.com",
@@ -372,6 +541,13 @@ def server():
                         "asyncio",
                     ],
                     [sys.executable, "-m", "guarded", "arq", "app.workers.worker.WorkerSettings"],
+                    [
+                        sys.executable,
+                        "-m",
+                        "guarded",
+                        "arq",
+                        "app.workers.image_worker.ImageWorkerSettings",
+                    ],
                 ):
                     processes.append(
                         subprocess.Popen(
@@ -412,3 +588,27 @@ def server():
 @pytest.fixture
 def notification_stub(server):
     return stub_address
+
+
+@pytest.fixture
+def local_ai(notification_stub):
+    yield notification_stub
+    httpx.post(f"{notification_stub}/release", timeout=5, trust_env=False).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/release", json={"gate": "second"}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/background", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/product", json={"status": 200}, timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/decision", json=[], timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/reply",
+        json={"content": "{}", "failures": 0},
+        timeout=5,
+        trust_env=False,
+    ).raise_for_status()

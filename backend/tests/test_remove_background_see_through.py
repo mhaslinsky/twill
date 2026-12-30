@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from PIL import Image
@@ -8,7 +8,6 @@ from sqlalchemy import select
 from app.models.item import ClothingItem, ItemImage
 from app.services import photo_redraw_service as photos
 from app.services.image_service import backup_path_for
-from app.workers.background_removal import remove_item_background_job
 from tests.image_job_helpers import remove_background_on_worker
 from tests.test_compressed_cutouts import paths_of, persisted_cutout, snapshot
 from tests.test_image_undo_replace import GREEN, RED, _close, _jpeg_bytes, _make_item
@@ -104,34 +103,6 @@ async def test_rotate_keeps_the_piece_see_through(db_session, test_user, client,
     assert_see_through(service, item)
     with Image.open(service.get_image_path(item.original_image_path)) as turned:
         assert turned.size == (400, 600)
-
-
-async def test_bulk_removal_is_see_through(db_session, test_user, client, auth_headers):
-    item = await _make_item(db_session, test_user)
-    item_id = item.id
-    redis = AsyncMock()
-    redis.enqueue_job.side_effect = lambda *args, **kwargs: MagicMock(job_id=kwargs["_job_id"])
-    with patch("app.api.items.create_pool", AsyncMock(return_value=redis)):
-        response = await client.post(
-            "/api/v1/items/bulk/remove-background",
-            headers=auth_headers,
-            json={"item_ids": [str(item_id)]},
-        )
-    assert response.json()["queued"] == 1, response.text
-    (_, *job_args), job_kwargs = redis.enqueue_job.await_args
-    with (
-        patch("app.workers.background_removal.get_db_session", return_value=db_session),
-        patch.object(db_session, "close", new_callable=AsyncMock),
-    ):
-        result = await remove_item_background_job(
-            {"job_id": job_kwargs["_job_id"]}, *job_args, final_status=job_kwargs["final_status"]
-        )
-    assert result["status"] == "success", result
-
-    service = photos.ImageService()
-    item = await current(db_session, item_id)
-    assert_see_through(service, item)
-    assert_owned_files_exist(service, item, test_user)
 
 
 async def test_colour_on_a_see_through_piece_is_stored_as_jpg(

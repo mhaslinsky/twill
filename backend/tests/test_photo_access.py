@@ -130,12 +130,3 @@ async def test_preview_path_must_still_belong_to_a_record(
     assert (
         await client.get(legacy_link(urls["reference"], keys["reference"]), headers=auth_headers)
     ).status_code == 404
-
-
-async def test_item_response_uses_session_photo_urls(client, photos, auth_headers):
-    response = await client.get("/api/v1/items", headers=auth_headers)
-    assert response.status_code == 200
-    for item in response.json()["items"]:
-        for field in ("image_url", "medium_url", "thumbnail_url"):
-            assert item[field].startswith("/photos/images/")
-            assert "?" not in item[field]

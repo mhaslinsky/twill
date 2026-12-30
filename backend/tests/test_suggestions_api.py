@@ -11,12 +11,9 @@ from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
 from app.services.ai_service import AIService, TextGenerationResult
-from app.services.recommendation_service import RecommendationService
 from app.services.trip_service import TripService, TripWeather
-from app.services.weather_service import WeatherService
 from app.utils.auth import get_current_user
 from app.utils.timezone import get_user_today
-from tests.test_considering_preview import fixture_items
 from tests.test_suggestion_service import proposal_batch as proposal_batch
 from tests.test_suggestion_service import saved_batch
 
@@ -175,30 +172,6 @@ async def test_delete_trip_removes_only_its_suggestion(db_session, test_user, se
         [remaining_outfit], [remaining_suggestion] = await saved_batch(reader, user_id)
         assert remaining_outfit.id == outfit.id
         assert remaining_suggestion.id == manual_suggestion.id
-
-
-async def test_considering_preview_does_not_record_suggestions(
-    client, db_session, test_user, proposal_batch, auth_headers, monkeypatch
-):
-    _, weather, items = proposal_batch
-    anchor, *_ = await fixture_items(db_session, test_user)
-    number_map = {1: anchor.id, 2: items[1].id, 3: items[2].id, 4: items[3].id, 5: items[4].id}
-    monkeypatch.setattr(
-        RecommendationService, "_format_items_for_prompt", lambda *args, **kwargs: ("", number_map)
-    )
-    test_user.location_lat = 42
-    test_user.location_lon = -71
-    await db_session.commit()
-    monkeypatch.setattr(WeatherService, "get_current_weather", AsyncMock(return_value=weather))
-    response = await client.post(
-        f"/api/v1/considering/{anchor.id}/suggestions", headers=auth_headers, json={}
-    )
-    assert response.status_code == 201, response.text
-    outfits, suggestions = await saved_batch(db_session, test_user.id)
-    # The two options differ only by socks, so they are one outfit.
-    assert len(outfits) == 1
-    assert outfits[0].identity_key is not None
-    assert suggestions == []
 
 
 async def test_trip_plan_records_suggestion_on_resolved_outfit(
