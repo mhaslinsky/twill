@@ -484,24 +484,6 @@ async def test_not_today_on_a_plan_passes_on_the_outfits_other_rows(
     )
 
 
-async def test_wearing_the_plan_leaves_no_duplicate_open(api, db_session, test_user, closet):
-    today = get_user_today(test_user)
-    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    offered = await add_row(db_session, outfit, today)
-    body = await planned(api, outfit, today)
-
-    worn = await api.post(f"{SUGGESTIONS}/{body['id']}/wear")
-
-    assert worn.status_code == 200, worn.text
-    assert await statuses(db_session, test_user.id, offered) == ["skipped"]
-    assert [row["id"] for row in await listed(api, today)] == []
-
-    undone = await api.post(f"/api/v1/outfits/{worn.json()['outfit_id']}/undo-wear", json={})
-
-    assert undone.status_code == 200, undone.text
-    assert [row["id"] for row in await listed(api, today)] == [body["id"]]
-
-
 async def test_a_plan_expires_after_its_day(
     api, session_maker, db_session, test_user, closet, monkeypatch
 ):
@@ -812,19 +794,6 @@ async def undo_wear(api, outfit_id):
 async def wear(api, outfit, day):
     response = await api.post(f"/api/v1/outfits/{outfit.id}/wore", json={"date": str(day)})
     assert response.status_code == 200, response.text
-
-
-async def test_undoing_a_wear_leaves_the_worn_plan(api, db_session, test_user, closet):
-    today = get_user_today(test_user)
-    first = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    second = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
-    old = await planned(api, first, today)
-    await planned(api, second, today)
-    await wear(api, first, today)
-
-    await undo_wear(api, first.id)
-
-    assert await open_plan_ids(db_session, test_user.id, today) == [old["id"]]
 
 
 async def build_plan(api, db, user, closet, names, day) -> str:

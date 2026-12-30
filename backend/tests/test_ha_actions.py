@@ -221,44 +221,6 @@ async def test_wore_today_reports_an_already_worn_outfit_instead_of_logging_anot
 
 
 @pytest.mark.asyncio
-async def test_laundry_done_washes_dirty_clothes_but_not_footwear_or_archived_items(
-    client: AsyncClient, db_session, test_user
-):
-    shirt = await _item(db_session, test_user, "shirt", needs_wash=True)
-    jeans = await _item(db_session, test_user, "jeans", needs_wash=True)
-    footwear = [
-        await _item(db_session, test_user, footwear_type, needs_wash=True)
-        for footwear_type in ("shoes", "sneakers", "boots", "sandals")
-    ]
-    archived = await _item(db_session, test_user, "shirt", needs_wash=True, is_archived=True)
-    clean = await _item(db_session, test_user, "t-shirt")
-
-    with _ha_settings(test_user), _clock(datetime(2026, 10, 22, 15, 0, tzinfo=UTC)):
-        first = await client.post(LAUNDRY_DONE, json={}, headers={"X-HA-Token": TOKEN})
-        second = await client.post(LAUNDRY_DONE, json={}, headers={"X-HA-Token": TOKEN})
-
-    assert first.status_code == 200
-    assert first.json() == {"ok": True, "washed": 2}
-    assert second.json() == {"ok": True, "washed": 0}
-
-    washed = await db_session.scalars(
-        select(WashHistory.item_id).where(
-            WashHistory.item_id.in_(
-                [item.id for item in (shirt, jeans, *footwear, archived, clean)]
-            )
-        )
-    )
-    assert sorted(washed.all()) == sorted([shirt.id, jeans.id])
-    for item in (shirt, jeans):
-        await db_session.refresh(item)
-        assert (item.needs_wash, item.wears_since_wash) == (False, 0)
-        assert item.last_washed_at == date(2026, 10, 22)
-    for item in (*footwear, archived):
-        await db_session.refresh(item)
-        assert item.needs_wash is True
-
-
-@pytest.mark.asyncio
 async def test_today_is_the_users_local_date_not_utc(client: AsyncClient, db_session, test_user):
     test_user.timezone = "America/New_York"
     await db_session.commit()

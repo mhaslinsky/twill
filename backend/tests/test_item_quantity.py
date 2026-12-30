@@ -10,7 +10,6 @@ from app.models.item import ClothingItem, ItemStatus
 from app.schemas.item import ItemUpdate
 from app.services.item_service import ItemService
 from app.utils.washing import rebuild_wash_state
-from tests.test_ha_actions import LAUNDRY_DONE, TOKEN, _ha_settings
 
 
 async def _make_item(
@@ -59,18 +58,6 @@ async def test_copies_stay_available_until_all_worn(
 
 
 @pytest.mark.asyncio
-async def test_wash_restores_every_copy(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    item = await _make_item(db_session, test_user.id, quantity=3)
-    await _wear(client, item.id, auth_headers)
-    response = await client.post(f"/api/v1/items/{item.id}/wash", json={}, headers=auth_headers)
-    assert response.status_code == 200, response.json()
-    data = response.json()
-    assert (data["clean_count"], data["needs_wash"], data["wears_since_wash"]) == (3, False, 0)
-
-
-@pytest.mark.asyncio
 async def test_lowering_quantity_clamps_clean_count(
     client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
 ):
@@ -114,25 +101,6 @@ async def test_non_positive_quantity_rejected(
         f"/api/v1/items/{item.id}", json={"quantity": quantity}, headers=auth_headers
     )
     assert response.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_next_copy_starts_clean_when_interval_is_above_one(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    item = await _make_item(db_session, test_user.id, quantity=2, wash_interval=3)
-    trajectory = []
-    for _ in range(6):
-        data = await _wear(client, item.id, auth_headers)
-        trajectory.append((data["wears_since_wash"], data["clean_count"], data["needs_wash"]))
-    assert trajectory == [
-        (1, 2, False),
-        (2, 2, False),
-        (0, 1, False),
-        (1, 1, False),
-        (2, 1, False),
-        (3, 0, True),
-    ]
 
 
 @pytest.mark.asyncio
@@ -217,19 +185,6 @@ async def test_quantity_edit_keeps_an_item_put_in_the_wash(
     assert (body["needs_wash"], body["clean_count"]) == (True, clean)
     response = await client.post(f"/api/v1/items/{item.id}/wash", json={}, headers=auth_headers)
     assert response.status_code == 200, response.json()
-
-
-@pytest.mark.asyncio
-async def test_laundry_done_washes_an_item_with_some_copies_dirty(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    item = await _make_item(db_session, test_user.id, quantity=3)
-    await _wear(client, item.id, auth_headers)
-    with _ha_settings(test_user):
-        response = await client.post(LAUNDRY_DONE, json={}, headers={"X-HA-Token": TOKEN})
-    assert response.json() == {"ok": True, "washed": 1}
-    await db_session.refresh(item)
-    assert (item.clean_count, item.needs_wash) == (3, False)
 
 
 @pytest.mark.asyncio
@@ -359,17 +314,3 @@ async def test_a_never_wash_interval_frees_an_item_with_no_clean_copies(
     )
     assert response.status_code == 200, response.json()
     assert response.json()["needs_wash"] is False
-
-
-def test_undo_replay_keeps_an_item_put_in_the_wash():
-    item = SimpleNamespace(
-        type="t-shirt",
-        wash_interval=3,
-        quantity=2,
-        manually_needs_wash=True,
-        clean_count=None,
-        wears_since_wash=None,
-        needs_wash=None,
-    )
-    rebuild_wash_state(item, 0, laundry_modes=None, restored_mark=False)
-    assert (item.clean_count, item.needs_wash) == (0, True)

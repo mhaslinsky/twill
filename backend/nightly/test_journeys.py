@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 from threading import Barrier, Event
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -131,6 +132,10 @@ def state(client, piece):
 
 @pytest.mark.no_ai
 def test_wear_and_undo(account):
+    standalone = add_piece(account, "hat")
+    assert request(account, "GET", f"/items/{standalone['id']}/history") == []
+    empty = request(account, "GET", "/outfits", params={"item_id": standalone["id"]})
+    assert empty["outfits"] == [] and empty["total"] == 0
     pieces, outfit = create_outfit(account)
     day = day_before(account, 1)
     worn = request(account, "POST", f"/outfits/{outfit['id']}/wore", json={"date": day})
@@ -166,18 +171,56 @@ def test_wear_and_undo(account):
     )
     assert built["id"] == outfit["id"]
     assert request(account, "GET", "/wears")["total"] == 1
+    request(account, "PUT", f"/outfits/{outfit['id']}/rating", json={"rating": 4})
+    undone = request(account, "POST", f"/outfits/{outfit['id']}/undo-wear", json={})
+    assert undone["status"] == "pending"
+    assert request(account, "GET", f"/outfits/{outfit['id']}")["feedback"]["rating"] == 4
+    for suffix, body in (("undo-wear", {}), ("feedback", {"comfort_rating": 4})):
+        response = account.post(f"/api/v1/outfits/{outfit['id']}/{suffix}", json=body)
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["error_code"] == "NOT_WORN"
+    replacement = wear(account, outfit, day_before(account, 0))
+    assert replacement["already_logged"] is False
+
+
+@pytest.mark.local_only
+def test_standalone_piece_wear(server):
+    identifier = uuid4().hex
+    with httpx.Client(base_url=server, timeout=30, trust_env=False) as client:
+        user = request(
+            client,
+            "POST",
+            "/auth/sync",
+            json={
+                "external_id": f"nightly-standalone-{identifier}",
+                "email": f"nightly-standalone-{identifier}@example.com",
+                "display_name": "Nightly journey",
+            },
+        )
+        client.headers["Authorization"] = f"Bearer {user['access_token']}"
+        piece = add_piece(client, "hat")
+        # The zone whose date differs from UTC's right now, so a server date can't pass as the person's.
+        zone = "Etc/GMT+12" if datetime.now(UTC).hour < 12 else "Pacific/Kiritimati"
+        request(client, "PATCH", "/users/me", json={"timezone": zone})
+        request(client, "POST", f"/items/{piece['id']}/wear", json={})
+        day = datetime.now(ZoneInfo(zone)).date().isoformat()
+        history = request(client, "GET", f"/items/{piece['id']}/history")
+        assert len(history) == 1 and history[0]["worn_at"] == day
+        assert "outfit" not in history[0]
+        assert request(client, "GET", "/wears")["total"] == 0
+        assert state(client, piece)["wear_count"] == 1
 
 
 @pytest.mark.no_ai
 def test_wash_still_clean_and_undo(account):
     pieces, outfit = create_outfit(account)
+    request(account, "PATCH", f"/items/{pieces[0]['id']}", json={"quantity": 3})
     day = day_before(account, 1)
     worn = request(account, "POST", f"/outfits/{outfit['id']}/wore", json={"date": day})
     shirt, jeans = pieces
     washed = request(account, "POST", f"/items/{shirt['id']}/wash", json={})
     assert washed["wear_count"] == 1
-    assert washed["wears_since_wash"] == 0
-    assert washed["needs_wash"] is False
+    assert washed["clean_count"] == 3
     clean = request(account, "POST", f"/items/{jeans['id']}/still-clean")
     assert clean["wear_count"] == 1
     assert clean["wears_since_wash"] == 1
@@ -209,14 +252,16 @@ def test_copies_and_selected_laundry(account):
     shirt = add_piece(account, "t-shirt", quantity=3, interval=2)
     jeans = add_piece(account, "jeans", interval=2)
     sweater = add_piece(account, "sweater")
+    sneakers = add_piece(account, "sneakers", interval=2)
     assert request(account, "GET", f"/items/{shirt['id']}/history") == []
     clean_outfit = request(
         account,
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [jeans["id"]], "occasion": "casual", "mark_worn": True},
+        json={"items": [jeans["id"], sneakers["id"]], "occasion": "casual", "mark_worn": True},
     )
+    assert state(account, sneakers)["wears_since_wash"] == 1
     outfit = make_outfit(account, [shirt])
     listed = request(
         account, "GET", "/outfits", params={"item_id": shirt["id"], "owned_only": "true"}
@@ -236,6 +281,7 @@ def test_copies_and_selected_laundry(account):
             }
             worn = request(account, "GET", "/items", params={"worn_since_wash": "true"})["items"]
             assert [item["id"] for item in worn] == [jeans["id"]]
+            assert request(account, "GET", "/items", params={"needs_wash": "true"})["items"] == []
     request(account, "POST", f"/wears/{logged['wear_id']}/undo", json={})
     seen = state(account, shirt)
     assert (seen["clean_count"], seen["wears_since_wash"], seen["wear_count"]) == (3, 1, 1)
@@ -267,14 +313,18 @@ def test_copies_and_selected_laundry(account):
     assert request(account, "GET", f"/items/{jeans['id']}/wash-history") == []
     assert state(account, sweater)["needs_wash"] is True
     assert request(account, "GET", "/outfits", params={"ready_to_wear": "true"})["total"] == 2
+    assert account.get("/api/v1/outfits", params={"ready_to_wear": "invalid"}).status_code == 422
     marked = state(account, sweater)
     assert (marked["wear_count"], marked["needs_wash"]) == (0, True)
-    assert request(account, "POST", f"/items/{sweater['id']}/wash", json={})["needs_wash"] is False
+    washed_sweater = request(account, "POST", f"/items/{sweater['id']}/wash", json={})
+    assert washed_sweater["needs_wash"] is False
+    assert washed_sweater["clean_count"] == 2
     assert account.post(f"/api/v1/items/{sweater['id']}/wash", json={}).status_code == 400
     assert account.post("/api/v1/items/laundry-done", json={"item_ids": []}).status_code == 422
     request(account, "POST", f"/items/{sweater['id']}/in-the-wash")
     retyped = request(account, "PATCH", f"/items/{sweater['id']}", json={"type": "glasses"})
     assert (retyped["needs_wash"], retyped["clean_count"]) == (False, 2)
+    assert retyped["last_washed_at"] == washed_sweater["last_washed_at"]
 
 
 @pytest.mark.no_ai
@@ -289,7 +339,7 @@ def test_wash_settings_and_never_washed_pieces(account):
     shirt = add_piece(account, "t-shirt", interval=None)
     jeans = add_piece(account, "jeans", interval=1)
     glasses = add_piece(account, "glasses", interval=None)
-    robe = add_piece(account, "robe")
+    robe = add_piece(account, "robe", interval=None)
     assert state(account, shirt)["effective_wash_interval"] == 999
     assert state(account, jeans)["effective_wash_interval"] == 1
     outfit = make_outfit(account, [shirt, jeans, glasses, robe])
@@ -298,8 +348,8 @@ def test_wash_settings_and_never_washed_pieces(account):
     assert state(account, jeans)["needs_wash"] is True
     assert state(account, glasses)["needs_wash"] is False
     assert state(account, glasses)["wears_since_wash"] == 0
-    assert state(account, robe)["needs_wash"] is True
-    assert request(account, "POST", f"/items/{robe['id']}/wash", json={})["wear_count"] == 1
+    assert state(account, robe)["effective_wash_interval"] == 3
+    assert state(account, robe)["needs_wash"] is False
     assert account.post(f"/api/v1/items/{glasses['id']}/wash", json={}).status_code == 422
     assert account.post(f"/api/v1/items/{glasses['id']}/in-the-wash").status_code == 422
     changed = request(account, "PATCH", f"/items/{jeans['id']}", json={"wash_interval": None})
@@ -309,6 +359,8 @@ def test_wash_settings_and_never_washed_pieces(account):
     )
     wear(account, outfit, day_before(account, 2))
     wear(account, outfit, day_before(account, 1))
+    assert state(account, robe)["needs_wash"] is True
+    assert request(account, "POST", f"/items/{robe['id']}/wash", json={})["wear_count"] == 3
     assert state(account, jeans)["needs_wash"] is True
     assert state(account, shirt)["wear_count"] == 3
     request(
@@ -320,6 +372,8 @@ def test_wash_settings_and_never_washed_pieces(account):
     assert state(account, glasses)["wear_count"] == 2
     assert state(account, glasses)["wears_since_wash"] == 0
     assert request(account, "GET", f"/items/{glasses['id']}/wash-history") == []
+    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"robe": "manual"}})
+    assert request(account, "POST", "/users/me/preferences/reset")["laundry_modes"] == {}
 
 
 @pytest.mark.no_ai
@@ -345,6 +399,8 @@ def test_late_wear_does_not_dirty_a_washed_piece(account):
         params={"date_from": day_before(account, 4), "date_to": day_before(account, 2)},
     )
     assert [entry["local_date"] for entry in filtered["wears"]] == [day_before(account, 3)]
+    earlier = request(account, "GET", "/wears", params={"before": day_before(account, 3)})
+    assert [entry["local_date"] for entry in earlier["wears"]] == [day_before(account, 5)]
 
 
 @pytest.mark.no_ai
@@ -374,6 +430,16 @@ def test_wearing_changed_outfit_and_conflicting_days(account):
     )
     assert archived_wear.status_code == 403, archived_wear.text
     assert archived_wear.json()["detail"]["error_code"] == "OUTFIT_ITEM_OWNERSHIP"
+    invalid_replacement = account.post(
+        f"/api/v1/outfits/{outfit['id']}/wore-instead", json={"items": [str(uuid4())]}
+    )
+    assert invalid_replacement.status_code == 403, invalid_replacement.text
+    assert invalid_replacement.json()["detail"]["error_code"] == "OUTFIT_ITEM_OWNERSHIP"
+    missing_replacement = account.post(
+        f"/api/v1/outfits/{uuid4()}/wore-instead", json={"items": [shirt["id"]]}
+    )
+    assert missing_replacement.status_code == 404, missing_replacement.text
+    assert missing_replacement.json()["detail"]["error_code"] == "OUTFIT_NOT_FOUND"
     changed = wear(account, outfit, day_before(account, 1), item_ids=[shirt["id"], boots["id"]])
     assert changed["already_logged"] is False
     entries = request(account, "GET", "/wears")["wears"]
@@ -401,6 +467,7 @@ def test_wearing_changed_outfit_and_conflicting_days(account):
         },
     )
     assert replacement["id"] == other["id"]
+    assert request(account, "GET", f"/outfits/{other['id']}")["feedback"]["rating"] == 4
     request(
         account,
         "POST",
@@ -454,6 +521,28 @@ def test_undo_after_wash_and_delete_worn_outfit(account):
     assert request(account, "GET", "/wears")["total"] == 0
     assert state(account, shirt)["wear_count"] == 0
     assert request(account, "GET", f"/items/{shirt['id']}/history") == []
+    second_shirt = add_piece(account, "t-shirt", label="second")
+    first_outfit = make_outfit(account, [shirt])
+    both_outfit = make_outfit(account, [shirt, second_shirt])
+    second_outfit = make_outfit(account, [second_shirt])
+    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"t-shirt": "count"}})
+    first_again = wear(account, first_outfit, day_before(account, 5))
+    request(account, "POST", f"/items/{shirt['id']}/in-the-wash")
+    request(account, "POST", f"/wears/{first_again['wear_id']}/undo", json={})
+    marked = state(account, shirt)
+    assert (marked["clean_count"], marked["needs_wash"]) == (0, True)
+    wear(account, first_outfit, day_before(account, 5))
+    assert state(account, shirt)["needs_wash"] is True
+    request(
+        account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"t-shirt": "manual"}}
+    )
+    wear(account, both_outfit, day_before(account, 4))
+    assert state(account, shirt)["needs_wash"] is True
+    assert state(account, second_shirt)["needs_wash"] is False
+    request(account, "PATCH", "/users/me/preferences", json={"laundry_modes": {"t-shirt": "count"}})
+    assert state(account, second_shirt)["needs_wash"] is False
+    wear(account, second_outfit, day_before(account, 3))
+    assert state(account, second_shirt)["needs_wash"] is True
 
 
 @pytest.mark.no_ai
@@ -534,6 +623,15 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert first_plan_outfit["id"] in {entry["id"] for entry in ready["outfits"]}
     request(account, "DELETE", f"/outfits/{preview['id']}", expected=204)
     request(account, "DELETE", f"/items/{considering_id}", expected=204)
+    offered = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={"items": [shirt["id"], jeans["id"]], "occasion": "casual", "scheduled_for": day},
+    )
+    assert offered["id"] == first_plan_outfit["id"]
+    offered_card = request(account, "GET", "/suggestions", params={"date": day})[0]
     first_plan = request(
         account,
         "POST",
@@ -548,6 +646,15 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
         expected=201,
         json={"outfit_id": second_plan_outfit["id"], "date": day},
     )
+    planned_wear = request(account, "POST", f"/suggestions/{first_plan['id']}/wear", json={})
+    assert request(account, "GET", "/suggestions", params={"date": day}) == []
+    all_cards = request(account, "GET", "/suggestions", params={"date_from": day, "date_to": day})
+    assert (
+        next(card for card in all_cards if card["id"] == offered_card["id"])["status"] == "skipped"
+    )
+    request(account, "POST", f"/wears/{planned_wear['wear_id']}/undo", json={})
+    plans = request(account, "GET", "/suggestions", params={"date": day})
+    assert [plan["id"] for plan in plans] == [first_plan["id"]]
     planned_wear = wear(account, first_plan_outfit, day)
     request(account, "POST", f"/wears/{planned_wear['wear_id']}/undo", json={})
     plans = request(account, "GET", "/suggestions", params={"date": day})
@@ -623,6 +730,8 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert swapped["outfit_id"] == suggestions[1]
     entry = request(account, "GET", "/wears")["wears"][0]
     assert entry["outfit"]["is_replacement"] is True
+    assert entry["suggestion_id"] == other["id"]
+    assert entry["swapped_suggestion_id"] == selected["id"]
     assert {piece["id"] for piece in entry["outfit"]["items"]} == {
         shirt["id"],
         jeans["id"],
@@ -688,13 +797,18 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert {card["status"] for card in cards} == {"worn", "skipped"}
     request(account, "POST", "/outfits/suggestions", expected=201, json=proposal)
     request(account, "POST", f"/items/{shirt['id']}/in-the-wash")
-    request(account, "POST", f"/items/{shirt['id']}/wash", json={})
+    washed = request(account, "POST", "/items/laundry-done", json={"item_ids": [shirt["id"]]})
+    assert washed == {"washed_ids": [shirt["id"]], "failed": []}
+    page_wash = state(account, shirt)
     request(account, "POST", f"/items/{boots['id']}/in-the-wash")
     archived = add_piece(account, "jacket")
     request(account, "POST", f"/items/{archived['id']}/in-the-wash")
     request(account, "POST", f"/items/{archived['id']}/archive", json={})
     laundry = request(account, "POST", "/ha/laundry-done", headers=ha_headers, json={})
     assert laundry == {"ok": True, "washed": 2}
+    ha_wash = state(account, jeans)
+    for field in ("clean_count", "wears_since_wash", "needs_wash", "last_washed_at"):
+        assert page_wash[field] == ha_wash[field]
     for piece in (shirt, jeans):
         seen = state(account, piece)
         assert (seen["clean_count"], seen["wears_since_wash"], seen["needs_wash"]) == (1, 0, False)
@@ -732,6 +846,15 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     photographed = confirm_photo()
     assert photographed["selfie_photo"]
     assert request(account, "GET", "/wears")["wears"][0]["wear_id"] == photographed["wear_id"]
+    assert request(account, "GET", "/outfits", params={"is_lookbook": "true"})["total"] == 0
+    request(account, "POST", f"/wears/{photographed['wear_id']}/undo", json={})
+    confirmed = request(
+        account,
+        "POST",
+        "/selfie/confirm",
+        json={"request_id": str(uuid4()), "item_ids": [shirt["id"], jeans["id"]]},
+    )
+    assert confirmed["wear_id"]
     assert request(account, "GET", "/outfits", params={"is_lookbook": "true"})["total"] == 0
 
 

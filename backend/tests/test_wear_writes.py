@@ -149,34 +149,6 @@ async def test_the_day_guard_reads_only_the_wears(
     assert second.json()["detail"]["existing_ids"] == [str(outfit_id)]
 
 
-async def test_studio_wearing_the_same_pieces_on_two_days_keeps_one_outfit(
-    client, db_session, test_user, auth_headers
-):
-    ids = await _items(db_session, test_user.id)
-    today = get_user_today(test_user)
-
-    replies = []
-    for day in (today - timedelta(days=1), today):
-        response = await client.post(
-            "/api/v1/outfits/studio",
-            headers=auth_headers,
-            json={
-                "items": ids,
-                "occasion": "casual",
-                "mark_worn": True,
-                "scheduled_for": str(day),
-            },
-        )
-        assert response.status_code == 201, response.text
-        replies.append(response.json())
-
-    logged = await wears(db_session, test_user.id)
-    assert [reply["wear_id"] for reply in replies] == [str(wear.id) for wear in logged]
-    assert await outfit_ids(db_session, test_user.id) == {UUID(replies[0]["id"])}
-    assert replies[0]["id"] == replies[1]["id"]
-    assert replies[1]["saved_at"]
-
-
 async def test_an_outfit_holding_unowned_socks_is_worn_without_them(
     client, db_session, test_user, auth_headers, keyed_outfit
 ):

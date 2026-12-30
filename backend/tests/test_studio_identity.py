@@ -143,33 +143,6 @@ async def test_saving_a_matching_look_keeps_the_notes_already_there(client, auth
 
 
 @pytest.mark.asyncio
-async def test_wear_today_adds_a_wear_to_the_saved_outfit(
-    client, auth_headers, db_session, test_user, wardrobe
-):
-    look = await save_look(client, auth_headers, [wardrobe["t-shirt"], wardrobe["jeans"]])
-    worn_on = get_user_today(test_user) - timedelta(days=1)
-
-    response = await wear_today(client, auth_headers, look["id"], worn_on)
-
-    assert response.status_code == 200, response.text
-    assert await wear_dates(db_session, look["id"]) == [worn_on]
-    assert await keyed_count(db_session, test_user.id) == 1
-
-
-@pytest.mark.asyncio
-async def test_wear_today_on_a_new_look_reuses_the_matching_outfit(
-    client, auth_headers, db_session, test_user, wardrobe
-):
-    pieces = [wardrobe["t-shirt"], wardrobe["jeans"]]
-    look = await save_look(client, auth_headers, pieces)
-
-    await save_look(client, auth_headers, pieces, mark_worn=True)
-
-    assert len(await wear_dates(db_session, look["id"])) == 1
-    assert await keyed_count(db_session, test_user.id) == 1
-
-
-@pytest.mark.asyncio
 async def test_editing_a_worn_studio_look_resolves_to_another_outfit(
     client, auth_headers, db_session, test_user, wardrobe
 ):

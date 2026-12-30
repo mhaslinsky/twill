@@ -462,20 +462,6 @@ async def test_referenced_outfit_cannot_be_deleted_by_single_bulk_or_trip(
     assert after[1:] == before[1:]
 
 
-async def test_item_wear_still_writes_unlinked_history(client, db_session, test_user, auth_headers):
-    item_id, *_other_items = await _items(db_session, test_user.id)
-    response = await client.post(f"/api/v1/items/{item_id}/wear", headers=auth_headers, json={})
-    assert response.status_code == 200, response.text
-    _, wears, (history,), _, laundry = await wear_state(db_session, test_user.id)
-    assert wears == []
-    assert (history.outfit_id, history.outfit_wear_id, history.worn_at) == (
-        None,
-        None,
-        get_user_today(test_user),
-    )
-    assert dict(laundry)[UUID(item_id)] == 1
-
-
 async def test_stale_suggestion_key_is_restamped_before_wear(
     client, db_session, test_user, auth_headers
 ):

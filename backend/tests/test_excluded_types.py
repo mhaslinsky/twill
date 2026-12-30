@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -12,22 +12,16 @@ from app.services.inspiration_service import match_slots
 from app.services.item_scorer import score_items
 from app.services.preview_service import PreviewService
 from app.services.recommendation_service import RecommendationService
-from app.services.wear_service import WearService
 from app.utils.garment_vocabulary import (
-    DEFAULT_WASH_INTERVALS,
     is_outfit_type,
     is_suggestion_type,
 )
-from app.utils.timezone import get_user_today
-from app.utils.washing import never_washed, wash_interval
-from tests.test_ha_actions import LAUNDRY_DONE, TOKEN, _ha_settings
 from tests.test_image_undo_replace import _make_item
 from tests.test_inspiration import analysis, garment
 from tests.test_item_scorer import _weather
 from tests.test_outfit_preview import layer_transport as layer_transport
 from tests.test_outfit_preview import preview_setup as preview_setup
 from tests.test_outfit_preview import request_prompt, upload
-from tests.test_wear_service import source
 
 ROOT = Path(__file__).resolve().parents[2]
 REJECTION = "This item type isn't used in outfit suggestions"
@@ -102,30 +96,6 @@ async def test_forced_excluded_type_rejected_before_provider(
                 considering_anchor_id=excluded.id if considering else None,
             )
         assert provider.return_value.mock_calls == []
-
-
-@pytest.mark.parametrize("kind", ["robe", " RoBe "])
-async def test_robe_wear_and_laundry_reset(client, db_session, test_user, kind):
-    assert DEFAULT_WASH_INTERVALS["robe"] == 3
-    robe = await typed_item(db_session, test_user, kind)
-    assert not never_washed(robe)
-    assert wash_interval(robe) == 3
-    robe_id = robe.id
-    for offset in range(3):
-        await db_session.refresh(test_user)
-        day = get_user_today(test_user) - timedelta(days=2 - offset)
-        outfit = await source(db_session, test_user, [robe_id], day=day)
-        await WearService(db_session).log_worn(test_user, outfit, day, caller="test")
-        await db_session.commit()
-    await db_session.refresh(robe)
-    assert (robe.wear_count, robe.wears_since_wash, robe.needs_wash) == (3, 3, True)
-    with _ha_settings(test_user):
-        response = await client.post(LAUNDRY_DONE, headers={"X-HA-Token": TOKEN})
-    assert response.status_code == 200, response.text
-    assert response.json()["washed"] == 1
-    await db_session.refresh(robe)
-    assert (robe.wears_since_wash, robe.needs_wash, robe.manually_needs_wash) == (0, False, False)
-    assert robe.wear_count == 3 and robe.last_washed_at is not None
 
 
 async def test_manual_robe_preview(

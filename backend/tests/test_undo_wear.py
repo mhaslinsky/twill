@@ -93,55 +93,6 @@ async def test_no_wash_overlap_and_replacement(db_session, studio_user, wardrobe
     assert [wear.local_date for wear in await wears_of(db_session, replacement)] == [today]
 
 
-async def test_undo_reopens_linked_and_same_day_skipped_suggestions(
-    client, db_session, studio_user, wardrobe_items
-):
-    today = get_user_today(studio_user)
-    chosen = await source(db_session, studio_user, [wardrobe_items[0].id], day=today)
-    rival = await source(db_session, studio_user, [wardrobe_items[1].id], day=today)
-    stamp = datetime.now(UTC) - timedelta(days=1)
-    linked, skipped = [
-        OutfitSuggestion(
-            user_id=studio_user.id,
-            outfit_id=outfit.id,
-            suggested_for=today,
-            origin="on_demand",
-            sent_at=stamp,
-            viewed_at=stamp,
-        )
-        for outfit in (chosen, rival)
-    ]
-    db_session.add_all([linked, skipped])
-    await db_session.flush()
-    result = await WearService(db_session).log_worn(studio_user, chosen, today, caller="test")
-    await db_session.commit()
-    wear = await db_session.get(OutfitWear, result.wear_id)
-    assert wear.suggestion_id == linked.id
-    assert (linked.status, skipped.status) == ("worn", "skipped")
-    await db_session.refresh(result.outfit, ["wears"])
-    assert result.outfit.wears == [wear]
-    updated = [suggestion.updated_at for suggestion in (linked, skipped)]
-
-    returned = await UndoWearService(db_session).undo(studio_user, result.outfit.id, None)
-    await db_session.commit()
-    assert returned.wears == []
-    assert (linked.status, skipped.status) == ("suggested", "suggested")
-    for suggestion, previous in zip((linked, skipped), updated, strict=True):
-        assert suggestion.responded_at is None
-        assert suggestion.updated_at > previous
-        assert suggestion.sent_at == stamp
-        assert suggestion.viewed_at == stamp
-    await db_session.refresh(rival)
-    assert rival.status == OutfitStatus.pending
-
-    app.dependency_overrides[get_current_user] = lambda: studio_user
-    response = await client.get("/api/v1/suggestions", params={"date": str(today)})
-    assert response.status_code == 200, response.text
-    assert {row["id"] for row in response.json()} == {str(linked.id), str(skipped.id)}
-    assert linked.viewed_at > stamp
-    assert skipped.viewed_at > stamp
-
-
 @pytest.mark.parametrize("scenario", ["original", "unlinked", "derived"])
 async def test_undo_restores_only_the_linked_original_swap(
     db_session, studio_user, wardrobe_items, scenario
@@ -627,47 +578,6 @@ async def test_recount_keeps_prior_wash(db_session, studio_user, wardrobe_items,
     assert item.last_washed_at == wash_date
     assert item.needs_wash is bool(expected)
     assert await row_count(db_session, WashHistory, [item.id]) == 1
-
-
-@pytest.mark.parametrize("scenario", ["undo", "not_worn", "rating"])
-async def test_undo_http(client, db_session, studio_user, wardrobe_items, scenario):
-    app.dependency_overrides[get_current_user] = lambda: studio_user
-    today = get_user_today(studio_user)
-    ids = [item.id for item in wardrobe_items[:2]]
-    outfit = await source(db_session, studio_user, ids, day=today)
-    if scenario == "undo":
-        outfit = (
-            await WearService(db_session).log_worn(studio_user, outfit, today, caller="test")
-        ).outfit
-        outfit.rating = 4
-    await db_session.commit()
-    with (
-        patch("app.api.outfits.clear_suggestions", new_callable=AsyncMock),
-        patch("app.api.outfits._run_learning_safely", new_callable=AsyncMock),
-        patch("app.api.outfits.LearningService.recompute_learning_profile", new_callable=AsyncMock),
-    ):
-        suffix = "feedback" if scenario == "rating" else "undo-wear"
-        body = {"comfort_rating": 4} if scenario == "rating" else None
-        response = await client.post(f"/api/v1/outfits/{outfit.id}/{suffix}", json=body)
-    assert response.status_code == (200 if scenario == "undo" else 409), response.text
-    if scenario == "undo":
-        assert response.json()["status"] == "pending"
-        await db_session.refresh(outfit)
-        assert outfit.rating == 4
-        assert response.json()["learning_stale"] is False
-        replacement = await source(db_session, studio_user, ids, day=today)
-        await db_session.commit()
-        with (
-            patch("app.api.outfits.clear_suggestions", new_callable=AsyncMock),
-            patch("app.api.outfits._run_learning_safely", new_callable=AsyncMock),
-            patch("app.api.outfits.rate_limit_by_user", new_callable=AsyncMock),
-        ):
-            response = await client.post(
-                f"/api/v1/outfits/{replacement.id}/wore", json={"date": str(today)}
-            )
-        assert response.status_code == 200, response.text
-    else:
-        assert response.json()["detail"]["error_code"] == "NOT_WORN"
 
 
 @pytest.mark.parametrize("unknown", [False, True])
