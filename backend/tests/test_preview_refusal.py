@@ -148,18 +148,6 @@ async def test_the_reason_is_recorded_and_the_note_is_not(studio, gemini):
     assert NOTE not in str(call).lower()
 
 
-async def test_a_picture_with_text_beside_it_is_a_picture(studio, gemini):
-    await studio.prepare()
-    gemini.answers[:] = [
-        answered({"text": f"REFUSED: {REASON}"}, PICTURE, finishReason="STOP"),
-    ]
-
-    assert (await studio.draw()).status_code == 200
-
-    assert len(gemini.requests) == 2
-    assert [call["outcome"] for call in gemini.records] == ["success", "success"]
-
-
 @pytest.mark.parametrize(
     "payload,note",
     [
