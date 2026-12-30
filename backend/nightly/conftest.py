@@ -90,7 +90,7 @@ class AIHandler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 return
-            if "current" in query:
+            if "current" in query and "daily" in query:
                 self.respond(
                     {
                         "current": {"temperature_2m": 18, "weather_code": 999},
@@ -115,6 +115,11 @@ class AIHandler(BaseHTTPRequestHandler):
                 ("weather_code", 0),
             ):
                 hourly[field] = [value] * len(times)
+            if query.get("latitude") == ["40.71"]:
+                hourly["temperature_2m"] = [14, 20] * (len(times) // 2)
+                hourly["apparent_temperature"] = [13, 19] * (len(times) // 2)
+            if query.get("latitude") == ["40.72"] and "daily" not in query:
+                hourly = {}
             self.respond(
                 {
                     "hourly": hourly,
@@ -141,7 +146,45 @@ class AIHandler(BaseHTTPRequestHandler):
         socks = [int(number) for number, name in entries if name == "socks"]
         mood_match = re.search(r"<BEGIN_MOOD>\s*(.*?)\s*<END_MOOD>", prompt, re.S)
         mood = json.loads(mood_match.group(1))["mood"] if mood_match else ""
-        if mood.startswith("Choose layers "):
+        if mood == "Whole day weather":
+            number_for = {name: int(number) for number, name in entries}
+            shoe = "preferred shoes" if "Whole-day fallback" in prompt else "other shoes"
+            content = json.dumps(
+                {"items": [number_for["Oxford"], number_for["jeans"], number_for[shoe]]}
+            )
+        elif mood == "Fahrenheit day":
+            number_for = {name: int(number) for number, name in entries}
+            preferred = (
+                "preferred shoes" if "10 AM to 5 PM: 57 to 68°F" in prompt else "other shoes"
+            )
+            content = json.dumps(
+                {
+                    "outfits": [
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["jeans"],
+                                number_for[preferred],
+                            ]
+                        },
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["alternate trousers"],
+                                number_for[preferred],
+                            ]
+                        },
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["jeans"],
+                                number_for["other shoes"],
+                            ]
+                        },
+                    ]
+                }
+            )
+        elif mood.startswith("Choose layers "):
             number_for = {name: int(number) for number, name in entries}
             choices = mood.removeprefix("Choose layers ").split(",")
             content = json.dumps({"items": [number_for[f"layer {choice}"] for choice in choices]})

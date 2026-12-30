@@ -461,7 +461,9 @@ def test_choose_between_suggested_socks(account):
         assert all(card["origin"] == "on_demand" and card["suggested_for"] == day for card in cards)
         if target in (1, 3):
             repeated = request(account, "POST", "/outfits/suggest-options", json=body)
-            assert {outfit["suggestion_id"] for outfit in repeated} == {card["id"] for card in cards}
+            assert {outfit["suggestion_id"] for outfit in repeated} == {
+                card["id"] for card in cards
+            }
 
 
 @pytest.mark.requires_ai
@@ -718,6 +720,39 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
         jeans["id"],
         preferred["id"],
     }
+    spare = add_piece(account, "trousers", label="day")
+    request(account, "PATCH", f"/items/{spare['id']}", json={"name": "Nightly alternate trousers"})
+    request(account, "PATCH", "/users/me", json={"location_lat": 40.71, "location_lon": -74.01})
+    request(
+        account,
+        "PATCH",
+        "/users/me/preferences",
+        json={"active_start_hour": 10, "active_end_hour": 17, "temperature_unit": "fahrenheit"},
+    )
+    day = (account.nightly_today + timedelta(days=1)).isoformat()
+    planned = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"date": day, "occasion": "casual", "mood": "Fahrenheit day"},
+    )
+    assert len(planned) == 3
+    assert any(preferred["id"] in {piece["id"] for piece in outfit["items"]} for outfit in planned)
+    assert all(
+        (outfit["weather"]["window_min"], outfit["weather"]["window_max"]) == (14, 20)
+        for outfit in planned
+    )
+    request(account, "PATCH", "/users/me", json={"location_lat": 40.72})
+    fallback_day = (account.nightly_today + timedelta(days=2)).isoformat()
+    fallback = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"date": fallback_day, "occasion": "casual", "mood": "Whole day weather"},
+    )
+    assert preferred["id"] in {piece["id"] for piece in fallback[0]["items"]}
+    assert (fallback[0]["weather"]["window_min"], fallback[0]["weather"]["window_max"]) == (8, 18)
+    assert fallback[0]["weather"]["window_start_hour"] is None
     reset = request(account, "POST", "/users/me/preferences/reset")
     assert reset["standing_rules"] == []
 
