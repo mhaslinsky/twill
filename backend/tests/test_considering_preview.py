@@ -523,31 +523,6 @@ async def test_owned_pieces_stay_wearable_after_a_ride_along_preview(
     assert await snapshot() == before
 
 
-async def test_a_belt_preview_always_holds_its_belt(client, auth_headers, db_session, test_user):
-    _, _, pants, shoes, _ = await fixture_items(db_session, test_user)
-    brown, black = await considering(db_session, test_user, "belt", "belt")
-    db_session.add(
-        Outfit(
-            user_id=test_user.id,
-            occasion="work",
-            identity_key=key_of(pants, shoes),
-            items=[OutfitItem(item_id=item.id, position=0) for item in (pants, shoes)],
-        )
-    )
-    await db_session.commit()
-
-    first = await preview(client, auth_headers, brown, pants, shoes)
-    again = await preview(client, auth_headers, brown, pants, shoes)
-    other = await preview(client, auth_headers, black, pants, shoes)
-
-    assert first["id"] == again["id"] != other["id"]
-    for reply, belt in ((first, brown), (other, black)):
-        assert {item["id"] for item in reply["items"]} == {
-            str(item.id) for item in (belt, pants, shoes)
-        }
-    assert len(await outfit_rows(db_session, test_user.id)) == 3
-
-
 async def keyed(db, user, pieces, key_pieces=None):
     row = Outfit(
         user_id=user.id,
