@@ -906,9 +906,7 @@ async def test_a_plan_is_not_one_of_the_days_options(
     assert (await listed(api, day))[0]["id"] == body["id"]
 
 
-async def test_a_plan_neither_holds_back_nor_replaces_the_days_options(
-    api, db_session, test_user, items
-):
+async def test_a_plan_does_not_hold_back_the_three_star_fallback(api, db_session, test_user, items):
     fallback = await previous_outfit(db_session, test_user, items, [1, 2, 3])
     fallback.rating = 3
     standing = await previous_outfit(db_session, test_user, items, [6, 2, 3])
@@ -919,11 +917,18 @@ async def test_a_plan_neither_holds_back_nor_replaces_the_days_options(
 
     assert offered.id == fallback.id
 
-    fallback.rating = 4
-    await db_session.commit()
-    (offered,) = await generate(db_session, test_user, items, [[6, 2, 3, 5], [1, 2, 3]])
 
-    assert offered.id == fallback.id
+@pytest.mark.parametrize("rating", [3, 4])
+async def test_the_planned_outfit_does_not_fill_the_day(api, db_session, test_user, items, rating):
+    other = await previous_outfit(db_session, test_user, items, [1, 2, 3])
+    other.rating = rating
+    standing = await previous_outfit(db_session, test_user, items, [6, 2, 3])
+    await db_session.commit()
+    await planned(api, standing, get_user_today(test_user))
+
+    options = await generate(db_session, test_user, items, [[6, 2, 3, 5], [1, 2, 3]], fill_day=True)
+
+    assert [option.id for option in options] == [other.id]
 
 
 async def other_socks(db, user, closet) -> None:

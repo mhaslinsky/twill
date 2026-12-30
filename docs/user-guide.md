@@ -187,7 +187,7 @@ In **Settings > Suggestions**, under **Outfit options per day**, choose 1 to 5. 
 
 1. Open **Suggest Outfit**, from **Get another idea** on **Today** or from **More**. Set your location in **Settings > Account** first if weather is missing.
 2. Choose the **Occasion**. Under **Weather**, keep **Forecast** or choose another condition and temperature. To include a particular piece, choose **Build around a piece**.
-3. Select **Get options**. It fills the day to its number of options. **New suggestions** passes on the open suggestions first, then asks for others; an outfit you planned stays, and it is offered again only when nothing else fits. Once the day is full, only **New suggestions** is offered, so choose it after you change the occasion, weather or piece.
+3. Select **Get options**. It fills the day to its number of options. **New suggestions** passes on the open suggestions first, then asks for others; an outfit you planned stays and is not listed twice. Once the day is full, only **New suggestions** is offered, so choose it after you change the occasion, weather or piece.
 
    In **In the mood for**, try a piece like “my denim jacket” or a direction like “relaxed layers in green.” You can also choose **Build around a piece**. Your words guide new options until you clear them or pick another day. Twill still follows the weather and your outfit rules.
 
