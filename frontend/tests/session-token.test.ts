@@ -11,15 +11,12 @@ const ALLOWED = new Set([SESSION_TOKEN_MODULE, 'components/auth-provider.tsx'])
 describe('applySessionToken', () => {
   beforeEach(() => setAccessToken('previous'))
 
-  it('stores the session access token', () => {
-    applySessionToken({ accessToken: 'abc', user: {}, expires: '' } as Session)
-    expect(getAccessToken()).toBe('abc')
-  })
-
-  it('leaves the stored token alone when the session has none', () => {
+  it('stores a session token and leaves the previous token when none is present', () => {
     applySessionToken(null)
     applySessionToken({ user: {}, expires: '' } as Session)
     expect(getAccessToken()).toBe('previous')
+    applySessionToken({ accessToken: 'abc', user: {}, expires: '' } as Session)
+    expect(getAccessToken()).toBe('abc')
   })
 })
 

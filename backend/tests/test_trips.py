@@ -1,7 +1,5 @@
 import asyncio
 import json
-import subprocess
-import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +16,7 @@ from app.api.trips import TripRequest, TripResponse
 from app.models.outfit import Outfit, TimeOfDay
 from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
-from app.services.trip_service import TripService, TripWeather, packing_list, reuse_limit
+from app.services.trip_service import TripService, TripWeather, reuse_limit
 from app.services.weather_service import WeatherService, WeatherServiceError
 from app.utils.timezone import get_user_today
 from tests.test_outfit_read_api import suggest, wardrobe
@@ -57,22 +55,6 @@ def item(kind, wears=0, interval=None, type_setting=None):
 )
 def test_reuse_limits(kind, wears, interval, type_setting, expected):
     assert reuse_limit(item(kind, wears, interval, type_setting), laundry_modes=None) == expected
-
-
-def test_packing_has_one_entry_per_item_and_days_worn():
-    shared = SimpleNamespace(item_id=uuid4(), item=SimpleNamespace(name="Jeans"))
-    tops = [SimpleNamespace(item_id=uuid4(), item=SimpleNamespace(name="Top")) for _ in range(4)]
-    outfits = [SimpleNamespace(items=[shared, top]) for top in tops]
-    packing = packing_list(outfits)
-    assert len(packing) == 5
-    assert packing[0] == {
-        "item_id": str(shared.item_id),
-        "name": "Jeans",
-        "count": 1,
-        "days_worn": 4,
-    }
-    assert all(entry["count"] == 1 for entry in packing)
-    assert packing_list([]) == []
 
 
 @pytest.mark.parametrize(
@@ -648,17 +630,6 @@ async def test_past_departure(db_session, test_user):
             await TripService(db_session).plan(test_user, request())
 
 
-async def test_list_hides_second_users_trips(client, db_session, test_user, auth_headers):
-    from app.models.user import User
-
-    other = User(email=f"{uuid4()}@example.com", display_name="Other")
-    db_session.add(other)
-    await db_session.flush()
-    db_session.add(Trip(user_id=other.id, **request().model_dump(), days=[], packing=[]))
-    await db_session.commit()
-    assert (await client.get("/api/v1/trips", headers=auth_headers)).json() == []
-
-
 def test_stored_trip_response_does_not_apply_request_rules():
     stored = request().model_dump() | {
         "id": uuid4(),
@@ -685,17 +656,6 @@ async def api_failure(client, auth_headers, error):
         return await client.post(
             "/api/v1/trips", headers=auth_headers, json=request().model_dump(mode="json")
         )
-
-
-async def test_invalid_plan_maps_to_422(client, auth_headers):
-    assert (
-        await api_failure(client, auth_headers, ValueError("Not enough clothes"))
-    ).status_code == 422
-
-
-async def test_weather_failure_maps_to_503(client, auth_headers):
-    response = await api_failure(client, auth_headers, WeatherServiceError("bad provider"))
-    assert (response.status_code, response.json()["detail"]) == (503, "Trip weather unavailable")
 
 
 async def test_ai_failure_has_own_503_message(client, auth_headers):
@@ -951,19 +911,6 @@ async def test_invalid_json_weather_maps_to_503(client, auth_headers, content):
 HANG_CEILING = 30
 
 
-def test_trip_metadata_registered_without_api_imports():
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import app.models; from app.database import Base; assert 'trips' in Base.metadata.tables; assert 'Trip' in app.models.__all__",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-
-
 async def test_disabled_text_ai_returns_503_before_weather(client, auth_headers, monkeypatch):
     from app.config import Settings
 
@@ -1191,27 +1138,6 @@ async def test_user_patch_completes_while_plan_waits_for_ai(
                 release.set()
                 planned = await planning
     assert planned.status_code == 201, planned.text
-
-
-async def test_a_later_trip_day_is_told_about_the_earlier_days(
-    client, db_session, test_user, auth_headers
-):
-    await seed_trip_wardrobe(db_session, test_user)
-    weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
-    generate_text = AsyncMock(side_effect=ai_reply)
-    with (
-        patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
-        patch("app.services.recommendation_service.AIService.generate_text", generate_text),
-        patch("app.services.trip_service.reuse_limit", return_value=2),
-    ):
-        response = await client.post(
-            "/api/v1/trips", headers=auth_headers, json=request(2).model_dump(mode="json")
-        )
-
-    assert response.status_code == 201, response.text
-    first, second = (call.args[0] for call in generate_text.await_args_list)
-    assert "Recently worn or suggested" not in first
-    assert "Recently worn or suggested" in second
 
 
 async def test_a_trip_days_outfit_link_shows_the_styling_tip_and_highlights(

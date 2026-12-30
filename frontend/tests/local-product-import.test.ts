@@ -48,12 +48,6 @@ it('keeps preview URLs outside capture validation and payloads', () => {
   expect(JSON.stringify(payload)).not.toMatch(/blob:|wardrowbe.invalid/);
   validate.mockRestore();
 });
-it('allows retry after an explicit 422 upload rejection', async () => {
-  const local = transport(new File(['image'], 'shirt.png', { type: 'image/png' }));
-  vi.mocked(fetch).mockResolvedValue(new Response('{}', { status: 422 }));
-  await expect(local.request('save', { ...capture, source_url: '', images: [] })).rejects.toBeInstanceOf(ApiError);
-  expect((await local.request('load')).uncertain).toBe(false);
-});
 it('does not repeat a create after an unknown network outcome, including reload', async () => {
   const local = transport(); vi.mocked(api.post).mockRejectedValue(Error('network'));
   await expect(local.request('save', capture)).rejects.toThrow('network');
@@ -70,12 +64,11 @@ it('recovers a partial save and retries metadata without creating again', async 
   expect(await recovered.request('save', capture)).toEqual({ saved: true, item: 'item' });
   expect(api.post).toHaveBeenCalledTimes(1); expect(api.patch).toHaveBeenCalledTimes(2);
 });
-it('stops requests when the signed-in account changes', async () => {
+it('stops requests when the signed-in account changes before or during a save', async () => {
   const local = transport(); owner = 'other';
   await expect(local.request('save', capture)).rejects.toThrow('identity');
   expect(api.post).not.toHaveBeenCalled();
-});
-it('checks identity after the metadata reread before requesting the shelf', async () => {
+  owner = 'user';
   vi.mocked(api.get).mockImplementation(async () => { owner = 'other'; return item; });
   await expect(transport().request('save', capture)).rejects.toThrow('identity');
   expect(api.get).toHaveBeenCalledTimes(1);

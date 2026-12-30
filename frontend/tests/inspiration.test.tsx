@@ -71,20 +71,14 @@ it('uploads once, renders saved slots through translated labels, and clears the 
   expect(screen.getByLabelText('inspiration.photo')).toHaveValue('');
   expect(await screen.findAllByText('inspiration.noMatch')).toHaveLength(savedLook.slots.filter((slot) => slot.no_match).length);
   const slot = savedLook.slots[0];
-  expect(screen.getByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`)).toBeVisible();
+  const description = screen.getByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`);
+  expect(description).toBeVisible();
+  expect(description.closest('.line-clamp-2')).toBeNull();
+  expect(screen.getAllByText(`constants.types.${slot.type}`).length).toBeGreaterThan(0);
   expect(screen.getByAltText('inspiration.photoAlt')).toHaveAttribute('src', savedLook.image_url);
   expect(screen.getByText(savedLook.items[0].name)).toBeVisible();
   submit();
   expect(uploads()).toHaveLength(1);
-});
-
-it('names a missing part by its type and gives the whole description', async () => {
-  const slot = savedLook.slots.find((candidate) => candidate.no_match)!;
-  looks = [{ ...savedLook, slots: [slot], items: [] }];
-  await openPage();
-  const description = await screen.findByText(`constants.colors.${slot.color}, constants.types.${slot.type}, constants.fits.${slot.fit}, constants.patterns.${slot.pattern}`);
-  expect(description.closest('.line-clamp-2')).toBeNull();
-  expect(screen.getAllByText(`constants.types.${slot.type}`).length).toBeGreaterThan(0);
 });
 
 it.each([[413, 'photoTooLarge'], [415, 'invalidPhoto'], [422, 'checkPhotoAndLocation'], [429, 'rateLimit'], [503, 'unavailable']])('shows translated %s recovery without a server toast', async (status, key) => {
@@ -98,9 +92,12 @@ it.each([[413, 'photoTooLarge'], [415, 'invalidPhoto'], [422, 'checkPhotoAndLoca
 
 it.each([
   [new File(['text'], 'look.txt', { type: 'text/plain' }), 'invalidPhoto'],
+  [new File(['photo'], 'look.heic', { type: 'image/heic' }), 'invalidPhoto'],
   [new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'look.jpg', { type: 'image/jpeg' }), 'photoTooLarge'],
 ])('rejects invalid files before uploading', async (file, key) => {
-  await openPage(); choose(file as File);
+  await openPage();
+  expect(screen.getByLabelText('inspiration.photo')).toHaveAttribute('accept', '.jpg,.jpeg,.png,.webp');
+  choose(file as File);
   expect(screen.getByRole('alert')).toHaveTextContent(`inspiration.${key}`);
   submit();
   expect(uploads()).toHaveLength(0);
@@ -162,15 +159,6 @@ it('keeps deletion disabled and blocks a second upload while a POST is pending',
   await act(async () => { resolveUpload(new Response(JSON.stringify(savedLook), { status: 201 })); });
   expect(await screen.findByText('inspiration.saved')).toBeVisible();
   expect(screen.getByRole('button', { name: 'common.delete' })).toBeEnabled();
-});
-
-it('offers only endpoint-supported image formats in the picker', async () => {
-  await openPage();
-  expect(screen.getByLabelText('inspiration.photo')).toHaveAttribute('accept', '.jpg,.jpeg,.png,.webp');
-  choose(new File(['photo'], 'look.heic', { type: 'image/heic' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('inspiration.invalidPhoto');
-  submit();
-  expect(uploads()).toHaveLength(0);
 });
 
 it('keeps the photo input disabled until an active deletion settles', async () => {

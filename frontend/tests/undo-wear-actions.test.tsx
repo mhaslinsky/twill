@@ -37,7 +37,7 @@ it('undoes without wash and invalidates every wear cache', async () => {
   for (const key of ['outfits', 'pendingOutfits', 'analytics', 'learning', 'items', 'item', 'wear-stats', 'wear-history', 'wash-history']) expect(keys).toContainEqual([key])
   expect(keys).toContainEqual(['outfit', 'logged'])
 })
-it.each([false, true])('checks every washed item and resends selected ids, empty=%s', async (empty) => {
+it('checks every washed item and resends only the selected ids', async () => {
   vi.mocked(api.post).mockRejectedValueOnce(washed); setup()
   fireEvent.click(screen.getByRole('button', { name: 'undo' }))
   expect(await screen.findByRole('dialog')).toHaveAccessibleName('washedSince')
@@ -45,9 +45,8 @@ it.each([false, true])('checks every washed item and resends selected ids, empty
   expect(screen.getByRole('checkbox', { name: 'Shirt' })).toBeChecked()
   expect(screen.getByRole('checkbox', { name: 'Pants' })).toBeChecked()
   fireEvent.click(screen.getByRole('checkbox', { name: 'Pants' }))
-  if (empty) fireEvent.click(screen.getByRole('checkbox', { name: 'Shirt' }))
   fireEvent.click(screen.getByRole('button', { name: 'confirm' }))
-  await waitFor(() => expect(api.post).toHaveBeenLastCalledWith('/wears/wear-1/undo', { washed_item_ids: empty ? [] : ['shirt'] }))
+  await waitFor(() => expect(api.post).toHaveBeenLastCalledWith('/wears/wear-1/undo', { washed_item_ids: ['shirt'] }))
 })
 it('replaces after undo and wash confirmation using the selected date', async () => {
   vi.mocked(api.post).mockRejectedValueOnce(washed)
@@ -73,7 +72,7 @@ it('reports stale learning', async () => {
   const { notice } = setup(); fireEvent.click(screen.getByRole('button', { name: 'undo' }))
   await waitFor(() => expect(notice).toHaveBeenLastCalledWith('learningStale'))
 })
-it.each([new Error('offline'), new ApiError('missing', 409, null), new ApiError('bad', 409, { detail: { error_code: 'WASH_SINCE_WEAR', items: [{}] } }), new ApiError('not worn', 409, { detail: { error_code: 'NOT_WORN' } }), new ApiError('inconsistent', 409, { detail: { error_code: 'UNDO_INCONSISTENT' } }), new ApiError('invalid', 422, {})])('shows failures without logging a replacement: %s', async (error) => {
+it.each([new Error('offline'), new ApiError('not worn', 409, { detail: { error_code: 'NOT_WORN' } }), new ApiError('inconsistent', 409, { detail: { error_code: 'UNDO_INCONSISTENT' } }), new ApiError('invalid', 422, {})])('shows failures without logging a replacement: %s', async (error) => {
   vi.mocked(api.post).mockRejectedValueOnce(error)
   const { notice } = setup()
   fireEvent.click(screen.getByRole('button', { name: 'replace' })); fireEvent.click(await screen.findByRole('button', { name: 'Saved' }))

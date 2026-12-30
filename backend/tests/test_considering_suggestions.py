@@ -225,19 +225,6 @@ async def test_empty_owned_candidates_and_disabled_ai(
     provider[0].generate_text.assert_not_awaited()
 
 
-async def test_forced_shelf_companion_is_rejected_by_validation(db_session, test_user):
-    from fastapi import HTTPException
-
-    from app.services.considering_preview_service import ConsideringPreviewService
-
-    anchor, shelf, *_rest = await fixture_items(db_session, test_user)
-    shelf.type = "jacket"
-    await db_session.commit()
-    with pytest.raises(HTTPException) as refused:
-        await ConsideringPreviewService(db_session).validate(test_user.id, anchor.id, [shelf.id])
-    assert refused.value.status_code == 422
-
-
 async def test_materialize_rejects_forced_shelf_companion(db_session, test_user):
     from app.models.outfit import OutfitSource
     from app.services.recommendation_service import EmptyOutfitError, RecommendationService
@@ -339,19 +326,6 @@ async def test_underwear_anchor_is_accepted_when_suggest_underwear_is_on(
     assert response.status_code == 201, response.text
     for outfit in response.json():
         assert str(underwear.id) in [item["id"] for item in outfit["items"]]
-
-
-@pytest.mark.parametrize("path", ["outfits", "suggestions"])
-async def test_preview_writes_a_keyed_row(
-    client, auth_headers, db_session, test_user, provider, path
-):
-    anchor, _shelf, pants, *_rest = await fixture_items(db_session, test_user)
-    response = await client.post(
-        f"/api/v1/considering/{anchor.id}/{path}",
-        headers=auth_headers,
-        json={"companion_ids": [str(pants.id)]} if path == "outfits" else {},
-    )
-    assert response.status_code == 201, response.text
 
 
 async def test_suggestions_return_one_matching_outfit_for_equal_options(

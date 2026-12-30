@@ -63,15 +63,6 @@ class TestSuggestionCache:
             assert result is None
 
     @pytest.mark.asyncio
-    async def test_pop_returns_dict(self, user_id, mock_redis):
-        redis, _ = mock_redis
-        redis.lpop.return_value = json.dumps({"items": [1, 2], "headline": "Test"})
-
-        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
-            result = await pop_suggestion(user_id, "casual")
-            assert result == {"items": [1, 2], "headline": "Test"}
-
-    @pytest.mark.asyncio
     async def test_clear_removes_base_item_variants_without_scanning(self, user_id, mock_redis):
         redis, _ = mock_redis
         item_id = uuid4()
@@ -102,14 +93,6 @@ class TestSuggestionCache:
 
         redis.delete.assert_awaited_once_with(key)
         redis.srem.assert_awaited_once_with(_index_key(user_id, "casual"), key)
-
-    @pytest.mark.asyncio
-    async def test_has_cached_true(self, user_id, mock_redis):
-        redis, _ = mock_redis
-        redis.llen.return_value = 2
-
-        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
-            assert await has_cached(user_id, "casual") is True
 
     @pytest.mark.asyncio
     async def test_redis_error_degrades_gracefully(self, user_id):

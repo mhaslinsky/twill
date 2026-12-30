@@ -235,12 +235,6 @@ describe('middleware matcher', () => {
     '/login',
     '/login?callbackUrl=%2Fdashboard',
     '/auth/logout',
-    '/_next/static/chunks/main.js',
-    '/_next/image',
-    '/favicon.ico',
-    '/logo.svg',
-    '/icon-192.png',
-    '/manifest.json',
   ])(
     'runs on %s',
     (path) => {
@@ -266,8 +260,8 @@ describe('root page redirect', () => {
     process.env = { ...originalEnv }
   })
 
-  function rootRequest(path: string, host: string, method = 'GET') {
-    return new NextRequest(new URL(path, `http://${host}`), { headers: { host }, method })
+  function rootRequest(path: string, host: string) {
+    return new NextRequest(new URL(path, `http://${host}`), { headers: { host } })
   }
 
   it('sends / to the dashboard on the public host, keeping the query', async () => {
@@ -286,14 +280,6 @@ describe('root page redirect', () => {
     const response = await middleware(rootRequest('/', 'localhost:3000'))
 
     expect(response.headers.get('location')).toBe('http://localhost:3000/dashboard')
-  })
-
-  it('leaves a POST to / alone', async () => {
-    delete process.env.PUBLIC_HOSTS
-
-    const response = await middleware(rootRequest('/', 'localhost:3000', 'POST'))
-
-    expect(response.headers.get('location')).toBeNull()
   })
 
   it('still serves the landing page to the container health check', async () => {

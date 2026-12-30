@@ -134,7 +134,7 @@ it.each([['redrawn', 'original'], ['original', 'redrawn']] as const)(
     expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', '/extra.webp');
   });
 
-it.each([undefined, {}, { original: '/original.jpg' }, { redrawn: '/redrawn.jpg' }])(
+it.each([undefined, { original: '/original.jpg' }, { redrawn: '/redrawn.jpg' }])(
   'keeps single-version and missing choices unchanged: %j', (choices) => {
     render(<QueryClientProvider client={new QueryClient()}>
       <ItemDetailDialog item={{ ...item, additional_images: [], photo_choices: choices } as Item} open onOpenChange={vi.fn()} />

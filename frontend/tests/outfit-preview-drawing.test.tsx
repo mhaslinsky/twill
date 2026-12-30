@@ -42,7 +42,7 @@ it('follows a drawing it did not start until the picture is there', async () => 
   expect(posts()).toBe(0);
 });
 
-it('keeps the old picture during a redraw and says when it came to nothing', async () => {
+it('keeps the failed redraw and old picture until the next try', async () => {
   answer = () => response({ ...saved, drawing: true });
   const { result } = screenOf();
   await wait();
@@ -51,6 +51,13 @@ it('keeps the old picture during a redraw and says when it came to nothing', asy
   answer = () => response(saved);
   await wait(2001);
   expect(result.current).toMatchObject({ preview: saved, drawing: false, error: true });
+  await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
+  await wait();
+  expect(result.current.error).toBe(true);
+  await act(async () => { void result.current.draw(true); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ drawing: true, error: false });
+  await act(async () => { finish(response({ ...saved, created_at: 'second' })); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current).toMatchObject({ drawing: false, error: false });
 });
 
 it('waits for a running drawing instead of asking for another', async () => {
@@ -167,22 +174,6 @@ it('gives up on a drawing when every read fails', async () => {
   const reads = vi.mocked(fetch).mock.calls.length;
   await wait(10_000);
   expect(fetch).toHaveBeenCalledTimes(reads);
-});
-
-it('keeps the failure of a followed drawing until the next try', async () => {
-  answer = () => response({ ...saved, drawing: true });
-  const { result } = screenOf();
-  await wait();
-  answer = () => response(saved);
-  await wait(2001);
-  expect(result.current.error).toBe(true);
-  await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
-  await wait();
-  expect(result.current.error).toBe(true);
-  await act(async () => { void result.current.draw(true); await vi.advanceTimersByTimeAsync(1); });
-  expect(result.current).toMatchObject({ drawing: true, error: false });
-  await act(async () => { finish(response({ ...saved, created_at: 'second' })); await vi.advanceTimersByTimeAsync(1); });
-  expect(result.current).toMatchObject({ drawing: false, error: false });
 });
 
 it('drops the failure when a new picture turns up', async () => {

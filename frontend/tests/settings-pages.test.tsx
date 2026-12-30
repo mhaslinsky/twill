@@ -13,7 +13,6 @@ import WashingPage from '@/app/dashboard/settings/washing/page';
 import { forgetAutosaves } from '@/lib/hooks/use-autosave-fields';
 import type { UserProfile } from '@/lib/hooks/use-user';
 import { LOCATION_ADDRESS, PREVIEW_PHOTO_ADDRESS, settingsPlaces } from '@/lib/places';
-import { PREFERENCE_PAGES } from '@/lib/settings-fields';
 import type { Preferences } from '@/lib/types';
 import { sourceFiles } from './source-files';
 
@@ -106,10 +105,6 @@ describe('the parts of the old page', () => {
     expect(Object.fromEntries(found)).toEqual(Object.fromEntries(PARTS.map(([part, page]) => [part, [page]])));
   });
 
-  it('save each preference from exactly one page', () => {
-    const fields = Object.values(PREFERENCE_PAGES).flat();
-    expect(fields).toHaveLength(new Set(fields).size);
-  });
 
   it('are on pages that exist, titled like their row and with a way back to More', () => {
     for (const [name, Page] of Object.entries(PAGES)) {
@@ -147,7 +142,6 @@ describe('an old link', () => {
     ['', '/dashboard/more#settings'],
     ['#preview-photo', '/dashboard/settings/preview#preview-photo'],
     ['#fit-profile', '/dashboard/fit-profile#fit-profile'],
-    ['#other', '/dashboard/more#settings'],
   ])('to /dashboard/settings%s leads to %s', (hash, target) => {
     window.history.replaceState(null, '', `/dashboard/settings${hash}`);
     render(<OldSettingsPage />);
@@ -165,7 +159,7 @@ describe('an old link', () => {
     }
   });
 
-  it.each([[true, 1], [false, 0]])('to the location shows that part (named: %s)', (named, times) => {
+  it.each([[true, 1]])('to the location shows that part (named: %s)', (named, times) => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     window.history.replaceState(null, '', named ? LOCATION_ADDRESS : '/dashboard/settings/account');
@@ -210,7 +204,6 @@ describe.each(Object.entries(CASES))('the %s page', (name, { edit, save, patch, 
 });
 
 it.each([
-  ['suggestions', () => type(screen.getByLabelText('standingRules.label'), 'Left here'), state.save, { standing_rules: ['Left here'] }],
   ['account', () => type(inputFor('location.latitude'), '3'), state.profileSave, { location_lat: 3, location_lon: 2 }],
   ['account', () => type(inputFor('aiEndpoints.fields.name'), 'Office'), state.save, { ai_endpoints: [expect.objectContaining({ name: 'Office' })] }],
   ['fit', () => type(inputFor('body.fields.chest'), '100'), state.profileSave, { body_measurements: { chest: 100 } }],

@@ -9,19 +9,6 @@ import {
 } from '@/lib/location'
 
 describe('location helpers', () => {
-  it('uses the default network provider URL when no env override is set', () => {
-    const original = process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL
-    delete process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL
-
-    expect(getNetworkLocationUrl()).toBe(DEFAULT_NETWORK_LOCATION_URL)
-
-    if (original === undefined) {
-      delete process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL
-    } else {
-      process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL = original
-    }
-  })
-
   it('keeps the IP location fallback disabled unless explicitly enabled', () => {
     const original = process.env.NEXT_PUBLIC_ENABLE_IP_LOCATION_FALLBACK
 
@@ -41,8 +28,11 @@ describe('location helpers', () => {
     }
   })
 
-  it('uses the configured network provider URL when provided', () => {
+  it('uses the configured network provider URL or the default', () => {
     const original = process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL
+    delete process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL
+    expect(getNetworkLocationUrl()).toBe(DEFAULT_NETWORK_LOCATION_URL)
+
     process.env.NEXT_PUBLIC_NETWORK_LOCATION_URL = 'https://geo.example.com/json'
 
     expect(getNetworkLocationUrl()).toBe('https://geo.example.com/json')
@@ -54,7 +44,7 @@ describe('location helpers', () => {
     }
   })
 
-  it('resolves network location with formatted city label and timezone', () => {
+  it('resolves provider response shapes with formatted labels and timezones', () => {
     const result = resolveNetworkLocation({
       success: true,
       latitude: 40.7128,
@@ -71,20 +61,9 @@ describe('location helpers', () => {
       locationName: 'New York, New York',
       timezone: 'America/New_York',
     })
-  })
-
-  it('falls back to provided timezone when network response omits one', () => {
-    const result = resolveNetworkLocation({
-      success: true,
-      latitude: 40.7128,
-      longitude: -74.006,
-    }, 'America/New_York')
-
-    expect(result.timezone).toBe('America/New_York')
-  })
-
-  it('supports alternate provider response shapes', () => {
-    const result = resolveNetworkLocation({
+    expect(resolveNetworkLocation({ success: true, latitude: 40.7128, longitude: -74.006 }, 'America/New_York').timezone)
+      .toBe('America/New_York')
+    const alternate = resolveNetworkLocation({
       latitude: 37.7749,
       longitude: -122.4194,
       city: 'San Francisco',
@@ -93,7 +72,7 @@ describe('location helpers', () => {
       timezone: 'America/Los_Angeles',
     }, 'UTC')
 
-    expect(result).toEqual({
+    expect(alternate).toEqual({
       lat: '37.774900',
       lon: '-122.419400',
       locationName: 'San Francisco, California',

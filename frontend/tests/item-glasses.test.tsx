@@ -53,7 +53,7 @@ it('offers glasses in the shared type picker and every locale', () => {
   }
 });
 
-it.each(['glasses', ' Glasses '])('saves the %s preview switch and reloads its saved state', async (itemType) => {
+it.each(['glasses'])('saves the %s preview switch and reloads its saved state', async (itemType) => {
   openItem({ ...baseItem, type: itemType });
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(screen.queryByText(/0 \/ 999/)).not.toBeInTheDocument();

@@ -95,14 +95,11 @@ describe('weather condition labels', () => {
 })
 
 describe('occasion labels', () => {
-  it('match a space-separated value to the hyphenated key', () => {
+  it('labels learned patterns and space-separated occasion values', () => {
     const { result } = renderHook(() => useOccasionLabel(), {
       wrapper: wrapperFor('de', ['constants']),
     })
     expect(result.current('business casual')).toBe(messages('de', 'constants').occasions['business-casual'])
-  })
-
-  it('labels learned occasion patterns', () => {
     render(<LearningPage />, { wrapper: wrapperFor('de', ['learning', 'constants', 'common']) })
     expect(screen.getByText(messages('de', 'constants').occasions['business-casual'])).toBeInTheDocument()
     expect(screen.queryByText('business-casual')).not.toBeInTheDocument()

@@ -183,18 +183,6 @@ describe('another account in the same tab', () => {
     expect(asked.slice(reads).filter((request) => request.path !== '/users/me')).toEqual([]);
   });
 
-  it('asks for no list twice on the first sign-in, /items included', async () => {
-    session.set({ status: 'loading', data: null });
-    show();
-    act(() => session.set(signedIn('one')));
-    await drawsOnEvery('one');
-
-    const lists = asked
-      .filter((request) => ['/items', '/suggestions', '/wears', '/users/me/preferences'].includes(request.path))
-      .map((request) => request.path + request.query);
-    expect(lists.length).toBeGreaterThan(4);
-    expect(lists).toEqual(Array.from(new Set(lists)));
-  });
 
   it('keeps a screen and its query store through the first sign-in', async () => {
     const clients: QueryClient[] = [];

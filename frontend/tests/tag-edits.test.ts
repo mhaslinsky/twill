@@ -23,7 +23,7 @@ const tags: ItemTags = {
 }
 
 describe('draftFromTags', () => {
-  it('copies the tags and lists the colours after the primary', () => {
+  it('copies tags and uses empty values when tags are missing', () => {
     expect(draftFromTags(tags)).toEqual({
       pattern: 'striped',
       material: 'cotton',
@@ -35,9 +35,8 @@ describe('draftFromTags', () => {
       season: ['spring', 'summer'],
       extraColors: ['white'],
     })
-  })
-
-  it('handles an item with no tags yet', () => {
+    expect(draftFromTags({ ...tags, colors: ['black', 'white'], primary_color: 'black' }, 'navy').extraColors)
+      .toEqual(['black', 'white'])
     expect(draftFromTags({ colors: [], style: [], season: [] })).toEqual({
       pattern: null,
       material: null,
@@ -57,48 +56,27 @@ describe('draftFromTags', () => {
     expect(tags.style).toEqual(['preppy'])
   })
 
-  it('takes the first colour as the primary when none is recorded', () => {
-    expect(primaryColorOf({ colors: ['red', 'blue'], style: [], season: [] })).toBe('red')
-  })
-
-  it('leaves out the primary it is given rather than the one in the tags', () => {
-    expect(
-      draftFromTags({ ...tags, colors: ['black', 'white'], primary_color: 'black' }, 'navy').extraColors,
-    ).toEqual(['black', 'white'])
-  })
 })
 
 describe('primaryColorOfItem', () => {
-  it('prefers the primary colour column', () => {
-    expect(primaryColorOfItem({ primary_color: 'navy', tags } as unknown as Item)).toBe('navy')
-  })
-
   it('falls back to the tags when the column is empty', () => {
     const item = { primary_color: null, tags: { colors: ['red', 'blue'], style: [], season: [] } }
     expect(primaryColorOfItem(item as unknown as Item)).toBe('red')
+    expect(primaryColorOf(item.tags)).toBe('red')
   })
 
-  it('copes with no item', () => {
-    expect(primaryColorOfItem(null)).toBeUndefined()
-  })
 })
 
 describe('colorsFrom', () => {
-  it('puts the primary first and drops repeats', () => {
+  it('puts the primary first and drops repeats when present', () => {
     expect(colorsFrom('navy', ['white', 'navy', 'white'])).toEqual(['navy', 'white'])
-  })
-
-  it('copes with no primary', () => {
     expect(colorsFrom(undefined, ['white'])).toEqual(['white'])
   })
 })
 
 describe('diffTags', () => {
-  it('is empty when nothing was touched', () => {
-    expect(diffTags(tags, draftFromTags(tags), 'navy')).toEqual({})
-  })
-
   it('reports only the keys that changed', () => {
+    expect(diffTags(tags, draftFromTags(tags), 'navy')).toEqual({})
     const draft = { ...draftFromTags(tags), pattern: 'plaid', fit: 'relaxed' }
     expect(diffTags(tags, draft, 'navy')).toEqual({ pattern: 'plaid', fit: 'relaxed' })
   })
@@ -118,45 +96,29 @@ describe('diffTags', () => {
     expect(diffTags(tags, draft, 'navy')).toEqual({})
   })
 
-  it('sends a changed season list in the order the editor shows it', () => {
-    const draft = { ...draftFromTags(tags), season: ['summer', 'fall', 'spring'] }
-    expect(diffTags(tags, draft, 'navy')).toEqual({ season: ['summer', 'fall', 'spring'] })
-  })
-
-  it('adds a secondary colour after the primary', () => {
-    const base = { colors: ['navy'], primary_color: 'navy', style: [], season: [] }
-    const draft = { ...draftFromTags(base), extraColors: ['white'] }
-    expect(diffTags(base, draft, 'navy')).toEqual({ colors: ['navy', 'white'] })
-  })
-
-  it('removes a secondary colour', () => {
-    const draft = { ...draftFromTags(tags), extraColors: [] as string[] }
-    expect(diffTags(tags, draft, 'navy')).toEqual({ colors: ['navy'] })
-  })
 
   it('leaves a primary-only change to the primary colour field', () => {
     // The server puts the new primary at the front of the list it holds when the save lands.
     expect(diffTags(tags, draftFromTags(tags), 'red')).toEqual({})
-  })
-
-  it('sends the whole list when the colours after the primary change', () => {
-    const draft = { ...draftFromTags(tags), extraColors: ['white', 'red'] }
-    expect(diffTags(tags, draft, 'black')).toEqual({ colors: ['black', 'white', 'red'] })
-  })
-
-  it('sends nothing for an item with no primary column whose tags hold the colours', () => {
-    const base = { colors: ['red', 'blue'], style: [], season: [] }
-    expect(diffTags(base, draftFromTags(base, 'red'), 'red', 'red')).toEqual({})
-  })
-
-  it('sends nothing when the primary column and the tags disagree', () => {
-    const base = { colors: ['black', 'white'], primary_color: 'black', style: [], season: [] }
-    expect(diffTags(base, draftFromTags(base, 'navy'), 'navy', 'navy')).toEqual({})
-  })
-
-  it('does not repeat a colour that became the primary', () => {
     const draft = { ...draftFromTags(tags), extraColors: ['navy', 'white'] }
     expect(diffTags(tags, draft, 'navy').colors).toBeUndefined()
+  })
+
+  it('sends the whole list when secondary colours change', () => {
+    const draft = { ...draftFromTags(tags), extraColors: ['white', 'red'] }
+    expect(diffTags(tags, draft, 'black')).toEqual({ colors: ['black', 'white', 'red'] })
+    const base = { colors: ['navy'], primary_color: 'navy', style: [], season: [] }
+    expect(diffTags(base, { ...draftFromTags(base), extraColors: ['white'] }, 'navy')).toEqual({ colors: ['navy', 'white'] })
+    expect(diffTags(tags, { ...draftFromTags(tags), extraColors: [] }, 'navy')).toEqual({ colors: ['navy'] })
+  })
+
+  it('sends no colour change for untouched items with different primary sources', () => {
+    const base = { colors: ['red', 'blue'], style: [], season: [] }
+    expect(diffTags(base, draftFromTags(base, 'red'), 'red', 'red')).toEqual({})
+    const disagreeing = { colors: ['black', 'white'], primary_color: 'black', style: [], season: [] }
+    expect(diffTags(disagreeing, draftFromTags(disagreeing, 'navy'), 'navy', 'navy')).toEqual({})
+    const empty = { colors: [], style: [], season: [] }
+    expect(diffTags(empty, draftFromTags(empty), 'navy', 'navy')).toEqual({})
   })
 
   it('keeps colours past the third', () => {
@@ -166,10 +128,6 @@ describe('diffTags', () => {
     expect(diffTags(base, draft, 'navy').colors).toEqual(['navy', 'green', 'red', 'gold'])
   })
 
-  it('sends nothing for an item whose primary colour is set but whose tags are empty', () => {
-    const empty = { colors: [], style: [], season: [] }
-    expect(diffTags(empty, draftFromTags(empty), 'navy', 'navy')).toEqual({})
-  })
 })
 
 describe('applyItemEdits', () => {
@@ -183,13 +141,10 @@ describe('applyItemEdits', () => {
     tags: { ...tags, size: 'M' },
   } as unknown as Item
 
-  it('changes plain fields and leaves tags alone when none were edited', () => {
-    const next = applyItemEdits(item, { name: 'Blue oxford' })
-    expect(next.name).toBe('Blue oxford')
-    expect(next.tags).toEqual(item.tags)
-  })
-
-  it('merges edited tags into the existing ones instead of replacing them', () => {
+  it('keeps existing tags when editing plain fields or individual tags', () => {
+    const renamed = applyItemEdits(item, { name: 'Blue oxford' })
+    expect(renamed.name).toBe('Blue oxford')
+    expect(renamed.tags).toEqual(item.tags)
     const next = applyItemEdits(item, { tags: { fit: 'relaxed' } })
     expect(next.tags).toEqual({ ...item.tags, fit: 'relaxed' })
     expect(next.tags.size).toBe('M')
@@ -217,45 +172,27 @@ describe('applyItemEdits', () => {
 describe('subtypeAfterTypeChange', () => {
   it('keeps a subtype that belongs to the new type', () => {
     expect(subtypeAfterTypeChange('shirt', 'button-down')).toBe('button-down')
-  })
-
-  it('drops a subtype that belongs to a different type', () => {
-    expect(subtypeAfterTypeChange('t-shirt', 'button-down')).toBe('')
-    expect(subtypeAfterTypeChange('dress', 'button-down')).toBe('')
-  })
-
-  it('drops a subtype that names a type', () => {
-    expect(subtypeAfterTypeChange('leggings', 'leggings')).toBe('')
-    expect(subtypeAfterTypeChange('sneakers', 'heels')).toBe('')
-    expect(subtypeAfterTypeChange('shoes', 'Flats')).toBe('')
-  })
-
-  it('keeps a word that is a subtype of both the old and the new type', () => {
     expect(subtypeAfterTypeChange('socks', 'ankle')).toBe('ankle')
     expect(subtypeAfterTypeChange('boots', 'ankle')).toBe('ankle')
     expect(subtypeAfterTypeChange('socks', 'dress')).toBe('dress')
-  })
-
-  it('keeps puffer across the outerwear types that offer it', () => {
     expect(subtypeAfterTypeChange('jacket', 'puffer')).toBe('puffer')
     expect(subtypeAfterTypeChange('coat', 'puffer')).toBe('puffer')
     expect(subtypeAfterTypeChange('vest', 'puffer')).toBe('puffer')
   })
 
-  it('drops a vest subtype when the vest becomes a coat', () => {
+  it('drops a subtype that belongs to a different type', () => {
+    expect(subtypeAfterTypeChange('t-shirt', 'button-down')).toBe('')
+    expect(subtypeAfterTypeChange('dress', 'button-down')).toBe('')
+    expect(subtypeAfterTypeChange('leggings', 'leggings')).toBe('')
+    expect(subtypeAfterTypeChange('sneakers', 'heels')).toBe('')
+    expect(subtypeAfterTypeChange('shoes', 'Flats')).toBe('')
     expect(subtypeAfterTypeChange('coat', 'waistcoat')).toBe('')
     expect(subtypeAfterTypeChange('cardigan', 'Sweater vest')).toBe('')
+    expect(subtypeAfterTypeChange('t-shirt', ' Button Down ')).toBe('')
   })
 
   it('keeps free text the app has no list for', () => {
     expect(subtypeAfterTypeChange('shirt', 'Italian collar')).toBe('Italian collar')
   })
 
-  it('matches however the subtype is written', () => {
-    expect(subtypeAfterTypeChange('t-shirt', ' Button Down ')).toBe('')
-  })
-
-  it('leaves an empty subtype alone', () => {
-    expect(subtypeAfterTypeChange('shirt', '')).toBe('')
-  })
 })

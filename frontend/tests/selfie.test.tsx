@@ -101,7 +101,6 @@ describe('selfie analysis', () => {
   });
 });
 
-
 describe('selfie confirmation', () => {
   it('swaps within a slot, adds and removes items, and logs corrected items', async () => {
     requestMock.mockResolvedValueOnce(reply({ matches: [wardrobe[0]], considered: 3 }))
@@ -109,7 +108,7 @@ describe('selfie confirmation', () => {
     const client = createQueryClient();
     const caches = [queryKeys.outfits.all, queryKeys.pendingOutfits.all, queryKeys.analytics.all, queryKeys.learning.all, queryKeys.everyItem, queryKeys.wearHistory.all, queryKeys.wearStats.all];
     for (const key of caches) client.setQueryData(key, { sentinel: true });
-    mount(client); choose();
+    mount(client); const file = choose();
     await screen.findByText('Blue shirt');
     fireEvent.click(screen.getByRole('button', { name: 'swap' }));
     expect(screen.queryByRole('button', { name: 'Jeans' })).not.toBeInTheDocument();
@@ -122,6 +121,9 @@ describe('selfie confirmation', () => {
     await screen.findByText('logged');
     for (const key of caches) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     expect(confirmBodies()[0].item_ids).toEqual(['pants']);
+    const call = requestMock.mock.calls.find(([url]) => String(url).endsWith('/selfie/confirm-photo'));
+    expect(call).toBeDefined();
+    expect((call![1].body as FormData).get('image')).toBe(file);
     expect(screen.getByRole('link', { name: 'viewOutfit' })).toHaveAttribute('href', '/dashboard/outfits/logged-outfit');
     expect(screen.getByRole('button', { name: 'confirm' })).toBeDisabled();
   });
@@ -171,16 +173,4 @@ describe('selfie confirmation', () => {
     if (code === 'DAY_LOGGED') expect(screen.getByRole('link', { name: 'viewOutfit' })).toHaveAttribute('href', '/dashboard/outfits/existing');
     expect(toast.error).not.toHaveBeenCalled();
   });
-});
-
-it('keeps the selected file for photo confirmation', async () => {
-  requestMock.mockResolvedValueOnce(reply({ matches: [{ id: 'shirt', name: 'Blue shirt' }], considered: 1 }))
-    .mockResolvedValueOnce(reply({ id: 'logged' }));
-  mount(); const file = choose();
-  await screen.findByText('Blue shirt');
-  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
-  await screen.findByText('logged');
-  const call = requestMock.mock.calls.find(([url]) => String(url).endsWith('/selfie/confirm-photo'));
-  expect(call).toBeDefined();
-  expect((call![1].body as FormData).get('image')).toBe(file);
 });

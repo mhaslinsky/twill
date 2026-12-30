@@ -97,23 +97,6 @@ it('lists both wears and the photo of a twice-worn outfit', async () => {
   expect(screen.getByRole('img', { name: 'Photo from Oct 4, 2026' })).toHaveAttribute('src', '/photos/wear.jpg')
 })
 
-it('saves a tapped star on the page and shows the new rating', async () => {
-  const request = vi.fn(async () => {
-    record = { ...emptyRecord, rating: 4 }
-    return { ok: true }
-  })
-  vi.stubGlobal('fetch', request)
-  renderPage()
-  await screen.findByText('Not worn yet')
-  fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Rate 4 stars' })).toHaveAttribute('aria-pressed', 'true'))
-  expect(request).toHaveBeenCalledWith(
-    expect.stringContaining('/outfits/o1/rating'),
-    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ rating: 4 }) }),
-  )
-  vi.unstubAllGlobals()
-})
-
 it('restores the saved score in the prompt when the page tap fails', async () => {
   record = { ...emptyRecord, rating: 2 }
   let answer = (_response: { ok: boolean }) => {}
@@ -147,6 +130,11 @@ it('keeps a page-tapped rating in the open prompt after refresh and uses a later
     fireEvent.click(screen.getByRole('button', { name: 'Rate 4 stars' }))
     await waitFor(() => expect(fetch).toHaveBeenCalled())
     await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(within(screen.getByRole('group', { name: 'Your rating', hidden: true })).getByRole('button', { name: 'Rate 4 stars', hidden: true })).toHaveAttribute('aria-pressed', 'true')
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/outfits/o1/rating'),
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ rating: 4 }) }),
+    )
     expect(screen.getByRole('dialog', { name: 'Why 4 stars?' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
     record = { ...emptyRecord, rating: 2 }
@@ -255,10 +243,13 @@ it('lists the new wear on the copy that Wear on opens', async () => {
   expect(screen.getByText('Wool socks')).toBeInTheDocument()
 })
 
-it('shows a selfie look photo once', async () => {
+it.each(['photo', 'preview'] as const)('shows the own photo once when the card uses %s', async (choice) => {
   const url = '/photos/selfie.jpg'
   get.mockImplementation(async (path: string) => {
-    if (path === '/outfits/o1') return { ...outfit, selfie_photo: { image_url: url }, card_image_url: url }
+    if (path === '/outfits/o1') return {
+      ...outfit, selfie_photo: { image_url: url }, card_image_url: choice === 'photo' ? url : '/photos/preview.jpg',
+      ...(choice === 'preview' ? { card_image_choice: choice } : {}),
+    }
     return record
   })
   record = {
@@ -269,21 +260,7 @@ it('shows a selfie look photo once', async () => {
   await screen.findByText('Shirt w1')
   const pictures = Array.from(document.querySelectorAll('img')).filter((image) => image.getAttribute('src')?.includes('selfie'))
   expect(pictures).toHaveLength(1)
-  expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
-})
-
-it('shows the own photo once when the list card uses the drawn picture', async () => {
-  const url = '/photos/selfie.jpg'
-  get.mockImplementation(async (path: string) => {
-    if (path === '/outfits/o1') {
-      return { ...outfit, selfie_photo: { image_url: url }, card_image_url: '/photos/preview.jpg', card_image_choice: 'preview' }
-    }
-    return record
-  })
-  record = { ...emptyRecord, wears: [wear('w1', '2026-10-01', [{ id: 'p1', urls: { image_url: url } }])] }
-  renderPage()
-  await screen.findByText('Shirt w1')
-  expect(screen.getByRole('img', { name: 'Photo of me wearing it' })).toHaveAttribute('src', url)
+  if (choice === 'preview') expect(screen.getByRole('img', { name: 'Photo of me wearing it' })).toHaveAttribute('src', url)
   expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
 })
 

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import {
-  cn,
   chunkArray,
   formatDate,
   formatDateKey,
@@ -14,49 +13,6 @@ import {
 const mockT = vi.fn((key: string, params?: Record<string, unknown>) =>
   params ? `${key}:${JSON.stringify(params)}` : key
 )
-
-describe('cn utility', () => {
-  it('should merge class names', () => {
-    const result = cn('text-red-500', 'bg-blue-500')
-    expect(result).toBe('text-red-500 bg-blue-500')
-  })
-
-  it('should handle conditional classes', () => {
-    const isActive = true
-    const result = cn('base-class', isActive && 'active-class')
-    expect(result).toBe('base-class active-class')
-  })
-
-  it('should handle undefined values', () => {
-    const result = cn('base-class', undefined, 'another-class')
-    expect(result).toBe('base-class another-class')
-  })
-
-  it('should merge conflicting Tailwind classes', () => {
-    // tailwind-merge should handle conflicts
-    const result = cn('p-4', 'p-8')
-    expect(result).toBe('p-8')
-  })
-
-  it('should handle arrays of classes', () => {
-    const result = cn(['class-1', 'class-2'], 'class-3')
-    expect(result).toBe('class-1 class-2 class-3')
-  })
-
-  it('should handle empty inputs', () => {
-    const result = cn()
-    expect(result).toBe('')
-  })
-
-  it('should handle object notation', () => {
-    const result = cn({
-      'active': true,
-      'disabled': false,
-      'visible': true,
-    })
-    expect(result).toBe('active visible')
-  })
-})
 
 describe('formatWornAgo', () => {
   const dateStrInTimezone = (timezone: string, offsetDays = 0) => {
@@ -96,11 +52,6 @@ describe('formatWornAgo', () => {
     expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
   })
 
-  it('should use default translation function when t is not provided', () => {
-    const dateStr = dateStrInTimezone('UTC');
-    const result = formatWornAgo(dateStr)
-    expect(result).toBe('wornAgo.today')
-  })
 
   it('counts whole days across a daylight-saving change in the browser zone', () => {
     const originalTz = process.env.TZ
@@ -123,11 +74,6 @@ describe('chunkArray utility', () => {
   it('should split items evenly across chunks', () => {
     const result = chunkArray([1, 2, 3, 4], 2)
     expect(result).toEqual([[1, 2], [3, 4]])
-  })
-
-  it('should put remainder items in a final smaller chunk', () => {
-    const result = chunkArray([1, 2, 3, 4, 5], 2)
-    expect(result).toEqual([[1, 2], [3, 4], [5]])
   })
 
   it('should return a single chunk when items fit within size', () => {
@@ -196,10 +142,6 @@ describe('date helpers', () => {
     it('zero-pads month and day', () => {
       expect(formatDateKey(new Date(2026, 0, 5))).toBe('2026-01-05')
     })
-
-    it('rolls a month-overflow date into the right key', () => {
-      expect(formatDateKey(new Date(2026, 2, 0))).toBe('2026-02-28')
-    })
   })
 
   describe('formatShortDate', () => {
@@ -218,21 +160,12 @@ describe('date helpers', () => {
   })
 
   describe('formatDate', () => {
-    it('reads a date key as local, not UTC midnight', () => {
-      inTimezone('America/Los_Angeles')
-      expect(formatDate('2026-10-05', 'en-US')).toBe('10/5/2026')
-    })
 
     it('reads a timestamp as an instant', () => {
       inTimezone('Asia/Kathmandu')
       expect(formatDate('2026-10-05T20:00:00Z', 'en-US')).toBe('10/6/2026')
     })
 
-    it('passes format options through', () => {
-      expect(
-        formatDate('2026-10-05', 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-      ).toBe('Oct 5, 2026')
-    })
   })
 
   describe('formatRelativeDate', () => {

@@ -16,20 +16,18 @@ function makeItem(id: string, type: string): StudioItem {
 }
 
 describe('canonicalItemOrder', () => {
-  it('sorts items by role hierarchy', () => {
+  it('sorts known roles before unknown types', () => {
     const items = [
       makeItem('1', 'sneakers'),
       makeItem('2', 'jeans'),
       makeItem('3', 't-shirt'),
+      makeItem('4', 'dress'),
+      makeItem('5', 'suit'),
+      makeItem('6', 'unknown-thing'),
+      makeItem('7', 'shirt'),
     ];
     const sorted = canonicalItemOrder(items);
-    expect(sorted.map((i) => i.type)).toEqual(['t-shirt', 'jeans', 'sneakers']);
-  });
-
-  it('puts full_body before base_top', () => {
-    const items = [makeItem('1', 'shirt'), makeItem('2', 'dress')];
-    const sorted = canonicalItemOrder(items);
-    expect(sorted[0].type).toBe('dress');
+    expect(sorted.map((item) => item.type)).toEqual(['dress', 't-shirt', 'shirt', 'suit', 'jeans', 'sneakers', 'unknown-thing']);
   });
 
   it('preserves original order within the same role', () => {
@@ -37,14 +35,6 @@ describe('canonicalItemOrder', () => {
     const sorted = canonicalItemOrder(items);
     expect(sorted.map((i) => i.id)).toEqual(['a', 'b', 'c']);
   });
-
-  it('puts unknown types at the end', () => {
-    const items = [makeItem('1', 'unknown-thing'), makeItem('2', 'shirt')];
-    const sorted = canonicalItemOrder(items);
-    expect(sorted[0].type).toBe('shirt');
-    expect(sorted[1].type).toBe('unknown-thing');
-  });
-
 
   it('gives tights a separate slot from a skirt, dress, and socks', () => {
     expect(ITEM_ROLE.tights).toBe('legwear');
@@ -107,37 +97,26 @@ describe('mergeAiAssist', () => {
     expect(skipped).toHaveLength(0);
   });
 
-  it('adds AI items that fill empty roles', () => {
-    const canvas = [makeItem('1', 'shirt')];
-    const aiItems = [makeItem('2', 'jeans'), makeItem('3', 'sneakers')];
+  it('adds AI items in empty roles and multiple accessories', () => {
+    const canvas = [makeItem('1', 'shirt'), makeItem('4', 'hat')];
+    const aiItems = [makeItem('2', 'jeans'), makeItem('3', 'sneakers'), makeItem('5', 'scarf'), makeItem('6', 'belt')];
     const { merged, skipped } = mergeAiAssist(canvas, aiItems);
-    expect(merged).toHaveLength(3);
+    expect(merged).toHaveLength(6);
+    expect(merged.map((item) => item.id)).toEqual(expect.arrayContaining(['1', '2', '3', '4', '5', '6']));
     expect(skipped).toHaveLength(0);
   });
 
-  it('skips AI items that conflict with existing roles', () => {
+  it('skips AI items already present or conflicting with existing roles', () => {
     const canvas = [makeItem('1', 'shirt')];
-    const aiItems = [makeItem('2', 't-shirt'), makeItem('3', 'jeans')];
+    const aiItems = [makeItem('1', 'shirt'), makeItem('2', 't-shirt'), makeItem('3', 'jeans')];
     const { merged, skipped } = mergeAiAssist(canvas, aiItems);
     expect(merged).toHaveLength(2);
     expect(skipped).toHaveLength(1);
     expect(skipped[0].item.id).toBe('2');
     expect(skipped[0].reason).toContain('base top');
-  });
-
-  it('skips items already on canvas', () => {
-    const canvas = [makeItem('1', 'shirt')];
-    const aiItems = [makeItem('1', 'shirt')];
-    const { merged } = mergeAiAssist(canvas, aiItems);
-    expect(merged).toHaveLength(1);
-  });
-
-  it('allows multiple accessories', () => {
-    const canvas = [makeItem('1', 'hat')];
-    const aiItems = [makeItem('2', 'scarf'), makeItem('3', 'belt')];
-    const { merged, skipped } = mergeAiAssist(canvas, aiItems);
-    expect(merged).toHaveLength(3);
-    expect(skipped).toHaveLength(0);
+    const dress = mergeAiAssist([makeItem('1', 'dress')], [makeItem('2', 'shirt')]);
+    expect(dress.merged).toHaveLength(1);
+    expect(dress.skipped[0].reason).toContain('base top');
   });
 
   it('returns canonical order', () => {
@@ -163,17 +142,14 @@ describe('draft-storage', () => {
     Object.defineProperty(window, 'localStorage', { value: mockStorage, writable: true });
   });
 
-  it('saves and loads a draft', () => {
+  it('loads a draft after saving it', () => {
+    expect(loadDraft('me')).toBeNull();
     saveDraft('me', { items: ['a', 'b'], name: 'My draft', occasion: 'casual' });
     const loaded = loadDraft('me');
     expect(loaded).not.toBeNull();
     expect(loaded!.items).toEqual(['a', 'b']);
     expect(loaded!.name).toBe('My draft');
     expect(loaded!.occasion).toBe('casual');
-  });
-
-  it('returns null when no draft saved', () => {
-    expect(loadDraft('me')).toBeNull();
   });
 
   it('keeps each account its own draft', () => {
@@ -203,51 +179,12 @@ describe('draft-storage', () => {
 });
 
 describe('computeEditLoadPhase', () => {
-  it('returns ready when editLoaded is true', () => {
-    expect(
-      computeEditLoadPhase({
-        isLoading: false,
-        isError: false,
-        errorStatus: null,
-        hasData: true,
-        editLoaded: true,
-      })
-    ).toBe('ready');
-  });
-
-  it('returns missing on 404 error', () => {
-    expect(
-      computeEditLoadPhase({
-        isLoading: false,
-        isError: true,
-        errorStatus: 404,
-        hasData: false,
-        editLoaded: false,
-      })
-    ).toBe('missing');
-  });
-
-  it('returns error on non-404 error', () => {
-    expect(
-      computeEditLoadPhase({
-        isLoading: false,
-        isError: true,
-        errorStatus: 500,
-        hasData: false,
-        editLoaded: false,
-      })
-    ).toBe('error');
-  });
-
-  it('returns loading while fetching', () => {
-    expect(
-      computeEditLoadPhase({
-        isLoading: true,
-        isError: false,
-        errorStatus: null,
-        hasData: false,
-        editLoaded: false,
-      })
-    ).toBe('loading');
+  it.each([
+    { phase: 'ready', isLoading: false, isError: false, errorStatus: null, hasData: true, editLoaded: true },
+    { phase: 'missing', isLoading: false, isError: true, errorStatus: 404, hasData: false, editLoaded: false },
+    { phase: 'error', isLoading: false, isError: true, errorStatus: 500, hasData: false, editLoaded: false },
+    { phase: 'loading', isLoading: true, isError: false, errorStatus: null, hasData: false, editLoaded: false },
+  ])('returns $phase for the edit state', ({ phase, ...input }) => {
+    expect(computeEditLoadPhase(input)).toBe(phase);
   });
 });

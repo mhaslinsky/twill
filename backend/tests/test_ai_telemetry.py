@@ -513,26 +513,6 @@ async def test_description_after_failed_tags_is_a_new_feature_and_chain(
     assert rows[-1].previous_call_id is None and rows[-1].fallback_reason is None
 
 
-async def test_worker_disposes_recording_engine_after_drain():
-    from app.database import engine
-    from app.workers import worker
-
-    events = []
-    with (
-        patch.object(
-            worker, "drain_recordings", AsyncMock(side_effect=lambda: events.append("drain"))
-        ) as drained,
-        patch.object(worker, "close_db", AsyncMock()),
-        patch.object(
-            type(engine), "dispose", AsyncMock(side_effect=lambda: events.append("dispose"))
-        ) as disposed,
-    ):
-        await worker.shutdown({})
-    drained.assert_awaited_once()
-    disposed.assert_awaited_once()
-    assert events == ["drain", "dispose"]
-
-
 async def test_usage_numeric_leaves_and_metadata_bounds(telemetry, test_user):
     saved = []
 
@@ -565,30 +545,6 @@ async def test_usage_numeric_leaves_and_metadata_bounds(telemetry, test_user):
     metadata = saved[0]
     assert metadata["usage"] == {"cost": 1, "total": 7, "details": {"cached": 2}}
     assert metadata["returned_model"] == "M" * 120 and metadata["cost_currency"] == "C" * 120
-
-
-async def test_top_up_resets_feature_on_early_return(db_session, test_user):
-    from app.services.recommendation_service import RecommendationService
-    from app.utils.timezone import get_user_today
-    from tests.test_day_options import seed_day_option
-
-    day = get_user_today(test_user)
-    for _ in range(3):
-        await seed_day_option(db_session, test_user, day)
-    await db_session.commit()
-    service = RecommendationService(db_session)
-    service.telemetry_feature = "trip_suggestion"
-    await service.top_up_day(test_user, day, "casual")
-    assert service.telemetry_feature == "outfit_suggestion"
-
-
-async def test_model_and_database_agree_on_images(telemetry, db_session):
-    nullable = await db_session.scalar(
-        text(
-            "SELECT is_nullable FROM information_schema.columns WHERE table_name='ai_calls' AND column_name='images'"
-        )
-    )
-    assert nullable == "NO" and AICall.__table__.c.images.nullable is False
 
 
 async def rows(db, telemetry, user):

@@ -8,17 +8,14 @@ const day = (flags: Partial<{ scheduled: boolean; onDemand: boolean; worn: boole
 });
 
 describe('buildCalendarIndicators', () => {
-  it('marks scheduled and on-demand suggestions apart', () => {
+  it('marks scheduled and on-demand suggestions apart, including expired and skipped', () => {
     const map = buildCalendarIndicators(
       [suggested('2026-07-30', 'scheduled'), suggested('2026-07-31', 'on_demand'), suggested('2026-08-01', 'manual'), suggested('2026-08-02', 'external'), suggested('2026-08-03', 'inspiration')],
       [],
     );
     expect(map.get('2026-07-30')).toEqual(day({ scheduled: true }));
     for (const date of ['2026-07-31', '2026-08-01', '2026-08-02', '2026-08-03']) expect(map.get(date)).toEqual(day({ onDemand: true }));
-  });
-
-  // A range reply captured from GET /suggestions, ids shortened.
-  it('dots the expired and skipped days of a real reply', () => {
+    // A range reply captured from GET /suggestions, ids shortened.
     const reply = [
       { id: 'one', outfit_id: 'look', suggested_for: '2026-12-19', occasion: 'casual', status: 'expired', origin: 'scheduled', viewed_at: null, proposed_items: [] },
       { id: 'two', outfit_id: 'look', suggested_for: '2026-12-20', occasion: 'casual', status: 'skipped', origin: 'on_demand', viewed_at: null, proposed_items: [] },

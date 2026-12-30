@@ -31,12 +31,15 @@ it.each(['automatic'] as const)('keeps pieces with the %s picture and puts the s
   expect(screen.getByAltText('Look').parentElement).not.toContainElement(screen.getByText('ai'));
 });
 
-it('opens preview controls from one collapsed control when a card picture is present', () => {
-  render(<OutfitPreview outfitId="look" cardImageUrl="/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg" cardImageIsPreview={false}><p>Pieces</p></OutfitPreview>);
+it('shows preview controls according to whether a card picture is selected', () => {
+  const { rerender } = render(<OutfitPreview outfitId="look" cardImageUrl="/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg" cardImageIsPreview={false}><p>Pieces</p></OutfitPreview>);
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'show' }));
   expect(screen.getByRole('img')).toBeVisible();
   for (const label of ['redraw', 'delete']) expect(screen.getByRole('button', { name: label })).toBeVisible();
+  rerender(<OutfitPreview outfitId="look" cardImageUrl={null} cardImageIsPreview={false}><p>Pieces</p></OutfitPreview>);
+  expect(screen.getByRole('img')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'show' })).not.toBeInTheDocument();
 });
 
 it('does not repeat the selected preview image', () => {
@@ -52,13 +55,6 @@ it('suppresses the chosen medium preview when its response has the full-size URL
   fireEvent.click(screen.getByRole('button', { name: 'show' }));
   expect(screen.getAllByRole('img')).toHaveLength(1);
 });
-
-it('keeps preview controls visible without a selected picture', () => {
-  render(<OutfitPreview outfitId="look" cardImageUrl={null} cardImageIsPreview={false}><p>Pieces</p></OutfitPreview>);
-  expect(screen.getByRole('img')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'show' })).not.toBeInTheDocument();
-});
-
 
 it('collapses the preview when the card switches from preview to photo', () => {
   const { rerender } = render(<OutfitPreview outfitId="look" cardImageUrl="/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg" cardImageIsPreview />);

@@ -17,16 +17,10 @@ it('leaves a distinct name alone', () => {
   expect(replacementLabels([choice('a', 'Office', []), choice('b', 'Park', [])], 'worn', words)).toEqual(['Office', 'Park'])
 })
 
-it('names the pieces of choices that would read the same, by type when a name is missing', () => {
+it('names or numbers choices that would otherwise read the same', () => {
   const twins = [choice('a', null, [[null, 'shirt'], ['Red', 'socks']]), choice('b', null, [[null, 'shirt'], [null, 'socks']])]
   expect(replacementLabels(twins, 'worn', words)).toEqual(['occasion casual: a shirt + Red', 'occasion casual: a shirt + a socks'])
-})
-
-it('names the pieces of a lone variant of the worn outfit', () => {
   expect(replacementLabels([choice('worn', 'Office', [['Tee', 'shirt']])], 'worn', words)).toEqual(['Office: Tee'])
-})
-
-it('numbers choices whose pieces also read the same', () => {
   const same = choice('a', 'Office', [[null, 'socks']])
   expect(replacementLabels([same, { ...same, id: 'b' }], 'worn', words)).toEqual(['Office: a socks (1)', 'Office: a socks (2)'])
 })

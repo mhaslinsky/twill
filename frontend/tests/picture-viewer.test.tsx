@@ -102,10 +102,12 @@ afterEach(async () => {
 });
 
 describe('back closes the viewer', () => {
-  it('adds one entry, and back closes the viewer on the same page', async () => {
+  it('adds one entry for a double tap, and back closes the viewer on the same page', async () => {
     render(<Viewer><Page /></Viewer>);
     fireEvent.change(screen.getByLabelText('note'), { target: { value: 'unsaved' } });
     const length = window.history.length;
+    show();
+    expect(window.history.length).toBe(length + 1);
     await openViewer();
     expect(window.history.length).toBe(length + 1);
 
@@ -143,18 +145,6 @@ describe('back closes the viewer', () => {
       await closed();
     }
     expect(window.history.length).toBe(length + 1);
-    expect(window.history.state).toEqual(PAGE);
-  });
-
-  it('adds one entry for a double tap', async () => {
-    render(<Viewer><Page /></Viewer>);
-    const length = window.history.length;
-    show();
-    await openViewer();
-    expect(window.history.length).toBe(length + 1);
-    const back = popped();
-    window.history.back();
-    await back;
     expect(window.history.state).toEqual(PAGE);
   });
 

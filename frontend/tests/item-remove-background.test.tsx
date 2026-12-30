@@ -150,13 +150,9 @@ describe('remove background in the item dialog', () => {
     expect(screen.queryByText(itemDetail.view.aiAnalyzing)).not.toBeInTheDocument()
   })
 
-  it('keeps the analysis label for a tagging job', () => {
+  it('shows the analysis label and disables removal while tagging', () => {
     renderDialog(makeClient(), { status: 'processing', processing_kind: null })
     expect(screen.getByText(itemDetail.view.aiAnalyzing)).toBeInTheDocument()
-  })
-
-  it('cannot be started while the item is processing', () => {
-    renderDialog(makeClient(), { status: 'processing', processing_kind: null })
     expect(removeButton()).toHaveAttribute('aria-disabled', 'true')
   })
 

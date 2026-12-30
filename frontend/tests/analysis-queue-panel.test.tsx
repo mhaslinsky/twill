@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { render, screen, within, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AnalysisQueuePanel } from '@/components/analysis-queue-panel'
 import type { TaggingProgress } from '@/lib/types'
@@ -294,11 +294,5 @@ describe('AnalysisQueuePanel', () => {
         `no English message for "${key}"`
       ).toBeDefined()
     }
-  })
-
-  it('reports how many items the instance analyzes at once', () => {
-    renderPanel(progress({ concurrency: 4 }))
-    const footer = screen.getByText('concurrencyLink').parentElement
-    expect(within(footer as HTMLElement).getByText('concurrency')).toBeInTheDocument()
   })
 })

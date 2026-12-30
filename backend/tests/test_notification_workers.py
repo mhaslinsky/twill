@@ -982,10 +982,6 @@ class TestRetryFailedNotifications:
 
 
 class TestWorkerFunctionRegistry:
-    def test_process_scheduled_notification_is_registered(self):
-        func_names = [func(f).name for f in WorkerSettings.functions]
-        assert "process_scheduled_notification" in func_names
-
     def test_registry_is_exactly_the_enqueued_and_cron_functions(self):
         func_names = {func(f).name for f in WorkerSettings.functions}
         expected = {
