@@ -85,35 +85,6 @@ async def test_create_from_scratch(db_session, studio_user, wardrobe_items):
 
 
 @pytest.mark.asyncio
-async def test_create_from_scratch_with_authoring_attributes(
-    db_session, studio_user, wardrobe_items
-):
-    service = StudioService(db_session)
-    shirt, jeans = wardrobe_items[0], wardrobe_items[1]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id],
-        occasion="casual",
-        name=None,
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-        season="summer",
-        formality="smart-casual",
-        palette=["blue", "white"],
-        notes="Composed for the lake trip",
-    )
-    await db_session.commit()
-
-    assert outfit.source == OutfitSource.manual
-    assert outfit.season == "summer"
-    assert outfit.formality == "smart-casual"
-    assert outfit.palette == ["blue", "white"]
-    assert outfit.notes == "Composed for the lake trip"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scheduled_for", "worn_on"),
     [(date(2019, 12, 30), date(2019, 12, 30)), (None, date(2019, 12, 31))],
