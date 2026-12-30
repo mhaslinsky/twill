@@ -250,6 +250,14 @@ async def test_readonly_days(db_session, test_user, day_generation, offset, logg
     assert day_generation == []
 
 
+async def test_future_limit(db_session, test_user, day_generation):
+    with pytest.raises(ValueError, match="7 days"):
+        await RecommendationService(db_session).top_up_day(
+            test_user, get_user_today(test_user) + timedelta(days=8), "casual"
+        )
+    assert day_generation == []
+
+
 async def test_lock_timeout_returns_existing(
     session_maker, db_session, test_user, day_generation, monkeypatch
 ):
