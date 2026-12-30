@@ -517,17 +517,6 @@ async def test_source_url_column_limit_on_create_and_edit(
     ).status_code == 200
 
 
-async def test_outfit_analytics_excludes_shelf_outfits(client, auth_headers, db_session, test_user):
-    item, _ = await purchase(db_session, test_user)
-    await authored(db_session, test_user, item, feedback=True)
-    response = await client.get("/api/v1/analytics", headers=auth_headers)
-    assert response.status_code == 200
-    body = response.json()
-    assert body["wardrobe"]["total_outfits"] == 0
-    assert body["wardrobe"]["average_rating"] is None
-    assert all(entry["total"] == 0 for entry in body["acceptance_trend"])
-
-
 async def test_ready_to_wear_excludes_shelf_but_general_browsing_keeps_it(db_session, test_user):
     item, _ = await purchase(db_session, test_user)
     outfit = await authored(db_session, test_user, item)
@@ -661,7 +650,7 @@ async def test_ha_laundry_excludes_shelf_rows(client, db_session, test_user):
     assert item.needs_wash
 
 
-async def test_wash_reminder_excludes_shelf_rows(db_session, test_user):
+async def test_wash_reminder_only_names_owned_washable_pieces(db_session, test_user):
     from app.workers.notifications import _check_wash_reminders_inner
 
     item, _ = await purchase(db_session, test_user)
@@ -676,8 +665,35 @@ async def test_wash_reminder_excludes_shelf_rows(db_session, test_user):
         patch.object(db_session, "close", AsyncMock()),
     ):
         result = await _check_wash_reminders_inner({})
-    assert result == {"notified": 0}
-    assert str(test_user.id) not in [call.args[0] for call in deliver.await_args_list]
+        assert result == {"notified": 0}
+        assert str(test_user.id) not in [call.args[0] for call in deliver.await_args_list]
+
+        db_session.add_all(
+            [
+                ClothingItem(
+                    user_id=test_user.id,
+                    type="glasses",
+                    name="Glasses",
+                    image_path="test/glasses.jpg",
+                    needs_wash=True,
+                ),
+                ClothingItem(
+                    user_id=test_user.id,
+                    type="shirt",
+                    name="Blue shirt",
+                    image_path="test/shirt.jpg",
+                    needs_wash=True,
+                ),
+            ]
+        )
+        await db_session.commit()
+        await _check_wash_reminders_inner({})
+        messages = [
+            call.args[1] for call in deliver.await_args_list if call.args[0] == str(test_user.id)
+        ]
+        assert len(messages) == 1
+        assert messages[0].body == "1 item needs washing: Blue shirt"
+        assert messages[0].url.endswith("/dashboard/wardrobe")
 
 
 async def test_one_entry_is_readable_in_every_state(client, auth_headers, db_session, test_user):

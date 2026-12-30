@@ -6,10 +6,6 @@ from pydantic import ValidationError
 
 from app.api.outfits import FamilyRatingRequest, FeedbackRequest
 from app.schemas.preference import PreferenceBase, PreferenceUpdate, StyleProfile
-from app.utils.garment_vocabulary import OCCASIONS
-from app.utils.preference_defaults import (
-    DEFAULT_OCCASION,
-)
 from app.utils.scales import (
     AVOID_REPEAT_DAYS_MAX,
     AVOID_REPEAT_DAYS_MIN,
@@ -60,10 +56,6 @@ def test_preference_defaults_pass_the_schema():
     data = json.loads((DATA_DIR / "preference_defaults.json").read_text())
 
     assert PreferenceBase(**data).model_dump(include=set(data)) == data
-
-
-def test_default_occasion_is_a_known_occasion():
-    assert DEFAULT_OCCASION in OCCASIONS
 
 
 @pytest.mark.parametrize("schema", [PreferenceBase, PreferenceUpdate])

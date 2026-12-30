@@ -61,6 +61,8 @@ async def async_send(client, request, *args, **kwargs):
         request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     if request.url.host == shop_address and request.url.port == ai_port:
         request.url = request.url.copy_with(host="127.0.0.1")
+    if request.url.host in {"nightly.invalid", "exp.host", "generativelanguage.googleapis.com"}:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     check_http(request)
     return await original_async_send(client, request, *args, **kwargs)
 

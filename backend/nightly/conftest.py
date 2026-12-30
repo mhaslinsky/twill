@@ -1,13 +1,16 @@
 import asyncio
+import base64
 import json
 import os
 import re
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,10 +29,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
-NIGHTLY_BULK_ACTION_LIMIT = 2
+HANG_CEILING = 90
+NIGHTLY_BULK_LIMIT = 2
+NIGHTLY_BULK_ACTION_LIMIT = NIGHTLY_BULK_LIMIT
 NIGHTLY_BULK_UPLOAD_LIMIT = 3
 NIGHTLY_UPLOAD_SIZE_MB = 1
 executed_journeys = 0
+stub_address = None
 
 
 def pytest_configure(config):
@@ -70,38 +76,22 @@ def ha_headers():
 
 
 class AIHandler(BaseHTTPRequestHandler):
-    replies = []
-    prompts = []
-    images = []
-    replies_lock = threading.Lock()
-    release = threading.Event()
-    release_second = threading.Event()
-    background_status = 200
-    background_hold = False
-    background_started = threading.Event()
-    product_status = 200
-    decision_replies = []
-    port = None
-
     def log_message(self, format, *args):
         pass
 
     def do_GET(self):
-        if self.path == "/control/background":
-            self.respond({"started": self.background_started.is_set()})
+        if self.path == "/background":
+            self.respond({"started": self.server.background_started.is_set()})
             return
-        if self.path == "/control":
-            with self.replies_lock:
-                self.respond({"prompts": self.prompts, "images": self.images})
-            return
-        if self.path.startswith("/forecast?"):
-            self.respond({"current": {"temperature_2m": 20, "apparent_temperature": 20}})
+        if self.path == "/ai-inputs":
+            with self.server.ai_lock:
+                self.respond({"prompts": self.server.ai_prompts, "images": self.server.ai_images})
             return
         if self.path == "/product":
-            if self.product_status != 200:
-                self.respond({"error": "Shop unavailable"}, status=self.product_status)
+            if self.server.product_status != 200:
+                self.respond({"error": "Shop unavailable"}, status=self.server.product_status)
                 return
-            html = b"""<html><head><meta property="og:title" content="Linen shirt"></head>
+            data = b"""<html><head><meta property="og:title" content="Linen shirt"></head>
             <body><h1>Shop</h1><script type="application/ld+json">
             {"@type":"ProductGroup","name":"Linen shirt","image":["/shirt.jpg"],
             "hasVariant":[{"@type":"Product","size":"L",
@@ -109,9 +99,9 @@ class AIHandler(BaseHTTPRequestHandler):
             </script><select name="size"><option selected value="L">L</option></select></body></html>"""
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(html)))
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(html)
+            self.wfile.write(data)
             return
         if self.path == "/shirt.jpg":
             image = Image.new("RGB", (80, 120), "white")
@@ -125,23 +115,65 @@ class AIHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if urlsplit(self.path).path == "/v1/forecast":
+            today = datetime.now(UTC).date()
+            dates = [(today + timedelta(days=offset)).isoformat() for offset in range(2)]
+            hours = [f"{day}T{hour:02d}:00" for day in dates for hour in range(24)]
+            temperatures = [float(hour) for _day in dates for hour in range(24)]
+            self.respond(
+                {
+                    "current": {"time": f"{dates[0]}T00:00", "temperature_2m": 12},
+                    "daily": {
+                        "time": dates,
+                        "temperature_2m_min": [5, 5],
+                        "temperature_2m_max": [20, 20],
+                        "weather_code": [0, 0],
+                    },
+                    "hourly": {
+                        "time": hours,
+                        "temperature_2m": temperatures,
+                        "apparent_temperature": [value - 1 for value in temperatures],
+                    },
+                }
+            )
+            return
+        if self.path == "/deliveries":
+            self.respond(self.server.deliveries)
+            return
+        if self.path == "/pushes":
+            self.respond(self.server.pushes)
+            return
+        if self.path == "/mail":
+            self.respond(self.server.mail)
+            return
+        if self.path == "/messages":
+            self.respond(self.server.messages)
+            return
+        if self.path == "/ai-events":
+            self.respond(self.server.ai_events)
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/api/v1/systemone":
-            with self.replies_lock:
-                reply = self.decision_replies.pop(0) if self.decision_replies else {"status": 503}
+            with self.server.ai_lock:
+                reply = (
+                    self.server.decision_replies.pop(0)
+                    if self.server.decision_replies
+                    else {"status": 503}
+                )
             self.respond(reply.get("body", {}), status=reply.get("status", 200))
             return
         if self.path == "/api/remove-background":
-            self.background_started.set()
-            if self.background_hold and not self.release_second.wait(timeout=90):
+            self.server.background_started.set()
+            if self.server.background_hold and not self.server.ai_release_second.wait(HANG_CEILING):
                 self.respond({"error": "Background service was not released"}, status=503)
                 return
-            if self.background_status != 200:
+            if self.server.background_status != 200:
                 self.respond(
-                    {"error": "Background service unavailable"}, status=self.background_status
+                    {"error": "Background service unavailable"},
+                    status=self.server.background_status,
                 )
                 return
             message = BytesParser(policy=default).parsebytes(
@@ -165,79 +197,123 @@ class AIHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        if self.path == "/control/background":
+        if self.path == "/background":
             control = json.loads(body)
-            AIHandler.background_status = control["status"]
-            AIHandler.background_hold = control.get("hold", False)
-            self.background_started.clear()
-            if self.background_hold:
-                self.release_second.clear()
+            self.server.background_status = control["status"]
+            self.server.background_hold = control.get("hold", False)
+            self.server.background_started.clear()
+            if self.server.background_hold:
+                self.server.ai_release_second.clear()
             self.respond({"ok": True})
             return
-        if self.path == "/control/product":
-            AIHandler.product_status = json.loads(body)["status"]
+        if self.path == "/product":
+            self.server.product_status = json.loads(body)["status"]
             self.respond({"ok": True})
             return
-        if self.path == "/control/decision":
-            with self.replies_lock:
-                AIHandler.decision_replies = json.loads(body)
+        if self.path == "/decision":
+            with self.server.ai_lock:
+                self.server.decision_replies = json.loads(body)
             self.respond({"ok": True})
             return
-        if self.path == "/control":
-            with self.replies_lock:
-                AIHandler.replies = json.loads(body)
-                AIHandler.prompts = []
-                AIHandler.images = []
-                if any(reply.get("hold") for reply in AIHandler.replies):
-                    self.release.clear()
-                if any(reply.get("hold") == "second" for reply in AIHandler.replies):
-                    self.release_second.clear()
+        if self.path == "/reply":
+            config = json.loads(body)
+            with self.server.ai_lock:
+                self.server.ai_replies = config.get("replies", [])
+                self.server.ai_prompts = []
+                self.server.ai_images = []
+                if any(reply.get("hold") is True for reply in self.server.ai_replies):
+                    self.server.ai_release.clear()
+                if any(reply.get("hold") == "second" for reply in self.server.ai_replies):
+                    self.server.ai_release_second.clear()
+            self.server.ai_reply = config.get("content", "{}")
+            self.server.ai_failures = config.get("failures", 0)
+            self.server.ai_events = []
             self.respond({"ok": True})
             return
-        if self.path == "/control/release":
-            if body and json.loads(body).get("gate") == "second":
-                self.release_second.set()
-            else:
-                self.release.set()
+        if self.path == "/hold":
+            self.server.ai_release.clear()
             self.respond({"ok": True})
             return
-        with self.replies_lock:
+        if self.path == "/release":
+            gate = json.loads(body).get("gate") if body else None
+            (self.server.ai_release_second if gate == "second" else self.server.ai_release).set()
+            self.respond({"ok": True})
+            return
+        if self.path == "/nightly-notifications":
+            self.server.messages.append(body.decode())
+            self.server.deliveries.append(
+                {
+                    "body": body.decode(),
+                    "title": self.headers.get("Title"),
+                    "click": self.headers.get("Click"),
+                }
+            )
+        elif self.path in ("/hooks/nightly", "/--/api/v2/push/send"):
+            self.server.pushes.append({"path": self.path, "payload": json.loads(body)})
+            self.respond({"data": {"status": "ok", "id": "nightly"}})
+            return
+        elif self.path.startswith("/v1beta/models/"):
+            picture = BytesIO()
+            Image.new("RGB", (600, 600), "purple").save(picture, format="JPEG")
+            image = base64.b64encode(picture.getvalue()).decode()
+            self.respond(
+                {"candidates": [{"content": {"parts": [{"inlineData": {"data": image}}]}}]}
+            )
+            return
+        elif self.path.startswith("/v1/"):
             messages = json.loads(body)["messages"]
-            AIHandler.prompts.append(messages[0]["content"])
-            for message in messages:
-                content = message.get("content")
-                if isinstance(content, list):
-                    AIHandler.images.extend(
-                        part["image_url"]["url"]
-                        for part in content
-                        if part.get("type") == "image_url"
-                    )
-            reply = self.replies.pop(0) if self.replies else {"content": "{}"}
-        gate = self.release_second if reply.get("hold") == "second" else self.release
-        if reply.get("hold") and not gate.wait(timeout=90):
-            self.respond({"error": "AI stand-in was not released"}, status=503)
-            return
-        if "select_types" in reply:
-            prompt = next(message["content"] for message in messages if message["role"] == "user")
-            numbers = [
-                int(number)
-                for number, line in re.findall(r"^\[(\d+)\] (.*)$", prompt, re.MULTILINE)
-                if any(kind in line.lower() for kind in reply["select_types"])
-            ]
-            reply = {"content": json.dumps({"outfits": [{"items": numbers}]})}
-        if "error" in reply:
-            self.respond({"error": {"message": reply["error"]}})
+            with self.server.ai_lock:
+                self.server.ai_prompts.append(messages[0]["content"])
+                for message in messages:
+                    content = message.get("content")
+                    if isinstance(content, list):
+                        self.server.ai_images.extend(
+                            part["image_url"]["url"]
+                            for part in content
+                            if part.get("type") == "image_url"
+                        )
+                reply = self.server.ai_replies.pop(0) if self.server.ai_replies else {}
+            gate = (
+                self.server.ai_release_second
+                if reply.get("hold") == "second"
+                else self.server.ai_release
+            )
+            if not gate.wait(HANG_CEILING):
+                self.send_error(503, "AI stand-in was not released")
+                return
+            if self.server.ai_failures:
+                self.server.ai_failures -= 1
+                self.server.ai_events.append(503)
+                self.send_error(503, "Temporary stand-in failure")
+                return
+            self.server.ai_events.append(200)
+            if "select_types" in reply:
+                prompt = next(
+                    message["content"] for message in messages if message["role"] == "user"
+                )
+                numbers = [
+                    int(number)
+                    for number, line in re.findall(r"^\[(\d+)\] (.*)$", prompt, re.MULTILINE)
+                    if any(kind in line.lower() for kind in reply["select_types"])
+                ]
+                reply = {"content": json.dumps({"outfits": [{"items": numbers}]})}
+            if "error" in reply:
+                self.respond({"error": {"message": reply["error"]}})
+                return
+            self.respond(
+                {
+                    "choices": [
+                        {
+                            "message": {"content": reply.get("content", self.server.ai_reply)},
+                            "finish_reason": reply.get("finish_reason", "stop"),
+                        }
+                    ]
+                },
+                status=reply.get("status", 200),
+            )
             return
         self.respond(
-            {
-                "choices": [
-                    {
-                        "message": {"content": reply.get("content", "{}")},
-                        "finish_reason": reply.get("finish_reason", "stop"),
-                    }
-                ]
-            },
-            status=reply.get("status", 200),
+            {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
         )
 
     def respond(self, payload, status=200):
@@ -247,6 +323,31 @@ class AIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+class MailHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 nightly ESMTP\r\n")
+        while line := self.rfile.readline():
+            verb = line.split(b" ", 1)[0].strip().upper()
+            if verb == b"EHLO":
+                self.wfile.write(b"250-nightly\r\n250 AUTH PLAIN\r\n")
+            elif verb == b"AUTH":
+                self.wfile.write(b"235 accepted\r\n")
+            elif verb == b"DATA":
+                self.wfile.write(b"354 send message\r\n")
+                content = []
+                while (line := self.rfile.readline()) != b".\r\n":
+                    if not line:
+                        return
+                    content.append(line)
+                self.server.mail.append(b"".join(content).decode("utf-8"))
+                self.wfile.write(b"250 queued\r\n")
+            elif verb == b"QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"250 ok\r\n")
 
 
 def unused_port():
@@ -266,7 +367,7 @@ async def database_command(database_url, statement):
 
 
 def wait_until_ready(address, processes, log_file):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     with httpx.Client(timeout=1, trust_env=False) as client:
         while time.monotonic() < deadline:
             if any(process.poll() is not None for process in processes):
@@ -284,6 +385,7 @@ def wait_until_ready(address, processes, log_file):
 
 @pytest.fixture(scope="session")
 def server():
+    global stub_address
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
         parsed = urlsplit(supplied)
@@ -326,9 +428,34 @@ def server():
     with tempfile.TemporaryDirectory(prefix="wardrowbe-nightly-") as temporary:
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
-        AIHandler.port = stub.server_port
+        stub.messages = []
+        stub.deliveries = []
+        stub.pushes = []
+        stub.mail = []
+        stub.ai_reply = "{}"
+        stub.ai_failures = 0
+        stub.ai_events = []
+        stub.ai_release = threading.Event()
+        stub.ai_release.set()
+        stub.ai_release_second = threading.Event()
+        stub.ai_release_second.set()
+        stub.ai_lock = threading.Lock()
+        stub.ai_replies = []
+        stub.ai_prompts = []
+        stub.ai_images = []
+        stub.background_status = 200
+        stub.background_hold = False
+        stub.background_started = threading.Event()
+        stub.product_status = 200
+        stub.decision_replies = []
+        stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
+        mail = socketserver.ThreadingTCPServer(("127.0.0.1", 0), MailHandler)
+        mail.daemon_threads = True
+        mail.mail = stub.mail
+        mail_thread = threading.Thread(target=mail.serve_forever, daemon=True)
+        mail_thread.start()
         port = unused_port()
         address = f"http://127.0.0.1:{port}"
         denied = directory / "blocked.txt"
@@ -344,20 +471,29 @@ def server():
             "DEBUG": "true",
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
-            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}",
+            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
-            "AI_MAX_RETRIES": "1",
-            "WARDROWBE_OPENROUTER_API_KEY": "nightly-local-only",
+            "AI_IMAGE_MODEL": "nightly",
+            "AI_PREVIEW_MODEL": "nightly",
+            "AI_API_KEY": "nightly",
+            "AI_MAX_RETRIES": "2",
             "AI_RETRY_COOLDOWN_SECONDS": "0",
+            "WARDROWBE_OPENROUTER_API_KEY": "nightly-local-only",
             "BG_REMOVAL_PROVIDER": "http",
             "BG_REMOVAL_URL": f"http://127.0.0.1:{stub.server_port}",
-            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_ACTION_LIMIT),
+            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
             "MAX_BULK_UPLOAD_COUNT": str(NIGHTLY_BULK_UPLOAD_LIMIT),
             "MAX_UPLOAD_SIZE_MB": str(NIGHTLY_UPLOAD_SIZE_MB),
+            "SMTP_HOST": "127.0.0.1",
+            "SMTP_PORT": str(mail.server_address[1]),
+            "SMTP_USER": "nightly@example.com",
+            "SMTP_PASSWORD": "nightly",
+            "SMTP_FROM_EMAIL": "nightly@example.com",
+            "SMTP_USE_TLS": "false",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
-            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
+            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port},{mail.server_address[1]}",
             "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
         }
@@ -438,6 +574,9 @@ def server():
             stub.shutdown()
             stub.server_close()
             stub_thread.join()
+            mail.shutdown()
+            mail.server_close()
+            mail_thread.join()
             if database_created:
                 asyncio.run(
                     database_command(database_url, f'DROP DATABASE "{database_name}" WITH (FORCE)')
@@ -447,20 +586,29 @@ def server():
 
 
 @pytest.fixture
-def local_ai(server):
-    if os.environ.get("NIGHTLY_SERVER_URL"):
-        pytest.skip("Needs the local AI stand-in")
-    address = f"http://127.0.0.1:{AIHandler.port}/control"
-    yield address
-    httpx.post(f"{address}/release", timeout=5, trust_env=False).raise_for_status()
+def notification_stub(server):
+    return stub_address
+
+
+@pytest.fixture
+def local_ai(notification_stub):
+    yield notification_stub
+    httpx.post(f"{notification_stub}/release", timeout=5, trust_env=False).raise_for_status()
     httpx.post(
-        f"{address}/release", json={"gate": "second"}, timeout=5, trust_env=False
+        f"{notification_stub}/release", json={"gate": "second"}, timeout=5, trust_env=False
     ).raise_for_status()
     httpx.post(
-        f"{address}/background", json={"status": 200}, timeout=5, trust_env=False
+        f"{notification_stub}/background", json={"status": 200}, timeout=5, trust_env=False
     ).raise_for_status()
     httpx.post(
-        f"{address}/product", json={"status": 200}, timeout=5, trust_env=False
+        f"{notification_stub}/product", json={"status": 200}, timeout=5, trust_env=False
     ).raise_for_status()
-    httpx.post(f"{address}/decision", json=[], timeout=5, trust_env=False).raise_for_status()
-    httpx.post(address, json=[], timeout=5, trust_env=False).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/decision", json=[], timeout=5, trust_env=False
+    ).raise_for_status()
+    httpx.post(
+        f"{notification_stub}/reply",
+        json={"content": "{}", "failures": 0},
+        timeout=5,
+        trust_env=False,
+    ).raise_for_status()

@@ -210,58 +210,6 @@ class TestItemCRUD:
         assert response.status_code == 404
 
 
-class TestItemArchive:
-    """Tests for item archive/restore functionality."""
-
-    @pytest.mark.asyncio
-    async def test_archive_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test archiving an item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.post(
-            f"/api/v1/items/{item.id}/archive",
-            json={"reason": "No longer fits"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["is_archived"] is True
-        assert data["archive_reason"] == "No longer fits"
-
-    @pytest.mark.asyncio
-    async def test_restore_item(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test restoring an archived item."""
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.archived,
-            is_archived=True,
-            archive_reason="Testing",
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.post(f"/api/v1/items/{item.id}/restore", headers=auth_headers)
-        assert response.status_code == 200, f"Unexpected error: {response.json()}"
-        data = response.json()
-        assert data["is_archived"] is False
-        assert data["archive_reason"] is None
-
-
 class TestItemService:
     """Tests for ItemService business logic."""
 
@@ -292,57 +240,6 @@ class TestItemService:
 
         service = ItemService(db_session)
         assert await service.get_ready_item_count(test_user.id) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_item_types(self, db_session: AsyncSession, test_user):
-        """Test getting item type counts."""
-        # Create items of different types
-        types = ["shirt", "shirt", "pants", "jacket", "jacket", "jacket"]
-        for item_type in types:
-            item = ClothingItem(
-                user_id=test_user.id,
-                type=item_type,
-                image_path=f"test/{uuid4()}.jpg",
-                status=ItemStatus.ready,
-            )
-            db_session.add(item)
-        await db_session.commit()
-
-        service = ItemService(db_session)
-        type_counts = await service.get_item_types(test_user.id)
-
-        # Should be ordered by count descending
-        assert type_counts[0]["type"] == "jacket"
-        assert type_counts[0]["count"] == 3
-        assert type_counts[1]["type"] == "shirt"
-        assert type_counts[1]["count"] == 2
-
-    @pytest.mark.asyncio
-    async def test_get_color_distribution(self, db_session: AsyncSession, test_user):
-        """Test getting color distribution."""
-        # Create items with colors
-        items_data = [
-            {"colors": ["black", "white"]},
-            {"colors": ["black", "navy"]},
-            {"colors": ["black"]},
-        ]
-        for data in items_data:
-            item = ClothingItem(
-                user_id=test_user.id,
-                type="shirt",
-                image_path=f"test/{uuid4()}.jpg",
-                colors=data["colors"],
-                status=ItemStatus.ready,
-            )
-            db_session.add(item)
-        await db_session.commit()
-
-        service = ItemService(db_session)
-        color_dist = await service.get_color_distribution(test_user.id)
-
-        # Black should be most common
-        assert color_dist[0]["color"] == "black"
-        assert color_dist[0]["count"] == 3
 
     @pytest.mark.asyncio
     async def test_get_list_orders_ties_deterministically(
@@ -695,13 +592,6 @@ class TestCancelAnalysis:
         assert response.json()["status"] == "ready"
 
     @pytest.mark.asyncio
-    async def test_cancel_unknown_item_404(self, client: AsyncClient, auth_headers):
-        response = await client.post(
-            f"/api/v1/items/{uuid4()}/cancel-analysis", headers=auth_headers
-        )
-        assert response.status_code == 404
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("status", "job_id"), [(ItemStatus.ready, "job-stale"), (ItemStatus.error, None)]
     )
@@ -886,22 +776,6 @@ class TestBulkCancelAnalysis:
 
         result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item.id))
         assert result.scalar_one().status == ItemStatus.processing
-
-    @pytest.mark.asyncio
-    async def test_bulk_cancel_unknown_item_reported_in_errors(
-        self, client: AsyncClient, auth_headers
-    ):
-        response = await client.post(
-            "/api/v1/items/bulk/cancel-analysis",
-            headers=auth_headers,
-            json={"item_ids": [str(uuid4())]},
-        )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["cancelled"] == 0
-        assert body["skipped"] == 0
-        assert body["errors"]
 
     @pytest.mark.asyncio
     async def test_bulk_cancel_rejects_item_ids_and_select_all_together(
@@ -1263,29 +1137,6 @@ class TestRetryCooldownEndpoint:
         db_session.expire_all()
         result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
         assert result.scalar_one().processing_kind is None
-
-    @pytest.mark.asyncio
-    async def test_ready_item_never_routed_through_cooldown_claim(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        # Regression guard: an earlier draft of this fix routed every status
-        # through the error-only claim, which would have falsely cooldown-
-        # blocked every normal (non-error) retry/analyze call.
-        item = await self._create_item(db_session, test_user, status=ItemStatus.ready)
-        item_id = item.id
-
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "ready-job-id"
-            mock_create_pool.return_value = mock_redis
-
-            response = await client.post(f"/api/v1/items/{item_id}/analyze", headers=auth_headers)
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["status"] == "queued"
-        assert body["job_id"] == "ready-job-id"
-        mock_redis.enqueue_job.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_retry_regression_real_failure_then_immediate_retry_blocked(

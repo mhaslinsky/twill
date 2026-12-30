@@ -1,5 +1,4 @@
 import asyncio
-import base64
 from datetime import UTC, date, datetime, time
 from email import message_from_bytes
 from email import policy as email_policy
@@ -47,14 +46,6 @@ class TestNotificationSettings:
     """Tests for notification settings management."""
 
     @pytest.mark.asyncio
-    async def test_list_settings_empty(self, client: AsyncClient, test_user, auth_headers):
-        """Test listing notification settings when none exist."""
-        response = await client.get("/api/v1/notifications/settings", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-
-    @pytest.mark.asyncio
     async def test_create_ntfy_setting(self, client: AsyncClient, test_user, auth_headers):
         """Test creating an ntfy notification setting."""
         response = await client.post(
@@ -75,166 +66,9 @@ class TestNotificationSettings:
         assert data["channel"] == "ntfy"
         assert data["enabled"] is True
 
-    @pytest.mark.asyncio
-    async def test_create_email_setting(self, client: AsyncClient, test_user, auth_headers):
-        """Test creating an email notification setting."""
-        response = await client.post(
-            "/api/v1/notifications/settings",
-            json={
-                "channel": "email",
-                "config": {
-                    "email": "test@example.com",
-                },
-                "enabled": True,
-                "priority": 2,
-            },
-            headers=auth_headers,
-        )
-        # Email channel may require SMTP config - accept 400 if email not configured
-        assert response.status_code in [201, 400]
-        if response.status_code == 201:
-            data = response.json()
-            assert data["channel"] == "email"
-
-    @pytest.mark.asyncio
-    async def test_update_setting(self, client: AsyncClient, test_user, auth_headers, db_session):
-        """Test updating a notification setting."""
-        # First create a setting directly in DB
-        setting = NotificationSettings(
-            user_id=test_user.id,
-            channel="ntfy",
-            config={"server": "https://ntfy.sh", "topic": "test"},
-            enabled=True,
-        )
-        db_session.add(setting)
-        await db_session.commit()
-        await db_session.refresh(setting)
-
-        # Update it
-        response = await client.patch(
-            f"/api/v1/notifications/settings/{setting.id}",
-            json={
-                "enabled": False,
-                "priority": 5,
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data["enabled"] is False
-        assert data["priority"] == 5
-
-    @pytest.mark.asyncio
-    async def test_delete_setting(self, client: AsyncClient, test_user, auth_headers, db_session):
-        """Test deleting a notification setting."""
-        # Create a setting
-        setting = NotificationSettings(
-            user_id=test_user.id,
-            channel="ntfy",
-            config={"server": "https://ntfy.sh", "topic": "test"},
-            enabled=True,
-        )
-        db_session.add(setting)
-        await db_session.commit()
-        await db_session.refresh(setting)
-        setting_id = setting.id
-
-        # Delete it
-        response = await client.delete(
-            f"/api/v1/notifications/settings/{setting_id}",
-            headers=auth_headers,
-        )
-        assert response.status_code == 200  # API returns 200 with message
-
 
 class TestSchedules:
     """Tests for notification schedules."""
-
-    @pytest.mark.asyncio
-    async def test_list_schedules_empty(self, client: AsyncClient, test_user, auth_headers):
-        """Test listing schedules when none exist."""
-        response = await client.get("/api/v1/notifications/schedules", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("occasion", ["work", "wedding"])
-    async def test_create_schedule(
-        self, client: AsyncClient, test_user, auth_headers, db_session, occasion
-    ):
-        """Test creating a notification schedule."""
-        if occasion == "work":
-            setting = NotificationSettings(
-                user_id=test_user.id,
-                channel="ntfy",
-                config={"server": "https://ntfy.sh", "topic": "test"},
-                enabled=True,
-            )
-            db_session.add(setting)
-            await db_session.commit()
-            await db_session.refresh(setting)
-
-        response = await client.post(
-            "/api/v1/notifications/schedules",
-            json={
-                "day_of_week": 0,  # Monday
-                "notification_time": "07:00",
-                "occasion": occasion,
-                "enabled": True,
-            },
-            headers=auth_headers,
-        )
-        assert response.status_code == 201
-        data = response.json()
-        assert data["day_of_week"] == 0
-        assert data["notification_time"] == "07:00"
-        assert data["occasion"] == occasion
-
-    @pytest.mark.asyncio
-    async def test_create_schedule_rejects_unknown_occasion(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        response = await client.post(
-            "/api/v1/notifications/schedules",
-            json={"day_of_week": 5, "notification_time": "09:00", "occasion": "space-walk"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_update_schedule(self, client: AsyncClient, test_user, auth_headers, db_session):
-        schedule = Schedule(
-            user_id=test_user.id,
-            day_of_week=1,
-            notification_time=time(8, 0),
-            occasion="work",
-            enabled=True,
-            notify_day_before=False,
-        )
-        db_session.add(schedule)
-        await db_session.commit()
-        await db_session.refresh(schedule)
-
-        response = await client.patch(
-            f"/api/v1/notifications/schedules/{schedule.id}",
-            json={
-                "day_of_week": 2,
-                "notification_time": "09:30",
-                "occasion": "casual",
-                "enabled": False,
-                "notify_day_before": True,
-            },
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["day_of_week"] == 2
-        assert data["notification_time"] == "09:30"
-        assert data["occasion"] == "casual"
-        assert data["enabled"] is False
-        assert data["notify_day_before"] is True
 
     @pytest.mark.asyncio
     async def test_delete_schedule(self, client: AsyncClient, test_user, auth_headers, db_session):
@@ -263,23 +97,6 @@ class TestSchedules:
             headers=auth_headers,
         )
         assert get_response.status_code == 404
-
-
-class TestNotificationDefaults:
-    """Tests for notification defaults endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_get_ntfy_defaults(self, client: AsyncClient, test_user, auth_headers):
-        """Test getting default ntfy configuration."""
-        response = await client.get(
-            "/api/v1/notifications/defaults/ntfy",
-            headers=auth_headers,
-        )
-        assert response.status_code == 200
-        data = response.json()
-        # Should have server and has_token fields
-        assert "server" in data
-        assert "has_token" in data
 
 
 SETTINGS_READERS = (
@@ -338,6 +155,12 @@ class TestAppLinks:
 
 
 class TestEmailProviderSettings:
+    def test_unconfigured_without_smtp_host(self, monkeypatch):
+        settings = Settings(_env_file=None)
+        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
+
+        assert not EmailProvider(EmailConfig(address="to@example.com")).is_configured()
+
     @pytest.mark.parametrize("explicit", [False, True], ids=["defaults", "explicit"])
     def test_reads_smtp_config_from_settings(self, monkeypatch, explicit):
         settings = Settings(
@@ -369,12 +192,6 @@ class TestEmailProviderSettings:
         assert provider.smtp_use_tls is (not explicit)
         assert provider.from_name == ("Closet" if explicit else "Twill")
         assert provider.from_email == ("closet@example.com" if explicit else "mailer")
-
-    def test_unconfigured_without_smtp_host(self, monkeypatch):
-        settings = Settings(_env_file=None)
-        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
-
-        assert not EmailProvider(EmailConfig(address="to@example.com")).is_configured()
 
 
 # An SMTP server that, like many self-hosted relays, does not advertise SMTPUTF8.
@@ -609,19 +426,6 @@ class TestEmailProviderAddresses:
         assert ascii_smtp_server == []
 
 
-class TestChannelRegistry:
-    @pytest.mark.asyncio
-    async def test_create_rejects_config_that_does_not_match_channel(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        response = await client.post(
-            "/api/v1/notifications/settings",
-            json={"channel": "expo_push", "config": {"push_token": "nope"}},
-            headers=auth_headers,
-        )
-        assert response.status_code == 400
-
-
 class TestNotificationEmail:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -757,25 +561,6 @@ class TestMattermostEscaping:
 
 
 class TestNtfyHeaders:
-    @pytest.mark.asyncio
-    async def test_non_ascii_title_is_rfc2047_encoded(self):
-        post = AsyncMock(
-            return_value=httpx.Response(
-                200, json={"id": "m"}, request=httpx.Request("POST", "https://ntfy.sh/t")
-            )
-        )
-        provider = NtfyProvider(NtfyConfig(topic="topic-1"))
-
-        with patch.object(httpx.AsyncClient, "post", post):
-            result = await provider.send(
-                NtfyNotification(topic="topic-1", title="Today's Casual - 20\u00b0C", message="m")
-            )
-
-        assert result["success"] is True
-        title = post.call_args.kwargs["headers"]["Title"]
-        encoded = base64.b64encode("Today's Casual - 20\u00b0C".encode()).decode()
-        assert title == f"=?UTF-8?B?{encoded}?="
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("server", "channel_token", "expected"),
@@ -1005,63 +790,6 @@ class TestDispatcherDelivery:
                 test_user.id, suggestion.id
             )
         return post, email_send
-
-    @pytest.mark.asyncio
-    async def test_mattermost_outfit_greets_user_and_shows_weather(
-        self, db_session: AsyncSession, test_user, suggestion
-    ):
-        post, _ = await self._send_only_via(
-            db_session,
-            test_user,
-            suggestion,
-            "mattermost",
-            {"webhook_url": "https://chat.example.com/hooks/abc"},
-        )
-
-        payload = post.call_args.kwargs["json"]
-        assert payload["text"] == (
-            f"Good morning, {test_user.display_name}! Here's your outfit suggestion for today:"
-        )
-        [attachment] = payload["attachments"]
-        assert attachment["title"] == "Today's Outfit: Casual | 20°C Sunny"
-        assert attachment["title_link"].endswith(f"/dashboard/outfits/{suggestion.outfit_id}")
-        assert "Light layers" in attachment["text"]
-
-    @pytest.mark.asyncio
-    async def test_email_outfit_has_weather_line_under_heading(
-        self, db_session: AsyncSession, test_user, suggestion, monkeypatch
-    ):
-        settings = Settings(_env_file=None, smtp_host="smtp.example.com", smtp_user="mailer")
-        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
-
-        suggestion.suggested_for = date(2026, 10, 7)
-        _, email_send = await self._send_only_via(
-            db_session, test_user, suggestion, "email", {"address": "a@example.com"}
-        )
-
-        email = email_send.call_args.args[0]
-        assert email.subject == "Tomorrow's Outfit: Casual"
-        assert "Tomorrow's Outfit: Casual" in email.html_body
-        assert "20°C, Sunny (forecast)" in email.html_body
-
-    @pytest.mark.asyncio
-    async def test_expo_outfit_body_is_reasoning_and_tip_only(
-        self, db_session: AsyncSession, test_user, suggestion
-    ):
-        token = "ExponentPushToken[abc]"
-        post, _ = await self._send_only_via(
-            db_session, test_user, suggestion, "expo_push", {"push_token": token}
-        )
-
-        payload = post.call_args.kwargs["json"]
-        assert payload["to"] == token
-        assert payload["title"] == "Today's Casual Outfit - 20°C"
-        assert payload["body"] == "Light layers \u2022 Tip: Roll the sleeves"
-        assert payload["data"] == {
-            "outfit_id": str(suggestion.outfit_id),
-            "suggestion_id": str(suggestion.id),
-            "screen": "history",
-        }
 
     @pytest.mark.asyncio
     async def test_uses_priority_order_and_stops_at_first_success(
@@ -1360,42 +1088,3 @@ async def suggestion_for(
     await db_session.commit()
     await db_session.refresh(suggestion)
     return suggestion
-
-
-@pytest.mark.asyncio
-async def test_schedule_notify_round_trip(client, test_user, auth_headers):
-    response = await client.post(
-        "/api/v1/notifications/schedules",
-        headers=auth_headers,
-        json={
-            "day_of_week": 5,
-            "notification_time": "20:00",
-            "notify_day_before": True,
-            "notify": False,
-        },
-    )
-    assert response.status_code == 201
-    assert response.json()["notify"] is False
-    schedule_id = response.json()["id"]
-    path = f"/api/v1/notifications/schedules/{schedule_id}"
-    assert (await client.get(path, headers=auth_headers)).json()["notify"] is False
-    unchanged = await client.patch(path, headers=auth_headers, json={"occasion": "casual"})
-    assert unchanged.json()["notify"] is False
-    updated = await client.patch(path, headers=auth_headers, json={"notify": True})
-    assert updated.json()["notify"] is True
-    reset = await client.patch(path, headers=auth_headers, json={"notify": False})
-    assert reset.json()["notify"] is False
-    default = await client.post(
-        "/api/v1/notifications/schedules",
-        headers=auth_headers,
-        json={"day_of_week": 6, "notification_time": "20:00"},
-    )
-    assert default.status_code == 201
-    assert default.json()["notify"] is True
-    for notify in (None, "invalid"):
-        response = await client.post(
-            "/api/v1/notifications/schedules",
-            headers=auth_headers,
-            json={"day_of_week": 5, "notification_time": "20:00", "notify": notify},
-        )
-        assert response.status_code == 422

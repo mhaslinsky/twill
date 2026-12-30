@@ -9,7 +9,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from conftest import NIGHTLY_BULK_ACTION_LIMIT, NIGHTLY_BULK_UPLOAD_LIMIT, NIGHTLY_UPLOAD_SIZE_MB
+from conftest import (
+    HANG_CEILING,
+    NIGHTLY_BULK_ACTION_LIMIT,
+    NIGHTLY_BULK_UPLOAD_LIMIT,
+    NIGHTLY_UPLOAD_SIZE_MB,
+)
 from PIL import Image, ImageDraw
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, make_outfit, request, wear
@@ -41,7 +46,7 @@ def orientation_photo(color):
 
 
 def wait_for_ready(client, path):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         item = request(client, "GET", path)
         if "item" in item:
@@ -54,7 +59,7 @@ def wait_for_ready(client, path):
 
 
 def wait_for_error(client, item_id):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         item = request(client, "GET", f"/items/{item_id}")
         if item["status"] == "error":
@@ -65,7 +70,7 @@ def wait_for_error(client, item_id):
 
 
 def wait_for_progress(client, condition):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         progress = request(client, "GET", "/items/tagging-progress")
         if condition(progress):
@@ -87,7 +92,7 @@ def displayed_photo(client, item, field="image_url"):
 
 
 def wait_for_photo_changes(client, items, previous, count):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         current = [request(client, "GET", f"/items/{item['id']}") for item in items]
         assert all(item["status"] != "error" for item in current), current
@@ -99,7 +104,7 @@ def wait_for_photo_changes(client, items, previous, count):
 
 
 def set_ai_replies(address, replies):
-    response = httpx.post(address, json=replies, timeout=5, trust_env=False)
+    response = httpx.post(f"{address}/reply", json={"replies": replies}, timeout=5, trust_env=False)
     response.raise_for_status()
 
 
@@ -108,7 +113,7 @@ def set_decision_replies(address, replies):
 
 
 def wait_for_calls(client, item_id, count):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         calls = [
             call
@@ -155,7 +160,7 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
         f"{local_ai}/background", json={"status": 503, "hold": True}, timeout=5, trust_env=False
     ).raise_for_status()
     job = request(account, "POST", f"/items/{blocking['id']}/remove-background", json={})
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         if httpx.get(f"{local_ai}/background", timeout=5, trust_env=False).json()["started"]:
             break
@@ -338,7 +343,7 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
         assert request(account, "POST", f"/items/{piece['id']}/analyze")["status"] == "queued"
         analyzed = wait_for_ready(account, f"/items/{piece['id']}")
         assert analyzed["type"] == "shirt"
-        seen = httpx.get(local_ai, timeout=5, trust_env=False)
+        seen = httpx.get(f"{local_ai}/ai-inputs", timeout=5, trust_env=False)
         seen.raise_for_status()
         encoded = seen.json()["images"][0].split(",", 1)[1]
         sent = Image.open(BytesIO(base64.b64decode(encoded))).convert("RGB")
@@ -431,7 +436,7 @@ def test_add_and_rotate_photo(account, local_ai, server):
     assert request(account, "GET", "/items")["total"] == 1
     detection = request(account, "POST", f"/items/{item_id}/detect-garments")
     assert detection["garments"] == []
-    set_ai_replies(local_ai, [{"status": 503}])
+    set_ai_replies(local_ai, [{"status": 503}] * 2)
     unavailable = request(account, "POST", f"/items/{item_id}/detect-garments", expected=502)
     assert unavailable["detail"] == "The AI service could not be reached"
     boxes = [
@@ -608,8 +613,8 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         assert request(account, "POST", f"/items/{failed['id']}/analyze")["status"] == "queued"
         assert wait_for_ready(account, f"/items/{failed['id']}")["type"] == "shirt"
     for color, failures in (
-        ("maroon", [{"status": 503}, {"status": 503}]),
-        ("olive", [{"content": "", "finish_reason": "length"}, {"status": 503}]),
+        ("maroon", [{"status": 503}] * 4),
+        ("olive", [{"content": "", "finish_reason": "length"}, {"status": 503}, {"status": 503}]),
     ):
         set_ai_replies(
             local_ai,
@@ -626,7 +631,10 @@ def test_import_photos_and_complete_analysis(account, local_ai):
             account,
             lambda progress: (
                 progress["queued"] == 1
-                and len(httpx.get(local_ai, timeout=5, trust_env=False).json()["prompts"]) >= 2
+                and len(
+                    httpx.get(f"{local_ai}/ai-inputs", timeout=5, trust_env=False).json()["prompts"]
+                )
+                >= 2
             ),
         )
         pending_retry = request(account, "GET", f"/items/{retrying['id']}")
@@ -667,7 +675,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     calls = wait_for_calls(account, single["id"], 2)
     assert len(calls) == 2
     assert {call["feature"] for call in calls} == {"item_tagging", "item_description"}
-    prompts = httpx.get(local_ai, timeout=5, trust_env=False)
+    prompts = httpx.get(f"{local_ai}/ai-inputs", timeout=5, trust_env=False)
     prompts.raise_for_status()
     assert "German" not in prompts.json()["prompts"][0]
     assert "German" in prompts.json()["prompts"][1]
@@ -759,6 +767,8 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     request(
         account, "POST", "/items/bulk", expected=400, files=files, data={"upload_keys": "only-one"}
     )
+    initial_preferences = request(account, "GET", "/users/me/preferences")
+    assert initial_preferences["wash_intervals"].get("socks") != 2
     preferences = request(
         account, "PATCH", "/users/me/preferences", json={"wash_intervals": {"socks": 2}}
     )
@@ -777,13 +787,13 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     for color, replies, field, expected in (
         (
             "navy",
-            [{"content": '{"type":"kimono"}'}, {"status": 500}],
+            [{"content": '{"type":"kimono"}'}, {"status": 500}, {"status": 500}],
             "ai_unrecognized_type",
             "kimono",
         ),
         (
             "white",
-            [{"content": '{"subtype":"maxi"}'}, {"status": 500}],
+            [{"content": '{"subtype":"maxi"}'}, {"status": 500}, {"status": 500}],
             "subtype",
             "maxi",
         ),
@@ -817,7 +827,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     )
     set_ai_replies(
         local_ai,
-        [{"error": "unavailable"}, {"error": "unavailable"}, {"content": "A blue shirt"}],
+        [{"error": "unavailable"}] * 4 + [{"content": "A blue shirt"}],
     )
     uploaded = request(
         account,
@@ -828,8 +838,8 @@ def test_import_photos_and_complete_analysis(account, local_ai):
     )
     partial = wait_for_ready(account, f"/items/{uploaded['id']}")
     assert partial["ai_description"] == "A blue shirt"
-    calls = wait_for_calls(account, uploaded["id"], 3)
-    assert len(calls) == 3
+    calls = wait_for_calls(account, uploaded["id"], 5)
+    assert len(calls) == 5
     description = next(call for call in calls if call["feature"] == "item_description")
     assert description["previous_call_id"] is description["fallback_reason"] is None
     request(account, "PATCH", "/users/me/preferences", json={"ai_endpoints": []})
@@ -853,7 +863,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
             files={"image": (f"turned.{extension}", buffer.getvalue(), media_type)},
         )
         wait_for_ready(account, f"/items/{uploaded['id']}")
-        seen = httpx.get(local_ai, timeout=5, trust_env=False)
+        seen = httpx.get(f"{local_ai}/ai-inputs", timeout=5, trust_env=False)
         seen.raise_for_status()
         encoded = seen.json()["images"][0].split(",", 1)[1]
         sent = Image.open(BytesIO(base64.b64decode(encoded))).convert("RGB")
@@ -951,7 +961,7 @@ def test_wishlist_to_wardrobe(account, local_ai):
         data={"metadata": json.dumps({"name": "Coat", "price": "49.95", "currency": "USD"})},
     )
     item_id = saved["item"]["id"]
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         pending = request(account, "GET", f"/considering/{item_id}")["item"]
         if pending["ai_started_at"] is not None:

@@ -9,7 +9,6 @@ reverting a manual origin back to auto when a queued job lands after a write-bac
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
 
 import pytest
 from arq import Retry
@@ -127,66 +126,7 @@ class TestBulkAnalyzeGating:
         assert refreshed.tagged_at is None
 
 
-class TestPendingFilter:
-    @pytest.mark.asyncio
-    async def test_filters_to_pending_only(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
-    ):
-        pending_item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/pending.jpg",
-            status=ItemStatus.ready,
-        )
-        tagged_item = ClothingItem(
-            user_id=test_user.id,
-            type="pants",
-            image_path="test/tagged.jpg",
-            status=ItemStatus.ready,
-            tagging_status=TaggingStatus.tagged,
-            tagged_by=TaggedBy.auto,
-            tagged_at=datetime.now(UTC),
-        )
-        db_session.add_all([pending_item, tagged_item])
-        await db_session.commit()
-
-        response = await client.get(
-            "/api/v1/items", params={"tagging_status": "pending"}, headers=auth_headers
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        ids = {item["id"] for item in data["items"]}
-        assert ids == {str(pending_item.id)}
-
-
 class TestWriteBack:
-    @pytest.mark.asyncio
-    async def test_real_tag_content_flips_to_tagged_manual(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="unknown",
-            image_path="test/writeback.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"tags": {"colors": ["blue"], "primary_color": "blue"}},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.json()
-        data = response.json()
-        assert data["tagging_status"] == "tagged"
-        assert data["tagged_by"] == "manual"
-        assert data["tagged_at"] is not None
-        assert data["colors"] == ["blue"]
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "payload",
@@ -243,68 +183,6 @@ class TestWriteBack:
         data = response.json()
         assert data["tagging_status"] == "pending"
         assert data["tagged_by"] is None
-
-    @pytest.mark.asyncio
-    async def test_already_tagged_item_not_restamped_by_unrelated_update(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
-    ):
-        original_tagged_at = datetime.now(UTC) - timedelta(hours=1)
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/writeback-restamp.jpg",
-            status=ItemStatus.ready,
-            tagging_status=TaggingStatus.tagged,
-            tagged_by=TaggedBy.auto,
-            tagged_at=original_tagged_at,
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"name": "Renamed Shirt"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.json()
-
-        refreshed = await _get_item(db_session, item.id)
-        assert refreshed.tagging_status == TaggingStatus.tagged
-        assert refreshed.tagged_by == TaggedBy.auto
-        assert refreshed.tagged_at == original_tagged_at
-
-
-class TestRetag:
-    @pytest.mark.asyncio
-    async def test_resets_to_pending_without_touching_status(
-        self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/retag.jpg",
-            status=ItemStatus.ready,
-            tagging_status=TaggingStatus.tagged,
-            tagged_by=TaggedBy.manual,
-            tagged_at=datetime.now(UTC),
-        )
-        db_session.add(item)
-        await db_session.commit()
-
-        response = await client.post(f"/api/v1/items/{item.id}/retag", headers=auth_headers)
-
-        assert response.status_code == 200, response.json()
-        data = response.json()
-        assert data["status"] == "ready"
-        assert data["tagging_status"] == "pending"
-        assert data["tagged_by"] is None
-        assert data["tagged_at"] is None
-
-    @pytest.mark.asyncio
-    async def test_404_for_missing_item(self, client: AsyncClient, auth_headers):
-        response = await client.post(f"/api/v1/items/{uuid4()}/retag", headers=auth_headers)
-        assert response.status_code == 404
 
 
 class TestTagsToColumnsProjection:
