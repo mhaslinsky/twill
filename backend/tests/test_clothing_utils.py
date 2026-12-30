@@ -423,6 +423,17 @@ def test_pinned_layer_conflict_drops_extra_unpinned_outerwear():
     ) == [overshirt, hoodie, tee]
 
 
+@pytest.mark.parametrize("full_body", ["dress", "jumpsuit"])
+@pytest.mark.parametrize("layer", ["cardigan", "hoodie"])
+def test_a_full_body_garment_covers_the_base_under_a_layer(full_body, layer):
+    one_piece, over, tee = _ids(3)
+    types = {one_piece: full_body, over: layer, tee: "t-shirt"}
+    assert repair_top_layers([one_piece, over], [tee, one_piece, over], types, {}) == [
+        one_piece,
+        over,
+    ]
+
+
 def test_repair_uses_rank_order_instead_of_type_map_insertion_order():
     overshirt, polo, lower_ranked, best = _ids(4)
     types = {overshirt: "shirt", polo: "polo", lower_ranked: "t-shirt", best: "t-shirt"}
