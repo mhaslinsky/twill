@@ -27,6 +27,7 @@ GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
 HANG_CEILING = 90
+NIGHTLY_BULK_LIMIT = 25
 executed_journeys = 0
 stub_address = None
 
@@ -314,6 +315,7 @@ def server():
             "AI_IMAGE_MODEL": "nightly",
             "AI_PREVIEW_MODEL": "nightly",
             "AI_API_KEY": "nightly",
+            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
             "SMTP_HOST": "127.0.0.1",
             "SMTP_PORT": str(mail.server_address[1]),
             "SMTP_USER": "nightly@example.com",

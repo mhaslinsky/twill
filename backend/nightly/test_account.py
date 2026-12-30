@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from conftest import HANG_CEILING
+from conftest import HANG_CEILING, NIGHTLY_BULK_LIMIT
 from PIL import Image
 from test_journeys import (
     add_piece,
@@ -22,8 +22,6 @@ from test_journeys import (
     state,
     wear,
 )
-
-from app.config import get_settings
 
 
 @pytest.mark.local_only
@@ -218,15 +216,14 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
             changed = request(client, "PATCH", glasses_path, json={"type": kind})
             assert changed["type"] == kind and changed["always_in_preview"] is False
         request(client, "DELETE", glasses_path, expected=204)
-        limit = get_settings().max_bulk_action_count
         refused = request(
             client,
             "POST",
             "/outfits/bulk/delete",
             expected=400,
-            json={"outfit_ids": [str(uuid4()) for number in range(limit + 1)]},
+            json={"outfit_ids": [str(uuid4()) for number in range(NIGHTLY_BULK_LIMIT + 1)]},
         )
-        assert str(limit) in refused["detail"]
+        assert str(NIGHTLY_BULK_LIMIT) in refused["detail"]
         unfamiliar = add_piece(client, "unknown", label="unfamiliar")
         reply = {
             "type": "culottes",
