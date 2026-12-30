@@ -277,7 +277,7 @@ pytest --cov=app
 pytest tests/test_items.py
 
 # Run specific test
-pytest tests/test_items.py::TestItemList::test_list_items_empty
+pytest tests/test_items.py::TestItemList::test_list_items_pagination
 ```
 
 ### Frontend Tests
