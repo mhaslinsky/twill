@@ -263,6 +263,9 @@ def test_edit_archive_restore_and_view_analytics(server, notification_stub):
         assert tagged["tags"]["source_url"] == "https://example.invalid/shirt"
         assert tagged["pattern"] == tagged["tags"]["pattern"] == "striped"
         assert tagged["style"] == tagged["tags"]["style"] == ["casual"]
+        reloaded = state(client, shirt)
+        assert reloaded["pattern"] == reloaded["tags"]["pattern"] == "striped"
+        assert reloaded["style"] == reloaded["tags"]["style"] == ["casual"]
         pending = request(client, "GET", "/items", params={"tagging_status": "pending"})
         assert {item["id"] for item in pending["items"]} == {pieces[1]["id"]}
         retagged = request(client, "POST", path + "/retag")
