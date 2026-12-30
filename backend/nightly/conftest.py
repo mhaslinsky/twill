@@ -1,8 +1,10 @@
 import asyncio
+import base64
 import json
 import os
 import re
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -10,6 +12,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 from uuid import uuid4
@@ -17,13 +20,17 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from PIL import Image
 from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
+HANG_CEILING = 90
+NIGHTLY_BULK_LIMIT = 25
 executed_journeys = 0
+stub_address = None
 
 
 def pytest_configure(config):
@@ -79,10 +86,14 @@ class AIHandler(BaseHTTPRequestHandler):
                 return
             self.respond([{"lat": "48.8566", "lon": "2.3522", "display_name": "Paris"}])
             return
-        if path in ("/forecast", "/forecast-result"):
+        if path == "/forecast-result" or (
+            path == "/v1/forecast"
+            and parse_qs(urlsplit(self.path).query).get("latitude")
+            in (["40.71"], ["40.72"], ["48.123"], ["48.8566"])
+        ):
             today = datetime.now(UTC).date()
             query = parse_qs(urlsplit(self.path).query)
-            if path == "/forecast" and query.get("latitude") == ["48.123"]:
+            if path == "/v1/forecast" and query.get("latitude") == ["48.123"]:
                 self.send_response(307)
                 self.send_header(
                     "Location",
@@ -132,10 +143,102 @@ class AIHandler(BaseHTTPRequestHandler):
                 }
             )
             return
+        if urlsplit(self.path).path == "/v1/forecast":
+            today = datetime.now(UTC).date()
+            dates = [(today + timedelta(days=offset)).isoformat() for offset in range(2)]
+            hours = [f"{day}T{hour:02d}:00" for day in dates for hour in range(24)]
+            temperatures = [float(hour) for _day in dates for hour in range(24)]
+            self.respond(
+                {
+                    "current": {"time": f"{dates[0]}T00:00", "temperature_2m": 12},
+                    "daily": {
+                        "time": dates,
+                        "temperature_2m_min": [5, 5],
+                        "temperature_2m_max": [20, 20],
+                        "weather_code": [0, 0],
+                    },
+                    "hourly": {
+                        "time": hours,
+                        "temperature_2m": temperatures,
+                        "apparent_temperature": [value - 1 for value in temperatures],
+                    },
+                }
+            )
+            return
+        if self.path == "/deliveries":
+            self.respond(self.server.deliveries)
+            return
+        if self.path == "/pushes":
+            self.respond(self.server.pushes)
+            return
+        if self.path == "/mail":
+            self.respond(self.server.mail)
+            return
+        if self.path == "/messages":
+            self.respond(self.server.messages)
+            return
+        if self.path == "/ai-events":
+            self.respond(self.server.ai_events)
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/reply":
+            config = json.loads(body)
+            self.server.ai_reply = config["content"]
+            self.server.ai_failures = config["failures"]
+            self.server.ai_events = []
+            self.respond({"ok": True})
+            return
+        if self.path == "/hold":
+            self.server.ai_release.clear()
+            self.respond({"ok": True})
+            return
+        if self.path == "/release":
+            self.server.ai_release.set()
+            self.respond({"ok": True})
+            return
+        if self.path == "/nightly-notifications":
+            self.server.messages.append(body.decode())
+            self.server.deliveries.append(
+                {
+                    "body": body.decode(),
+                    "title": self.headers.get("Title"),
+                    "click": self.headers.get("Click"),
+                }
+            )
+        elif self.path in ("/hooks/nightly", "/--/api/v2/push/send"):
+            self.server.pushes.append({"path": self.path, "payload": json.loads(body)})
+            self.respond({"data": {"status": "ok", "id": "nightly"}})
+            return
+        elif self.path.startswith("/v1beta/models/"):
+            picture = BytesIO()
+            Image.new("RGB", (600, 600), "purple").save(picture, format="JPEG")
+            image = base64.b64encode(picture.getvalue()).decode()
+            self.respond(
+                {"candidates": [{"content": {"parts": [{"inlineData": {"data": image}}]}}]}
+            )
+            return
+        elif self.path.startswith("/v1/"):
+            if not self.server.ai_release.wait(HANG_CEILING):
+                self.send_error(503, "AI stand-in was not released")
+                return
+            if self.server.ai_failures:
+                self.server.ai_failures -= 1
+                self.server.ai_events.append(503)
+                self.send_error(503, "Temporary stand-in failure")
+                return
+            self.server.ai_events.append(200)
+        content = (
+            self.dynamic_reply(body)
+            if self.server.ai_reply == "__suggest_dynamic__"
+            else self.server.ai_reply
+        )
+        self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+
+    def dynamic_reply(self, body):
+        payload = json.loads(body)
         prompt = "\n".join(
             message.get("content", "")
             for message in payload.get("messages", [])
@@ -291,7 +394,7 @@ class AIHandler(BaseHTTPRequestHandler):
             )
         else:
             content = json.dumps({"items": numbers}) if numbers else "{}"
-        self.respond({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+        return content
 
     def respond(self, payload):
         body = json.dumps(payload).encode()
@@ -300,6 +403,31 @@ class AIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+class MailHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"220 nightly ESMTP\r\n")
+        while line := self.rfile.readline():
+            verb = line.split(b" ", 1)[0].strip().upper()
+            if verb == b"EHLO":
+                self.wfile.write(b"250-nightly\r\n250 AUTH PLAIN\r\n")
+            elif verb == b"AUTH":
+                self.wfile.write(b"235 accepted\r\n")
+            elif verb == b"DATA":
+                self.wfile.write(b"354 send message\r\n")
+                content = []
+                while (line := self.rfile.readline()) != b".\r\n":
+                    if not line:
+                        return
+                    content.append(line)
+                self.server.mail.append(b"".join(content).decode("utf-8"))
+                self.wfile.write(b"250 queued\r\n")
+            elif verb == b"QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"250 ok\r\n")
 
 
 def unused_port():
@@ -319,7 +447,7 @@ async def database_command(database_url, statement):
 
 
 def wait_until_ready(address, processes, log_file):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     with httpx.Client(timeout=1, trust_env=False) as client:
         while time.monotonic() < deadline:
             if any(process.poll() is not None for process in processes):
@@ -337,6 +465,7 @@ def wait_until_ready(address, processes, log_file):
 
 @pytest.fixture(scope="session")
 def server():
+    global stub_address
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
         parsed = urlsplit(supplied)
@@ -379,8 +508,23 @@ def server():
     with tempfile.TemporaryDirectory(prefix="wardrowbe-nightly-") as temporary:
         directory = Path(temporary)
         stub = ThreadingHTTPServer(("127.0.0.1", 0), AIHandler)
+        stub.messages = []
+        stub.deliveries = []
+        stub.pushes = []
+        stub.mail = []
+        stub.ai_reply = "{}"
+        stub.ai_failures = 0
+        stub.ai_events = []
+        stub.ai_release = threading.Event()
+        stub.ai_release.set()
+        stub_address = f"http://127.0.0.1:{stub.server_port}"
         stub_thread = threading.Thread(target=stub.serve_forever, daemon=True)
         stub_thread.start()
+        mail = socketserver.ThreadingTCPServer(("127.0.0.1", 0), MailHandler)
+        mail.daemon_threads = True
+        mail.mail = stub.mail
+        mail_thread = threading.Thread(target=mail.serve_forever, daemon=True)
+        mail_thread.start()
         port = unused_port()
         address = f"http://127.0.0.1:{port}"
         denied = directory / "blocked.txt"
@@ -396,11 +540,22 @@ def server():
             "DEBUG": "true",
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
+            "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
+            "AI_IMAGE_MODEL": "nightly",
+            "AI_PREVIEW_MODEL": "nightly",
+            "AI_API_KEY": "nightly",
+            "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
+            "SMTP_HOST": "127.0.0.1",
+            "SMTP_PORT": str(mail.server_address[1]),
+            "SMTP_USER": "nightly@example.com",
+            "SMTP_PASSWORD": "nightly",
+            "SMTP_FROM_EMAIL": "nightly@example.com",
+            "SMTP_USE_TLS": "false",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
-            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
+            "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port},{mail.server_address[1]}",
             "NIGHTLY_AI_PORT": str(stub.server_port),
             "NIGHTLY_BLOCKED_CONNECTIONS": str(denied),
         }
@@ -474,9 +629,17 @@ def server():
             stub.shutdown()
             stub.server_close()
             stub_thread.join()
+            mail.shutdown()
+            mail.server_close()
+            mail_thread.join()
             if database_created:
                 asyncio.run(
                     database_command(database_url, f'DROP DATABASE "{database_name}" WITH (FORCE)')
                 )
             if denied.exists():
                 pytest.fail(denied.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def notification_stub(server):
+    return stub_address

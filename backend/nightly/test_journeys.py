@@ -209,6 +209,12 @@ def test_standalone_piece_wear(server):
         assert "outfit" not in history[0]
         assert request(client, "GET", "/wears")["total"] == 0
         assert state(client, piece)["wear_count"] == 1
+        _, outfit = create_outfit(client)
+        for days in (1, 2):
+            worn_on = (datetime.fromisoformat(day).date() - timedelta(days=days)).isoformat()
+            wear(client, outfit, worn_on)
+        assert state(client, piece)["wear_count"] == 1
+        assert request(client, "GET", "/analytics")["wardrobe"]["total_wears"] == 2
 
 
 @pytest.mark.no_ai

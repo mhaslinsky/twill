@@ -4,10 +4,27 @@ from threading import Event
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from test_journeys import add_piece, make_outfit, new_account, request
 
 pytest_plugins = ("test_journeys",)
+
+
+@pytest.fixture(autouse=True)
+def suggestion_replies(notification_stub):
+    def set_reply(content):
+        response = httpx.post(
+            f"{notification_stub}/reply",
+            json={"content": content, "failures": 0},
+            timeout=30,
+            trust_env=False,
+        )
+        response.raise_for_status()
+
+    set_reply("__suggest_dynamic__")
+    yield
+    set_reply("{}")
 
 
 @pytest.mark.no_ai

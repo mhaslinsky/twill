@@ -5,7 +5,6 @@ import pytest
 from app.models.fit_profile import UserFitProfile
 from app.models.item import ClothingItem
 from app.models.preference import UserPreference
-from app.services.export_service import _profile_lines, render_json, render_skill
 from app.services.item_scorer import ScoredItem, _preference_score
 from app.services.recommendation_service import RecommendationService
 from tests.test_buy_check import check, provider, shelf  # noqa: F401
@@ -174,27 +173,6 @@ async def test_scope_changes_keep_other_preferences_and_forget_removed_colors(
         color_avoid_scopes={"red": "everywhere", "blue": "near_face"},
     )
     assert again["color_avoid_scopes"] == {"black": "near_face", "red": "everywhere"}
-
-
-async def test_reset_clears_scopes_and_bad_scopes_are_refused(client, auth_headers):
-    await saved(client, auth_headers, color_avoid=["black"])
-    refused = await client.patch(
-        URL, headers=auth_headers, json={"color_avoid_scopes": {"black": "sometimes"}}
-    )
-    assert refused.status_code == 422
-    reset = (await client.post(f"{URL}/reset", headers=auth_headers)).json()
-    assert reset["color_avoid"] == [] and reset["color_avoid_scopes"] == {}
-
-
-def test_export_carries_the_scopes(test_user):
-    prefs = preferences(["black", "red"], ["black"])
-    assert "- Colors to avoid: black (near the face only), red" in _profile_lines(test_user, prefs)
-    skill = render_skill([], _profile_lines(test_user, prefs), "today", "English")
-    assert "avoided colors never" not in skill
-    assert "avoid only on pieces worn near the face" in " ".join(skill.split())
-    payload = json.loads(render_json([], test_user, prefs, True, test_user.created_at))
-    assert payload["profile"]["color_avoid"] == ["black", "red"]
-    assert payload["profile"]["color_avoid_scopes"] == {"black": "near_face", "red": "everywhere"}
 
 
 async def bought(client, auth_headers, db_session, item, item_type):

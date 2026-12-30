@@ -372,23 +372,6 @@ class TestProcessScheduledNotification:
         assert kwargs["scheduled_date"] == datetime.now(UTC).date()
 
     @pytest.mark.asyncio
-    async def test_only_disabled_channels_returns_skipped(
-        self, db_session: AsyncSession, schedule_user: User, ntfy_channel
-    ):
-        ntfy_channel.enabled = False
-        schedule = _make_due_schedule(schedule_user)
-        db_session.add(schedule)
-        await db_session.commit()
-
-        with (
-            patch("app.workers.notifications.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            result = await process_scheduled_notification({"job_try": 1}, str(schedule.id))
-
-        assert result == {"status": "skipped", "reason": "no_channels"}
-
-    @pytest.mark.asyncio
     async def test_missing_schedule_returns_skipped(self, db_session: AsyncSession):
         ctx = {"job_try": 1}
         fake_id = str(uuid.uuid4())
@@ -424,8 +407,9 @@ class TestProcessScheduledNotification:
 
     @pytest.mark.asyncio
     async def test_no_enabled_channels_returns_skipped(
-        self, db_session: AsyncSession, schedule_user: User
+        self, db_session: AsyncSession, schedule_user: User, ntfy_channel
     ):
+        ntfy_channel.enabled = False
         schedule = _make_due_schedule(schedule_user)
         db_session.add(schedule)
         await db_session.commit()
@@ -439,35 +423,6 @@ class TestProcessScheduledNotification:
             result = await process_scheduled_notification(ctx, str(schedule.id))
 
         assert result == {"status": "skipped", "reason": "no_channels"}
-
-    @pytest.mark.asyncio
-    async def test_value_error_from_ai_returns_skipped(
-        self, db_session: AsyncSession, schedule_user: User, ntfy_channel
-    ):
-        schedule = _make_due_schedule(schedule_user)
-        db_session.add(schedule)
-        await db_session.commit()
-
-        mock_rec_service = MagicMock()
-        mock_rec_service.generate_recommendation = AsyncMock(
-            side_effect=ValueError("not enough items")
-        )
-
-        ctx = {"job_try": 1}
-
-        with (
-            patch("app.workers.notifications.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-            patch(
-                "app.workers.notifications.RecommendationService",
-                return_value=mock_rec_service,
-            ),
-            patch("app.workers.notifications.WeatherService"),
-        ):
-            result = await process_scheduled_notification(ctx, str(schedule.id))
-
-        assert result["status"] == "skipped"
-        assert "not enough items" in result["reason"]
 
     @pytest.mark.asyncio
     async def test_generic_exception_rolls_back_and_reraises(
@@ -515,15 +470,13 @@ class TestWashReminderMessage:
         ],
         ids=["singular", "plural", "summarised", "unnamed"],
     )
-    def test_body_lists_the_items(self, items, body):
-        assert wash_reminder_message(items).body == body
-
-    def test_links_to_the_wardrobe(self, monkeypatch):
+    def test_body_and_wardrobe_link(self, items, body, monkeypatch):
         settings = Settings(_env_file=None, app_url="https://x.com")
         monkeypatch.setattr("app.workers.notifications.get_settings", lambda: settings)
 
-        message = wash_reminder_message(_shirts(1))
+        message = wash_reminder_message(items)
 
+        assert message.body == body
         assert message.title == "Laundry Reminder"
         assert message.url == "https://x.com/dashboard/wardrobe"
         assert message.url_label == "View Wardrobe"

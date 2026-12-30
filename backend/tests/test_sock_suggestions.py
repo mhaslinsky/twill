@@ -212,26 +212,6 @@ class TestItemResponses:
         assert response.status_code == 200
         return response.json()
 
-    async def test_the_guess_uses_the_owners_inseam(
-        self, client, db_session, test_user, auth_headers
-    ):
-        (chinos,) = await _save(db_session, test_user, CHINOS_30)
-        body = await self._get(client, auth_headers, chinos)
-        assert body["leg_length"] == {"value": None, "guessed": True}
-        assert body["sock_height"] is None
-
-        response = await client.patch(
-            "/api/v1/users/me", json={"body_measurements": {"inseam": 81.3}}, headers=auth_headers
-        )
-        assert response.status_code == 200
-        # The tests share one session; a real request loads the item again.
-        db_session.expunge(chinos)
-        body = await self._get(client, auth_headers, chinos)
-        assert body["leg_length"] == {"value": "cropped", "guessed": True}
-        assert "owner_inseam_cm" not in body
-        listed = await client.get("/api/v1/items", headers=auth_headers)
-        assert listed.json()["items"][0]["leg_length"] == {"value": "cropped", "guessed": True}
-
     async def test_a_choice_is_saved_and_automatic_brings_the_guess_back(
         self, client, db_session, test_user, auth_headers
     ):

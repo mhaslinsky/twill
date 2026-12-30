@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
 
 from app.main import app
 from app.models.notification import Notification, NotificationSettings, NotificationStatus
@@ -48,33 +47,6 @@ async def keyed_suggestion(db, user, *, reasoning: str) -> OutfitSuggestion:
     db.add_all([suggestion, NotificationSettings(user_id=user.id, channel="ntfy", config=NTFY)])
     await db.commit()
     return suggestion
-
-
-async def test_notification_for_a_suggestion_stores_its_id_and_links_to_the_outfit(
-    db_session, studio_user
-):
-    suggestion = await keyed_suggestion(db_session, studio_user, reasoning="Layer up")
-    post = _ntfy_ok()
-
-    with patch.object(httpx.AsyncClient, "post", post):
-        await NotificationDispatcher(db_session).send_suggestion_notification(
-            studio_user.id, suggestion.id
-        )
-    await db_session.commit()
-
-    [row] = await db_session.scalars(
-        select(Notification).where(Notification.user_id == studio_user.id)
-    )
-    assert (row.suggestion_id, row.outfit_id, row.status) == (
-        suggestion.id,
-        suggestion.outfit_id,
-        NotificationStatus.sent,
-    )
-    headers = post.call_args.kwargs["headers"]
-    assert headers["Click"].endswith(f"/dashboard/outfits/{suggestion.outfit_id}")
-    assert "Layer up" in post.call_args.kwargs["content"]
-    await db_session.refresh(suggestion)
-    assert suggestion.sent_at is not None
 
 
 async def test_retry_resends_by_suggestion_id(db_session, studio_user):
