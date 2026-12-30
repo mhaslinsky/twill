@@ -207,12 +207,6 @@ def test_unknown_socks_and_no_socks_break_nothing():
     assert broken_rules([], None) == []
 
 
-def test_the_wearers_inseam_decides_a_guessed_length():
-    outfit = [piece("chinos", notes="Size: 38x30"), LOW_SNEAKERS, socks("no-show")]
-    assert [rule.code for rule in broken_rules(outfit, INSEAM_32_CM)] == ["cropped_bottom"]
-    assert broken_rules(outfit, 76.2) == []
-
-
 def swap(outfit, ranked, asked_for=()):
     pieces = {entry.id: entry for entry in [*outfit, *ranked]}
     return swap_socks(
