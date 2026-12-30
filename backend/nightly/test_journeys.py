@@ -392,11 +392,24 @@ def test_wearing_changed_outfit_and_conflicting_days(account):
         },
     )
     assert replacement["id"] == other["id"]
+    request(
+        account,
+        "POST",
+        f"/outfits/{replacement['id']}/feedback",
+        json={"wear_id": replacement["wear_id"], "comfort_rating": 4},
+    )
     entry = request(
         account, "GET", "/wears", params={"date_from": day_before(0), "date_to": day_before(0)}
     )["wears"][0]
     assert entry["outfit"]["feedback"]["rating"] == 4
     assert entry["outfit"]["feedback"]["comment"] == "Comfortable"
+    feedback = request(
+        account,
+        "GET",
+        f"/outfits/{replacement['id']}/feedback",
+        params={"wear_id": replacement["wear_id"]},
+    )
+    assert feedback["comfort_rating"] == 4
 
 
 @pytest.mark.no_ai
@@ -530,6 +543,7 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert entry["suggestion_id"] == selected["id"]
     assert entry["swapped_suggestion_id"] is None
     assert not entry["outfit"]["feedback"]["wore_instead_items"]
+    assert entry["outfit"]["is_replacement"] is False
     assert entry["outfit"]["occasion"] == "casual"
     assert {piece["id"] for piece in entry["outfit"]["items"]} == {
         shirt["id"],
@@ -549,6 +563,7 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     assert swapped["suggestion"]["status"] == "swapped"
     assert swapped["outfit_id"] == suggestions[1]
     entry = request(account, "GET", "/wears")["wears"][0]
+    assert entry["outfit"]["is_replacement"] is True
     assert {piece["id"] for piece in entry["outfit"]["items"]} == {
         shirt["id"],
         jeans["id"],
@@ -574,6 +589,31 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     listed = request(account, "GET", "/outfits", params={"item_id": grey_socks["id"]})
     assert [outfit["id"] for outfit in listed["outfits"]] == [suggestions[0]]
     request(account, "POST", f"/wears/{sock_swap['wear_id']}/undo", json={})
+
+    sibling_outfit = request(
+        account,
+        "POST",
+        "/outfits/suggestions",
+        expected=201,
+        json={
+            "items": [shirt["id"], jeans["id"], sneakers["id"], grey_socks["id"]],
+            "occasion": "casual",
+            "scheduled_for": day,
+        },
+    )
+    assert sibling_outfit["id"] == suggestions[0]
+    sibling_cards = request(account, "GET", "/suggestions", params={"date": day})
+    sibling = next(
+        card
+        for card in sibling_cards
+        if card["outfit_id"] == suggestions[0] and card["id"] != selected["id"]
+    )
+    named = request(account, "POST", f"/suggestions/{selected['id']}/wear", json={})
+    entry = request(account, "GET", "/wears")["wears"][0]
+    assert entry["suggestion_id"] == selected["id"]
+    dated_cards = request(account, "GET", "/suggestions", params={"date_from": day, "date_to": day})
+    assert next(card for card in dated_cards if card["id"] == sibling["id"])["status"] == "skipped"
+    request(account, "POST", f"/wears/{named['wear_id']}/undo", json={})
 
     request(account, "POST", f"/suggestions/{selected['id']}/never", json={})
     proposal = {
