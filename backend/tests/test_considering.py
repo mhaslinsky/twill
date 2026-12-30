@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -342,6 +342,23 @@ async def saved_options(db, user, day, item):
             user, item_ids=[item.id], occasion="casual", scheduled_for=day
         )
     await db.commit()
+
+
+@pytest.mark.parametrize("state", ["considering", "passed"])
+async def test_saved_daily_options_exclude_shelf_items(
+    client, auth_headers, db_session, test_user, state
+):
+    item, _ = await purchase(db_session, test_user, state)
+    day = get_user_today(test_user) - timedelta(days=1)
+    await saved_options(db_session, test_user, day, item)
+    response = await client.post(
+        "/api/v1/outfits/suggest-options",
+        headers=auth_headers,
+        json={"date": day.isoformat(), "occasion": "casual"},
+    )
+    assert response.status_code == 200
+    assert response.json() == []
+    assert await RecommendationService(db_session)._day_suggestions(test_user.id, day) == []
 
 
 async def test_shelf_options_do_not_fill_daily_quota(db_session, test_user):
