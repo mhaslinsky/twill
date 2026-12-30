@@ -259,6 +259,7 @@ class TestDetectGarmentsEndpoint:
             DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.4, 0.3),
             DetectedGarment("jeans", [], 0.1, 0.5, 0.4, 0.4),
         ]
+        files_before = _stored_files(user_id)
 
         with _detects(found):
             response = await client.post(
@@ -277,7 +278,6 @@ class TestDetectGarmentsEndpoint:
             "height": 0.3,
         }
         assert len(await _all_items(db_session, test_user)) == 1
-        files_before = _stored_files(user_id)
         with _detects([DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.8, 0.8)]):
             single = await client.post(
                 f"/api/v1/items/{item_id}/detect-garments", headers=auth_headers
