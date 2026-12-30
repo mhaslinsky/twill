@@ -18,6 +18,7 @@ describe('the fixed color lint rule', () => {
     '[&>div]:bg-amber-500',
     'hover:!border-blue-400',
     'bg-black/60',
+    'text-white',
     'border-t-zinc-200',
     'bg-[#ff0000]',
     'text-[rgb(0,0,0)]',

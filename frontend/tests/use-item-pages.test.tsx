@@ -104,8 +104,12 @@ it('keeps loading visible and confirmation disabled until the last page arrives'
   expect(picker.getByRole('button', { name: 'wore' })).toBeEnabled()
 })
 
-it('reports a second-page HTTP error and blocks confirmation without advancing again', async () => {
-  stubItems(() => Response.json({ detail: 'Page unavailable' }, { status: 503 }))
+it.each(['HTTP error', 'malformed JSON', 'network failure'])('reports a second-page %s and blocks confirmation without advancing again', async (failure) => {
+  stubItems(() => {
+    if (failure === 'network failure') return Promise.reject(new Error('Disconnected'))
+    if (failure === 'malformed JSON') return new Response('invalid json')
+    return Response.json({ detail: 'Page unavailable' }, { status: 503 })
+  })
   const picker = openPicker()
   expect(await picker.findByRole('alert')).toHaveTextContent('unexpectedError')
   fireEvent.change(picker.getByRole('combobox'), { target: { value: boots.id } })

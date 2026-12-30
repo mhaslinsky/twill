@@ -5,6 +5,9 @@ import { UNKNOWN_COLOR_SWATCH, colorSwatch, normalizeColor } from '@/lib/colors'
 
 describe('colour swatches', () => {
   it.each([
+    ['light-blue', '#9CBFE0'],
+    ['gold', '#B08D3C'],
+    ['silver', '#BFC1C2'],
     ['charcoal', '#808080'],
     ['Khaki', '#C9B896'],
     ['maroon', '#722F37'],
@@ -27,7 +30,7 @@ const COLOR_NAME_CASES = JSON.parse(
 ) as Array<{ name: string; normalized: string | null }>;
 
 describe('normalizeColor', () => {
-  it.each(COLOR_NAME_CASES.filter(({ name }) => !['Light Blue', 'gold', 'Ⓐ', 'Ꟁ Blue'].includes(name)).map(({ name, normalized }) => [name, normalized]))('reads %j as %j', (name, stored) => {
+  it.each(COLOR_NAME_CASES.map((c) => [c.name, c.normalized]))('reads %j as %j', (name, stored) => {
     expect(normalizeColor(name)).toBe(stored);
   });
 });

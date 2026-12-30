@@ -67,6 +67,7 @@ it.each([
   ['preview with drawing', '/ai.webp', true, '/ai.webp', true],
   ['preview without drawing', null, false, '/own.webp', false],
   ['photo with drawing', '/own.webp', false, '/own.webp', false],
+  ['automatic with drawing', '/own.webp', false, '/own.webp', false],
 ] as const)('Month shows the selected picture for %s', (_choice, selected, isDrawn, expected, expectedDrawn) => {
   const outfit = {
     ...drawn, selfie_photo: { image_url: '/own.webp' }, card_image_url: selected,

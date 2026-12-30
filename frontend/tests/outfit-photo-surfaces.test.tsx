@@ -108,7 +108,10 @@ it('history shows the clothes alone when no picture was selected', () => {
 });
 
 it.each([
+  ['preview with drawing', '/ai.webp', true, 'title', '/ai.webp'],
   ['preview without drawing', null, false, 'outfitPicture', '/own.webp'],
+  ['photo with drawing', '/own.webp', false, 'outfitPicture', '/own.webp'],
+  ['automatic with drawing', '/own.webp', false, 'outfitPicture', '/own.webp'],
 ] as const)('History List shows the selected picture for %s', (_choice, selected, drawn, label, expected) => {
   const wear = {
     id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items, photos: [],
@@ -120,4 +123,16 @@ it.each([
   />);
 
   expect(screen.getByRole('img', { name: label })).toHaveAttribute('src', expected);
+});
+
+it('history leaves legacy photo rows out of picture selection', () => {
+  const wear = {
+    id: 'wear', local_date: '2026-10-28', note: null, items: fixture.items,
+    photos: [{ urls: { medium_url: fixture.card_image_url! } }],
+  };
+  render(<OutfitHistoryCard
+    outfit={{ id: fixture.id, name: fixture.name, rating: null, wears: [] }}
+    wear={wear}
+  />);
+  expect(screen.queryByAltText('outfitPicture')).toBeNull();
 });

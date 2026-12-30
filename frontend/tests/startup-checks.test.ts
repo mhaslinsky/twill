@@ -7,6 +7,13 @@ describe("nextauthSecretProblem", () => {
   it.each([
     ["oidc", { OIDC_ISSUER_URL: "https://auth.example.com" }],
     ["forward auth", { FORWARD_AUTH_SECRET: "p".repeat(32) }],
+    [
+      "both",
+      {
+        OIDC_ISSUER_URL: "https://auth.example.com",
+        FORWARD_AUTH_SECRET: "p".repeat(32),
+      },
+    ],
   ])("refuses the default secret with %s configured", (_name, auth) => {
     expect(
       nextauthSecretProblem({ NEXTAUTH_SECRET: DEFAULT, ...auth }),
@@ -21,6 +28,14 @@ describe("nextauthSecretProblem", () => {
 
   it.each([
     ["dev mode without real auth", { NEXTAUTH_SECRET: DEFAULT }],
+    [
+      "empty auth settings",
+      {
+        NEXTAUTH_SECRET: DEFAULT,
+        OIDC_ISSUER_URL: "",
+        FORWARD_AUTH_SECRET: "",
+      },
+    ],
     [
       "a custom secret",
       {

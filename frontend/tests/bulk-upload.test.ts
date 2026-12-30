@@ -65,6 +65,11 @@ describe('mergeBulkUploadResponses', () => {
     expect(merged.results).toEqual([...chunkA.results, ...chunkB.results])
   })
 
+  it('should return zeroed response for no chunks', () => {
+    const merged = mergeBulkUploadResponses([])
+    expect(merged).toEqual({ total: 0, successful: 0, failed: 0, results: [] })
+  })
+
   it('should preserve per-file results when every chunk fully fails', () => {
     const chunk: BulkUploadResponse = {
       total: 2,
@@ -164,6 +169,11 @@ function clientWithFeatures(features?: Record<string, unknown>): QueryClient {
 }
 
 describe('fetchBulkUploadLimit', () => {
+  it('reads max_bulk_upload_count from the features query', async () => {
+    const client = clientWithFeatures({ background_removal: false, max_bulk_upload_count: 2 })
+    expect(await fetchBulkUploadLimit(client)).toBe(2)
+  })
+
   it('returns null when the server does not report a limit', async () => {
     const client = clientWithFeatures({ background_removal: false })
     expect(await fetchBulkUploadLimit(client)).toBeNull()

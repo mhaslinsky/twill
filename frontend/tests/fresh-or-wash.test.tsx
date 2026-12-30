@@ -363,6 +363,7 @@ describe('where a wear is logged', () => {
   })
 
   it.each([
+    ['a new wear', { wear_id: 'wear-1', already_logged: false }, { wearId: 'wear-1', day: TODAY }],
     ['a wear that was already logged', { wear_id: 'wear-1', already_logged: true }, null],
     ['a reply without a wear', { wear_id: null }, null],
   ])('takes up %s as it should', (_name, reply, expected) => {

@@ -29,9 +29,10 @@ it('cycles photos with buttons and arrow keys', async () => {
   await waitFor(() => expect(dialog.querySelector('.yarl__slide_current img')).toHaveAttribute('src', images[1].url));
 });
 
-it.each(['escape', 'backdrop'])('closes via %s and restores focus', async (method) => {
+it.each(['close', 'escape', 'backdrop'])('closes via %s and restores focus', async (method) => {
   show(); open();
   const dialog = await screen.findByRole('dialog', { name: 'Shirt' });
+  if (method === 'close') fireEvent.click(screen.getByRole('button', { name: 'close' }));
   if (method === 'escape') fireEvent.keyDown(dialog.querySelector('.yarl__container')!, { key: 'Escape', code: 'Escape' });
   if (method === 'backdrop') {
     const backdrop = dialog.querySelector('.yarl__slide_current')!;

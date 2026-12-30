@@ -88,12 +88,19 @@ it('asks before setting Today aside and sends the reason only on confirmation', 
   await waitFor(() => expect(state.post).toHaveBeenCalledWith('/suggestions/s-a/not-today', { comment: 'Too warm' }))
 })
 
-it('keeps the Today outfit on escape', async () => {
+it.each(['cancel', 'escape', 'outside'])('keeps the Today outfit on %s', async (method) => {
   show()
   await heading('First')
   fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
   const dialog = screen.getByRole('dialog')
-  fireEvent.keyDown(dialog, { key: 'Escape' })
+  if (method === 'cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'cancel' }))
+  if (method === 'escape') fireEvent.keyDown(dialog, { key: 'Escape' })
+  if (method === 'outside') await waitFor(() => {
+    const overlay = dialog.previousElementSibling!
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(await heading('First')).toBeInTheDocument()
   expect(posted()).toEqual([])
@@ -493,6 +500,14 @@ describe('pictures and failures', () => {
     state.fail = ['/users/me']
     show()
     expect(await heading('First')).toBeInTheDocument()
+  })
+  it('gives two looks of one outfit their own keys', async () => {
+    const errors = vi.spyOn(console, 'error')
+    state.suggestions = [suggestion('a', 'First'), { ...suggestion('a', 'First'), id: 's-again' }]
+    show()
+    await heading('First')
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key')
+    errors.mockRestore()
   })
 })
 

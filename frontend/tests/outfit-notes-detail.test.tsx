@@ -136,7 +136,7 @@ it.each([[null, 0], [4, 1]] as const)('marks the saved stars on the page for rat
   expect(stars.filter((star) => star.getAttribute('aria-pressed') === 'true')).toHaveLength(pressed)
 })
 
-it.each([[4, 'Change rating']] as const)('opens stars from a worn outfit card with rating %s', (rating, label) => {
+it.each([[null, 'Rate'], [4, 'Change rating']] as const)('opens stars from a worn outfit card with rating %s', (rating, label) => {
   renderOutfit(<QueryClientProvider client={new QueryClient()}><OutfitCardRating outfitId="o1" rating={rating} /></QueryClientProvider>)
   const action = screen.getByRole('button', { name: label })
   expect(action.closest('a')).toBeNull()

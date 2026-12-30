@@ -51,6 +51,21 @@ describe('standing rules settings', () => {
   })
 })
 
+it('keeps the main Settings draft when preview preferences refresh', async () => {
+  const original = state.preferences;
+  if (!original) throw new Error('Expected seeded preferences');
+  try {
+    const { rerender } = render(<SuggestionsPage />);
+    const editor = screen.getByLabelText('standingRules.label');
+    fireEvent.change(editor, { target: { value: 'Keep this unsaved rule' } });
+    state.preferences = { ...original, standing_rules: [...original.standing_rules] };
+    rerender(<SuggestionsPage />);
+    expect(editor).toHaveValue('Keep this unsaved rule');
+    expect(screen.queryByRole('button', { name: 'save' })).not.toBeInTheDocument();
+  } finally { state.preferences = original; }
+});
+
+
 it.each([false, true])('omits unseeded standing rules when saving another field (late load: %s)', async (lateLoad) => {
   const original = state.preferences;
   try {

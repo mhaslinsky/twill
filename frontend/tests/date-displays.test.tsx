@@ -94,7 +94,7 @@ describe.each(CASES)('date displays under $locale', ({ locale, wearDate, month, 
     expect(screen.getByText(relative)).toBeInTheDocument()
   })
 
-  if (locale === 'en') it('counts the outfit card date from the profile today, not the browser day', () => {
+  it('counts the outfit card date from the profile today, not the browser day', () => {
     vi.setSystemTime(new Date(2026, 9, 9, 12))
     const outfit = { ...calendarOutfits.outfits[0], scheduled_for: '2026-10-05', name: 'n', items: [] }
     render(<OutfitCard outfit={outfit as unknown as Outfit} />)
