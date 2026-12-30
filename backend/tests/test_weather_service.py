@@ -301,63 +301,27 @@ class TestGetCurrentWeather:
 
 
 class TestGetCurrentWeatherRange:
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            ({"daily": {"temperature_2m_max": [25.0], "temperature_2m_min": [15.0]}}, (15.0, 25.0)),
+            ({}, (None, None)),
+            ({"daily": None}, (None, None)),
+            ({"daily": {"temperature_2m_max": [], "temperature_2m_min": []}}, (None, None)),
+            ({"daily": {"temperature_2m_max": [None], "temperature_2m_min": [None]}}, (None, None)),
+        ],
+        ids=["range", "missing", "null", "empty", "null-values"],
+    )
     @pytest.mark.asyncio
-    async def test_daily_block_populates_temp_min_max(self, weather_service, mock_redis):
-        response_data = {
-            **SAMPLE_API_RESPONSE,
-            "daily": {"temperature_2m_max": [25.0], "temperature_2m_min": [15.0]},
-        }
+    async def test_daily_block_populates_temp_min_max(
+        self, weather_service, mock_redis, extra, expected
+    ):
+        response_data = {**SAMPLE_API_RESPONSE, **extra}
         mock_response = _mock_response(json_data=response_data)
         with patch("httpx.AsyncClient.get", return_value=mock_response):
             result = await weather_service.get_current_weather(40.71, -74.01)
 
-        assert result.temp_min == pytest.approx(15.0)
-        assert result.temp_max == pytest.approx(25.0)
-
-    @pytest.mark.asyncio
-    async def test_missing_daily_key_leaves_range_none(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temp_min is None
-        assert result.temp_max is None
-
-    @pytest.mark.asyncio
-    async def test_null_daily_block_leaves_range_none(self, weather_service, mock_redis):
-        response_data = {**SAMPLE_API_RESPONSE, "daily": None}
-        mock_response = _mock_response(json_data=response_data)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temp_min is None
-        assert result.temp_max is None
-
-    @pytest.mark.asyncio
-    async def test_empty_daily_lists_leave_range_none(self, weather_service, mock_redis):
-        response_data = {
-            **SAMPLE_API_RESPONSE,
-            "daily": {"temperature_2m_max": [], "temperature_2m_min": []},
-        }
-        mock_response = _mock_response(json_data=response_data)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temp_min is None
-        assert result.temp_max is None
-
-    @pytest.mark.asyncio
-    async def test_null_entries_in_daily_lists_leave_range_none(self, weather_service, mock_redis):
-        response_data = {
-            **SAMPLE_API_RESPONSE,
-            "daily": {"temperature_2m_max": [None], "temperature_2m_min": [None]},
-        }
-        mock_response = _mock_response(json_data=response_data)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_current_weather(40.71, -74.01)
-
-        assert result.temp_min is None
-        assert result.temp_max is None
+        assert (result.temp_min, result.temp_max) == expected
 
 
 def _hourly(start_hour, temps, day="2026-02-28", precipitation=None):
@@ -562,6 +526,9 @@ class TestGetDailyForecast:
         assert result[0].temp_max == 18.0
         assert result[0].condition == "sunny"
         assert result[1].condition == "light rain"
+        assert result[0].humidity is None
+        assert result[0].wind_speed is None
+        assert result[0].uv_index is None
 
     @pytest.mark.asyncio
     async def test_raises_on_api_error(self, weather_service, mock_redis):
@@ -583,21 +550,21 @@ class TestGetDailyForecast:
         assert result[0].uv_index == pytest.approx(6.5)
         assert result[1].humidity == 42
 
-    @pytest.mark.asyncio
-    async def test_old_shaped_payload_defaults_to_none(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_daily_forecast(40.71, -74.01, days=2)
-
-        assert result[0].humidity is None
-        assert result[0].wind_speed is None
-        assert result[0].uv_index is None
-
 
 class TestGetTomorrowWeather:
+    @pytest.mark.parametrize(
+        ("payload", "humidity", "wind", "uv"),
+        [
+            (SAMPLE_FORECAST_RESPONSE, 50, 0, 0),
+            (SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS, 42, 14.0, 7.0),
+        ],
+        ids=["defaults", "daily-fields"],
+    )
     @pytest.mark.asyncio
-    async def test_returns_tomorrow_forecast(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE)
+    async def test_returns_tomorrow_forecast(
+        self, weather_service, mock_redis, payload, humidity, wind, uv
+    ):
+        mock_response = _mock_response(json_data=payload)
         with patch("httpx.AsyncClient.get", return_value=mock_response):
             result = await weather_service.get_tomorrow_weather(40.71, -74.01)
 
@@ -610,21 +577,9 @@ class TestGetTomorrowWeather:
         assert result.temp_max == pytest.approx(22.0)
         assert result.window_min == pytest.approx(12.0)
         assert result.window_max == pytest.approx(22.0)
-        assert result.humidity == 50
-        assert result.wind_speed == 0
-        assert result.uv_index == 0
-
-    @pytest.mark.asyncio
-    async def test_carries_forward_real_daily_fields(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_tomorrow_weather(40.71, -74.01)
-
-        assert result.humidity == 42
-        assert result.wind_speed == pytest.approx(14.0)
-        assert result.uv_index == pytest.approx(7.0)
-        assert result.temp_min == pytest.approx(12.0)
-        assert result.temp_max == pytest.approx(22.0)
+        assert result.humidity == humidity
+        assert result.wind_speed == pytest.approx(wind)
+        assert result.uv_index == pytest.approx(uv)
 
     @pytest.mark.asyncio
     async def test_falls_back_to_current_weather(self, weather_service, mock_redis):

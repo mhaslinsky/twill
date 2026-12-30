@@ -193,6 +193,13 @@ async def test_switch_api_default_update_reset_and_null(
         )
         assert response.status_code == 200, response.text
         assert response.json()["always_in_preview"] is enabled
+        if enabled:
+            favorite = await client.patch(route, headers=auth_headers, json={"favorite": True})
+            assert favorite.status_code == 200, favorite.text
+            assert favorite.json()["favorite"] is True
+            assert favorite.json()["always_in_preview"] is True
+            await db_session.refresh(item)
+            assert item.always_in_preview is True
     response = await client.patch(route, headers=auth_headers, json={"always_in_preview": None})
     assert response.status_code == 422
 
@@ -312,20 +319,6 @@ async def test_layer_and_cleanup_requests_keep_glasses(
     assert len(fal_http.fal) == 1
     assert fal_http.fal[0]["human_image_url"].startswith("data:image/jpeg;base64,")
     assert len(fal_http.downloads) == (1 if tryon_result == "success" else 0)
-
-
-async def test_favorite_patch_preserves_enabled_glasses(
-    client, auth_headers, db_session, test_user
-):
-    item = await glasses_item(db_session, test_user)
-    response = await client.patch(
-        f"/api/v1/items/{item.id}", headers=auth_headers, json={"favorite": True}
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["favorite"] is True
-    assert response.json()["always_in_preview"] is True
-    await db_session.refresh(item)
-    assert item.always_in_preview is True
 
 
 @pytest.mark.parametrize("change_type", [False, True])

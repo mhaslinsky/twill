@@ -180,6 +180,9 @@ async def test_cited_reasons_and_fiber_only_never_plus(
 ):
     result = await check(client, auth_headers, shelf)
     assert result["pluses"] and result["minuses"]
+    reason = next(reason for reason in result["minuses"] if reason["kind"] == "few_outfits")
+    assert reason["citations"][0]["field"] == "closet.outfits_completed.count"
+    assert reason["citations"][0]["value"] == result["outfits"]["count"]
     for reason in result["pluses"] + result["minuses"] + result["unknowns"]:
         assert reason["citations"]
         assert all(
@@ -479,13 +482,6 @@ async def test_configured_primary_notice_and_bounded_returned_model(
     assert len(result["model_used"]) == 120
     assert result["requested_model"] == "typesafe/jev-1.14"
     assert "configured-primary" in provider[3].call_args.args[0].message
-
-
-async def test_few_outfits_cites_count(client, auth_headers, shelf, provider):
-    result = await check(client, auth_headers, shelf)
-    reason = next(reason for reason in result["minuses"] if reason["kind"] == "few_outfits")
-    assert reason["citations"][0]["field"] == "closet.outfits_completed.count"
-    assert reason["citations"][0]["value"] == result["outfits"]["count"]
 
 
 @pytest.fixture

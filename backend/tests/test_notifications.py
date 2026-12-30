@@ -159,25 +159,28 @@ class TestSchedules:
         assert isinstance(data, list)
 
     @pytest.mark.asyncio
-    async def test_create_schedule(self, client: AsyncClient, test_user, auth_headers, db_session):
+    @pytest.mark.parametrize("occasion", ["work", "wedding"])
+    async def test_create_schedule(
+        self, client: AsyncClient, test_user, auth_headers, db_session, occasion
+    ):
         """Test creating a notification schedule."""
-        # First create a notification setting to use
-        setting = NotificationSettings(
-            user_id=test_user.id,
-            channel="ntfy",
-            config={"server": "https://ntfy.sh", "topic": "test"},
-            enabled=True,
-        )
-        db_session.add(setting)
-        await db_session.commit()
-        await db_session.refresh(setting)
+        if occasion == "work":
+            setting = NotificationSettings(
+                user_id=test_user.id,
+                channel="ntfy",
+                config={"server": "https://ntfy.sh", "topic": "test"},
+                enabled=True,
+            )
+            db_session.add(setting)
+            await db_session.commit()
+            await db_session.refresh(setting)
 
         response = await client.post(
             "/api/v1/notifications/schedules",
             json={
                 "day_of_week": 0,  # Monday
                 "notification_time": "07:00",
-                "occasion": "work",
+                "occasion": occasion,
                 "enabled": True,
             },
             headers=auth_headers,
@@ -186,18 +189,7 @@ class TestSchedules:
         data = response.json()
         assert data["day_of_week"] == 0
         assert data["notification_time"] == "07:00"
-
-    @pytest.mark.asyncio
-    async def test_create_schedule_accepts_any_suggestion_occasion(
-        self, client: AsyncClient, test_user, auth_headers
-    ):
-        response = await client.post(
-            "/api/v1/notifications/schedules",
-            json={"day_of_week": 5, "notification_time": "09:00", "occasion": "wedding"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 201
-        assert response.json()["occasion"] == "wedding"
+        assert data["occasion"] == occasion
 
     @pytest.mark.asyncio
     async def test_create_schedule_rejects_unknown_occasion(
