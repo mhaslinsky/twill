@@ -349,6 +349,36 @@ def test_rate_a_look_before_and_after_wearing_it(account):
     assert record["never_at"] is None
     assert len(record["wears"]) == 1
 
+    suggestions = [
+        request(
+            account,
+            "POST",
+            "/outfits/suggestions",
+            expected=201,
+            json={"items": [piece["id"]], "occasion": "casual"},
+        )
+        for piece in (shirt, jeans, shoes)
+    ]
+    saved = request(account, "POST", f"/outfits/{suggestions[2]['id']}/save")
+    assert saved["saved_at"]
+    pages = [
+        request(
+            account,
+            "GET",
+            "/outfit-records",
+            params={"view": "to-rate", "page": page, "page_size": 1},
+        )
+        for page in (1, 2)
+    ]
+    assert [(page["page"], page["total"], page["has_more"]) for page in pages] == [
+        (1, 2, True),
+        (2, 2, False),
+    ]
+    assert [row["id"] for page in pages for row in page["outfits"]] == [
+        suggestions[1]["id"],
+        suggestions[0]["id"],
+    ]
+
 
 @pytest.mark.requires_ai
 def test_draw_choose_and_remove_a_picture(account):
