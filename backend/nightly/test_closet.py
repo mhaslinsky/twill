@@ -44,6 +44,7 @@ def photo_size(client, item, field="image_url"):
     return Image.open(BytesIO(response.content)).size
 
 
+@pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_add_and_rotate_photo(account):
     empty = request(account, "GET", "/items")
@@ -69,6 +70,20 @@ def test_add_and_rotate_photo(account):
         assert width > height
     assert photo_size(account, request(account, "GET", f"/items/{item_id}")) == (120, 80)
     assert request(account, "GET", "/items")["total"] == 1
+    detection = request(account, "POST", f"/items/{item_id}/detect-garments")
+    assert detection["garments"] == []
+    split = request(
+        account,
+        "POST",
+        f"/items/{item_id}/split",
+        expected=201,
+        json={"boxes": [{"left": 0, "top": 0, "width": 0.5, "height": 1}]},
+    )
+    assert split["source_id"] == item_id
+    assert len(split["item_ids"]) == 1
+    assert request(account, "GET", f"/items/{item_id}")["is_archived"] is True
+    crop = wait_for_ready(account, f"/items/{split['item_ids'][0]}")
+    assert photo_size(account, crop)[0] < 120
 
 
 @pytest.mark.requires_ai
