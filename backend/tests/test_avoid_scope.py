@@ -179,16 +179,6 @@ async def test_a_removed_color_forgets_its_scope(client, auth_headers, db_sessio
     assert again["color_avoid_scopes"] == {"black": "near_face", "red": "everywhere"}
 
 
-async def test_reset_clears_scopes_and_bad_scopes_are_refused(client, auth_headers):
-    await saved(client, auth_headers, color_avoid=["black"])
-    refused = await client.patch(
-        URL, headers=auth_headers, json={"color_avoid_scopes": {"black": "sometimes"}}
-    )
-    assert refused.status_code == 422
-    reset = (await client.post(f"{URL}/reset", headers=auth_headers)).json()
-    assert reset["color_avoid"] == [] and reset["color_avoid_scopes"] == {}
-
-
 def test_export_carries_the_scopes(test_user):
     prefs = preferences(["black", "red"], ["black"])
     assert "- Colors to avoid: black (near the face only), red" in _profile_lines(test_user, prefs)

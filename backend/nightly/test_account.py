@@ -492,6 +492,16 @@ def test_manage_notification_schedule(server, notification_stub):
         assert request(client, "GET", settings_path) == []
         defaults = request(client, "GET", "/notifications/defaults/ntfy")
         assert "server" in defaults and "has_token" in defaults
+        email = request(
+            client,
+            "POST",
+            settings_path,
+            expected=201,
+            json={"channel": "email", "config": {"address": "nightly@example.com"}},
+        )
+        unavailable = request(client, "POST", f"{settings_path}/{email['id']}/test", expected=400)
+        assert "SMTP not configured" in unavailable["detail"]
+        request(client, "DELETE", f"{settings_path}/{email['id']}")
         for channel, config in (
             ("expo_push", {"push_token": "nope"}),
             ("mattermost", {"webhook_url": "https://example.invalid/api/abc"}),
