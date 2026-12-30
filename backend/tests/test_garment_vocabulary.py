@@ -54,7 +54,7 @@ def _prompt_options(heading: str) -> set[str]:
     return {term.strip() for term in match.group(1).split(",")}
 
 
-def test_prompt_suggests_exactly_the_vocabulary_subtypes():
+def test_subtypes_are_valid_and_match_the_prompt():
     match = re.search(r"^SUBTYPE \([^)]*\):[^\n]*\n((?:- .+\n)+)", TAGGING_PROMPT, re.MULTILINE)
     assert match, "SUBTYPE examples not found in clothing_analysis prompt"
     rendered = {}
@@ -63,9 +63,6 @@ def test_prompt_suggests_exactly_the_vocabulary_subtypes():
         rendered[type_] = tuple(subtype.strip() for subtype in subtypes.split(","))
     assert rendered == SUBTYPES
     assert list(rendered) == [type_ for type_ in TYPES if type_ in SUBTYPES]
-
-
-def test_subtypes_belong_to_real_types():
     assert set(SUBTYPES) <= set(TYPES)
     for type_, subtypes in SUBTYPES.items():
         assert subtypes, type_

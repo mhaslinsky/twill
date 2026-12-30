@@ -1143,21 +1143,37 @@ async def test_person_edits_make_preview_stale(
         assert drawn[edit] == DRAWN_SIZE_EDITS[edit]
 
 
-@pytest.mark.parametrize("failure", ["empty", "opaque", "malformed", "exception"])
-def test_face_crop_unavailable(failure, monkeypatch):
+@pytest.mark.parametrize("failure", ["empty", "opaque", "malformed", "exception", "retry"])
+def test_face_crop_unavailable_and_retry(failure, monkeypatch):
     from types import SimpleNamespace
 
     from app.services.preview_face import crop_face
 
+    attempts = 0
+
     def remove(image):
+        nonlocal attempts
+        attempts += 1
         if failure == "exception":
             raise ValueError("private data")
+        if failure == "retry" and attempts == 2:
+            return stock_person_cutout(image)
         return Image.new("RGBA", image.size, (0, 0, 0, 255 if failure == "opaque" else 0))
 
     monkeypatch.setattr(
         "app.services.preview_face.get_provider", lambda: SimpleNamespace(remove=remove)
     )
-    assert crop_face(b"invalid" if failure == "malformed" else _jpeg_bytes(), ".jpg") is None
+    data = (
+        b"invalid"
+        if failure == "malformed"
+        else _jpeg_bytes(size=(1200, 1800))
+        if failure == "retry"
+        else _jpeg_bytes()
+    )
+    assert crop_face(data, ".jpg") is None
+    if failure == "retry":
+        assert crop_face(data, ".jpg") is not None
+        assert attempts == 2
 
 
 def stock_person_cutout(image):
@@ -1290,27 +1306,6 @@ async def test_crop_timeout_skips_face_and_keeps_preview_fresh(
         assert provider.await_count == 1
     finally:
         release.set()
-
-
-def test_failed_face_crop_can_retry(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.services.preview_face import crop_face
-
-    attempts = 0
-
-    def remove(image):
-        nonlocal attempts
-        attempts += 1
-        return Image.new("RGBA", image.size) if attempts == 1 else stock_person_cutout(image)
-
-    monkeypatch.setattr(
-        "app.services.preview_face.get_provider", lambda: SimpleNamespace(remove=remove)
-    )
-    data = _jpeg_bytes(size=(1200, 1800))
-    assert crop_face(data, ".jpg") is None
-    assert crop_face(data, ".jpg") is not None
-    assert attempts == 2
 
 
 @pytest.mark.parametrize(
