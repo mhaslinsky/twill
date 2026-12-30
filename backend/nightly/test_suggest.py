@@ -108,7 +108,18 @@ def test_plan_change_and_skip(account):
     assert [
         card["id"] for card in request(account, "GET", "/suggestions", params={"date": later})
     ] == [later_plan["id"]]
-    skipped = request(account, "POST", f"/suggestions/{replacement['id']}/skip")
+    reselected = request(
+        account,
+        "POST",
+        "/suggestions/plan",
+        expected=201,
+        json={"outfit_id": first["id"], "date": day},
+    )
+    assert reselected["id"] not in {first_plan["id"], replacement["id"]}
+    assert [
+        card["id"] for card in request(account, "GET", "/suggestions", params={"date": day})
+    ] == [reselected["id"]]
+    skipped = request(account, "POST", f"/suggestions/{reselected['id']}/skip")
     assert skipped["status"] == "skipped"
     assert request(account, "GET", "/suggestions", params={"date": day}) == []
     assert [
