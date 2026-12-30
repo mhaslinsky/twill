@@ -219,7 +219,7 @@ describe.each(['touch', 'mouse'])('a second tap by %s', (pointerType) => {
     expect(saved()).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Wear it more' })).toBeEnabled()
   })
-  it.each([['No', 'Saving it']])('does not answer the question that %s has just brought', async (first, under) => {
+  it.each([['No', 'Saving it'], ["Doesn't fit", 'Sell']])('does not answer the question that %s has just brought', async (first, under) => {
     await start()
     if (first !== 'No') tap('No')
     clock += 1000
