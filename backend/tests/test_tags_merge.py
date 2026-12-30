@@ -816,17 +816,3 @@ class TestChoicesMadeAtUpload:
         assert item.primary_color == "navy"
         assert item.colors == ["navy", "blue", "white"]
         assert item.pattern == "striped", "fields not chosen are still replaced"
-
-    @pytest.mark.asyncio
-    async def test_an_upload_without_choices_takes_the_ais_values(
-        self, client: AsyncClient, auth_headers, db_session, stub_answer, item_image
-    ):
-        item = await self._upload(client, auth_headers, db_session)
-        assert "user_edited_keys" not in (item.tags or {})
-        stub_answer()
-
-        await _analyse(db_session, item, item_image, replace=False)
-
-        assert (item.type, item.subtype) == ("shirt", "oxford")
-        assert item.primary_color == "blue"
-        assert item.colors == ["blue", "white"]

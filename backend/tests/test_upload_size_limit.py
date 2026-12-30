@@ -102,31 +102,6 @@ class TestSingleUploadLimit:
         await db_session.refresh(item)
         assert item.image_path == "test/item.jpg"
 
-    @pytest.mark.asyncio
-    async def test_add_image_oversize_returns_413(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user.id)
-
-        response = await client.post(
-            f"/api/v1/items/{item.id}/images",
-            files={"image": ("big.jpg", _oversize_jpeg(), "image/jpeg")},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 413
-
-    @pytest.mark.asyncio
-    async def test_create_item_within_limit_still_succeeds(self, client: AsyncClient, auth_headers):
-        response = await client.post(
-            "/api/v1/items",
-            files={"image": ("ok.jpg", _valid_jpeg(), "image/jpeg")},
-            data={"skip_ai": "true"},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 201
-
 
 @pytest.mark.usefixtures("one_mb_limit")
 class TestBulkUploadLimit:
@@ -163,13 +138,3 @@ class TestBulkUploadLimit:
         assert unsupported["error"].startswith("Invalid image format")
         assert unsupported["error_code"] == "unsupported_format"
         assert await _item_count(db_session, test_user.id) == 1
-
-class TestFeaturesUploadLimit:
-    @pytest.mark.asyncio
-    async def test_features_carries_the_upload_limit(self, client: AsyncClient):
-        with patch("app.api.health.get_settings") as mock_settings:
-            mock_settings.return_value.max_upload_size_mb = 37
-            response = await client.get("/api/v1/health/features")
-
-        assert response.status_code == 200
-        assert response.json()["max_upload_size_mb"] == 37

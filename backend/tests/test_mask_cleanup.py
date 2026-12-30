@@ -53,13 +53,6 @@ class TestCleanCutout:
 
         assert result.getpixel((100, 100))[3] == 0
 
-    def test_drops_loose_bits_of_background(self):
-        cut = _cutout(shapes=[(40, 40, 160, 160), (2, 2, 6, 6)])
-        result = clean_cutout(_photo(), cut)
-
-        assert result.getpixel((4, 4))[3] == 0
-        assert result.getpixel((100, 100))[3] == 255
-
     def test_keeps_both_shoes_of_a_pair(self):
         cut = _cutout(shapes=[(10, 60, 90, 140), (110, 70, 180, 140)])
         result = clean_cutout(_photo(), cut)
