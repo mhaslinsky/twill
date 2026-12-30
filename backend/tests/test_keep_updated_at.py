@@ -1,6 +1,5 @@
 """Keeping updated_at must take no table lock and leave no trace (WAR-253)."""
 
-
 import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
