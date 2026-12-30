@@ -16,7 +16,6 @@ from app.services.item_scorer import TOP_N, ScoredItem
 from app.services.recommendation_service import (
     RecommendationService,
     cached_suggestion_fits,
-    format_active_hours_weather,
     format_temp_range_text,
     get_time_of_day,
     suggestion_context,
@@ -212,19 +211,6 @@ class TestGetTimeOfDay:
 
 
 class TestTempRangeText:
-    @pytest.mark.parametrize(
-        "unit,expected", [("fahrenheit", "57 to 68°F"), ("celsius", "14 to 20°C")]
-    )
-    def test_active_hours_in_prompt_use_preferred_unit(self, unit, expected):
-        weather = _weather(temp=17, window_min=14, window_max=20)
-        weather.window_start_hour, weather.window_end_hour = 10, 17
-        preferences = UserPreference(
-            temperature_unit=unit, active_start_hour=10, active_end_hour=17
-        )
-        text = format_active_hours_weather(weather, preferences)
-        assert "10 AM to 5 PM" in text
-        assert expected in text
-
     def test_swing_advice_requires_a_complete_large_window(self):
         weather = _weather(temp=18, window_min=15, window_max=20)
         assert format_temp_range_text(weather) == ""
