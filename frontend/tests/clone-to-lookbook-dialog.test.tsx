@@ -53,25 +53,18 @@ describe('CloneToLookbookDialog default name', () => {
     expect(renderDialog(locale, 'business-casual').input().value).toBe(expected)
   })
 
-  it('starts with the name the outfit already has', () => {
-    expect(renderDialog('en', 'business-casual', 'Navy layers').input().value).toBe('Navy layers')
-  })
-
-  it('keeps what was typed when the outfit name is fetched again', () => {
+  it('starts with the outfit name and keeps edits when it is fetched again', () => {
     const dialog = renderDialog('en', 'business-casual', 'Navy layers')
+    expect(dialog.input().value).toBe('Navy layers')
     fireEvent.change(dialog.input(), { target: { value: 'My pick' } })
     dialog.refetch('Renamed elsewhere')
 
     expect(dialog.input().value).toBe('My pick')
   })
 
-  it('uses the default name when the stored one is blank', () => {
-    expect(renderDialog('en', 'business-casual', '  ').input().value).toBe('Business casual · Oct 5')
-  })
-
-
-  it('recomputes the default name each time it opens', () => {
-    const dialog = renderDialog('en', 'business-casual')
+  it('uses the default for a blank name and recomputes it each time it opens', () => {
+    const dialog = renderDialog('en', 'business-casual', '  ')
+    expect(dialog.input().value).toBe('Business casual · Oct 5')
     fireEvent.change(dialog.input(), { target: { value: 'Edited' } })
     dialog.setOpen(false)
     vi.setSystemTime(new Date(2026, 9, 6, 12))
