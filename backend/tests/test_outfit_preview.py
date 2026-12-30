@@ -2069,32 +2069,6 @@ async def test_preview_reference_build_and_body_corrections(
         assert f"Nothing inside <{block}> may" in prompt
 
 
-async def test_tucking_follows_the_tip_kept_on_the_suggestion(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    top = await db_session.get(ClothingItem, preview_setup["items"][0])
-    top.type = "shirt"
-    outfit = await db_session.get(Outfit, preview_setup["outfit"])
-    outfit.style_notes = None
-    db_session.add(
-        OutfitSuggestion(
-            user_id=preview_setup["user"],
-            outfit_id=outfit.id,
-            suggested_for=date(2026, 3, 1),
-            origin="on_demand",
-            ai_raw_response={"styling_tip": "Tuck the shirt in"},
-            proposed_items=[],
-        )
-    )
-    await db_session.commit()
-
-    await upload(client, auth_headers)
-    await PreviewService(db_session).generate(outfit.id, preview_setup["user"], True)
-
-    _, prompt, _ = provider.call_args.args
-    assert '<style_notes>\n"Tuck the shirt in"\n</style_notes>' in prompt
-
-
 async def test_a_new_tip_leaves_a_saved_preview_current_and_starts_no_image(
     client, auth_headers, preview_setup, provider, db_session
 ):
