@@ -106,9 +106,12 @@ describe('editing an item with the tag editor', () => {
     expect(screen.getByLabelText(labels.tagsEditor.pattern)).toHaveTextContent('Striped')
   })
 
-  it('sends no tags when only a plain field was edited', async () => {
-    // A null or empty tags object used to wipe every tag on the server.
-    renderDialog()
+  it.each([
+    ['current tags', {}],
+    ['primary only in the colour list', { primary_color: null, colors: ['red', 'blue'], tags: { colors: ['red', 'blue'], style: [], season: [] } }],
+    ['conflicting primary and tags', { primary_color: 'navy', colors: ['black', 'white'], tags: { colors: ['black', 'white'], primary_color: 'black', style: [], season: [] } }],
+  ])('leaves tags and colours alone on a rename with %s', async (_case, overrides) => {
+    renderDialog(overrides as unknown as Partial<Item>)
     startEditing()
     fireEvent.change(screen.getByPlaceholderText(labels.placeholders.itemName), {
       target: { value: 'My oxford' },
@@ -119,6 +122,7 @@ describe('editing an item with the tag editor', () => {
     expect(path).toBe('/items/i1')
     expect(body.name).toBe('My oxford')
     expect(body).not.toHaveProperty('tags')
+    if (_case !== 'current tags') expect(body).toEqual({ name: 'My oxford' })
   })
 
   it('sends only the tags that were changed', async () => {
@@ -154,38 +158,6 @@ describe('editing an item with the tag editor', () => {
     const { body } = await save()
 
     expect(body.tags).toEqual({ colors: ['navy', 'white'] })
-  })
-
-  it('sends no colours on a rename when the primary is only in the colour list', async () => {
-    renderDialog({
-      primary_color: null,
-      colors: ['red', 'blue'],
-      tags: { colors: ['red', 'blue'], style: [], season: [] },
-    } as unknown as Partial<Item>)
-    startEditing()
-    fireEvent.change(screen.getByPlaceholderText(labels.placeholders.itemName), {
-      target: { value: 'My oxford' },
-    })
-
-    const { body } = await save()
-
-    expect(body).toEqual({ name: 'My oxford' })
-  })
-
-  it('sends no colours on a rename when the primary column and the tags disagree', async () => {
-    renderDialog({
-      primary_color: 'navy',
-      colors: ['black', 'white'],
-      tags: { colors: ['black', 'white'], primary_color: 'black', style: [], season: [] },
-    } as unknown as Partial<Item>)
-    startEditing()
-    fireEvent.change(screen.getByPlaceholderText(labels.placeholders.itemName), {
-      target: { value: 'My oxford' },
-    })
-
-    const { body } = await save()
-
-    expect(body).toEqual({ name: 'My oxford' })
   })
 
   it('sends a new primary colour on its own, without a colour list', async () => {

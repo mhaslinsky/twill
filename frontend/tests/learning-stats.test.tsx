@@ -63,22 +63,18 @@ function wrapper({ children }: { children: ReactNode }) {
 
 describe('learning stats', () => {
 
-  it('shows no pieces line for a bucket with no piece estimate', () => {
+  it('shows a pieces estimate only when one is available', () => {
     learningData.profile.weather_preferences = [
       { weather_type: 'cold', preferred_layers: null, success_rate: 0 },
     ]
-    render(<LearningPage />, { wrapper })
+    const { rerender } = render(<LearningPage />, { wrapper })
 
     expect(screen.getByRole('heading', { name: messages('learning').weatherTypeCold })).toBeInTheDocument()
     expect(screen.queryByText(/pieces/)).not.toBeInTheDocument()
-  })
-
-  it('labels the average number of garments as pieces', () => {
     learningData.profile.weather_preferences = [
       { weather_type: 'cold', preferred_layers: 4.2, success_rate: 0.5 },
     ]
-    render(<LearningPage />, { wrapper })
-
+    rerender(<LearningPage />)
     expect(screen.getByText('~4.2 pieces')).toBeInTheDocument()
   })
 

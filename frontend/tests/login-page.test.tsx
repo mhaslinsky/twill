@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import LoginPage from '@/app/login/page'
@@ -75,20 +75,12 @@ describe('login page in forward-auth mode', () => {
     mockBackend({ forward_auth: true })
   })
 
-  it('signs in through the proxy automatically without a redirect', async () => {
-    renderLogin()
-
-    await waitFor(() => expect(auth.signIn).toHaveBeenCalledTimes(1))
-    expect(auth.signIn).toHaveBeenCalledWith('forward-auth', { redirect: false })
-  })
-
-  it('signs in only once even when the page re-renders', async () => {
+  it('signs in through the proxy once across rerenders', async () => {
     const view = renderLogin()
-    await waitFor(() => expect(auth.signIn).toHaveBeenCalledTimes(1))
-
-    view.rerender()
-
-    await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => expect(auth.getSession).toHaveBeenCalled())
+    expect(auth.signIn).toHaveBeenCalledTimes(1)
+    expect(auth.signIn).toHaveBeenCalledWith('forward-auth', { redirect: false })
+    await act(async () => { view.rerender() })
     expect(auth.signIn).toHaveBeenCalledTimes(1)
   })
 

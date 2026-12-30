@@ -78,17 +78,13 @@ describe.each([
 });
 
 describe('analytics numbers', () => {
-  it('shows every total, insight and list', () => {
+  it('shows totals, insights, lists and weekly suggestion counts', () => {
     render(<AnalyticsPage />);
     for (const total of ['141', '62', '77']) expect(screen.getByText(total)).toBeInTheDocument();
     expect(part('insights.title').getByText('Wear more navy')).toBeInTheDocument();
     expect(part('insights.itemTypes.title').getByText('30')).toBeInTheDocument();
     expect(part('insights.mostWorn.title').getByRole('link', { name: 'White tee' })).toHaveAttribute('href', '/dashboard/wardrobe?item=most');
     expect(part('insights.neverWorn.title').getByRole('link', { name: 'shirt' })).toHaveAttribute('href', '/dashboard/wardrobe?item=never');
-  });
-
-  it('writes how many suggestions a week had and leaves a week without any at zero', () => {
-    render(<AnalyticsPage />);
     const [quiet, busy] = part('insights.acceptanceTrend.title').getAllByRole('listitem');
     expect(quiet).toHaveTextContent('Dec 70');
     expect(busy).toHaveTextContent('Dec 1412 · percent');

@@ -39,17 +39,14 @@ it('offers 1 to 30 wears and Never', () => {
   expect(change).toHaveBeenCalledWith({ socks: 999 });
 });
 
-it('resets a type without removing another type setting', () => {
-  render(<WashingSettings {...modeProps} values={{ socks: 2, shirt: 5 }} defaults={defaults} onChange={change} />);
+it('resets only changed types without removing another setting', () => {
+  const view = render(<WashingSettings {...modeProps} values={{ socks: 2, shirt: 5 }} defaults={defaults} onChange={change} />);
   fireEvent.click(screen.getByRole('button', { name: 'washing.reset' }));
   expect(change).toHaveBeenCalledWith({ shirt: 5 });
-});
-
-it('offers Reset only for a type whose interval was changed', () => {
   state.types = [{ type: 'socks', count: 2 }, { type: 'shirt', count: 1 }];
-  render(<WashingSettings {...modeProps} values={{ shirt: 5 }} defaults={defaults} onChange={change} />);
+  view.rerender(<WashingSettings {...modeProps} values={{ shirt: 5 }} defaults={defaults} onChange={change} />);
   fireEvent.click(screen.getByRole('button', { name: 'washing.reset' }));
-  expect(change).toHaveBeenCalledWith({});
+  expect(change).toHaveBeenLastCalledWith({});
 });
 
 it('says Always instead of a switch for a type that always counts', () => {
