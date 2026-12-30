@@ -25,34 +25,6 @@ def piece(number: int, kind: str) -> Piece:
 
 
 @pytest.mark.parametrize(
-    ("kind", "counts"),
-    [
-        ("socks", False),
-        ("vest", True),
-        ("suit", True),
-        ("tights", True),
-        ("underwear", False),
-        ("shoes", True),
-        ("tie", False),
-        ("leggings", True),
-        ("camisole", True),
-        ("bodysuit", True),
-        ("sweatshirt", True),
-        ("heels", True),
-        ("flats", True),
-        ("overalls", True),
-        ("poncho", True),
-        ("watch", False),
-        ("future-type", True),
-    ],
-)
-def test_role_default(kind, counts):
-    top, garment = piece(1, "shirt"), piece(2, kind)
-    expected = f"{top.id},{garment.id}" if counts else str(top.id)
-    assert outfit_identity_key([top, garment], None, OUTFIT_ID) == expected
-
-
-@pytest.mark.parametrize(
     ("base_types", "first_type", "second_type", "same"),
     [
         (("shirt", "jeans", "shoes"), "socks", "socks", True),
@@ -69,7 +41,32 @@ def test_piece_swap(base_types, first_type, second_type, same):
     assert (before == after) is same
 
 
-def test_overrides_distinguish_belts_but_keep_required_types():
+def test_identity_defaults_and_overrides_keep_counting_pieces():
+    for counts, kinds in (
+        (False, ("socks", "underwear", "tie", "watch")),
+        (
+            True,
+            (
+                "vest",
+                "suit",
+                "tights",
+                "shoes",
+                "leggings",
+                "camisole",
+                "bodysuit",
+                "sweatshirt",
+                "heels",
+                "flats",
+                "overalls",
+                "poncho",
+                "future-type",
+            ),
+        ),
+    ):
+        for kind in kinds:
+            top, garment = piece(1, "shirt"), piece(2, kind)
+            expected = f"{top.id},{garment.id}" if counts else str(top.id)
+            assert outfit_identity_key([top, garment], None, OUTFIT_ID) == expected, kind
     dress, first_belt, second_belt = piece(1, "dress"), piece(2, "belt"), piece(3, "belt")
     assert outfit_identity_key([dress, first_belt], {"belt": True}, OUTFIT_ID) == (
         f"{dress.id},{first_belt.id}"

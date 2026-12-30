@@ -210,25 +210,6 @@ async def seed_day_option(db, user, day):
     )
 
 
-async def test_topup_repeat_and_full_day(db_session, test_user, day_generation, forecast):
-    await prepare(db_session, test_user)
-    day = get_user_today(test_user) + timedelta(days=1)
-    service = RecommendationService(db_session)
-    forecast(service, day)
-    await seed_day_option(db_session, test_user, day)
-    await db_session.commit()
-    first = await service.top_up_day(test_user, day, "casual")
-    assert len(first) == 3
-    assert first[0].source == OutfitSource.scheduled
-    assert all(outfit.scheduled_for == day for outfit in first)
-    assert len(await service.top_up_day(test_user, day, "casual")) == 3
-    assert len(day_generation) == 1
-    assert day_generation[0]["count"] == 2
-    assert day_generation[0]["time_of_day"] == "full day"
-    weather = day_generation[0]["weather_override"]
-    assert (weather.window_min, weather.window_max) == (10, 22)
-
-
 async def test_topup_replaces_only_the_ineligible_open_option(
     db_session, test_user, day_generation, forecast
 ):
@@ -673,24 +654,32 @@ async def test_day_lock_survives_savepoint_until_commit(
     assert sorted(option for _, option in options) == ["skipped", "skipped", "worn"]
 
 
-@pytest.mark.parametrize("target", [1, 2, 4, 5])
+@pytest.mark.parametrize("target", [None, 1, 2, 4, 5])
 async def test_options_per_day_topup_target(
     db_session, test_user, client, auth_headers, day_generation, forecast, target
 ):
-    await client.patch(
-        "/api/v1/users/me/preferences", headers=auth_headers, json={"options_per_day": target}
-    )
+    if target is not None:
+        await client.patch(
+            "/api/v1/users/me/preferences", headers=auth_headers, json={"options_per_day": target}
+        )
+    target = 3 if target is None else target
     await prepare(db_session, test_user)
     day = get_user_today(test_user) + timedelta(days=1)
     service = RecommendationService(db_session)
     forecast(service, day)
     await seed_day_option(db_session, test_user, day)
     await db_session.commit()
-    assert len(await service.top_up_day(test_user, day, "casual")) == target
+    first = await service.top_up_day(test_user, day, "casual")
+    assert len(first) == target
+    assert first[0].source == OutfitSource.scheduled
+    assert all(outfit.scheduled_for == day for outfit in first)
     assert len(await service.top_up_day(test_user, day, "casual")) == target
     assert len(day_generation) == (0 if target == 1 else 1)
     if target > 1:
         assert day_generation[0]["count"] == target - 1
+        assert day_generation[0]["time_of_day"] == "full day"
+        weather = day_generation[0]["weather_override"]
+        assert (weather.window_min, weather.window_max) == (10, 22)
 
 
 @pytest.mark.parametrize("target,returned", [(None, 1), (1, 1), (3, 3), (5, 2)])

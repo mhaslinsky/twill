@@ -190,25 +190,6 @@ async def test_wore_today_logs_todays_scheduled_outfit_once(
 
 
 @pytest.mark.asyncio
-async def test_wore_today_without_a_scheduled_outfit_today_is_404(
-    client: AsyncClient, db_session, test_user
-):
-    shirt = await _item(db_session, test_user, "shirt")
-    today = date(2026, 10, 22)
-    yesterdays = await _outfit(db_session, test_user, today - timedelta(days=1), items=[shirt])
-    manual = await _outfit(db_session, test_user, today, source=OutfitSource.manual, items=[shirt])
-
-    with _ha_settings(test_user), _clock(datetime(2026, 10, 22, 15, 0, tzinfo=UTC)):
-        response = await client.post(WORE_TODAY, json={}, headers={"X-HA-Token": TOKEN})
-
-    assert response.status_code == 404
-    assert response.json() == {"ok": False, "error": "no_outfit_today"}
-    for outfit in (yesterdays, manual):
-        assert await _feedback(db_session, outfit.id) is None
-        assert await _wear_count(db_session, outfit.id) == 0
-
-
-@pytest.mark.asyncio
 async def test_wore_today_reports_an_already_worn_outfit_instead_of_logging_another(
     client: AsyncClient, db_session, test_user
 ):
@@ -461,6 +442,11 @@ async def test_thumbnail_needs_the_token_and_an_item_in_todays_outfit(
 @pytest.mark.parametrize("older_status", ["viewed", "not_today"])
 async def test_today_picks_skip_a_rejected_outfit(client, db_session, test_user, older_status):
     shirts = [await _item(db_session, test_user, "shirt") for _ in range(2)]
+    today = date(2026, 10, 22)
+    yesterdays = await _outfit(db_session, test_user, today - timedelta(days=1), items=[shirts[0]])
+    manual = await _outfit(
+        db_session, test_user, today, source=OutfitSource.manual, items=[shirts[0]]
+    )
     older = await _outfit(
         db_session, test_user, date(2026, 10, 22), items=[shirts[0]], suggestion_status=older_status
     )
@@ -471,8 +457,15 @@ async def test_today_picks_skip_a_rejected_outfit(client, db_session, test_user,
     with _ha_settings(test_user), _clock(datetime(2026, 10, 22, 15, 0, tzinfo=UTC)):
         listed = await client.get("/api/v1/ha/today", headers=header)
         thumb = await client.get(f"/api/v1/ha/items/{shirts[1].id}/thumbnail", headers=header)
-        worn = (await client.post(WORE_TODAY, json={}, headers=header)).json()
+        response = await client.post(WORE_TODAY, json={}, headers=header)
+        worn = response.json()
     assert thumb.json() == {"ok": False, "error": "not_in_todays_outfit"}
     expected = str(older.id) if older_status == "viewed" else None
+    assert response.status_code == (200 if expected else 404)
     assert listed.json()["outfit_id"] == worn.get("outfit_id") == expected
     assert worn.get("error") == (None if expected else "no_outfit_today")
+    if not expected:
+        assert worn == {"ok": False, "error": "no_outfit_today"}
+    for outfit in (yesterdays, manual):
+        assert await _feedback(db_session, outfit.id) is None
+        assert await _wear_count(db_session, outfit.id) == 0

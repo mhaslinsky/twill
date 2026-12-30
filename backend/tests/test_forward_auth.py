@@ -727,9 +727,11 @@ class TestForwardAuthPrecedence:
         validator.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_oidc_token_through_proxy_without_remote_user_uses_oidc(
+    async def test_token_through_proxy_requires_oidc_without_remote_user(
         self, client: AsyncClient, db_session: AsyncSession
     ):
+        headers = {"X-Forward-Auth-Secret": PROXY_SECRET}
+        body = {"external_id": "oidc-dave", "display_name": "Dave", "id_token": "mobile-id-token"}
         validator = AsyncMock(
             return_value={
                 "sub": "oidc-dave",
@@ -741,19 +743,14 @@ class TestForwardAuthPrecedence:
             patch("app.api.auth.settings", _forward_auth_and_oidc()),
             patch("app.api.auth.validate_oidc_id_token", validator),
         ):
-            response = await client.post(
-                SYNC_URL,
-                headers={"X-Forward-Auth-Secret": PROXY_SECRET},
-                json={
-                    "external_id": "oidc-dave",
-                    "display_name": "Dave",
-                    "id_token": "mobile-id-token",
-                },
-            )
+            response = await client.post(SYNC_URL, headers=headers, json=body)
 
         assert response.status_code == 200
         await _token_user(db_session, response.json()["access_token"], "oidc", "oidc-dave")
         validator.assert_awaited_once()
+        with patch("app.api.auth.settings", _forward_auth_only()):
+            response = await client.post(SYNC_URL, headers=headers, json=body)
+        assert response.status_code == 400
 
     @pytest.mark.asyncio
     async def test_remote_user_wins_over_body_id_token(
@@ -779,19 +776,6 @@ class TestForwardAuthPrecedence:
             db_session, response.json()["access_token"], "forward_auth", "tinyauth-alice"
         )
         validator.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_body_id_token_without_oidc_configured_stays_on_forward_auth(
-        self, client: AsyncClient
-    ):
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            response = await client.post(
-                SYNC_URL,
-                headers={"X-Forward-Auth-Secret": PROXY_SECRET},
-                json={"external_id": "x", "display_name": "X", "id_token": "t"},
-            )
-
-        assert response.status_code == 400
 
 
 class TestForwardAuthSettings:
