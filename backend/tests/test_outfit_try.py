@@ -261,6 +261,8 @@ async def test_a_picture_is_refused_for_other_pieces(
 
     for response in (drawn, read):
         assert (response.status_code, response.json()["detail"]) == (409, "PREVIEW_PIECES_CHANGED")
+    empty = await client.post(url, json={"item_ids": []}, headers=auth_headers)
+    assert (empty.status_code, empty.json()["detail"]) == (409, "PREVIEW_PIECES_CHANGED")
     assert provider.await_count == 0
     await draw(client, auth_headers, first["outfit"]["id"], look(pieces, "socks"))
     matching = await client.get(
@@ -832,16 +834,6 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
 
 def stable(picture):
     return picture["image_url"].split("?")[0]
-
-
-async def test_an_empty_list_of_pieces_is_not_a_match(client, auth_headers, pieces):
-    outfit_id = (await try_on(client, auth_headers, look(pieces)))["outfit"]["id"]
-
-    response = await client.post(
-        f"/api/v1/outfits/{outfit_id}/preview", json={"item_ids": []}, headers=auth_headers
-    )
-
-    assert (response.status_code, response.json()["detail"]) == (409, "PREVIEW_PIECES_CHANGED")
 
 
 async def test_one_failing_try_does_not_end_the_cleanup(

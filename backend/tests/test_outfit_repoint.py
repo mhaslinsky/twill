@@ -398,11 +398,14 @@ def _cut(outfit_id, column, target_id):
     return {"outfit_id": str(outfit_id), "column": column, "target_id": str(target_id)}
 
 
-async def test_links_that_cross_lose_the_youngest_outfits_link(db_session):
+@pytest.mark.parametrize("two_loops", [False, True])
+async def test_crossed_links_cut_the_youngest_outfits_links(db_session, two_loops):
     user = await seed_user(db_session)
     (first, second), merged = await _groups(db_session, user, 2)
     first.replaces_outfit_id = merged[1].id
     second.replaces_outfit_id = merged[0].id
+    if two_loops:
+        second.cloned_from_outfit_id = merged[0].id
     await db_session.flush()
     first_id, second_id = first.id, second.id
     merges = {merged[0].id: first_id, merged[1].id: second_id}
@@ -412,7 +415,10 @@ async def test_links_that_cross_lose_the_youngest_outfits_link(db_session):
 
     links = await _links(db_session)
     assert (links[first_id], links[second_id]) == ((None, second_id), (None, None))
-    assert result.cut_links == [_cut(second_id, "replaces_outfit_id", first_id)]
+    expected = [_cut(second_id, "replaces_outfit_id", first_id)]
+    if two_loops:
+        expected.insert(0, _cut(second_id, "cloned_from_outfit_id", first_id))
+    assert result.cut_links == expected
 
 
 async def test_a_loop_of_three_across_both_columns_is_cut_once(db_session):
@@ -431,26 +437,6 @@ async def test_a_loop_of_three_across_both_columns_is_cut_once(db_session):
     links = await _links(db_session)
     assert [links[row_id] for row_id in ids] == [(None, ids[1]), (ids[2], None), (None, None)]
     assert result.cut_links == [_cut(ids[2], "replaces_outfit_id", ids[0])]
-
-
-async def test_a_cut_that_uncovers_a_second_loop_cuts_it_too(db_session):
-    user = await seed_user(db_session)
-    (first, second), merged = await _groups(db_session, user, 2)
-    first.replaces_outfit_id = merged[1].id
-    second.cloned_from_outfit_id = merged[0].id
-    second.replaces_outfit_id = merged[0].id
-    await db_session.flush()
-    first_id, second_id = first.id, second.id
-    merges = {merged[0].id: first_id, merged[1].id: second_id}
-
-    result = await repoint_outfits(db_session, user.id, merges)
-    db_session.expire_all()
-
-    assert (await _links(db_session))[second_id] == (None, None)
-    assert result.cut_links == [
-        _cut(second_id, "cloned_from_outfit_id", first_id),
-        _cut(second_id, "replaces_outfit_id", first_id),
-    ]
 
 
 async def test_a_loop_among_untouched_outfits_is_left_alone(db_session):

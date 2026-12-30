@@ -76,8 +76,9 @@ async def test_create_suggestion_persists_external_outfit(
             "style_notes": "Roll the sleeves",
             "season": "Summer",
             "formality": "casual",
-            "palette": ["Navy", " white "],
+            "palette": ["Navy", " white ", "Khaki", "tan"],
             "notes": "Pairs well with the canvas tote",
+            "scheduled_for": "2026-08-01",
         },
         headers=auth_headers,
     )
@@ -91,22 +92,34 @@ async def test_create_suggestion_persists_external_outfit(
     assert body["style_notes"] == "Roll the sleeves"
     assert body["season"] == "summer"
     assert body["formality"] == "casual"
-    assert body["palette"] == ["navy", "white"]
+    assert body["palette"] == ["navy", "white", "tan"]
     assert body["notes"] == "Pairs well with the canvas tote"
-    assert body["scheduled_for"] is not None
+    assert body["scheduled_for"] == "2026-08-01"
     # Positions follow the request order
     assert [i["id"] for i in body["items"]] == [str(sneakers.id), str(shirt.id), str(jeans.id)]
+    listed = await client.get("/api/v1/outfits?source=external", headers=auth_headers)
+    assert listed.status_code == 200, listed.text
+    assert body["id"] in [outfit["id"] for outfit in listed.json()["outfits"]]
 
 
 @pytest.mark.asyncio
-async def test_create_suggestion_defaults_attributes_to_null(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+@pytest.mark.parametrize("variant", ["plain", "empty-palette", "ai-off"])
+async def test_create_suggestion_defaults_and_pending_state(
+    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, monkeypatch, variant
 ):
+    if variant == "ai-off":
+        monkeypatch.setattr(
+            "app.services.ai_service.get_settings", lambda: Settings(ai_internal_enabled=False)
+        )
     shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
 
     resp = await client.post(
         "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id), str(jeans.id)], "occasion": "office", "palette": []},
+        json={
+            "items": [str(shirt.id), str(jeans.id)],
+            "occasion": "office" if variant == "empty-palette" else "casual",
+            **({"palette": []} if variant == "empty-palette" else {}),
+        },
         headers=auth_headers,
     )
     assert resp.status_code == 201, resp.text
@@ -117,25 +130,10 @@ async def test_create_suggestion_defaults_attributes_to_null(
     assert body["palette"] is None
     assert body["notes"] is None
     assert body["name"] is None
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_accepts_explicit_scheduled_for(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={
-            "items": [str(shirt.id), str(jeans.id)],
-            "occasion": "casual",
-            "scheduled_for": "2026-08-01",
-        },
-        headers=auth_headers,
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["scheduled_for"] == "2026-08-01"
+    assert body["status"] == "pending"
+    assert body["feedback"] is None
+    assert body["scheduled_for"] is not None
+    assert body["source"] == "external"
 
 
 @pytest.mark.asyncio
@@ -155,131 +153,27 @@ async def test_create_suggestion_rejects_foreign_item(
 
 
 @pytest.mark.asyncio
-async def test_create_suggestion_rejects_invalid_occasion(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"occasion": "space-walk"},
+        {"occasion": "casual", "source": "manual"},
+        {"occasion": "casual", "palette": [f"color-{index}" for index in range(11)]},
+        {"occasion": "casual", "notes": "x" * 2001},
+    ],
+    ids=["occasion", "source", "palette-size", "notes-size"],
+)
+async def test_create_suggestion_rejects_invalid_attributes(
+    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, fields
 ):
     (shirt,) = await _make_wardrobe(db_session, test_user, ["shirt"])
 
     resp = await client.post(
         "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id)], "occasion": "space-walk"},
+        json={"items": [str(shirt.id)], **fields},
         headers=auth_headers,
     )
     assert resp.status_code == 422, resp.text
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_rejects_unknown_fields(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    (shirt,) = await _make_wardrobe(db_session, test_user, ["shirt"])
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id)], "occasion": "casual", "source": "manual"},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 422, resp.text
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_stores_canonical_palette(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    (shirt,) = await _make_wardrobe(db_session, test_user, ["shirt"])
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id)], "occasion": "casual", "palette": ["Khaki", "tan"]},
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["palette"] == ["tan"]
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_validates_attribute_bounds(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    (shirt,) = await _make_wardrobe(db_session, test_user, ["shirt"])
-
-    too_many_colors = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={
-            "items": [str(shirt.id)],
-            "occasion": "casual",
-            "palette": [f"color-{i}" for i in range(11)],
-        },
-        headers=auth_headers,
-    )
-    assert too_many_colors.status_code == 422, too_many_colors.text
-
-    oversized_notes = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id)], "occasion": "casual", "notes": "x" * 2001},
-        headers=auth_headers,
-    )
-    assert oversized_notes.status_code == 422, oversized_notes.text
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_available_with_ai_off(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, monkeypatch
-):
-    monkeypatch.setattr(
-        "app.services.ai_service.get_settings",
-        lambda: Settings(ai_internal_enabled=False),
-    )
-    shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id), str(jeans.id)], "occasion": "casual"},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["source"] == "external"
-
-
-@pytest.mark.asyncio
-async def test_suggestion_listed_under_external_source_filter(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
-
-    created = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id), str(jeans.id)], "occasion": "casual"},
-        headers=auth_headers,
-    )
-    assert created.status_code == 201, created.text
-    outfit_id = created.json()["id"]
-
-    listed = await client.get("/api/v1/outfits?source=external", headers=auth_headers)
-    assert listed.status_code == 200, listed.text
-    assert outfit_id in [o["id"] for o in listed.json()["outfits"]]
-
-
-# --- Suggestion write-path side effects --------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_create_suggestion_lands_unrated(
-    client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-):
-    # Unlike the studio path, authoring must not synthesize accepted feedback: the user has not
-    # seen the outfit yet, so learning has nothing to score until they accept or rate it.
-    shirt, jeans = await _make_wardrobe(db_session, test_user, ["shirt", "jeans"])
-
-    resp = await client.post(
-        "/api/v1/outfits/suggestions",
-        json={"items": [str(shirt.id), str(jeans.id)], "occasion": "casual"},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["status"] == "pending"
-    assert resp.json()["feedback"] is None
 
 
 # --- POST /outfits/studio ----------------------------------------------------

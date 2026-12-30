@@ -91,38 +91,37 @@ async def worn_copy(db, user, items):
     return result.outfit.id, wear.id, wear.outfit_id
 
 
-async def test_feedback_rating_after_a_wear_lands_on_the_outfit_record(
-    client, db_session, signed_in, wardrobe_items, no_learning
+@pytest.mark.parametrize("method", ["feedback", "rating"])
+async def test_rating_after_a_wear_lands_on_the_outfit_record(
+    client, db_session, signed_in, wardrobe_items, no_learning, method
 ):
     copy_id, wear_id, record_id = await worn_copy(db_session, signed_in, wardrobe_items)
-
-    response = await client.post(
-        f"/api/v1/outfits/{copy_id}/feedback", json={"rating": 5, "comfort_rating": 3}
+    rating = 5 if method == "feedback" else 3
+    response = (
+        await client.post(
+            f"/api/v1/outfits/{copy_id}/feedback", json={"rating": rating, "comfort_rating": 3}
+        )
+        if method == "feedback"
+        else await put_rating(client, copy_id, rating)
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["rating"] == 5
+    if method == "feedback":
+        assert response.json()["rating"] == rating
+    else:
+        assert response.json()["outfit_id"] == str(record_id)
     record = await stored(db_session, record_id)
-    assert (record.rating, record.rated_at is not None) == (5, True)
-    assert await feedback_rows(db_session, copy_id) == 1
-    db_session.expire_all()
-    assert (await db_session.get(OutfitWear, wear_id)).comfort_rating == 3
-
-
-async def test_rating_a_worn_copy_rates_its_outfit_record(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    copy_id, wear_id, record_id = await worn_copy(db_session, signed_in, wardrobe_items)
-
-    response = await put_rating(client, copy_id, 3)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["outfit_id"] == str(record_id)
-    assert (await stored(db_session, record_id)).rating == 3
-    copy_feedback = await db_session.scalar(
-        select(UserFeedback).where(UserFeedback.outfit_id == copy_id)
-    )
-    assert copy_feedback.rating == 3
+    assert record.rating == rating
+    if method == "feedback":
+        assert record.rated_at is not None
+        assert await feedback_rows(db_session, copy_id) == 1
+        db_session.expire_all()
+        assert (await db_session.get(OutfitWear, wear_id)).comfort_rating == 3
+    if method == "rating":
+        copy_feedback = await db_session.scalar(
+            select(UserFeedback).where(UserFeedback.outfit_id == copy_id)
+        )
+        assert copy_feedback.rating == rating
 
 
 async def keyed_outfit(db, user, items):

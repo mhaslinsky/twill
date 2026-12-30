@@ -74,9 +74,7 @@ async def rated_marked_and_noted(db, user):
     return original, pieces
 
 
-async def test_both_sides_of_a_split_keep_rating_notes_family_ratings_and_never(
-    db_session, test_user
-):
+async def test_split_and_merge_keep_rating_notes_family_ratings_and_never(db_session, test_user):
     original, (_shirt, _pants, _grey, navy) = await rated_marked_and_noted(db_session, test_user)
     offered = await suggestion(db_session, test_user, original, get_user_today(test_user))
     before = await family(db_session, original)
@@ -102,15 +100,7 @@ async def test_both_sides_of_a_split_keep_rating_notes_family_ratings_and_never(
         select(OutfitSuggestion.status).where(OutfitSuggestion.id == offered)
     )
     assert status == "skipped"
-
-
-async def test_changing_the_type_back_gives_one_outfit_with_each_note_once(db_session, test_user):
-    original, (_shirt, _pants, _grey, navy) = await rated_marked_and_noted(db_session, test_user)
-    await change_type(db_session, test_user, navy, "shoes")
-    assert len(await outfits(db_session, test_user)) == 2
-
     await change_type(db_session, test_user, navy, "socks")
-
     [(outfit_id, row)] = (await outfits(db_session, test_user)).items()
     assert (outfit_id, row.rating, row.never_at, row.notes) == (
         original,
@@ -136,21 +126,6 @@ async def test_moved_wears_joining_a_rated_outfit_follow_the_merge_rules(db_sess
     assert set(found) == {original, existing}
     assert found[existing].rating == 5
     assert "Own" in found[existing].notes and "From the first" in found[existing].notes
-
-
-async def test_an_agents_note_is_not_copied_as_the_persons(db_session, test_user):
-    original, _shirt, _pants, _grey, navy = await worn_with_two_sock_pairs(
-        db_session,
-        test_user,
-        notes="Agent tip\nMine",
-        source_payload={"notes": "Agent tip"},
-    )
-
-    await change_type(db_session, test_user, navy, "shoes")
-
-    found = await outfits(db_session, test_user)
-    [made] = set(found) - {original}
-    assert (found[original].notes, found[made].notes) == ("Agent tip\nMine", "Mine")
 
 
 async def test_losing_the_only_counting_piece_splits_by_socks_and_both_sides_stay_rated(
@@ -182,10 +157,11 @@ async def test_a_change_that_is_not_a_type_change_still_starts_unrated(db_sessio
 @pytest.mark.parametrize(
     "notes",
     [
+        "Agent tip\nMine",
         "Agent tip\nFirst paragraph\n\nSecond paragraph",
         "Agent tip\n2026-01-05: First paragraph\n\nStill the first",
     ],
-    ids=["undated", "dated"],
+    ids=["single-paragraph", "undated", "dated"],
 )
 async def test_a_change_and_back_keeps_each_paragraph_once(db_session, test_user, notes):
     original, _shirt, _pants, _grey, navy = await worn_with_two_sock_pairs(
@@ -194,6 +170,7 @@ async def test_a_change_and_back_keeps_each_paragraph_once(db_session, test_user
     await change_type(db_session, test_user, navy, "shoes")
     found = await outfits(db_session, test_user)
     [made] = set(found) - {original}
+    assert found[original].notes == notes
     assert found[made].notes == notes.removeprefix("Agent tip\n")
 
     await change_type(db_session, test_user, navy, "socks")
