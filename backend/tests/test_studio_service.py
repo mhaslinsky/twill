@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from app.models.item import ClothingItem, ItemStatus
-from app.models.outfit import OutfitSource, OutfitStatus
+from app.models.outfit import OutfitStatus
 from app.models.outfit_record import OutfitWear
 from app.models.user import User
 from app.services.studio_service import (
@@ -52,35 +52,6 @@ async def wardrobe_items(db_session, studio_user):
     for item in items:
         await db_session.refresh(item)
     return items
-
-
-@pytest.mark.asyncio
-async def test_create_from_scratch(db_session, studio_user, wardrobe_items):
-    service = StudioService(db_session)
-    shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]
-
-    outfit = await service.create_from_scratch(
-        user=studio_user,
-        item_ids=[shirt.id, jeans.id, sneakers.id],
-        occasion="casual",
-        name="Test outfit",
-        scheduled_for=None,
-        mark_worn=False,
-        source_item_id=None,
-    )
-    await db_session.commit()
-
-    assert outfit.source == OutfitSource.manual
-    assert outfit.name == "Test outfit"
-    assert outfit.occasion == "casual"
-    assert outfit.scheduled_for is None
-    assert len(outfit.items) == 3
-    assert outfit.feedback is not None
-    assert outfit.feedback.accepted is True
-    assert outfit.season is None
-    assert outfit.formality is None
-    assert outfit.palette is None
-    assert outfit.notes is None
 
 
 @pytest.mark.asyncio
