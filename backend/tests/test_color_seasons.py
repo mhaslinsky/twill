@@ -232,12 +232,12 @@ async def test_season_persists_per_user_and_clears(client, test_user, auth_heade
     db_session.expire_all()
     assert "color_season" not in (await db_session.get(UserPreference, user_id)).style_profile
     style_save = await client.patch(
-        "/api/v1/users/me/preferences", headers=auth_headers, json={"style_profile": {"casual": 90}}
+        "/api/v1/users/me/preferences", headers=auth_headers, json={"style_profile": {"casual": 95}}
     )
     reloaded = await client.get("/api/v1/users/me/preferences", headers=auth_headers)
     assert style_save.status_code == reloaded.status_code == 200
     assert reloaded.json()["color_season"] is None
-    assert reloaded.json()["style_profile"]["casual"] == 90
+    assert reloaded.json()["style_profile"]["casual"] == 95
     await client.patch(
         "/api/v1/users/me/preferences", headers=auth_headers, json={"color_season": "cool-winter"}
     )
