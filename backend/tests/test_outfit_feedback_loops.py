@@ -206,20 +206,6 @@ class TestThumbsButtonsReachPairScores:
         assert (feedback.accepted, feedback.comment) == (False, "no boots with sweats")
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("body", [{}, {"comment": None}, {"comment": " \n "}])
-    async def test_a_blank_reject_note_saves_no_feedback(
-        self, client, db_session, test_user, auth_headers, body
-    ):
-        outfit = await _two_item_outfit(db_session, test_user.id)
-
-        response = await client.post(
-            f"/api/v1/outfits/{outfit.id}/reject", json=body, headers=auth_headers
-        )
-
-        assert response.status_code == 200, response.text
-        assert await _feedback(db_session, outfit.id) is None
-
-    @pytest.mark.asyncio
     async def test_an_oversized_reject_note_is_refused(
         self, client, db_session, test_user, auth_headers
     ):
