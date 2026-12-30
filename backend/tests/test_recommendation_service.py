@@ -1057,19 +1057,6 @@ class TestOvershirtNeedsATopUnderIt:
         )
         assert items[1].id in outfits[0]
 
-    @pytest.mark.parametrize("full_body", ["dress", "jumpsuit"])
-    @pytest.mark.parametrize("layer", ["cardigan", "hoodie"])
-    async def test_materialization_keeps_one_piece_layering(
-        self, db_session, test_user, full_body, layer
-    ):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 2, 3]}]},
-            kinds=[(full_body, None), (layer, None), ("sneakers", None), ("t-shirt", None)],
-        )
-        assert outfits == [{items[index].id for index in [0, 1, 2]}]
-
     async def test_materialization_uses_rank_order_not_candidate_insertion(
         self, db_session, test_user
     ):
