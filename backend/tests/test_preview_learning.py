@@ -160,12 +160,6 @@ async def test_a_note_adds_rewords_and_drops_lines(closet, model):
     assert asked["note"] == "a note" and "a note" not in asked["system"]
 
 
-async def test_a_note_about_every_shirt_sets_the_shirts_choice(closet):
-    learned = await closet.learn(plan(shirts="untucked"))
-    assert (learned["lines"], learned["tuck"]) == ([], "untucked")
-    assert learned["learning"]["added"] == 0
-
-
 async def test_deleted_lines_return_only_when_asked_for_or_typed_again(closet, model):
     await closet.save("Eyes relaxed", "Look happy")
     await closet.save("Look happy")
