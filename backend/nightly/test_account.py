@@ -1,8 +1,13 @@
+import time
+from threading import Event
+
 import httpx
 import pytest
+from conftest import HANG_CEILING
 from test_journeys import add_piece, create_outfit, day_before, new_account, request, state, wear
 
 
+@pytest.mark.requires_ai
 @pytest.mark.local_only
 def test_edit_archive_restore_and_view_analytics(server):
     with new_account(server, "account_clothes") as client:
@@ -17,7 +22,17 @@ def test_edit_archive_restore_and_view_analytics(server):
         path = f"/items/{shirt['id']}"
         edited = request(client, "PATCH", path, json={"name": "Blue shirt", "brand": "Example"})
         assert (edited["name"], edited["brand"]) == ("Blue shirt", "Example")
-        assert state(client, shirt)["name"] == "Blue shirt"
+        assert request(client, "POST", path + "/analyze")["status"] == "queued"
+        deadline = time.monotonic() + HANG_CEILING
+        while time.monotonic() < deadline:
+            analyzed = state(client, shirt)
+            if analyzed["status"] == "ready":
+                break
+            assert analyzed["status"] != "error", analyzed
+            Event().wait(0.1)
+        else:
+            pytest.fail("Clothing analysis did not finish")
+        assert (analyzed["name"], analyzed["brand"]) == ("Blue shirt", "Example")
         wear(client, outfit, day_before(client, 1))
         assert request(client, "GET", "/analytics")["wardrobe"]["total_wears"] == 1
         wear(client, outfit, day_before(client, 2))

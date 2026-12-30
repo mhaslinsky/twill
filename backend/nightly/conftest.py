@@ -21,6 +21,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).parent / "guard"
 HA_ACCOUNT = "suggestion_wear_swap_and_undo"
 HA_TEST_TOKEN = "nightly-test-token"
+HANG_CEILING = 90
 executed_journeys = 0
 stub_address = None
 
@@ -104,7 +105,7 @@ async def database_command(database_url, statement):
 
 
 def wait_until_ready(address, processes, log_file):
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + HANG_CEILING
     with httpx.Client(timeout=1, trust_env=False) as client:
         while time.monotonic() < deadline:
             if any(process.poll() is not None for process in processes):
