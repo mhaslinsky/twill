@@ -178,8 +178,9 @@ it('keeps a late evening wear on its own day and month', async () => {
 
 it('lists a wear and each planned suggestion with its own pieces', async () => {
   wears = [worn('one', '2026-10-15', outfit('a', 'Worn look'))];
-  suggestions = [suggested('one', '2026-10-15'), suggested('two', '2026-10-15')];
+  suggestions = [suggested('one', '2026-10-15'), suggested('two', '2026-10-15'), suggested('three', '2026-10-16')];
   cards = [
+    { ...suggested('three', '2026-10-16'), outfit_rating: null, outfit: outfit('q', 'Plan only', [piece('green')]) },
     { ...suggested('one', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('red'), piece('coat', 'coat'), piece('tee'), piece('jeans', 'jeans'), piece('boots', 'boots'), piece('knit', 'sweater'), piece('socks', 'socks')], { card_image_choice: 'automatic', card_image_url: '/stored.jpg', selfie_photo: { medium_url: '/own.jpg' } }) },
     { ...suggested('two', '2026-10-15'), outfit_rating: null, outfit: outfit('p', 'Planned look', [piece('blue')], { card_image_choice: 'preview', card_image_url: '/stored.jpg', selfie_photo: { medium_url: '/own.jpg' } }) },
   ];
@@ -194,6 +195,11 @@ it('lists a wear and each planned suggestion with its own pieces', async () => {
   expect(within(space()).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
     '/dashboard/outfits/a', '/dashboard/outfits/p', '/dashboard/outfits/p',
   ]);
+
+  expect(dayButton(16).querySelector('[data-mark="scheduled"]')).not.toBeNull();
+  fireEvent.click(dayButton(16));
+  expect(await screen.findByRole('link', { name: /Plan only/ })).toHaveAttribute('href', '/dashboard/outfits/q');
+  expect(screen.queryByText('month.nothing')).not.toBeInTheDocument();
 });
 
 it('keeps the wears when suggestions fail and never says nothing was logged', async () => {
