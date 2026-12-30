@@ -387,7 +387,10 @@ class AIHandler(BaseHTTPRequestHandler):
                         number_for["rule tee"],
                         number_for["rule jeans"],
                         number_for["rule shoes"],
-                    ]
+                    ],
+                    "headline": "Jeans done right",
+                    "highlights": ["The jeans pop.", "White tee, calm mood."],
+                    "styling_tip": "Cuff the jeans. Half tuck the tee.",
                 }
             )
         elif any(

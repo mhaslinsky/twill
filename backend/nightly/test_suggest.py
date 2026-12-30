@@ -999,6 +999,9 @@ def test_pairing_rules_change_a_suggestion(account):
         shoes["id"],
         hat["id"],
     }
+    assert options[0]["reasoning"] is None and options[0]["name"] is None
+    assert options[0]["highlights"] == ["White tee, calm mood."]
+    assert options[0]["style_notes"] == "Half tuck the tee."
     pinned = request(
         account, "POST", "/outfits/suggest-options", json=body | {"include_items": [jeans["id"]]}
     )
@@ -1030,6 +1033,23 @@ def test_pairing_rules_change_a_suggestion(account):
     assert request(account, "GET", f"/items/{tee['id']}/rules") == []
     ordinary = request(account, "POST", "/outfits/suggest-options", json=body)
     assert {item["id"] for item in ordinary[0]["items"]} == {tee["id"], jeans["id"], shoes["id"]}
+    assert ordinary[0]["reasoning"] == "Jeans done right"
+    request(account, "POST", f"/suggestions/{ordinary[0]['suggestion_id']}/skip")
+    request(
+        account,
+        "POST",
+        f"/items/{tee['id']}/rules",
+        expected=201,
+        json={"kind": "with", "target_item_id": hat["id"]},
+    )
+    added_hat = request(account, "POST", "/outfits/suggest-options", json=body)[0]
+    assert {item["id"] for item in added_hat["items"]} == {
+        tee["id"],
+        jeans["id"],
+        shoes["id"],
+        hat["id"],
+    }
+    assert added_hat["reasoning"] == "Jeans done right"
 
 
 @pytest.mark.requires_ai
