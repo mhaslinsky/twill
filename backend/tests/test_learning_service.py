@@ -209,34 +209,13 @@ class TestItemPairScores:
         return outfit.id
 
     @pytest.mark.asyncio
-    async def test_an_unrated_wear_creates_pair_and_context(
-        self, db_session, test_user_for_learning
-    ):
-        user_id = test_user_for_learning.id
-        outfit_id = await self._seed_two_item_outfit(db_session, user_id, rating=None)
-
-        await LearningService(db_session).process_feedback(outfit_id, user_id)
-
-        rows = (
-            (
-                await db_session.execute(
-                    select(ItemPairScore).where(ItemPairScore.user_id == user_id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert len(rows) == 1
-        pair = rows[0]
-        assert pair.times_paired == 1
-        assert pair.times_accepted == 1
-        assert "casual" in (pair.occasion_performance or {})
-        assert pair.occasion_performance["casual"]["count"] == 1
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("first_rating", "second_rating"),
-        [pytest.param(4, 4, id="same-feedback-twice"), pytest.param(2, 5, id="rating-changed")],
+        [
+            pytest.param(4, 4, id="same-feedback-twice"),
+            pytest.param(2, 5, id="rating-changed"),
+            pytest.param(None, None, id="unrated-wear"),
+        ],
     )
     async def test_resubmitted_feedback_replaces_the_outfits_contribution(
         self, db_session, test_user_for_learning, first_rating, second_rating
@@ -245,6 +224,9 @@ class TestItemPairScores:
         outfit_id = await self._seed_two_item_outfit(db_session, user_id, rating=first_rating)
         service = LearningService(db_session)
         await service.process_feedback(outfit_id, user_id)
+        [pair] = await _pair_rows(db_session, user_id)
+        assert (pair.times_paired, pair.times_accepted) == (1, 1)
+        assert pair.occasion_performance["casual"]["count"] == 1
 
         outfit = await db_session.get(Outfit, outfit_id)
         outfit.rating = second_rating
@@ -253,7 +235,10 @@ class TestItemPairScores:
 
         [pair] = await _pair_rows(db_session, user_id)
         assert (pair.times_paired, pair.times_accepted) == (1, 1)
-        assert (pair.total_rating_sum, pair.rating_count) == (second_rating, 1)
+        assert (pair.total_rating_sum, pair.rating_count) == (
+            second_rating or 0,
+            int(second_rating is not None),
+        )
         assert pair.occasion_performance == {"casual": {"count": 1, "positive": 1}}
         assert pair.weather_performance == {"mild": {"count": 1, "positive": 1}}
 

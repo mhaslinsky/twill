@@ -311,16 +311,6 @@ def test_remove_legwear_keeps_requested_tights_and_everything_else():
     assert kept == [top, skirt, requested_tights, shoes]
 
 
-def test_the_top_added_under_an_overshirt_is_the_best_ranked_real_top():
-    other_overshirt, sweater, tee, pants = _ids(4)
-    types = {other_overshirt: "shirt", sweater: "sweater", tee: "t-shirt", pants: "pants"}
-    subtypes = {other_overshirt: "chore-jacket"}
-    ranked = [pants, other_overshirt, sweater, tee]
-    assert top_to_wear_under(ranked, {pants}, types, subtypes) == sweater
-    assert top_to_wear_under(ranked, {pants, sweater}, types, subtypes) == tee
-    assert top_to_wear_under([pants, other_overshirt], set(), types, subtypes) is None
-
-
 @pytest.mark.parametrize("thin_ranked", [True, False])
 def test_layering_repair_preserves_the_rules_and_is_idempotent(thin_ranked):
     (
@@ -413,16 +403,6 @@ def test_layering_repair_preserves_the_rules_and_is_idempotent(thin_ranked):
                 assert repair_top_layers(repaired, ranked, types, subtypes, pins) == repaired
 
 
-def test_layering_repair_handles_empty_and_missing_candidates():
-    assert repair_top_layers([], [], {}, {}) == []
-    unknown, sweater, overshirt, polo = _ids(4)
-    types = {sweater: "sweater", overshirt: "shirt", polo: "polo"}
-    subtypes = {overshirt: "Chore-Jacket"}
-    assert repair_top_layers([unknown], [unknown], types, subtypes) == [unknown]
-    assert repair_top_layers([sweater], [], types, {}) == [sweater]
-    assert repair_top_layers([overshirt, polo], [], types, subtypes) == [polo]
-
-
 @pytest.mark.parametrize(
     ("subtype", "henley_type"),
     [
@@ -459,6 +439,12 @@ def test_overshirt_replacement_uses_highest_ranked_eligible_top():
     assert repaired == [overshirt, pants, tee]
     assert repair_top_layers(repaired, [polo, tee, overshirt], types, {}) == repaired
     assert canonical_item_order(repaired, types) == [tee, overshirt, pants]
+    types[overshirt], types[henley] = "shirt", "sweater"
+    subtypes = {overshirt: "chore-jacket"}
+    ranked = [pants, overshirt, henley, tee]
+    assert top_to_wear_under(ranked, {pants}, types, subtypes) == henley
+    assert top_to_wear_under(ranked, {pants, henley}, types, subtypes) == tee
+    assert top_to_wear_under([pants, overshirt], set(), types, subtypes) is None
 
 
 def test_pinned_layer_conflict_drops_extra_unpinned_outerwear():
@@ -495,23 +481,25 @@ def test_repair_uses_rank_order_instead_of_type_map_insertion_order():
     ) == [overshirt, best]
 
 
-def test_two_sweaters_keep_the_best_ranked_selected_layer():
-    sweater, cardigan, tee = _ids(3)
-    types = {sweater: "sweater", cardigan: "cardigan", tee: "t-shirt"}
-    assert repair_top_layers([sweater, cardigan], [cardigan, tee, sweater], types, {}) == [
-        cardigan,
-        tee,
-    ]
-
-
-def test_fallback_sweater_gets_a_base_before_repair_finishes():
-    overshirt, pants, sweater, shirt = _ids(4)
-    types = {overshirt: "shirt", pants: "pants", sweater: "sweater", shirt: "shirt"}
+def test_layer_repair_chooses_ranked_sweater_and_adds_base():
+    overshirt, pants, sweater, shirt, cardigan, tee = _ids(6)
+    types = {
+        overshirt: "shirt",
+        pants: "pants",
+        sweater: "sweater",
+        shirt: "shirt",
+        cardigan: "cardigan",
+        tee: "t-shirt",
+    }
     subtypes = {overshirt: "overshirt", shirt: "button-down"}
     ranked = [sweater, shirt, pants, overshirt]
     repaired = repair_top_layers([overshirt, pants], ranked, types, subtypes)
     assert repaired == [pants, sweater, shirt]
     assert repair_top_layers(repaired, ranked, types, subtypes) == repaired
+    assert repair_top_layers([sweater, cardigan], [cardigan, tee, sweater], types, {}) == [
+        cardigan,
+        tee,
+    ]
 
 
 @pytest.mark.parametrize("middle", ["cardigan", "vest"])
@@ -571,10 +559,17 @@ def test_overshirt_does_not_claim_base_top_or_outerwear_slots():
     assert repair_top_layers([], selected, types, {}) == []
 
 
-def test_unpinned_overshirt_is_removed_when_no_thin_base_exists():
+def test_layer_repair_handles_missing_candidates_and_types():
     layer, polo, pants = [uuid4() for _ in range(3)]
     types = {layer: "overshirt", polo: "polo", pants: "pants"}
     assert repair_top_layers([layer, pants], [polo], types, {}) == [pants, polo]
+    assert repair_top_layers([], [], {}, {}) == []
+    unknown, sweater = _ids(2)
+    types[layer], types[sweater] = "shirt", "sweater"
+    subtypes = {layer: "Chore-Jacket"}
+    assert repair_top_layers([unknown], [unknown], types, subtypes) == [unknown]
+    assert repair_top_layers([sweater], [], types, {}) == [sweater]
+    assert repair_top_layers([layer, polo], [], types, subtypes) == [polo]
 
 
 def test_pinned_overshirt_keeps_its_base_within_three_upper_layers():
