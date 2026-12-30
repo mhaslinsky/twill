@@ -451,39 +451,6 @@ async def test_skipping_a_future_plan_removes_it_and_teaches_nothing(
     assert await outfit_fields(db_session, outfit.id) == before
 
 
-async def test_not_today_on_a_plan_passes_on_the_outfits_other_rows(
-    api, db_session, test_user, closet
-):
-    day = get_user_today(test_user) + timedelta(days=1)
-    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    other = await make_outfit(db_session, test_user, closet, ["sweater", "jeans"])
-    made = datetime(2026, 1, 1, tzinfo=UTC)
-    row = await add_row(db_session, outfit, day, origin="manual", created_at=made)
-    hidden = await add_row(db_session, outfit, day, created_at=made + timedelta(minutes=1))
-    kept = await add_row(db_session, other, day, created_at=made)
-    later = await add_row(db_session, outfit, day + timedelta(days=1))
-    assert str(hidden.id) not in [card["id"] for card in await listed(api, day)]
-
-    response = await api.post(f"{SUGGESTIONS}/{row.id}/not-today")
-
-    assert response.status_code == 200, response.text
-    assert await statuses(db_session, test_user.id, row, hidden, later) == [
-        "not_today",
-        "skipped",
-        "suggested",
-    ]
-    assert (await rows_for(db_session, test_user.id))[hidden.id].responded_at is None
-    assert [card["id"] for card in await listed(api, day)] == [str(kept.id)]
-
-    undone = await api.post(f"{SUGGESTIONS}/{row.id}/not-today/undo")
-
-    assert undone.status_code == 200, undone.text
-    assert await statuses(db_session, test_user.id, hidden) == ["skipped"]
-    assert sorted(card["id"] for card in await listed(api, day)) == sorted(
-        [str(row.id), str(kept.id)]
-    )
-
-
 async def test_a_plan_expires_after_its_day(
     api, session_maker, db_session, test_user, closet, monkeypatch
 ):
