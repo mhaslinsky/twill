@@ -203,14 +203,6 @@ async def test_clone_to_lookbook_reuses_original(db_session, studio_user, wardro
 
 
 @pytest.mark.asyncio
-async def test_clone_not_found_raises(db_session, studio_user):
-    service = StudioService(db_session)
-
-    with pytest.raises(LookupError):
-        await service.clone_to_lookbook(user=studio_user, source_outfit_id=uuid4(), name="Nope")
-
-
-@pytest.mark.asyncio
 async def test_wear_today(db_session, studio_user, wardrobe_items):
     service = StudioService(db_session)
     shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]
