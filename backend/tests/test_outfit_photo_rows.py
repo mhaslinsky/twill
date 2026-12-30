@@ -103,22 +103,19 @@ async def run_compare(db, setup):
     return [entry.args[0] for entry in encoded.call_args_list]
 
 
-async def test_compare_reads_the_outfits_photo_row(compared, db_session):
+async def test_compare_reads_photo_rows_instead_of_legacy_paths(compared, db_session):
     user_id = compared["user"]
+    outfit = await db_session.get(Outfit, compared["outfit"])
+    outfit.selfie_paths = store_photo(user_id, _jpeg_bytes(), "legacy.jpg")
+    await db_session.commit()
+    with pytest.raises(HTTPException) as error:
+        await run_compare(db_session, compared)
+    assert error.value.detail == "COMPARISON_IMAGES_REQUIRED"
     stored = store_photo(user_id, _jpeg_bytes(), "row.jpg")
     db_session.add(OutfitPhoto(outfit_id=compared["outfit"], user_id=user_id, paths=stored))
     await db_session.commit()
     encoded = await run_compare(db_session, compared)
     assert encoded[1] == stored["image_path"]
-
-
-async def test_compare_ignores_a_legacy_path_without_a_row(compared, db_session):
-    outfit = await db_session.get(Outfit, compared["outfit"])
-    outfit.selfie_paths = store_photo(compared["user"], _jpeg_bytes(), "legacy.jpg")
-    await db_session.commit()
-    with pytest.raises(HTTPException) as error:
-        await run_compare(db_session, compared)
-    assert error.value.detail == "COMPARISON_IMAGES_REQUIRED"
 
 
 async def test_deleting_a_photo_removes_its_row_and_file(

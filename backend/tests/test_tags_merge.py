@@ -167,6 +167,7 @@ class TestTagsMergeOnUpdate:
         updated = await service.update(item, ItemUpdate(tags=ItemTags(material="linen")))
 
         assert updated.tags["material"] == "linen"
+        assert updated.material == "linen"
 
     @pytest.mark.asyncio
     async def test_explicit_null_clears_one_key(self, db_session, test_user):
@@ -182,31 +183,7 @@ class TestTagsMergeOnUpdate:
 
         assert "pattern" not in updated.tags
         assert updated.tags["size"] == "L", "clearing one key must not drop the others"
-
-    @pytest.mark.asyncio
-    async def test_clearing_a_tag_clears_its_column(self, db_session, test_user):
-        """The mirror follows what was sent, not the merged result."""
-        item = await _make_item(
-            db_session,
-            test_user,
-            tags={"pattern": "striped"},
-            pattern="striped",
-        )
-        service = ItemService(db_session)
-
-        updated = await service.update(item, ItemUpdate.model_validate({"tags": {"pattern": None}}))
-
         assert updated.pattern is None
-
-    @pytest.mark.asyncio
-    async def test_setting_a_tag_sets_its_column(self, db_session, test_user):
-        item = await _make_item(db_session, test_user)
-        service = ItemService(db_session)
-
-        updated = await service.update(item, ItemUpdate(tags=ItemTags(material="silk")))
-
-        assert updated.material == "silk"
-        assert updated.tags["material"] == "silk"
 
 
 # --------------------------------------------------------------------------
@@ -215,29 +192,6 @@ class TestTagsMergeOnUpdate:
 
 
 class TestTagsMergeOnAnalysis:
-    @pytest.mark.asyncio
-    async def test_analysis_preserves_user_tag_keys(
-        self, db_session, test_user, stub_ai, item_image
-    ):
-        item = await _make_item(
-            db_session,
-            test_user,
-            image_path=str(item_image),
-            tags={"size": "L", "care_instructions": "Hand wash cold"},
-        )
-        stub_ai(_ai_tags())
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await tagging.tag_item_image({}, str(item.id), str(item_image))
-
-        await db_session.refresh(item)
-        assert item.tags["size"] == "L"
-        assert item.tags["care_instructions"] == "Hand wash cold"
-        assert item.tags["pattern"] == "solid", "AI values must still be written"
-
     @pytest.mark.asyncio
     async def test_empty_ai_value_does_not_erase_existing(
         self, db_session, test_user, stub_ai, item_image
@@ -271,10 +225,10 @@ class TestTagsMergeOnAnalysis:
             db_session,
             test_user,
             image_path=str(item_image),
-            tags={"style": ["casual"]},
+            tags={"style": ["casual"], "fit": "relaxed"},
             style=["casual"],
         )
-        stub_ai(_ai_tags(style=["modern"]))
+        stub_ai(_ai_tags(style=["modern"], fit="slim"))
 
         with (
             patch("app.workers.tagging.get_db_session", return_value=db_session),
@@ -285,24 +239,7 @@ class TestTagsMergeOnAnalysis:
         await db_session.refresh(item)
         assert list(item.style) == ["casual"], "column guard must keep the user's style"
         assert list(item.tags["style"]) == ["casual"], "tags must hold the kept value, not the AI's"
-
-    @pytest.mark.asyncio
-    async def test_analysis_fills_empty_fields(self, db_session, test_user, stub_ai, item_image):
-        """The merge must not stop the AI populating genuinely empty fields."""
-        item = await _make_item(db_session, test_user, image_path=str(item_image))
-        stub_ai(_ai_tags())
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await tagging.tag_item_image({}, str(item.id), str(item_image))
-
-        await db_session.refresh(item)
-        assert item.pattern == "solid"
-        assert item.formality == "casual"
-        assert item.tags["pattern"] == "solid"
-        assert item.ai_processed is True
+        assert item.tags["fit"] == "relaxed"
 
     @pytest.mark.asyncio
     async def test_reanalysis_is_idempotent_for_user_keys(
@@ -313,7 +250,12 @@ class TestTagsMergeOnAnalysis:
             db_session,
             test_user,
             image_path=str(item_image),
-            tags={"size": "M", "care_instructions": "Dry clean"},
+            tags={
+                "size": "M",
+                "care_instructions": "Dry clean",
+                "leg_length": "full",
+                "sock_height": "ankle",
+            },
         )
         stub_ai(_ai_tags())
 
@@ -324,9 +266,14 @@ class TestTagsMergeOnAnalysis:
             ):
                 await tagging.tag_item_image({}, str(item.id), str(item_image))
             await db_session.refresh(item)
-
-        assert item.tags["size"] == "M"
-        assert item.tags["care_instructions"] == "Dry clean"
+            assert item.tags["size"] == "M"
+            assert item.tags["care_instructions"] == "Dry clean"
+            assert item.tags["leg_length"] == "full"
+            assert item.tags["sock_height"] == "ankle"
+            assert item.pattern == "solid"
+            assert item.formality == "casual"
+            assert item.tags["pattern"] == "solid"
+            assert item.ai_processed is True
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("latest", [0.95, None], ids=["new-score", "no-score"])
@@ -349,23 +296,6 @@ class TestTagsMergeOnAnalysis:
 
         await db_session.refresh(item)
         assert item.tags.get("logprobs_confidence") == latest
-
-    @pytest.mark.asyncio
-    async def test_user_set_fit_survives_analysis(self, db_session, test_user, stub_ai, item_image):
-        """`fit` has no mirrored column, so only the JSONB merge protects it."""
-        item = await _make_item(
-            db_session, test_user, image_path=str(item_image), tags={"fit": "relaxed"}
-        )
-        stub_ai(_ai_tags(fit="slim"))
-
-        with (
-            patch("app.workers.tagging.get_db_session", return_value=db_session),
-            patch.object(db_session, "close", new_callable=AsyncMock),
-        ):
-            await tagging.tag_item_image({}, str(item.id), str(item_image))
-
-        await db_session.refresh(item)
-        assert item.tags["fit"] == "relaxed"
 
     @pytest.mark.asyncio
     async def test_a_tag_cleared_by_hand_stays_cleared(
@@ -560,7 +490,13 @@ class TestReplaceInTheWorker:
     async def test_replaces_every_earlier_guess(
         self, db_session, test_user, stub_answer, item_image
     ):
-        item = await _make_guessed_item(db_session, test_user, item_image)
+        item = await _make_guessed_item(
+            db_session,
+            test_user,
+            item_image,
+            ai_description="An old description.",
+            ai_confidence=0.2,
+        )
         stub_answer()
 
         await _analyse(db_session, item, item_image, replace=True)
@@ -576,12 +512,21 @@ class TestReplaceInTheWorker:
         assert item.tags["pattern"] == "striped"
         assert item.tags["fit"] == "slim"
         assert item.tags["colors"] == ["blue", "white"]
+        assert item.ai_description == "A fresh description."
+        assert float(item.ai_confidence) == pytest.approx(0.9)
+        assert item.status == ItemStatus.ready
 
     @pytest.mark.asyncio
     async def test_a_normal_analysis_still_keeps_everything_that_is_set(
         self, db_session, test_user, stub_answer, item_image
     ):
-        item = await _make_guessed_item(db_session, test_user, item_image)
+        item = await _make_guessed_item(
+            db_session,
+            test_user,
+            item_image,
+            ai_description="An old description.",
+            ai_confidence=0.2,
+        )
         stub_answer()
 
         await _analyse(db_session, item, item_image, replace=False)
@@ -591,20 +536,9 @@ class TestReplaceInTheWorker:
         assert item.primary_color == "white"
         assert item.tags["pattern"] == "solid"
         assert item.tags["fit"] == "slim", "an empty key is still filled"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("replace", [False, True])
-    async def test_keeps_a_chosen_leg_length_and_sock_height(
-        self, db_session, test_user, stub_answer, item_image, replace
-    ):
-        chosen = {"leg_length": "full", "sock_height": "ankle"}
-        item = await _make_guessed_item(db_session, test_user, item_image, tags=chosen)
-        stub_answer()
-
-        await _analyse(db_session, item, item_image, replace=replace)
-
-        assert item.tags["fit"] == "slim"
-        assert {key: item.tags[key] for key in chosen} == chosen
+        assert item.ai_description == "A fresh description."
+        assert float(item.ai_confidence) == pytest.approx(0.9)
+        assert item.status == ItemStatus.ready
 
     @pytest.mark.asyncio
     async def test_keeps_what_a_person_edited(self, db_session, test_user, stub_answer, item_image):
@@ -631,6 +565,8 @@ class TestReplaceInTheWorker:
         # ...while the keys nobody edited were replaced
         assert item.material == "linen"
         assert item.style == ["preppy"]
+        for key in ("pattern", "material", "formality", "style", "season"):
+            assert item.tags[key] == getattr(item, key), key
 
     @pytest.mark.asyncio
     async def test_the_edit_list_and_user_owned_keys_survive(
@@ -643,6 +579,8 @@ class TestReplaceInTheWorker:
             tags={
                 "size": "M",
                 "care_instructions": "Wash cold",
+                "leg_length": "full",
+                "sock_height": "ankle",
                 "source_url": "https://example.invalid/p/1",
                 "user_edited_keys": ["fit"],
             },
@@ -653,6 +591,8 @@ class TestReplaceInTheWorker:
 
         assert item.tags["size"] == "M"
         assert item.tags["care_instructions"] == "Wash cold"
+        assert item.tags["leg_length"] == "full"
+        assert item.tags["sock_height"] == "ankle"
         assert item.tags["source_url"] == "https://example.invalid/p/1"
         assert item.tags["user_edited_keys"] == ["fit"]
 
@@ -685,68 +625,34 @@ class TestReplaceInTheWorker:
         assert item.tags["material"] == "cotton"
 
     @pytest.mark.asyncio
-    async def test_a_chosen_primary_colour_stays_in_the_new_colour_list(
-        self, db_session, test_user, stub_answer, item_image
+    @pytest.mark.parametrize(
+        ("original", "answer", "expected"),
+        [
+            (["navy"], ["blue", "navy", "white"], ["navy", "blue", "white"]),
+            (["navy"], ["blue", "white"], ["navy", "blue", "white"]),
+            ([], [], ["navy"]),
+        ],
+    )
+    async def test_chosen_primary_colour_stays_first_in_the_new_list(
+        self, db_session, test_user, stub_answer, item_image, original, answer, expected
     ):
         item = await _make_guessed_item(
             db_session,
             test_user,
             item_image,
             primary_color="navy",
-            colors=["navy"],
+            colors=original,
             tags={"primary_color": "navy", "user_edited_keys": ["primary_color"]},
         )
         stub_answer()
+        _AnswerStub.returns = _AnswerStub.returns.model_copy(update={"colors": answer})
 
         await _analyse(db_session, item, item_image, replace=True)
 
         assert item.primary_color == "navy"
-        assert item.colors == ["navy", "blue", "white"]
+        assert item.colors == expected
+        assert item.tags["colors"] == expected
         assert item.tags["primary_color"] == "navy"
-
-    @pytest.mark.asyncio
-    async def test_a_chosen_primary_colour_moves_to_the_front_of_the_new_list(
-        self, db_session, test_user, stub_answer, item_image
-    ):
-        item = await _make_guessed_item(
-            db_session,
-            test_user,
-            item_image,
-            primary_color="navy",
-            colors=["navy"],
-            tags={"primary_color": "navy", "user_edited_keys": ["primary_color"]},
-        )
-        stub_answer()
-        _AnswerStub.returns = _AnswerStub.returns.model_copy(
-            update={"colors": ["blue", "navy", "white"]}
-        )
-
-        await _analyse(db_session, item, item_image, replace=True)
-
-        assert item.primary_color == "navy"
-        assert item.colors == ["navy", "blue", "white"]
-        assert item.tags["colors"] == ["navy", "blue", "white"]
-
-    @pytest.mark.asyncio
-    async def test_a_chosen_primary_colour_is_listed_even_when_the_list_is_empty(
-        self, db_session, test_user, stub_answer, item_image
-    ):
-        item = await _make_guessed_item(
-            db_session,
-            test_user,
-            item_image,
-            primary_color="navy",
-            colors=[],
-            tags={"primary_color": "navy", "user_edited_keys": ["primary_color"]},
-        )
-        stub_answer()
-        _AnswerStub.returns = _AnswerStub.returns.model_copy(update={"colors": []})
-
-        await _analyse(db_session, item, item_image, replace=True)
-
-        assert item.primary_color == "navy"
-        assert item.colors == ["navy"]
-        assert item.tags["colors"] == ["navy"]
 
     @pytest.mark.asyncio
     async def test_a_new_type_drops_the_old_types_subtype(
@@ -761,41 +667,28 @@ class TestReplaceInTheWorker:
         assert (item.type, item.subtype) == ("shirt", None)
 
     @pytest.mark.asyncio
-    async def test_a_subtype_set_by_hand_keeps_its_type(
-        self, db_session, test_user, stub_answer, item_image
+    @pytest.mark.parametrize(
+        ("item_type", "subtype", "expected_type"),
+        [("polo", "piqué", "polo"), ("unknown", "kimono", "shirt")],
+    )
+    async def test_manual_subtype_with_known_and_unknown_type(
+        self, db_session, test_user, stub_answer, item_image, item_type, subtype, expected_type
     ):
         item = await _make_guessed_item(
             db_session,
             test_user,
             item_image,
-            type="polo",
-            subtype="piqué",
+            type=item_type,
+            subtype=subtype,
             tags={"user_edited_keys": ["subtype"]},
         )
         stub_answer()
 
         await _analyse(db_session, item, item_image, replace=True)
 
-        assert (item.type, item.subtype) == ("polo", "piqué")
-        assert item.material == "linen"
-
-    @pytest.mark.asyncio
-    async def test_an_unknown_type_is_replaced_despite_a_subtype_set_by_hand(
-        self, db_session, test_user, stub_answer, item_image
-    ):
-        item = await _make_guessed_item(
-            db_session,
-            test_user,
-            item_image,
-            type="unknown",
-            subtype="kimono",
-            tags={"user_edited_keys": ["subtype"]},
-        )
-        stub_answer()
-
-        await _analyse(db_session, item, item_image, replace=True)
-
-        assert (item.type, item.subtype) == ("shirt", "kimono")
+        assert (item.type, item.subtype) == (expected_type, subtype)
+        if item_type == "polo":
+            assert item.material == "linen"
 
     @pytest.mark.asyncio
     async def test_a_kept_primary_colour_stays_listed_when_the_answer_is_unknown(
@@ -832,43 +725,6 @@ class TestReplaceInTheWorker:
 
         assert item.primary_color == expected
         assert item.colors == ["red", "white"]
-
-    @pytest.mark.asyncio
-    async def test_columns_and_tags_agree_afterwards(
-        self, db_session, test_user, stub_answer, item_image
-    ):
-        item = await _make_guessed_item(
-            db_session,
-            test_user,
-            item_image,
-            tags={"pattern": "solid", "user_edited_keys": ["pattern"]},
-        )
-        stub_answer()
-
-        await _analyse(db_session, item, item_image, replace=True)
-
-        for key in ("pattern", "material", "formality", "style", "season"):
-            assert item.tags[key] == getattr(item, key), key
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("replace", [False, True])
-    async def test_the_description_and_confidence_always_refresh(
-        self, db_session, test_user, stub_answer, item_image, replace
-    ):
-        item = await _make_guessed_item(
-            db_session,
-            test_user,
-            item_image,
-            ai_description="An old description.",
-            ai_confidence=0.2,
-        )
-        stub_answer()
-
-        await _analyse(db_session, item, item_image, replace=replace)
-
-        assert item.ai_description == "A fresh description."
-        assert float(item.ai_confidence) == pytest.approx(0.9)
-        assert item.status == ItemStatus.ready
 
 
 # --------------------------------------------------------------------------

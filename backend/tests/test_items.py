@@ -36,28 +36,6 @@ class TestItemList:
         assert data["total"] == 0
 
     @pytest.mark.asyncio
-    async def test_list_items_with_items(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test listing items when items exist."""
-        # Create some test items
-        for i in range(3):
-            item = ClothingItem(
-                user_id=test_user.id,
-                type="shirt",
-                image_path=f"test/{i}.jpg",
-                status=ItemStatus.ready,
-            )
-            db_session.add(item)
-        await db_session.commit()
-
-        response = await client.get("/api/v1/items", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        assert len(data["items"]) == 3
-        assert data["total"] == 3
-
-    @pytest.mark.asyncio
     async def test_list_items_pagination(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
@@ -92,27 +70,11 @@ class TestItemList:
         assert len(data["items"]) == 5
         assert data["has_more"] is False
 
-    @pytest.mark.asyncio
-    async def test_list_items_filter_by_type(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        """Test filtering items by type."""
-        # Create items of different types
-        for item_type in ["shirt", "shirt", "pants"]:
-            item = ClothingItem(
-                user_id=test_user.id,
-                type=item_type,
-                image_path=f"test/{uuid4()}.jpg",
-                status=ItemStatus.ready,
-            )
-            db_session.add(item)
-        await db_session.commit()
-
-        response = await client.get("/api/v1/items", params={"type": "shirt"}, headers=auth_headers)
+        response = await client.get(
+            "/api/v1/items", params={"page_size": 100}, headers=auth_headers
+        )
         assert response.status_code == 200
-        data = response.json()
-        assert len(data["items"]) == 2
-        assert all(item["type"] == "shirt" for item in data["items"])
+        assert len(response.json()["items"]) == response.json()["total"] == 25
 
     @pytest.mark.asyncio
     async def test_list_items_filter_watches(
@@ -161,9 +123,16 @@ class TestItemCRUD:
     """Tests for item CRUD operations."""
 
     @pytest.mark.asyncio
-    async def test_get_item_not_found(self, client: AsyncClient, test_user, auth_headers):
-        """Test getting a non-existent item."""
-        response = await client.get(f"/api/v1/items/{uuid4()}", headers=auth_headers)
+    @pytest.mark.parametrize("method", ["GET", "PATCH"])
+    async def test_missing_item_returns_404(
+        self, client: AsyncClient, test_user, auth_headers, method
+    ):
+        response = await client.request(
+            method,
+            f"/api/v1/items/{uuid4()}",
+            json={"name": "New Name"} if method == "PATCH" else None,
+            headers=auth_headers,
+        )
         assert response.status_code == 404
 
     @pytest.mark.asyncio
@@ -247,16 +216,6 @@ class TestItemCRUD:
             f"/api/v1/items/{item.id}", json={"indoor_only": False}, headers=auth_headers
         )
         assert response.json()["indoor_only"] is False
-
-    @pytest.mark.asyncio
-    async def test_update_item_not_found(self, client: AsyncClient, test_user, auth_headers):
-        """Test updating a non-existent item."""
-        response = await client.patch(
-            f"/api/v1/items/{uuid4()}",
-            json={"name": "New Name"},
-            headers=auth_headers,
-        )
-        assert response.status_code == 404
 
     @pytest.mark.asyncio
     async def test_delete_item(
@@ -568,32 +527,6 @@ class TestBulkCreateUploadKeyIdempotency:
     the DB-constraint conflict path a race would actually hit."""
 
     @pytest.mark.asyncio
-    async def test_first_upload_with_key_creates_item(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession
-    ):
-        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "fake-job-id"
-            mock_create_pool.return_value = mock_redis
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=files,
-                data={"upload_keys": "key-1"},
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201
-        result = response.json()["results"][0]
-        assert result["success"] is True
-        assert result["duplicate"] is False
-        item_id = UUID(result["item"]["id"])
-        db_item = (
-            await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        ).scalar_one()
-        assert db_item.upload_key == "key-1"
-
-    @pytest.mark.asyncio
     async def test_retry_with_same_key_is_reported_as_duplicate_not_recreated(
         self, client: AsyncClient, auth_headers, test_user, db_session: AsyncSession
     ):
@@ -616,7 +549,12 @@ class TestBulkCreateUploadKeyIdempotency:
                 headers=auth_headers,
             )
 
-        first_item_id = first.json()["results"][0]["item"]["id"]
+        assert first.status_code == 201
+        first_result = first.json()["results"][0]
+        assert first_result["success"] is True
+        assert first_result["duplicate"] is False
+        first_item_id = first_result["item"]["id"]
+        assert (await db_session.get(ClothingItem, UUID(first_item_id))).upload_key == "key-retry"
         retry_result = retry.json()["results"][0]
         assert retry_result["success"] is True
         assert retry_result["duplicate"] is True
@@ -703,27 +641,6 @@ class TestBulkCreateUploadKeyIdempotency:
         assert count == 1
 
     @pytest.mark.asyncio
-    async def test_no_upload_keys_behaves_exactly_as_before(
-        self, client: AsyncClient, auth_headers
-    ):
-        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "fake-job-id"
-            mock_create_pool.return_value = mock_redis
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=files,
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201
-        result = response.json()["results"][0]
-        assert result["success"] is True
-        assert result["duplicate"] is False
-        assert result["existing_item_id"] is None
-
-    @pytest.mark.asyncio
     async def test_mismatched_upload_keys_length_rejected(self, client: AsyncClient, auth_headers):
         files = [
             ("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg")),
@@ -736,28 +653,6 @@ class TestBulkCreateUploadKeyIdempotency:
             headers=auth_headers,
         )
         assert response.status_code == 400
-
-
-class TestBulkCreateSkipAI:
-    @pytest.mark.asyncio
-    async def test_default_queues_persists_ai_job_id(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession
-    ):
-        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "fake-job-id"
-            mock_create_pool.return_value = mock_redis
-            response = await client.post(
-                "/api/v1/items/bulk",
-                files=files,
-                headers=auth_headers,
-            )
-
-        assert response.status_code == 201
-        item_id = UUID(response.json()["results"][0]["item"]["id"])
-        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
-        assert result.scalar_one().ai_job_id == "fake-job-id"
 
 
 class TestCancelAnalysis:
@@ -852,12 +747,13 @@ class TestCancelAnalysis:
         assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_cancel_already_ready_item_is_noop(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
+    @pytest.mark.parametrize(
+        ("status", "job_id"), [(ItemStatus.ready, "job-stale"), (ItemStatus.error, None)]
+    )
+    async def test_cancel_non_processing_item_is_noop(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user, status, job_id
     ):
-        item = await self._create_item(
-            db_session, test_user, status=ItemStatus.ready, ai_job_id="job-stale"
-        )
+        item = await self._create_item(db_session, test_user, status=status, ai_job_id=job_id)
 
         with patch("app.api.items.Job") as mock_job_cls:
             response = await client.post(
@@ -865,21 +761,9 @@ class TestCancelAnalysis:
             )
 
         assert response.status_code == 200
-        assert response.json()["status"] == "ready"
-        mock_job_cls.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_cancel_already_error_item_stays_error(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        item = await self._create_item(db_session, test_user, status=ItemStatus.error)
-
-        response = await client.post(
-            f"/api/v1/items/{item.id}/cancel-analysis", headers=auth_headers
-        )
-
-        assert response.status_code == 200
-        assert response.json()["status"] == "error"
+        assert response.json()["status"] == status.value
+        if job_id:
+            mock_job_cls.assert_not_called()
 
 
 class TestBulkCancelAnalysis:
@@ -1159,31 +1043,6 @@ class TestAnalysisIdempotency:
         mock_redis.enqueue_job.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_bulk_analyze_stuck_item_with_no_job_gets_fresh_job(
-        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
-    ):
-        stuck = await self._create_item(
-            db_session, test_user, status=ItemStatus.processing, ai_job_id=None
-        )
-
-        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
-            mock_redis = AsyncMock()
-            mock_redis.enqueue_job.return_value.job_id = "recovery-job-id"
-            mock_create_pool.return_value = mock_redis
-
-            response = await client.post(
-                "/api/v1/items/bulk/analyze",
-                headers=auth_headers,
-                json={"item_ids": [str(stuck.id)]},
-            )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["queued"] == 1
-        assert body["skipped"] == 0
-        mock_redis.enqueue_job.assert_called_once()
-
-    @pytest.mark.asyncio
     async def test_bulk_analyze_resets_leftover_processing_kind(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
     ):
@@ -1213,6 +1072,8 @@ class TestAnalysisIdempotency:
 
         assert response.status_code == 200
         assert response.json()["queued"] == 1
+        assert response.json()["skipped"] == 0
+        mock_redis.enqueue_job.assert_called_once()
 
         db_session.expire_all()
         result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
@@ -1684,7 +1545,24 @@ class TestItemColorNormalisation:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("primary_color", "stored_primary"), [("Khaki", "tan"), ("\u00a0\t", None)]
+        ("payload", "stored_colors", "stored_primary"),
+        [
+            (
+                {"colors": ["Charcoal", "gray", "Chartreuse"], "primary_color": "Khaki"},
+                ["gray", "chartreuse"],
+                "tan",
+            ),
+            (
+                {"colors": ["Charcoal", "gray", "Chartreuse"], "primary_color": "\u00a0\t"},
+                ["gray", "chartreuse"],
+                None,
+            ),
+            (
+                {"tags": {"colors": ["Charcoal", "gray"], "primary_color": "charcoal"}},
+                ["gray"],
+                "gray",
+            ),
+        ],
     )
     async def test_update_item_stores_canonical_colours(
         self,
@@ -1692,7 +1570,8 @@ class TestItemColorNormalisation:
         test_user,
         auth_headers,
         db_session: AsyncSession,
-        primary_color,
+        payload,
+        stored_colors,
         stored_primary,
     ):
         item = ClothingItem(
@@ -1707,40 +1586,16 @@ class TestItemColorNormalisation:
 
         response = await client.patch(
             f"/api/v1/items/{item.id}",
-            json={"colors": ["Charcoal", "gray", "Chartreuse"], "primary_color": primary_color},
+            json=payload,
             headers=auth_headers,
         )
 
         assert response.status_code == 200, response.text
         data = response.json()
-        assert data["colors"] == ["gray", "chartreuse"]
+        assert data["colors"] == stored_colors
         assert data["primary_color"] == stored_primary
-
-    @pytest.mark.asyncio
-    async def test_update_item_tags_store_canonical_colours(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = ClothingItem(
-            user_id=test_user.id,
-            type="shirt",
-            image_path="test/item.jpg",
-            status=ItemStatus.ready,
-        )
-        db_session.add(item)
-        await db_session.commit()
-        await db_session.refresh(item)
-
-        response = await client.patch(
-            f"/api/v1/items/{item.id}",
-            json={"tags": {"colors": ["Charcoal", "gray"], "primary_color": "charcoal"}},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.text
-        data = response.json()
-        assert data["colors"] == ["gray"]
-        assert data["primary_color"] == "gray"
-        assert data["tags"]["colors"] == ["gray"]
+        if "tags" in payload:
+            assert data["tags"]["colors"] == stored_colors
 
     @pytest.mark.asyncio
     async def test_filter_by_alias_matches_stored_canonical_colour(

@@ -74,6 +74,8 @@ async def _names(db_session, user, **filters) -> list[str]:
 @pytest.mark.parametrize(
     ("search", "expected"),
     [
+        ("", sorted(CLOSET)),
+        ("   ", sorted(CLOSET)),
         ("blue t-shirt", ["Graphic tee", "Pocket T-Shirt"]),
         ("t shirt blue", ["Graphic tee", "Pocket T-Shirt"]),
         ("Blue TEE", ["Graphic tee", "Pocket T-Shirt"]),
@@ -83,6 +85,7 @@ async def _names(db_session, user, **filters) -> list[str]:
         ("j.crew", ["Olive cords", "Selvedge", "Stretch chinos"]),
         ("  J   Crew  ", ["Olive cords", "Selvedge", "Stretch chinos"]),
         ("killshot", ["Killshot 2"]),
+        ("crew", ["Olive cords", "Plain crew", "Selvedge", "Stretch chinos"]),
         ("pants", ["Olive cords", "Selvedge", "Stretch chinos"]),
         ("green", ["Field", "Killshot 2", "Olive cords"]),
         ("grey", ["100 Club"]),
@@ -95,21 +98,8 @@ async def _names(db_session, user, **filters) -> list[str]:
 )
 async def test_search(db_session, closet, search, expected):
     assert await _names(db_session, closet, search=search) == expected
-
-
-@pytest.mark.parametrize("search", ["", "   "])
-async def test_blank_search_is_no_filter(db_session, closet, search):
-    assert await _names(db_session, closet, search=search) == sorted(CLOSET)
-
-
-async def test_one_word_still_matches_inside_longer_words(db_session, closet):
-    assert "Fisherman" in await _names(db_session, closet, search="sherm")
-    assert await _names(db_session, closet, search="crew") == [
-        "Olive cords",
-        "Plain crew",
-        "Selvedge",
-        "Stretch chinos",
-    ]
+    if search == "crew":
+        assert "Fisherman" in await _names(db_session, closet, search="sherm")
 
 
 @pytest.mark.parametrize(
@@ -143,6 +133,10 @@ async def test_list_endpoint_takes_the_new_filters(client, auth_headers, closet)
         "Olive cords",
         "Stretch chinos",
     ]
+    response = await client.get("/api/v1/items", headers=auth_headers, params={"type": "shirt"})
+    assert response.status_code == 200
+    assert [item["name"] for item in response.json()["items"]] == ["Knit shirt"]
+    assert all(item["type"] == "shirt" for item in response.json()["items"])
 
 
 @pytest.mark.parametrize("params", [{"group": "hats"}, {"seasons": "fall,autumn"}])

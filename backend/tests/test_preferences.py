@@ -185,24 +185,13 @@ class TestAIEndpointPreferences:
 
 class TestPreferenceDefaults:
     @pytest.mark.asyncio
-    async def test_user_without_stored_preferences_gets_defaults(
-        self, client: AsyncClient, test_user, auth_headers
+    @pytest.mark.parametrize("stored", [False, True], ids=["no-row", "default-row"])
+    async def test_missing_or_default_preferences_return_defaults(
+        self, client: AsyncClient, test_user, auth_headers, db_session, stored
     ):
-        response = await client.get("/api/v1/users/me/preferences", headers=auth_headers)
-
-        assert response.status_code == 200
-        assert response.json().pop("preview_preferences")["rev"]
-        assert {
-            key: value for key, value in response.json().items() if key != "preview_preferences"
-        } == DEFAULT_PREFERENCES_RESPONSE
-
-    @pytest.mark.asyncio
-    async def test_row_with_only_column_defaults_gets_defaults(
-        self, client: AsyncClient, test_user, auth_headers, db_session
-    ):
-        db_session.add(UserPreference(user_id=test_user.id))
-        await db_session.commit()
-
+        if stored:
+            db_session.add(UserPreference(user_id=test_user.id))
+            await db_session.commit()
         response = await client.get("/api/v1/users/me/preferences", headers=auth_headers)
 
         assert response.status_code == 200
