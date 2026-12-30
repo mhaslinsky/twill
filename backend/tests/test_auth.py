@@ -254,43 +254,36 @@ class TestAuthSync:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "email", ["admin@nas.local", "alice@fae2e.test", "me@pi.localhost", "bob@home.arpa"]
+        ("email", "expected"),
+        [
+            ("admin@nas.local", "admin@nas.local"),
+            ("alice@fae2e.test", "alice@fae2e.test"),
+            ("me@pi.localhost", "me@pi.localhost"),
+            ("bob@home.arpa", "bob@home.arpa"),
+            ("  Admin@NAS.Local ", "admin@nas.local"),
+            ("not-an-email", None),
+            ("x@nowhere.invalid", None),
+            ("x@hidden.onion", None),
+        ],
     )
-    async def test_sync_then_session_accepts_special_use_domains(
-        self, client: AsyncClient, email: str
+    async def test_sync_validates_and_normalizes_email(
+        self, client: AsyncClient, email: str, expected: str | None
     ):
         synced = await client.post(
             "/api/v1/auth/sync",
             json={"external_id": f"nas-{email}", "email": email, "display_name": "NAS User"},
         )
-        assert synced.status_code == 200
+        assert synced.status_code == (200 if expected is not None else 422)
+        if expected is None:
+            return
+        assert synced.json()["email"] == expected
         token = synced.json()["access_token"]
 
         session = await client.get(
             "/api/v1/auth/session", headers={"Authorization": f"Bearer {token}"}
         )
         assert session.status_code == 200
-        assert session.json()["email"] == email
-
-    @pytest.mark.asyncio
-    async def test_sync_normalises_email_case_and_whitespace(self, client: AsyncClient):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={"external_id": "nas-upper", "email": "  Admin@NAS.Local ", "display_name": "A"},
-        )
-        assert response.status_code == 200
-        assert response.json()["email"] == "admin@nas.local"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("email", ["not-an-email", "x@nowhere.invalid", "x@hidden.onion"])
-    async def test_sync_rejects_malformed_or_non_lan_reserved_email(
-        self, client: AsyncClient, email: str
-    ):
-        response = await client.post(
-            "/api/v1/auth/sync",
-            json={"external_id": f"garbage-{email}", "email": email, "display_name": "G"},
-        )
-        assert response.status_code == 422
+        assert session.json()["email"] == expected
 
 
 class TestMobileCallback:

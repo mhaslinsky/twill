@@ -302,7 +302,7 @@ async def sock_variants(db, user, items):
     return white, grey
 
 
-async def test_dismissing_a_past_day_suggestion_is_closed(
+async def test_dismissing_or_skipping_a_past_day_suggestion_is_closed(
     client, db_session, test_user, auth_headers
 ):
     items = await closet(db_session, test_user)
@@ -313,6 +313,8 @@ async def test_dismissing_a_past_day_suggestion_is_closed(
 
     assert response.status_code == 409
     assert response.json()["detail"]["error_code"] == "SUGGESTION_CLOSED"
+    skipped = await client.post(f"{SUGGESTIONS}/{stale.id}/skip", headers=auth_headers)
+    assert skipped.status_code == 409, skipped.text
     assert (await reload(db_session, OutfitSuggestion, stale.id)).status == "suggested"
 
 

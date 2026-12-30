@@ -18,15 +18,6 @@ def _user(timezone: str | None) -> User:
     return User(email="tz@example.com", display_name="Tz", timezone=timezone)
 
 
-class TestZoneinfoDataInImage:
-    def test_named_zone_resolves_with_dst_rules(self):
-        new_york = ZoneInfo("America/New_York")
-        winter = datetime(2026, 1, 15, 12, tzinfo=UTC).astimezone(new_york)
-        summer = datetime(2026, 7, 15, 12, tzinfo=UTC).astimezone(new_york)
-        assert winter.utcoffset().total_seconds() == -5 * 3600
-        assert summer.utcoffset().total_seconds() == -4 * 3600
-
-
 class TestIsValidTimezone:
     @pytest.mark.parametrize("name", ["UTC", "America/New_York", "Asia/Kathmandu", "Etc/GMT+5"])
     def test_known_zones_are_valid(self, name):
@@ -90,3 +81,8 @@ class TestUserClock:
             mock_datetime.now.return_value = instant
             assert get_user_today(user).isoformat() == today
             assert get_user_now(user).strftime("%H:%M") == clock
+        new_york = ZoneInfo("America/New_York")
+        winter = datetime(2026, 1, 15, 12, tzinfo=UTC).astimezone(new_york)
+        summer = datetime(2026, 7, 15, 12, tzinfo=UTC).astimezone(new_york)
+        assert winter.utcoffset().total_seconds() == -5 * 3600
+        assert summer.utcoffset().total_seconds() == -4 * 3600

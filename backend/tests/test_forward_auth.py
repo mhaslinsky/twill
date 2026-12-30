@@ -89,6 +89,7 @@ class TestForwardAuthSync:
     ):
         with patch("app.api.auth.settings", _forward_auth_only()):
             response = await client.post(SYNC_URL, headers=_proxy_headers())
+            second = await client.post(SYNC_URL, headers=_proxy_headers())
 
         assert response.status_code == 200
         data = response.json()
@@ -98,6 +99,9 @@ class TestForwardAuthSync:
         assert data["onboarding_completed"] is False
         user = await _token_user(db_session, data["access_token"], "forward_auth", "tinyauth-alice")
         assert (str(user.id), user.external_id) == (data["id"], None)
+        assert second.status_code == 200
+        assert second.json()["id"] == data["id"]
+        assert second.json()["is_new_user"] is False
 
     @pytest.mark.asyncio
     async def test_body_identity_is_ignored(self, client: AsyncClient, db_session: AsyncSession):
@@ -121,12 +125,19 @@ class TestForwardAuthSync:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "name",
-        [None, "\u200b\u2060".encode(), "\u0301".encode(), b"\x01"],
-        ids=["missing", "zero-width-only", "combining-mark-only", "control-only"],
+        ("name", "stored"),
+        [
+            pytest.param(None, "tinyauth-alice", id="missing"),
+            pytest.param("\u200b\u2060".encode(), "tinyauth-alice", id="zero-width-only"),
+            pytest.param("\u0301".encode(), "tinyauth-alice", id="combining-mark-only"),
+            pytest.param(b"\x01", "tinyauth-alice", id="control-only"),
+            pytest.param("José 王".encode(), "José 王", id="utf8"),
+            pytest.param("n" * 150, "n" * 100, id="overlong"),
+            pytest.param("a" + "\t" * 60 + "b" * 98, "a " + "b" * 98, id="flattened-before-cut"),
+        ],
     )
-    async def test_display_name_falls_back_to_remote_user(
-        self, client: AsyncClient, name: bytes | None
+    async def test_remote_name_is_decoded_cleaned_and_falls_back(
+        self, client: AsyncClient, name: str | bytes | None, stored: str
     ):
         headers = _proxy_headers(name=name)
         if name is None:
@@ -135,42 +146,7 @@ class TestForwardAuthSync:
             response = await client.post(SYNC_URL, headers=headers)
 
         assert response.status_code == 200
-        assert response.json()["display_name"] == "tinyauth-alice"
-
-    @pytest.mark.asyncio
-    async def test_utf8_remote_name_is_decoded(self, client: AsyncClient):
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            response = await client.post(SYNC_URL, headers=_proxy_headers(name="José 王".encode()))
-
-        assert response.status_code == 200
-        assert response.json()["display_name"] == "José 王"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("name", "stored"),
-        [
-            pytest.param("n" * 150, "n" * 100, id="overlong"),
-            pytest.param("a" + "\t" * 60 + "b" * 98, "a " + "b" * 98, id="flattened-before-cut"),
-        ],
-    )
-    async def test_remote_name_follows_the_sync_name_rules(
-        self, client: AsyncClient, name: str, stored: str
-    ):
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            response = await client.post(SYNC_URL, headers=_proxy_headers(name=name))
-
-        assert response.status_code == 200
         assert response.json()["display_name"] == stored
-
-    @pytest.mark.asyncio
-    async def test_second_sync_returns_same_user(self, client: AsyncClient):
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            first = await client.post(SYNC_URL, headers=_proxy_headers())
-            second = await client.post(SYNC_URL, headers=_proxy_headers())
-
-        assert second.status_code == 200
-        assert second.json()["id"] == first.json()["id"]
-        assert second.json()["is_new_user"] is False
 
     @pytest.mark.asyncio
     async def test_proxy_identity_joins_the_verified_account_with_its_email(

@@ -20,19 +20,26 @@ def _ids(n):
     return [uuid4() for _ in range(n)]
 
 
-@pytest.mark.parametrize("second_bottom", ["shorts", "overalls"])
-def test_removes_duplicate_bottom(second_bottom):
+@pytest.mark.parametrize(
+    ("first_bottom", "second_bottom"),
+    [
+        ("pants", "shorts"),
+        ("pants", "overalls"),
+        ("chinos", "trousers"),
+        ("joggers", "pants"),
+        ("sweatpants", "jeans"),
+    ],
+)
+def test_removes_duplicate_bottom(first_bottom, second_bottom):
     pants_id, second_id, shirt_id, shoes_id = _ids(4)
     item_type_map = {
         shirt_id: "shirt",
-        pants_id: "pants",
+        pants_id: first_bottom,
         second_id: second_bottom,
         shoes_id: "sneakers",
     }
     result = deduplicate_by_body_slot([shirt_id, pants_id, second_id, shoes_id], item_type_map)
-    assert pants_id in result
-    assert second_id not in result
-    assert len(result) == 3
+    assert result == [shirt_id, pants_id, shoes_id]
 
 
 @pytest.mark.parametrize(
@@ -77,9 +84,6 @@ def test_fourth_upper_layer_is_dropped_once_the_mid_layer_is_taken():
         sweater,
         hoodie,
     ]
-
-
-def test_cardigan_takes_the_mid_layer_so_a_second_top_is_dropped():
     tee, cardigan, shirt = _ids(3)
     item_type_map = {tee: "t-shirt", cardigan: "cardigan", shirt: "shirt"}
     assert deduplicate_by_body_slot([tee, cardigan, shirt], item_type_map) == [tee, cardigan]
@@ -162,8 +166,8 @@ def test_multiple_accessories_allowed():
     ]
 
 
-def test_suit_replaces_trousers_but_keeps_shirt_and_overcoat():
-    suit, other_suit, shirt, pants, coat, tie, shoes = _ids(7)
+def test_suit_slots_keep_layers_and_respect_mandatory_items():
+    suit, other_suit, shirt, pants, coat, tie, shoes, vest = _ids(8)
     item_type_map = {
         suit: "suit",
         other_suit: "suit",
@@ -172,17 +176,15 @@ def test_suit_replaces_trousers_but_keeps_shirt_and_overcoat():
         coat: "coat",
         tie: "tie",
         shoes: "shoes",
+        vest: "vest",
     }
     result = deduplicate_by_body_slot(
         [shirt, pants, suit, other_suit, coat, tie, shoes], item_type_map
     )
     assert result == [shirt, suit, coat, tie, shoes]
-
-
-def test_suit_allows_a_mid_layer_under_it():
-    suit, shirt, vest = _ids(3)
-    item_type_map = {suit: "suit", shirt: "shirt", vest: "vest"}
     assert deduplicate_by_body_slot([shirt, vest, suit], item_type_map) == [shirt, vest, suit]
+    assert deduplicate_by_body_slot([pants, shirt, suit], item_type_map, {suit}) == [shirt, suit]
+    assert deduplicate_by_body_slot([suit, pants], item_type_map, {pants}) == [pants]
 
 
 def test_first_multi_slot_item_wins_when_they_overlap():
@@ -193,22 +195,6 @@ def test_first_multi_slot_item_wins_when_they_overlap():
     jumpsuit = uuid4()
     item_type_map[jumpsuit] = "jumpsuit"
     assert deduplicate_by_body_slot([dress, jumpsuit], item_type_map) == [dress]
-
-
-def test_mandatory_suit_beats_later_trousers_and_keeps_shirt():
-    suit, shirt, pants = _ids(3)
-    item_type_map = {suit: "suit", shirt: "shirt", pants: "pants"}
-    result = deduplicate_by_body_slot(
-        [pants, shirt, suit], item_type_map, mandatory_item_ids={suit}
-    )
-    assert result == [shirt, suit]
-
-
-def test_mandatory_trousers_beat_a_suit():
-    suit, pants = _ids(2)
-    item_type_map = {suit: "suit", pants: "pants"}
-    result = deduplicate_by_body_slot([suit, pants], item_type_map, mandatory_item_ids={pants})
-    assert result == [pants]
 
 
 def test_canonical_order_full_outfit():
@@ -255,6 +241,11 @@ def test_mandatory_item_overrides_earlier_duplicate():
     assert mandatory_shirt_id in result
     assert ai_shirt_id not in result
     assert pants_id in result
+    assert deduplicate_by_body_slot(
+        [ai_shirt_id, mandatory_shirt_id, pants_id],
+        item_type_map,
+        mandatory_item_ids={ai_shirt_id, mandatory_shirt_id},
+    ) == [ai_shirt_id, pants_id]
 
 
 def test_mandatory_separate_drops_non_mandatory_full_body():
@@ -291,17 +282,6 @@ def test_mandatory_full_body_drops_non_mandatory_separates():
     assert shirt_id not in result
     assert pants_id not in result
     assert shoes_id in result
-
-
-def test_two_mandatory_items_in_one_role_do_not_both_survive():
-    shirt_a, shirt_b, pants_id = _ids(3)
-    item_type_map = {shirt_a: "t-shirt", shirt_b: "polo", pants_id: "jeans"}
-    result = deduplicate_by_body_slot(
-        [shirt_a, shirt_b, pants_id],
-        item_type_map,
-        mandatory_item_ids={shirt_a, shirt_b},
-    )
-    assert result == [shirt_a, pants_id]
 
 
 def test_mandatory_full_body_and_mandatory_separates_do_not_coexist():
@@ -607,16 +587,6 @@ def test_a_new_base_top_and_a_tee_are_never_in_one_outfit(one_piece_top):
     assert deduplicate_by_body_slot([tee, top, jeans], types) == [tee, jeans]
     repaired = repair_top_layers([top, tee, jeans], [top, tee, jeans], types, {})
     assert sorted(map(str, repaired)) == sorted(map(str, [top, jeans]))
-
-
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [("chinos", "trousers"), ("joggers", "pants"), ("sweatpants", "jeans")],
-)
-def test_a_new_bottom_type_is_the_outfits_one_bottom(first, second):
-    shirt, kept, dropped = uuid4(), uuid4(), uuid4()
-    item_type_map = {shirt: "shirt", kept: first, dropped: second}
-    assert deduplicate_by_body_slot([shirt, kept, dropped], item_type_map) == [shirt, kept]
 
 
 def test_overshirt_type_gets_a_thin_base_top():
