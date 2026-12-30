@@ -309,12 +309,15 @@ it('takes one answer while a save runs', async () => {
   expect(saved()).toHaveLength(1)
 })
 
-it('brings the last card back with Undo', async () => {
+it('brings the last card back and refreshes the closet after answering and Undo', async () => {
   show()
   await card('a')
+  await waitFor(() => expect(reads('/items')).toBe(1))
   press('Keep')
+  await waitFor(() => expect(reads('/items')).toBe(2))
   await card('b')
   press('Undo')
+  await waitFor(() => expect(reads('/items')).toBe(3))
   await card('a')
   expect(saved().at(-1)).toEqual(['DELETE', '/clear-out/a'])
   expect(screen.getByRole('status')).toHaveTextContent('Undone')
@@ -377,17 +380,6 @@ it.each([404, 409])('goes on past a piece that left the closet (%i)', async (sta
   await card('b')
   expect(screen.getByRole('status')).toHaveTextContent('No longer in your closet: Piece a')
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
-})
-
-it('reads the closet lists again after an answer and after Undo', async () => {
-  show()
-  await card('a')
-  await waitFor(() => expect(reads('/items')).toBe(1))
-  press('Keep')
-  await waitFor(() => expect(reads('/items')).toBe(2))
-  await card('b')
-  press('Undo')
-  await waitFor(() => expect(reads('/items')).toBe(3))
 })
 
 it.each([

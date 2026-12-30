@@ -53,18 +53,10 @@ beforeEach(() => {
 })
 
 describe('item photos show the whole garment', () => {
-  it('in the single upload preview', async () => {
+  it.each([['single', 'previewAlt'], ['bulk', 'dress.png']])('in the %s upload preview', async (mode, alt) => {
     renderWithClient(<AddItemDialog open onOpenChange={() => {}} />)
+    if (mode === 'bulk') fireEvent.mouseDown(screen.getByRole('tab', { name: 'bulkUpload' }))
     choosePhoto('dress.png')
-
-    expectWholePhoto(await screen.findByAltText('previewAlt'))
-  })
-
-  it('in the bulk upload previews', async () => {
-    renderWithClient(<AddItemDialog open onOpenChange={() => {}} />)
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'bulkUpload' }))
-    choosePhoto('dress.png')
-
-    expectWholePhoto(await screen.findByAltText('dress.png'))
+    expectWholePhoto(await screen.findByAltText(alt))
   })
 })

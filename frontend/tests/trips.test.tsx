@@ -124,15 +124,20 @@ it.each([
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it.each(['', ' ', 'missing-date', 'reversed'])('rejects invalid input (%s) without calling plan', async (kind) => {
+it.each(['', ' ', 'missing-date', 'reversed', 'missing-occasion'])('rejects invalid input (%s) without calling plan', async (kind) => {
   await openPage(); fill();
   if (kind === '' || kind === ' ') fireEvent.change(screen.getByLabelText('trips.destination'), { target: { value: kind } });
+  else if (kind === 'missing-occasion') fireEvent.click(screen.getByRole('button', { name: 'constants.occasions.casual' }));
   else fireEvent.change(screen.getByLabelText('trips.return'), {
     target: { value: kind === 'missing-date' ? '' : '2026-10-31' },
   });
   submit();
   expect(screen.getByRole('alert')).toHaveTextContent('trips.validation');
   expect(writes('POST')).toHaveLength(0);
+  if (kind === 'missing-occasion') {
+    fireEvent.click(screen.getByRole('button', { name: 'constants.occasions.work' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }
 });
 
 it('retains a trip after failed deletion and allows retry', async () => {
@@ -249,16 +254,6 @@ it('repeats the chosen occasions in the order they are listed', async () => {
   await screen.findByRole('heading', { name: 'Paris' });
   expect(JSON.parse(writes('POST')[0][1]!.body as string).occasions).toEqual(['work', 'date']);
   expect(occasion('casual')).toHaveAttribute('aria-pressed', 'true');
-});
-
-it('rejects a trip without an occasion and clears that error on choosing one', async () => {
-  await openPage(); fill();
-  fireEvent.click(screen.getByRole('button', { name: 'constants.occasions.casual' }));
-  submit();
-  expect(screen.getByRole('alert')).toHaveTextContent('trips.validation');
-  expect(writes('POST')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: 'constants.occasions.work' }));
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it('reads each outfit once, when its trip comes near the screen, and shows its pictures', async () => {

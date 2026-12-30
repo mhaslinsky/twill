@@ -70,21 +70,16 @@ describe('re-analyse and replace', () => {
     vi.mocked(toast.error).mockClear()
   })
 
-  it('does nothing when cancelled', async () => {
-    renderDialog()
-    fireEvent.click(replaceButton())
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-
-    await waitFor(() => expect(screen.queryByText(itemDetail.replaceAnalysis.title)).not.toBeInTheDocument())
-    expect(api.post).not.toHaveBeenCalled()
-  })
-
-  it('explains what is kept and queues a replacing analysis only after confirmation', async () => {
+  it('explains replacement, cancels without a request, and queues only after confirmation', async () => {
     renderDialog()
     fireEvent.click(replaceButton())
     expect(screen.getByText(itemDetail.replaceAnalysis.title)).toBeInTheDocument()
     expect(screen.getByText(itemDetail.replaceAnalysis.description)).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText(itemDetail.replaceAnalysis.title)).not.toBeInTheDocument())
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(replaceButton())
     fireEvent.click(screen.getByRole('button', { name: itemDetail.replaceAnalysis.confirm }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))

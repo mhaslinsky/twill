@@ -174,7 +174,8 @@ it('takes the first match on Enter and leaves the outfit alone without a match',
   const before = inTray();
   type('zebra');
   enter();
-  await screen.findByText('noMatch');
+  const results = within(document.querySelector('[data-matches]')!);
+  expect(await results.findByRole('status')).toHaveTextContent('noMatch');
   enter();
   expect(inTray()).toEqual(before);
   empty();

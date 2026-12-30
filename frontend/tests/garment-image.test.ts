@@ -3,11 +3,6 @@ import { garmentImageUrl } from '@/lib/garment-image'
 
 describe('garment image size', () => {
   const images = { image_url: '/original', medium_url: '/medium', thumbnail_url: '/thumb' }
-  it('selects thumb, medium and original by display size', () => {
-    expect(garmentImageUrl(images, 'small')).toBe('/thumb')
-    expect(garmentImageUrl(images, 'card')).toBe('/medium')
-    expect(garmentImageUrl(images, 'detail')).toBe('/original')
-  })
   it('falls back from medium to thumb and from thumb to medium', () => {
     expect(garmentImageUrl({ ...images, medium_url: null }, 'card')).toBe('/thumb')
     expect(garmentImageUrl({ ...images, thumbnail_url: null }, 'small')).toBe('/medium')

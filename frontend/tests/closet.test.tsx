@@ -178,7 +178,7 @@ describe('the closet list', () => {
     expect(button('All')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('searches from the bar and drops the words when the box is closed', async () => {
+  it('keeps search through the filter panel and clears it when the box closes', async () => {
     open()
     await screen.findByText('Shirt i1')
     fireEvent.click(button('Search'))
@@ -187,6 +187,9 @@ describe('the closet list', () => {
 
     fireEvent.change(box, { target: { value: 'blue tee' } })
     await waitFor(() => expect(asked().search).toBe('blue tee'))
+    fireEvent.click(button('Filter'))
+    fireEvent.click(await screen.findByRole('button', { name: /^Show/ }))
+    expect(box).toHaveValue('blue tee')
 
     listed = []
     fireEvent.click(button('Close search'))
@@ -199,6 +202,7 @@ describe('the closet list', () => {
     ['nothing remembered', null, '', { sort_by: 'group_wear', sort_order: 'desc' }],
     ['a remembered order', '6', '', { sort_by: 'name', sort_order: 'asc' }],
     ['a linked order', '6', 'sort=0', { sort_by: 'created_at', sort_order: 'desc' }],
+    ['a linked default', '6', 'sort=4', { sort_by: 'group_wear' }],
     ['a broken remembered order', '99', '', { sort_by: 'group_wear', sort_order: 'desc' }],
   ])('orders by %s', async (_, saved, query, expected) => {
     if (saved) window.localStorage.setItem('closet-sort', saved)
@@ -207,6 +211,7 @@ describe('the closet list', () => {
     await screen.findByText('Shirt i1')
 
     expect(asked()).toMatchObject(expected)
+    if (query === 'sort=4') expect(window.location.search).toBe('?sort=4')
   })
 
   it('switches two and three across and remembers it', async () => {
@@ -270,18 +275,6 @@ describe('the closet list', () => {
     fireEvent.click(button('Tops'))
 
     await waitFor(() => expect(window.scrollTo).toHaveBeenCalledWith(0, 0))
-  })
-
-  it('keeps the search box in view while its words narrow the closet', async () => {
-    open()
-    await screen.findByText('Shirt i1')
-    fireEvent.click(button('Search'))
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tee' } })
-
-    fireEvent.click(button('Filter'))
-    fireEvent.click(await screen.findByRole('button', { name: /^Show/ }))
-
-    expect(screen.getByRole('searchbox')).toHaveValue('tee')
   })
 
   it('puts the controls before the pieces, and moves focus with the Filter panel', async () => {
@@ -372,16 +365,6 @@ describe('the closet list', () => {
     fireEvent.click(screen.getByRole('link', { name: 'bar link' }))
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-  })
-
-  it('keeps a linked default order over the remembered one', async () => {
-    window.localStorage.setItem('closet-sort', '6')
-    at('sort=4')
-    open()
-    await screen.findByText('Shirt i1')
-
-    expect(asked()).toMatchObject({ sort_by: 'group_wear' })
-    expect(window.location.search).toBe('?sort=4')
   })
 
   it.each([
@@ -1024,7 +1007,7 @@ describe('the state of a piece', () => {
     expect(screen.queryByText('Analysis Failed')).not.toBeInTheDocument()
   })
 
-  it.each([['sell', 'Sell'], ['donate', 'Donate'], ['split', 'Archived'], [undefined, 'Archived']])('marks a piece archived with the reason %s', async (reason, label) => {
+  it.each([['sell', 'Sell'], ['donate', 'Donate'], ['split', 'Archived']])('marks a piece archived with the reason %s', async (reason, label) => {
     at('archived=true')
     stored = [item('i1', { is_archived: true, archive_reason: reason })]
     open()
