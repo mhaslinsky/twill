@@ -37,7 +37,11 @@ afterEach(() => {
 
 describe('Look settings', () => {
   it('changes the page at once and keeps the choice over a reload', () => {
+    localStorage.setItem(ACCENT_STORAGE_KEY, 'plaid');
+    firstPaint();
+    expect(root).toHaveAttribute('data-accent', 'orange');
     const view = app(<LookSettings />);
+    expect(screen.getByRole('radio', { name: 'colors.orange' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'modes.dark' }));
     fireEvent.click(screen.getByRole('radio', { name: 'colors.teal' }));
     expect(root).toHaveClass('dark');
@@ -70,14 +74,6 @@ describe('Look settings', () => {
     localStorage.setItem(ACCENT_STORAGE_KEY, 'violet');
     app(<LookSettings />);
     expect(root).toHaveAttribute('data-accent', 'violet');
-  });
-
-  it('falls back to orange for an accent it does not know', () => {
-    localStorage.setItem(ACCENT_STORAGE_KEY, 'plaid');
-    firstPaint();
-    expect(root).toHaveAttribute('data-accent', 'orange');
-    app(<LookSettings />);
-    expect(screen.getByRole('radio', { name: 'colors.orange' })).toBeChecked();
   });
 
   it('keeps the selected look when storage throws and settings reopen', () => {

@@ -84,17 +84,6 @@ it.each([false, true])('loads a saved preview on mount with stale=%s without dra
   expect(fetch).toHaveBeenCalledWith('/api/v1/outfits/one/preview', expect.objectContaining({ method: 'GET' }));
 });
 
-it('keeps the button when the reference photo is missing', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({ detail: 'NO_PREVIEW_PHOTO' }, 404) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  await waitFor(() => expect(client.getQueryState(['outfit-preview', 'one'])?.fetchStatus).toBe('idle'));
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
-  expect(screen.queryByRole('img')).not.toBeInTheDocument();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true);
-});
-
 it('draws only after a missing saved preview and shows loading', async () => {
   knowPoseSetting();
   let finish!: (value: Response) => void;
@@ -128,11 +117,17 @@ it('redraws stale previews and preserves the old image on failure', async () => 
   expect(fetch).toHaveBeenLastCalledWith('/api/v1/outfits/one/preview?regenerate=true', expect.objectContaining({ method: 'POST' }));
 });
 
-it('links to Settings when the reference photo is missing', async () => {
+it.each(['NO_PREVIEW_PHOTO', { code: 'NO_PREVIEW_PHOTO' }, { error_code: 'NO_PREVIEW_PHOTO' }])('links to Settings for missing reference photo %j', async (detail) => {
   knowPoseSetting();
-  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
-    .mockResolvedValueOnce(response({ detail: { code: 'NO_PREVIEW_PHOTO' } }, 409) as Response);
+  vi.mocked(fetch).mockResolvedValueOnce(response({ detail: 'NO_PREVIEW_PHOTO' }, 404) as Response).mockResolvedValueOnce(missingPreview())
+    .mockResolvedValueOnce(response({ detail }, 409) as Response);
   render(<OutfitPreview outfitId="one" />);
+  await waitFor(() => expect(client.getQueryState(['outfit-preview', 'one'])?.fetchStatus).toBe('idle'));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true);
   await submitDrawing();
   expect(await screen.findByText('addPhoto')).toHaveAttribute('href', '/dashboard/settings/preview#preview-photo');
 });
@@ -207,15 +202,6 @@ it('ignores an earlier outfit request after navigation', async () => {
   await waitFor(() => expect(json).toHaveBeenCalled());
   await waitFor(() => expect(screen.getByText('see')).toBeEnabled());
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
-});
-
-it.each(['NO_PREVIEW_PHOTO', { error_code: 'NO_PREVIEW_PHOTO' }])('reads the exact missing-photo code: %j', async (detail) => {
-  knowPoseSetting();
-  vi.mocked(fetch).mockResolvedValueOnce(missingPreview()).mockResolvedValueOnce(missingPreview())
-    .mockResolvedValueOnce(response({ detail }, 409) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  await submitDrawing();
-  expect(await screen.findByText('addPhoto')).toBeVisible();
 });
 
 it('sends only one draw for two synchronous clicks', async () => {
