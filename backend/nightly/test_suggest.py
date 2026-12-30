@@ -419,6 +419,10 @@ def test_choose_between_suggested_socks(account):
         "/outfits/suggest-options",
         json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
     )
+    assert len(again) == len(options)
+    assert {frozenset(piece["id"] for piece in option["items"]) for option in again} == {
+        frozenset(piece["id"] for piece in option["items"]) for option in options
+    }
     assert {option["id"] for option in again} == {options[0]["id"]}
     assert {option["suggestion_id"] for option in again}.isdisjoint(
         {option["suggestion_id"] for option in options}
@@ -481,6 +485,28 @@ def test_pairing_rules_change_a_suggestion(account):
     pants = piece("pants", "pants")
     shoes = piece("sneakers", "shoes")
     hat = piece("hat", "hat")
+    body = {
+        "occasion": "casual",
+        "mood": "Pair my outfit",
+        "weather_override": {"temperature": 20, "condition": "clear"},
+    }
+    request(account, "POST", f"/items/{pants['id']}/in-the-wash")
+    never_type = request(
+        account,
+        "POST",
+        f"/items/{tee['id']}/rules",
+        expected=201,
+        json={"kind": "never", "target_type": "jeans"},
+    )
+    swapped = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert {item["id"] for item in swapped[0]["items"]} == {
+        alternate_tee["id"],
+        jeans["id"],
+        shoes["id"],
+    }
+    request(account, "POST", f"/suggestions/{swapped[0]['suggestion_id']}/skip")
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{never_type['id']}", expected=204)
+    request(account, "POST", f"/items/{pants['id']}/wash", json={})
     never = request(
         account,
         "POST",
@@ -495,11 +521,6 @@ def test_pairing_rules_change_a_suggestion(account):
         expected=201,
         json={"kind": "with", "target_item_id": hat["id"]},
     )
-    body = {
-        "occasion": "casual",
-        "mood": "Pair my outfit",
-        "weather_override": {"temperature": 20, "condition": "clear"},
-    }
     options = request(account, "POST", "/outfits/suggest-options", json=body)
     assert {item["id"] for item in options[0]["items"]} == {
         tee["id"],
@@ -515,24 +536,26 @@ def test_pairing_rules_change_a_suggestion(account):
         jeans["id"],
         shoes["id"],
     }
-    request(account, "DELETE", f"/items/{tee['id']}/rules/{with_hat['id']}", expected=204)
-    request(account, "DELETE", f"/items/{tee['id']}/rules/{never['id']}", expected=204)
     request(account, "POST", f"/suggestions/{pinned[0]['suggestion_id']}/skip")
-    request(account, "POST", f"/items/{pants['id']}/in-the-wash")
-    never_type = request(
-        account,
-        "POST",
-        f"/items/{tee['id']}/rules",
-        expected=201,
-        json={"kind": "never", "target_type": "jeans"},
+    request(account, "POST", f"/suggestions/{options[0]['suggestion_id']}/skip")
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{with_hat['id']}", expected=204)
+    unpinned = request(account, "POST", "/outfits/suggest-options", json=body)
+    assert {item["id"] for item in unpinned[0]["items"]} == {
+        tee["id"],
+        pants["id"],
+        shoes["id"],
+    }
+    request(account, "POST", f"/suggestions/{unpinned[0]['suggestion_id']}/skip")
+    pinned_owner = request(
+        account, "POST", "/outfits/suggest-options", json=body | {"include_items": [jeans["id"]]}
     )
-    swapped = request(account, "POST", "/outfits/suggest-options", json=body)
-    assert {item["id"] for item in swapped[0]["items"]} == {
+    assert {item["id"] for item in pinned_owner[0]["items"]} == {
         alternate_tee["id"],
         jeans["id"],
         shoes["id"],
     }
-    request(account, "DELETE", f"/items/{tee['id']}/rules/{never_type['id']}", expected=204)
+    request(account, "POST", f"/suggestions/{pinned_owner[0]['suggestion_id']}/skip")
+    request(account, "DELETE", f"/items/{tee['id']}/rules/{never['id']}", expected=204)
     assert request(account, "GET", f"/items/{tee['id']}/rules") == []
     ordinary = request(account, "POST", "/outfits/suggest-options", json=body)
     assert {item["id"] for item in ordinary[0]["items"]} == {tee["id"], jeans["id"], shoes["id"]}
@@ -736,8 +759,8 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
         "/outfits/suggest-options",
         json={"date": day, "occasion": "casual", "mood": "Fahrenheit day"},
     )
-    assert len(planned) == 3
     assert any(preferred["id"] in {piece["id"] for piece in outfit["items"]} for outfit in planned)
+    assert len(planned) == 3
     assert all(
         (outfit["weather"]["window_min"], outfit["weather"]["window_max"]) == (14, 20)
         for outfit in planned
