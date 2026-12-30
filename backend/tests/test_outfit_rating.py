@@ -236,8 +236,6 @@ async def test_rating_after_a_committed_wear_is_undone_lands_on_the_keyed_outfit
     assert (record.rating, record.rated_at is not None) == (4, True)
 
 
-
-
 async def test_changing_and_clearing_rating_updates_its_date(
     client, db_session, signed_in, wardrobe_items, no_learning
 ):
