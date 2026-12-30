@@ -627,12 +627,14 @@ def test_not_today_and_reject_shape_next_suggestion(account):
     request(account, "POST", f"/suggestions/{first['suggestion_id']}/not-today")
     repeated = request(account, "POST", "/outfits/suggest", json=body)
     assert {piece["id"] for piece in repeated["items"]} == {piece["id"] for piece in original}
+    replacements = {}
     for kind, name in (
         ("t-shirt", "replacement tee"),
         ("jeans", "replacement jeans"),
         ("sneakers", "replacement shoes"),
     ):
         item = add_piece(account, kind, label=name)
+        replacements[name] = item["id"]
         request(account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly {name}"})
     request(account, "POST", f"/outfits/{repeated['id']}/reject")
     replacement = request(
@@ -648,6 +650,26 @@ def test_not_today_and_reject_shape_next_suggestion(account):
     assert {piece["id"] for piece in original}.isdisjoint(
         {piece["id"] for piece in replacement["items"]}
     )
+    for item_id in (original[0]["id"], replacements["replacement tee"]):
+        request(account, "POST", f"/items/{item_id}/archive", json={})
+    overshirt = add_piece(account, "overshirt")
+    for item_id, name in (
+        (overshirt["id"], "overshirt"),
+        (replacements["replacement jeans"], "jeans"),
+        (replacements["replacement shoes"], "shoes"),
+    ):
+        request(account, "PATCH", f"/items/{item_id}", json={"name": f"Nightly layer {name}"})
+    for pinned in (False, True):
+        response = account.post(
+            "/api/v1/outfits/suggest-options",
+            json=body
+            | {
+                "mood": "Choose layers overshirt,jeans,shoes",
+                "include_items": [overshirt["id"]] if pinned else [],
+            },
+        )
+        assert response.status_code == 503
+        assert response.json()["detail"] == "AI did not select any valid items"
 
 
 @pytest.mark.requires_ai
