@@ -172,16 +172,28 @@ def test_follow_a_personal_outfit_rule(account):
     cropped = add_piece(account, "chinos", label="cropped")
     low_socks = add_piece(account, "socks", label="low")
     crew_socks = add_piece(account, "socks", label="crew")
+    ankle_socks = add_piece(account, "socks", label="ankle")
     request(account, "PATCH", f"/items/{cropped['id']}", json={"notes": "Size: 38x30"})
     request(account, "PATCH", f"/items/{low_socks['id']}", json={"subtype": "no-show"})
     request(account, "PATCH", f"/items/{crew_socks['id']}", json={"subtype": "crew"})
+    request(account, "PATCH", f"/items/{ankle_socks['id']}", json={"subtype": "ankle"})
     assert (
         request(
             account, "GET", "/outfit-hints", params={"items": [cropped["id"], low_socks["id"]]}
         )["hints"]
         == []
     )
+    assert (
+        request(
+            account, "GET", "/outfit-hints", params={"items": [cropped["id"], ankle_socks["id"]]}
+        )["hints"]
+        == []
+    )
     request(account, "PATCH", "/users/me", json={"body_measurements": {"inseam": 81.3}})
+    [ankle_hint] = request(
+        account, "GET", "/outfit-hints", params={"items": [cropped["id"], ankle_socks["id"]]}
+    )["hints"]
+    assert ankle_hint["code"] == "cropped_bottom"
     [hint] = request(
         account, "GET", "/outfit-hints", params={"items": [cropped["id"], low_socks["id"]]}
     )["hints"]
