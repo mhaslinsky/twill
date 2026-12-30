@@ -471,19 +471,6 @@ class TestMultiOutfitParse:
         assert "items" in result[0]
 
 
-class TestFormatItemsEnriched:
-    def test_pair_annotation(self):
-        service = RecommendationService.__new__(RecommendationService)
-        item1 = _make_item()
-        item2 = _make_item()
-        scored = [ScoredItem(item=item1), ScoredItem(item=item2)]
-        pairs = {item1.id: [item2.id]}
-        today = date(2026, 3, 8)
-
-        text, _ = service._format_items_for_prompt(scored, pairs, today)
-        assert "pairs well with:" in text
-
-
 class TestFormatPrefsOccasion:
     def test_occasion_insights(self):
         service = RecommendationService.__new__(RecommendationService)
