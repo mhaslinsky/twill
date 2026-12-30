@@ -504,7 +504,7 @@ def test_weather_change_refreshes_cached_suggestions(account):
             account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly cache {label}"}
         )["id"]
 
-    def suggest(temperature, occasion="casual"):
+    def suggest(temperature, occasion="casual", include=()):
         return request(
             account,
             "POST",
@@ -512,6 +512,7 @@ def test_weather_change_refreshes_cached_suggestions(account):
             json={
                 "occasion": occasion,
                 "weather_override": {"temperature": temperature, "condition": "clear"},
+                "include_items": [pieces[name] for name in include],
             },
         )
 
@@ -574,6 +575,14 @@ def test_weather_change_refreshes_cached_suggestions(account):
     formal_again = suggest(12, "formal")
     assert {piece["id"] for piece in formal_again["items"]} == {
         pieces[name] for name in ("tee", "jeans", "shoes")
+    }
+    pinned = suggest(12, include=("shoes", "tee"))
+    assert {piece["id"] for piece in pinned["items"]} == {
+        pieces[name] for name in ("tee", "jeans", "shoes")
+    }
+    pinned_again = suggest(12, include=("tee", "shoes"))
+    assert {piece["id"] for piece in pinned_again["items"]} == {
+        pieces[name] for name in ("tee", "trousers", "shoes")
     }
     for days_ago in (2, 1):
         request(

@@ -333,15 +333,17 @@ class AIHandler(BaseHTTPRequestHandler):
             name for _, name in entries
         }:
             number_for = {name: int(number) for number, name in entries}
-            groups = (
-                [("shirt", "trousers", "shoes")]
-                if "Weather: 30.0°C" in prompt
-                else [
+            mandatory = prompt.partition("MANDATORY ITEMS (MUST include in every outfit):")[2]
+            if all(f"[{number_for[f'cache {name}']}]" in mandatory for name in ("tee", "shoes")):
+                groups = [("tee", "jeans", "shoes"), ("tee", "trousers", "shoes")]
+            elif "Weather: 30.0°C" in prompt:
+                groups = [("shirt", "trousers", "shoes")]
+            else:
+                groups = [
                     ("tee", "jeans", "shoes"),
                     ("shirt", "jeans", "shoes"),
                     ("tee", "trousers", "shoes"),
                 ]
-            )
             content = json.dumps(
                 {
                     "outfits": [
