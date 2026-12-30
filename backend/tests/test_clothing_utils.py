@@ -10,7 +10,6 @@ from app.utils.clothing import (
     count_composition,
     covered_body_slots,
     deduplicate_by_body_slot,
-    remove_legwear,
     repair_top_layers,
     top_to_wear_under,
 )
@@ -258,21 +257,6 @@ def test_count_composition_buckets_by_role():
     assert count_composition([("sweatshirt", 2), ("bodysuit", 1), ("leggings", 3)]) == (
         WardrobeComposition(base_tops=3, bottoms=3)
     )
-
-
-def test_remove_legwear_keeps_requested_tights_and_everything_else():
-    skirt, top, tights, requested_tights, shoes = _ids(5)
-    item_type_map = {
-        skirt: "skirt",
-        top: "t-shirt",
-        tights: "tights",
-        requested_tights: "tights",
-        shoes: "shoes",
-    }
-    kept = remove_legwear(
-        [top, skirt, tights, requested_tights, shoes], item_type_map, {requested_tights}
-    )
-    assert kept == [top, skirt, requested_tights, shoes]
 
 
 @pytest.mark.parametrize("thin_ranked", [True, False])
