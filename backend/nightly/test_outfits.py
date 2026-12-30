@@ -302,6 +302,35 @@ def test_follow_a_personal_outfit_rule(account):
         )["hints"]
         assert [piece["id"] for piece in hint["fixes"]] == [replacement["id"]]
 
+    for old_sweater in (sweater, spare_sweater):
+        request(account, "POST", f"/items/{old_sweater['id']}/in-the-wash")
+    for worn_type, wanted_type in (("shirt", "sweater"), ("sweater", "shirt")):
+        pants = add_piece(account, "jeans", label=wanted_type)
+        kept = add_piece(account, worn_type, label="kept")
+        same, banned, free = (
+            add_piece(account, wanted_type, label=label) for label in ("same", "banned", "free")
+        )
+        request(
+            account,
+            "POST",
+            f"/items/{pants['id']}/rules",
+            expected=201,
+            json={"kind": "with", "target_type": wanted_type},
+        )
+        for holder, target in ((banned, kept), (free, same)):
+            request(
+                account,
+                "POST",
+                f"/items/{holder['id']}/rules",
+                expected=201,
+                json={"kind": "never", "target_item_id": target["id"]},
+            )
+        [hint] = request(
+            account, "GET", "/outfit-hints", params={"items": [pants["id"], kept["id"]]}
+        )["hints"]
+        assert {piece["id"] for piece in hint["fixes"]} == {same["id"], free["id"]}
+        request(account, "POST", f"/items/{kept['id']}/in-the-wash")
+
 
 @pytest.mark.local_only
 def test_rate_a_look_before_and_after_wearing_it(account):
