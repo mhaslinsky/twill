@@ -506,6 +506,17 @@ def test_stored_trip_response_does_not_apply_request_rules():
     assert TripResponse.model_validate(stored).occasions == ["retired-occasion"]
 
 
+async def test_overlapping_trip_returns_409(client, db_session, test_user, auth_headers):
+    db_session.add(Trip(user_id=test_user.id, **request().model_dump(), days=[], packing=[]))
+    await db_session.commit()
+    with patch("app.services.trip_service.TripWeather.for_dates", AsyncMock()) as weather:
+        response = await client.post(
+            "/api/v1/trips", headers=auth_headers, json=request().model_dump(mode="json")
+        )
+    assert response.status_code == 409
+    weather.assert_not_called()
+
+
 async def api_failure(client, auth_headers, error):
     with patch("app.api.trips.TripService.plan", AsyncMock(side_effect=error)):
         return await client.post(
