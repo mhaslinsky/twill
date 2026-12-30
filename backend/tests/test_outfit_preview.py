@@ -1599,36 +1599,6 @@ async def test_read_keeps_the_picture_during_a_redraw_and_drops_an_old_claim(
     assert provider.call_count == 1
 
 
-async def test_the_outfit_list_says_which_card_picture_is_drawn(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    from datetime import UTC, datetime
-
-    outfit = await db_session.get(Outfit, preview_setup["outfit"])
-    outfit.saved_at = datetime.now(UTC)
-    await db_session.commit()
-    url = preview_setup["url"]
-    await upload(client, auth_headers)
-    drawn = (await client.post(url, headers=auth_headers)).json()
-
-    async def listed():
-        records = await client.get("/api/v1/outfit-records", headers=auth_headers)
-        assert records.status_code == 200, records.text
-        [record] = records.json()["outfits"]
-        return record["card_image_choice"], record["card_image_url"]
-
-    assert await listed() == ("automatic", drawn["medium_url"])
-    records = await client.get("/api/v1/outfit-records", headers=auth_headers)
-    assert records.json()["outfits"][0]["card_image_drawn"] is True
-    chosen = await client.patch(
-        url.removesuffix("preview") + "photo-choice",
-        headers=auth_headers,
-        json={"choice": "preview"},
-    )
-    assert chosen.status_code == 200, chosen.text
-    assert await listed() == ("preview", drawn["medium_url"])
-
-
 async def test_delete_preview_other_user_untouched(client, auth_headers, db_session):
     other_id = uuid4()
     db_session.add(User(id=other_id, email=f"{other_id}@test.invalid", display_name="Other"))

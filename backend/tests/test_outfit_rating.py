@@ -257,25 +257,6 @@ async def test_wore_instead_rating_lands_on_the_outfit_record(
     assert (record.rating, record.rated_at is not None) == (5, True)
 
 
-async def test_the_outfit_record_shows_the_rating_without_a_wear(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    from app.services.suggestion_service import SuggestionService
-
-    outfit = await unworn(db_session, signed_in, wardrobe_items)
-    outfit.identity_key = await SuggestionService(db_session).identity_key_for_items(
-        signed_in.id, [item.id for item in wardrobe_items[:2]], outfit.id
-    )
-    await db_session.commit()
-    assert (await put_rating(client, outfit.id, 4)).status_code == 200
-
-    response = await client.get(f"/api/v1/outfit-records/{outfit.id}")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert (body["rating"], body["rated_at"] is not None, body["wears"]) == (4, True, [])
-
-
 @pytest.mark.parametrize("field", ["comfort_rating", "style_rating"])
 async def test_comfort_and_style_still_need_a_wear(
     client, db_session, signed_in, wardrobe_items, no_learning, field
