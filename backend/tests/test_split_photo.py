@@ -250,10 +250,11 @@ def _detects(garments=None, error=None):
 
 class TestDetectGarmentsEndpoint:
     @pytest.mark.asyncio
-    async def test_returns_the_detected_boxes_and_writes_nothing(
+    async def test_detection_returns_boxes_without_changing_the_source(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
     ):
         item = await _make_item(db_session, test_user)
+        user_id, item_id, image_path = test_user.id, item.id, item.image_path
         found = [
             DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.4, 0.3),
             DetectedGarment("jeans", [], 0.1, 0.5, 0.4, 0.4),
@@ -276,6 +277,17 @@ class TestDetectGarmentsEndpoint:
             "height": 0.3,
         }
         assert len(await _all_items(db_session, test_user)) == 1
+        files_before = _stored_files(user_id)
+        with _detects([DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.8, 0.8)]):
+            single = await client.post(
+                f"/api/v1/items/{item_id}/detect-garments", headers=auth_headers
+            )
+        assert single.status_code == 200
+        assert len(single.json()["garments"]) == 1
+        [unchanged] = await _all_items(db_session, user_id)
+        assert unchanged.status == ItemStatus.ready and not unchanged.is_archived
+        assert unchanged.image_path == image_path
+        assert _stored_files(user_id) == files_before
 
     @pytest.mark.asyncio
     async def test_no_garments_found_is_an_empty_list_not_an_error(
@@ -663,11 +675,26 @@ class TestSplitEndpoint:
     @pytest.mark.parametrize(
         ("action", "body"), [("detect-garments", None), ("split", {"boxes": BOXES})]
     )
-    async def test_a_missing_photo_file_is_404_without_leaking_the_path(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers, action, body
+    @pytest.mark.parametrize("missing", ["file", "path"])
+    async def test_missing_photo_is_404_without_leaking_the_path(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_user,
+        auth_headers,
+        action,
+        body,
+        missing,
     ):
         source = await _make_item(db_session, test_user)
-        (ImageService().storage_path / source.image_path).unlink()
+        image_path = source.image_path
+        if missing == "file":
+            (ImageService().storage_path / image_path).unlink()
+        else:
+            await db_session.execute(
+                update(ClothingItem).where(ClothingItem.id == source.id).values(image_path="")
+            )
+            await db_session.commit()
 
         with patch("app.api.split.settings", _vision(False)), _detects([]) as detect:
             response = await client.post(
@@ -676,7 +703,7 @@ class TestSplitEndpoint:
 
         assert response.status_code == 404
         assert response.json()["detail"] == "Image not found"
-        assert source.image_path not in response.text
+        assert image_path not in response.text
         detect.assert_not_awaited()
         assert len(await _all_items(db_session, test_user)) == 1
 
@@ -736,26 +763,6 @@ def _stored_files(user_id) -> set[str]:
 
 
 class TestSplitInTheFork:
-    @pytest.mark.asyncio
-    async def test_detecting_one_garment_leaves_the_item_unchanged(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        item = await _make_item(db_session, test_user)
-        user_id, item_id, image_path = test_user.id, item.id, item.image_path
-        files_before = _stored_files(user_id)
-
-        with _detects([DetectedGarment("shirt", ["blue"], 0.1, 0.1, 0.8, 0.8)]):
-            response = await client.post(
-                f"/api/v1/items/{item_id}/detect-garments", headers=auth_headers
-            )
-
-        assert response.status_code == 200
-        assert len(response.json()["garments"]) == 1
-        [unchanged] = await _all_items(db_session, user_id)
-        assert unchanged.status == ItemStatus.ready and not unchanged.is_archived
-        assert unchanged.image_path == image_path
-        assert _stored_files(user_id) == files_before
-
     @pytest.mark.asyncio
     async def test_a_split_obeys_the_bulk_upload_cap(
         self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
@@ -855,27 +862,6 @@ class TestSourceChecksShared:
 
         assert response.status_code == expected_status
         assert response.json()["detail"] == detail
-        detect.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("action", ["detect-garments", "split"])
-    async def test_an_empty_image_path_is_404(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers, action
-    ):
-        source = await _make_item(db_session, test_user)
-        await db_session.execute(
-            update(ClothingItem).where(ClothingItem.id == source.id).values(image_path="")
-        )
-        await db_session.commit()
-        body = {"boxes": BOXES} if action == "split" else None
-
-        with patch("app.api.split.settings", _vision(False)), _detects([]) as detect:
-            response = await client.post(
-                f"/api/v1/items/{source.id}/{action}", json=body, headers=auth_headers
-            )
-
-        assert response.status_code == 404
-        assert response.json()["detail"] == "Image not found"
         detect.assert_not_awaited()
 
     @pytest.mark.asyncio

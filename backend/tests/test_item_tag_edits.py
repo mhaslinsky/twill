@@ -44,13 +44,11 @@ async def _patch(client: AsyncClient, auth_headers, item_id, body: dict):
 
 
 class TestNormalizeTagEdits:
-    def test_cleans_lists_and_drops_repeats(self):
+    def test_normalizes_closed_lists_and_preserves_free_text(self):
         cleaned = normalize_tag_edits(
             {"style": ["Casual", "casual", " Sporty"], "season": ["Fall"]}
         )
         assert cleaned == {"style": ["casual", "sporty"], "season": ["fall"]}
-
-    def test_colours_and_free_text_keys_are_left_alone(self):
         edits = {"colors": ["Sea Foam"], "primary_color": "Sea Foam", "size": "M"}
         assert normalize_tag_edits(edits) == edits
 
@@ -203,31 +201,6 @@ class TestPatchTags:
         assert refreshed.pattern is None
         assert refreshed.tags["fit"] == "slim"
 
-    @pytest.mark.asyncio
-    async def test_secondary_colour_and_primary_stay_in_step(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(
-            db_session,
-            test_user,
-            tags={"colors": ["white"], "primary_color": "white"},
-            colors=["white"],
-            primary_color="white",
-        )
-
-        response = await _patch(
-            client,
-            auth_headers,
-            item.id,
-            {"tags": {"colors": ["navy", "white"], "primary_color": "navy"}},
-        )
-
-        assert response.status_code == 200
-        refreshed = await _reload(db_session, item.id)
-        assert refreshed.colors == ["navy", "white"]
-        assert refreshed.primary_color == "navy"
-        assert refreshed.tags["colors"] == ["navy", "white"]
-
 
 class TestUserEditedKeys:
     @pytest.mark.asyncio
@@ -350,40 +323,37 @@ class TestUserEditedKeys:
         assert (await _reload(db_session, item.id)).tags["user_edited_keys"] == ["type"]
 
     @pytest.mark.asyncio
-    async def test_resending_unchanged_form_fields_records_nothing(
+    async def test_resending_unchanged_form_fields_preserves_colour_and_records_nothing(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
         # The edit form sends type and subtype on every save, whatever was touched.
         item = await _make_item(
-            db_session, test_user, type="shirt", subtype="oxford", tags={"pattern": "solid"}
+            db_session,
+            test_user,
+            type="shirt",
+            subtype="oxford",
+            primary_color="white",
+            colors=["white", "black"],
+            tags={"pattern": "solid", "primary_color": "white", "colors": ["white", "black"]},
         )
 
         response = await _patch(
             client,
             auth_headers,
             item.id,
-            {"type": "shirt", "subtype": "oxford", "name": "My oxford", "tags": None},
+            {
+                "type": "shirt",
+                "subtype": "oxford",
+                "primary_color": "white",
+                "name": "My oxford",
+                "tags": None,
+            },
         )
 
         assert response.status_code == 200
-        assert "user_edited_keys" not in (await _reload(db_session, item.id)).tags
-
-    @pytest.mark.asyncio
-    async def test_user_owned_keys_are_not_ai_overrides(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user, tags={"pattern": "solid"})
-
-        await _patch(
-            client,
-            auth_headers,
-            item.id,
-            {"tags": {"size": "M", "care_instructions": "Wash cold"}},
-        )
-
-        refreshed = await _reload(db_session, item.id)
-        assert refreshed.tags["size"] == "M"
-        assert "user_edited_keys" not in refreshed.tags
+        done = await _reload(db_session, item.id)
+        assert "user_edited_keys" not in done.tags
+        assert done.colors == ["white", "black"]
 
     @pytest.mark.asyncio
     async def test_a_client_cannot_set_or_clear_the_list(
@@ -444,9 +414,7 @@ class TestColoursStayInStep:
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, tags, expected
     ):
         item = await _make_item(db_session, test_user, colors=tags["colors"], tags=tags)
-
         await _patch(client, auth_headers, item.id, {"primary_color": "green"})
-
         done = await _reload(db_session, item.id)
         assert done.colors == expected
         assert done.tags["colors"] == expected
@@ -470,53 +438,41 @@ class TestColoursStayInStep:
         assert done.tags["colors"] == ["white", "black"]
 
     @pytest.mark.asyncio
-    async def test_a_colour_list_sent_at_the_top_level_reaches_the_tags(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(db_session, test_user, colors=["white"], tags={"colors": ["white"]})
-
-        await _patch(client, auth_headers, item.id, {"colors": ["white", "red"]})
-
-        done = await _reload(db_session, item.id)
-        assert done.colors == ["white", "red"]
-        assert done.tags["colors"] == ["white", "red"]
-
-    @pytest.mark.asyncio
-    async def test_resending_the_same_primary_changes_nothing(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+    @pytest.mark.parametrize(
+        ("body", "initial"),
+        [
+            ({"primary_color": "navy", "tags": {"colors": ["navy", "white"]}}, ["white", "black"]),
+            ({"tags": {"primary_color": "navy", "colors": ["navy", "white"]}}, ["white"]),
+        ],
+        ids=["primary-top-level", "both-in-tags"],
+    )
+    async def test_explicit_primary_and_colour_list_stay_in_step(
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession, body, initial
     ):
         item = await _make_item(
             db_session,
             test_user,
             primary_color="white",
-            colors=["white", "black"],
-            tags={"primary_color": "white", "colors": ["white", "black"]},
+            colors=initial,
+            tags={"primary_color": "white", "colors": initial},
         )
 
-        await _patch(client, auth_headers, item.id, {"primary_color": "white"})
+        response = await _patch(client, auth_headers, item.id, body)
 
+        assert response.status_code == 200
         done = await _reload(db_session, item.id)
-        assert done.colors == ["white", "black"]
-        assert "user_edited_keys" not in done.tags
-
-    @pytest.mark.asyncio
-    async def test_an_explicit_list_with_the_new_primary_is_kept_as_sent(
-        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
-    ):
-        item = await _make_item(
-            db_session, test_user, primary_color="white", colors=["white", "black"]
-        )
-
-        await _patch(
-            client,
-            auth_headers,
-            item.id,
-            {"primary_color": "navy", "tags": {"colors": ["navy", "white"]}},
-        )
-
-        done = await _reload(db_session, item.id)
+        assert done.primary_color == "navy"
         assert done.colors == ["navy", "white"]
         assert done.tags["colors"] == ["navy", "white"]
+        if initial == ["white"]:
+            await db_session.refresh(test_user)
+            other = await _make_item(
+                db_session, test_user, colors=["white"], tags={"colors": ["white"]}
+            )
+            await _patch(client, auth_headers, other.id, {"colors": ["white", "red"]})
+            done = await _reload(db_session, other.id)
+            assert done.colors == ["white", "red"]
+            assert done.tags["colors"] == ["white", "red"]
 
 
 class TestOffListStyleAlreadyOnTheItem:
@@ -562,12 +518,20 @@ class TestForkFieldsWithTagEdits:
         assert refreshed.tags["user_edited_keys"] == ["pattern"]
 
     @pytest.mark.asyncio
-    async def test_material_detail_is_user_owned_and_kept_through_a_tag_edit(
+    async def test_user_owned_fields_are_kept_without_ai_overrides(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):
         item = await _make_item(
-            db_session, test_user, tags={"material_detail": "98% cotton, 2% elastane"}
+            db_session,
+            test_user,
+            tags={"pattern": "solid", "material_detail": "98% cotton, 2% elastane"},
         )
+        await _patch(
+            client, auth_headers, item.id, {"tags": {"size": "M", "care_instructions": "Wash cold"}}
+        )
+        refreshed = await _reload(db_session, item.id)
+        assert refreshed.tags["size"] == "M"
+        assert "user_edited_keys" not in refreshed.tags
 
         response = await _patch(
             client,

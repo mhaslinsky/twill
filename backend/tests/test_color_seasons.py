@@ -37,19 +37,6 @@ def prompt(prefs):
 
 
 @pytest.mark.parametrize(
-    "group,expected",
-    [
-        ("best", {"gray", "light-blue", "pink", "purple", "navy", "olive"}),
-        ("avoid", {"black", "white", "orange", "yellow", "gold", "red", "brown"}),
-    ],
-)
-def test_soft_summer_palette_matches_colorwise(group, expected):
-    from app.data.color_seasons import COLOR_SEASONS
-
-    assert set(COLOR_SEASONS["soft-summer"][group]) == expected
-
-
-@pytest.mark.parametrize(
     "favorites,avoid,color,expected",
     [
         (["orange"], [], "orange", 1.1),
@@ -163,19 +150,15 @@ def test_prompt_limits_palette_and_preserves_explicit_priority():
         ("socks", 1.0),
         ("jeans", 1.0),
         ("sneakers", 1.0),
+        ("Shirt", 1.05),
+        (" t-shirt ", 1.05),
+        ("SCARF", 1.05),
     ],
 )
 def test_near_face_scope_matches_clothing_worn_near_the_face(item_type, expected):
     assert _preference_score(
         ClothingItem(type=item_type, primary_color="navy"), preferences("cool-winter"), None
     ) == pytest.approx(expected)
-
-
-@pytest.mark.parametrize("item_type", ["Shirt", " t-shirt ", "SCARF"])
-def test_near_face_type_normalization(item_type):
-    assert _preference_score(
-        ClothingItem(type=item_type, primary_color="navy"), preferences("cool-winter"), None
-    ) == pytest.approx(1.05)
 
 
 @pytest.mark.parametrize(
@@ -437,12 +420,30 @@ async def test_palette_endpoint_exposes_all_seasons_without_changing_preferences
     from app.data.color_seasons import COLOR_SEASONS
 
     preferences_url = "/api/v1/users/me/preferences"
+    assert (await client.get(f"{preferences_url}/color-seasons")).status_code == 401
     before = await client.get(preferences_url, headers=auth_headers)
     response = await client.get(f"{preferences_url}/color-seasons", headers=auth_headers)
     assert response.status_code == 200
     palettes = response.json()
     assert set(palettes) == set(SEASONS)
     assert palettes == COLOR_SEASONS
+    assert set(palettes["soft-summer"]["best"]) == {
+        "gray",
+        "light-blue",
+        "pink",
+        "purple",
+        "navy",
+        "olive",
+    }
+    assert set(palettes["soft-summer"]["avoid"]) == {
+        "black",
+        "white",
+        "orange",
+        "yellow",
+        "gold",
+        "red",
+        "brown",
+    }
     for palette in palettes.values():
         assert set(palette) == {"best", "avoid"}
         assert palette["best"] and palette["avoid"]
@@ -450,8 +451,3 @@ async def test_palette_endpoint_exposes_all_seasons_without_changing_preferences
         assert set(palette["best"] + palette["avoid"]) <= set(COLORS)
     after = await client.get(preferences_url, headers=auth_headers)
     assert after.json() == before.json()
-
-
-async def test_palette_endpoint_requires_authentication(client):
-    response = await client.get("/api/v1/users/me/preferences/color-seasons")
-    assert response.status_code == 401

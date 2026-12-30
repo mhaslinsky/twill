@@ -193,13 +193,6 @@ class TestWeatherScore:
             == expected
         )
 
-    def test_cold_threshold_sensitivity(self):
-        item = _item(type="shorts")
-        prefs = _prefs(temperature_sensitivity="high")
-        # high sensitivity: cold_threshold=10+5=15, hot_threshold=25-5=20
-        # temp=12 < 15 → cold weather, shorts get 0.05
-        assert _weather_score(item, _weather(temp=12), prefs) == 0.05
-
     @pytest.mark.parametrize(
         ("subtype", "material", "cold", "hot"),
         [
@@ -250,18 +243,12 @@ class TestWeatherScoreRange:
             0.525
         )
 
-    def test_rain_boost_still_applies_in_range_mode(self):
-        item = _item(type="jacket", material="nylon")
-        weather = _weather(temp=12, window_min=5, window_max=30, precipitation=60)
-        boosted = _weather_score(item, weather, None)
-        no_rain = _weather_score(item, _weather(temp=12, window_min=5, window_max=30), None)
-        assert boosted == pytest.approx(min(1.0, no_rain + 0.1))
-
-    def test_threshold_preferences_feed_both_bucket_evaluations(self):
+    def test_temperature_sensitivity_affects_current_and_swing_scores(self):
         item = _item(type="shirt")
         prefs = _prefs(temperature_sensitivity="high")
         weather = _weather(temp=17, window_min=13, window_max=21)
         assert _weather_score(item, weather, prefs) == pytest.approx(0.75)
+        assert _weather_score(_item(type="shorts"), _weather(temp=12), prefs) == 0.05
 
 
 class TestWeatherScoreHeavyLayers:
@@ -334,6 +321,12 @@ class TestWeatherScoreRealItemTypes:
         assert _weather_score(item, _weather(temp=30, precipitation=60), None) == pytest.approx(
             0.05
         )
+        jacket = _item(type="jacket", material="nylon")
+        dry = _weather_score(jacket, _weather(temp=12, window_min=5, window_max=30), None)
+        wet = _weather_score(
+            jacket, _weather(temp=12, window_min=5, window_max=30, precipitation=60), None
+        )
+        assert wet == pytest.approx(min(1.0, dry + 0.1))
 
 
 class TestFormalityScore:
@@ -540,7 +533,7 @@ class TestScoreItems:
 
 
 class TestSeasonScoreThresholds:
-    def test_sensitivity_changes_the_hot_threshold(self):
+    def test_temperature_thresholds_adjust_season_scores(self):
         item = _item(season=["summer"])
         weather = _weather(temp=21)
         assert _season_score(item, "fall", weather) == 0.6
@@ -552,7 +545,6 @@ class TestSeasonScoreThresholds:
         tolerant = _prefs(temperature_sensitivity="low")
         assert _season_score(item, "fall", weather, tolerant) == 0.6
 
-    def test_custom_cold_threshold_is_honoured(self):
         item = _item(season=["winter"])
         assert _season_score(item, "spring", _weather(temp=5)) == 1.0
         weather = _weather(temp=14)

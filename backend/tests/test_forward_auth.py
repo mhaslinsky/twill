@@ -386,32 +386,25 @@ class TestForwardAuthRejections:
         assert await user_of_subject(db_session, "dev-user") is None
 
     @pytest.mark.asyncio
-    async def test_missing_remote_email_returns_400(self, client: AsyncClient):
-        headers = _proxy_headers()
-        del headers["Remote-Email"]
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            response = await client.post(
-                SYNC_URL,
-                headers=headers,
-                json={
-                    "external_id": "tinyauth-alice",
-                    "email": "body@example.com",
-                    "display_name": "Alice",
-                },
-            )
-
-        assert response.status_code == 400
-        assert "Remote-Email" in response.json()["detail"]
-
-    @pytest.mark.asyncio
-    async def test_malformed_remote_email_returns_400(
-        self, client: AsyncClient, db_session: AsyncSession
+    @pytest.mark.parametrize("email", [None, "not-an-email"], ids=["missing", "malformed"])
+    async def test_missing_or_malformed_remote_email_returns_400(
+        self, client: AsyncClient, db_session: AsyncSession, email: str | None
     ):
+        headers = _proxy_headers(email=email or "")
+        body = None
+        if email is None:
+            del headers["Remote-Email"]
+            body = {
+                "external_id": "tinyauth-alice",
+                "email": "body@example.com",
+                "display_name": "Alice",
+            }
         with patch("app.api.auth.settings", _forward_auth_only()):
-            response = await client.post(SYNC_URL, headers=_proxy_headers(email="not-an-email"))
+            response = await client.post(SYNC_URL, headers=headers, json=body)
 
         assert response.status_code == 400
         assert "Remote-Email" in response.json()["detail"]
+
         assert await user_of_subject(db_session, "tinyauth-alice") is None
 
     @pytest.mark.asyncio
@@ -459,7 +452,7 @@ class TestForwardAuthRejections:
         assert await user_of_subject(db_session, "tinyauth-alice") is None
 
     @pytest.mark.asyncio
-    async def test_overlong_remote_user_returns_400(
+    async def test_remote_user_length_limit_is_enforced(
         self, client: AsyncClient, db_session: AsyncSession
     ):
         with patch("app.api.auth.settings", _forward_auth_only()):
@@ -468,11 +461,6 @@ class TestForwardAuthRejections:
         assert response.status_code == 400
         assert "Remote-User" in response.json()["detail"]
         assert await user_of_subject(db_session, "u" * 256) is None
-
-    @pytest.mark.asyncio
-    async def test_remote_user_at_the_column_limit_is_accepted(
-        self, client: AsyncClient, db_session: AsyncSession
-    ):
         with patch("app.api.auth.settings", _forward_auth_only()):
             response = await client.post(SYNC_URL, headers=_proxy_headers(user="u" * 255))
 
@@ -535,16 +523,6 @@ class TestForwardAuthRejections:
 
 class TestForwardAuthRateLimit:
     @pytest.mark.asyncio
-    async def test_successful_syncs_do_not_consume_the_limit(self, client: AsyncClient):
-        with patch("app.api.auth.settings", _forward_auth_only()):
-            statuses = [
-                (await client.post(SYNC_URL, headers=_proxy_headers())).status_code
-                for _ in range(15)
-            ]
-
-        assert statuses == [200] * 15
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("trusted_proxy_count", "forwarded_for"),
         [
@@ -564,6 +542,10 @@ class TestForwardAuthRateLimit:
                 return_value=_settings(trusted_proxy_count=trusted_proxy_count),
             ),
         ):
+            successful = [
+                (await client.post(SYNC_URL, headers=_proxy_headers())).status_code
+                for _ in range(15)
+            ]
             statuses = [
                 (
                     await client.post(
@@ -574,6 +556,7 @@ class TestForwardAuthRateLimit:
             ]
             valid = await client.post(SYNC_URL, headers=_proxy_headers())
 
+        assert successful == [200] * 15
         assert statuses == [401] * 10 + [429]
         assert valid.status_code == 200
 
@@ -715,7 +698,7 @@ class TestForwardAuthPrecedence:
         validator.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_oidc_and_secret_uses_oidc_when_header_absent(
+    async def test_oidc_without_proxy_header_requires_body_and_uses_oidc(
         self, client: AsyncClient, db_session: AsyncSession
     ):
         validator = AsyncMock(
@@ -729,6 +712,7 @@ class TestForwardAuthPrecedence:
             patch("app.api.auth.settings", _forward_auth_and_oidc()),
             patch("app.api.auth.validate_oidc_id_token", validator),
         ):
+            missing_body = await client.post(SYNC_URL)
             response = await client.post(
                 SYNC_URL,
                 json={
@@ -737,7 +721,7 @@ class TestForwardAuthPrecedence:
                     "id_token": "mobile-id-token",
                 },
             )
-
+        assert missing_body.status_code == 422
         assert response.status_code == 200
         await _token_user(db_session, response.json()["access_token"], "oidc", "oidc-carol")
         validator.assert_awaited_once()
@@ -809,13 +793,6 @@ class TestForwardAuthPrecedence:
 
         assert response.status_code == 400
 
-    @pytest.mark.asyncio
-    async def test_oidc_path_still_requires_a_body(self, client: AsyncClient):
-        with patch("app.api.auth.settings", _forward_auth_and_oidc()):
-            response = await client.post(SYNC_URL)
-
-        assert response.status_code == 422
-
 
 class TestForwardAuthSettings:
     @pytest.mark.parametrize(
@@ -828,18 +805,16 @@ class TestForwardAuthSettings:
         with pytest.raises(RuntimeError, match="FORWARD_AUTH_SECRET"):
             settings.validate_security()
 
-    def test_secret_of_minimum_length_is_a_configured_mode(self):
+    def test_auth_modes_follow_proxy_and_oidc_settings(self):
         settings = Settings(secret_key="a-strong-custom-secret", forward_auth_secret=PROXY_SECRET)
         assert settings.forward_auth_configured is True
         assert settings.validate_security() is None
         assert settings.get_auth_mode() == "forward-auth"
 
-    def test_unset_secret_is_not_configured(self):
         settings = Settings(debug=True, secret_key="a-strong-custom-secret")
         assert settings.forward_auth_configured is False
         assert settings.get_auth_mode() == "dev"
 
-    def test_secret_with_oidc_reports_both(self):
         settings = Settings(
             secret_key="a-strong-custom-secret",
             forward_auth_secret=PROXY_SECRET,
@@ -879,14 +854,12 @@ class TestForwardAuthConfigAndStatus:
         assert data["mobile_notice"] is None
 
     @pytest.mark.asyncio
-    async def test_status_reports_forward_auth(self, client: AsyncClient):
+    async def test_status_reports_forward_auth_and_unconfigured_mode(self, client: AsyncClient):
         with patch("app.api.auth.settings", _forward_auth_only()):
             response = await client.get("/api/v1/auth/status")
 
         assert response.json() == {"configured": True, "mode": "forward-auth", "error": None}
 
-    @pytest.mark.asyncio
-    async def test_status_unconfigured_mentions_forward_auth(self, client: AsyncClient):
         with patch("app.api.auth.settings", _settings(debug=False, forward_auth_secret=None)):
             response = await client.get("/api/v1/auth/status")
 
@@ -965,21 +938,6 @@ class TestRequestsAfterSignIn:
         assert "Remote-User" in response.json()["detail"]
 
     @pytest.mark.asyncio
-    async def test_bearer_matching_non_ascii_remote_user_is_accepted(
-        self, client: AsyncClient, db_session: AsyncSession
-    ):
-        subject = f"{uuid4()}voilà"
-        bearer = await _proxy_user_bearer(db_session, subject)
-
-        with patch("app.utils.auth.settings", _forward_auth_only()):
-            response = await client.get(
-                "/api/v1/users/me",
-                headers={**_proxy_headers(user=subject.encode()), **bearer},
-            )
-
-        assert response.status_code == 200
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "remote_user",
         ["tinyauth-other", "legacy-subject"],
@@ -1002,50 +960,49 @@ class TestRequestsAfterSignIn:
     @pytest.mark.parametrize(
         ("user", "other"), TRAILING_BYTE_PAIRS, ids=["trailing-nbsp", "trailing-nel"]
     )
-    async def test_bearer_for_a_remote_user_differing_in_a_trailing_byte_returns_401(
+    async def test_bearer_matches_non_ascii_user_but_rejects_different_trailing_byte(
         self, client: AsyncClient, db_session: AsyncSession, user: str, other: str
     ):
         prefix = str(uuid4())
         bearer = await _proxy_user_bearer(db_session, f"{prefix}{user}")
 
         with patch("app.utils.auth.settings", _forward_auth_only()):
+            matching = await client.get(
+                "/api/v1/users/me",
+                headers={**_proxy_headers(user=f"{prefix}{user}".encode()), **bearer},
+            )
             response = await client.get(
                 "/api/v1/users/me",
                 headers={**_proxy_headers(user=f"{prefix}{other}".encode()), **bearer},
             )
-
+        assert matching.status_code == 200
         assert response.status_code == 401
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "headers",
+        ("headers", "configured"),
         [
-            {"Remote-User": "tinyauth-other"},
-            {"Remote-User": "tinyauth-other", "X-Forward-Auth-Secret": "w" * 32},
-            {"X-Forward-Auth-Secret": PROXY_SECRET},
+            ({"Remote-User": "tinyauth-other"}, True),
+            ({"Remote-User": "tinyauth-other", "X-Forward-Auth-Secret": "w" * 32}, True),
+            ({"X-Forward-Auth-Secret": PROXY_SECRET}, True),
+            (_proxy_headers(user="tinyauth-other"), False),
         ],
-        ids=["no-secret", "wrong-secret", "no-remote-user"],
+        ids=["no-secret", "wrong-secret", "no-remote-user", "not-configured"],
     )
     async def test_untrusted_or_absent_remote_user_is_ignored(
-        self, client: AsyncClient, test_user: User, auth_headers: dict, headers: dict
+        self,
+        client: AsyncClient,
+        test_user: User,
+        auth_headers: dict,
+        headers: dict,
+        configured: bool,
     ):
-        with patch("app.utils.auth.settings", _forward_auth_only()):
+        settings = _forward_auth_only() if configured else _settings(forward_auth_secret=None)
+        with patch("app.utils.auth.settings", settings):
             response = await client.get("/api/v1/users/me", headers={**headers, **auth_headers})
 
         assert response.status_code == 200
         assert response.json()["email"] == test_user.email
-
-    @pytest.mark.asyncio
-    async def test_remote_user_is_ignored_when_forward_auth_is_not_configured(
-        self, client: AsyncClient, test_user: User, auth_headers: dict
-    ):
-        with patch("app.utils.auth.settings", _settings(forward_auth_secret=None)):
-            response = await client.get(
-                "/api/v1/users/me",
-                headers={**_proxy_headers(user="tinyauth-other"), **auth_headers},
-            )
-
-        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_proxy_headers_alone_do_not_authenticate(self, client: AsyncClient):
