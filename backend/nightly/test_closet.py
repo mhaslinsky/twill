@@ -313,7 +313,7 @@ def test_add_and_rotate_photo(account, local_ai, server):
         },
     )
     assert request(account, "GET", f"/items/{item_id}")["image_url"] == detail["image_url"]
-    rotated = request(account, "POST", f"/items/{item_id}/rotate", params={"direction": "cw"})
+    rotated = request(account, "POST", f"/items/{item_id}/rotate")
     assert photo_size(account, rotated) == (120, 80)
     assert max(displayed_photo(account, rotated).convert("RGB").getpixel((109, 10))) < 30
     for field in ("image_url", "medium_url", "thumbnail_url"):
@@ -837,6 +837,22 @@ def test_wishlist_to_wardrobe(account, local_ai):
     outfit = make_outfit(account, [dirty])
     worn = wear(account, outfit, day_before(account, 1))
     assert request(account, "GET", f"/items/{dirty['id']}")["needs_wash"] is True
+    boots = add_piece(account, "shoes", label="boots")
+    viewed = make_outfit(account, [dirty, pants, shoes])
+    similar_owned = make_outfit(account, [dirty, pants, boots])
+    request(account, "PATCH", f"/items/{underwear_id}", json={"type": "shoes"})
+    similar_unowned = request(
+        account,
+        "POST",
+        f"/considering/{underwear_id}/outfits",
+        expected=201,
+        json={"companion_ids": [dirty["id"], pants["id"]]},
+    )
+    similar = request(account, "GET", f"/outfit-records/{viewed['id']}")["similar"]
+    assert [entry["id"] for entry in similar] == [similar_owned["id"]]
+    assert similar_unowned["id"] not in {entry["id"] for entry in similar}
+    request(account, "PATCH", f"/items/{underwear_id}", json={"type": "underwear"})
+    request(account, "DELETE", f"/items/{boots['id']}", expected=204)
     for selected, companions in (
         (item_id, []),
         (underwear_id, []),
