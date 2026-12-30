@@ -23,7 +23,7 @@ const tags: ItemTags = {
 }
 
 describe('draftFromTags', () => {
-  it('copies the tags and lists the colours after the displayed primary', () => {
+  it('copies tags and uses empty values when tags are missing', () => {
     expect(draftFromTags(tags)).toEqual({
       pattern: 'striped',
       material: 'cotton',
@@ -37,9 +37,6 @@ describe('draftFromTags', () => {
     })
     expect(draftFromTags({ ...tags, colors: ['black', 'white'], primary_color: 'black' }, 'navy').extraColors)
       .toEqual(['black', 'white'])
-  })
-
-  it('handles an item with no tags yet', () => {
     expect(draftFromTags({ colors: [], style: [], season: [] })).toEqual({
       pattern: null,
       material: null,
@@ -144,13 +141,10 @@ describe('applyItemEdits', () => {
     tags: { ...tags, size: 'M' },
   } as unknown as Item
 
-  it('changes plain fields and leaves tags alone when none were edited', () => {
-    const next = applyItemEdits(item, { name: 'Blue oxford' })
-    expect(next.name).toBe('Blue oxford')
-    expect(next.tags).toEqual(item.tags)
-  })
-
-  it('merges edited tags into the existing ones instead of replacing them', () => {
+  it('keeps existing tags when editing plain fields or individual tags', () => {
+    const renamed = applyItemEdits(item, { name: 'Blue oxford' })
+    expect(renamed.name).toBe('Blue oxford')
+    expect(renamed.tags).toEqual(item.tags)
     const next = applyItemEdits(item, { tags: { fit: 'relaxed' } })
     expect(next.tags).toEqual({ ...item.tags, fit: 'relaxed' })
     expect(next.tags.size).toBe('M')

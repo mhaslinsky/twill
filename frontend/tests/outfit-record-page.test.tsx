@@ -255,10 +255,13 @@ it('lists the new wear on the copy that Wear on opens', async () => {
   expect(screen.getByText('Wool socks')).toBeInTheDocument()
 })
 
-it('shows a selfie look photo once', async () => {
+it.each(['photo', 'preview'] as const)('shows the own photo once when the card uses %s', async (choice) => {
   const url = '/photos/selfie.jpg'
   get.mockImplementation(async (path: string) => {
-    if (path === '/outfits/o1') return { ...outfit, selfie_photo: { image_url: url }, card_image_url: url }
+    if (path === '/outfits/o1') return {
+      ...outfit, selfie_photo: { image_url: url }, card_image_url: choice === 'photo' ? url : '/photos/preview.jpg',
+      ...(choice === 'preview' ? { card_image_choice: choice } : {}),
+    }
     return record
   })
   record = {
@@ -269,21 +272,7 @@ it('shows a selfie look photo once', async () => {
   await screen.findByText('Shirt w1')
   const pictures = Array.from(document.querySelectorAll('img')).filter((image) => image.getAttribute('src')?.includes('selfie'))
   expect(pictures).toHaveLength(1)
-  expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
-})
-
-it('shows the own photo once when the list card uses the drawn picture', async () => {
-  const url = '/photos/selfie.jpg'
-  get.mockImplementation(async (path: string) => {
-    if (path === '/outfits/o1') {
-      return { ...outfit, selfie_photo: { image_url: url }, card_image_url: '/photos/preview.jpg', card_image_choice: 'preview' }
-    }
-    return record
-  })
-  record = { ...emptyRecord, wears: [wear('w1', '2026-10-01', [{ id: 'p1', urls: { image_url: url } }])] }
-  renderPage()
-  await screen.findByText('Shirt w1')
-  expect(screen.getByRole('img', { name: 'Photo of me wearing it' })).toHaveAttribute('src', url)
+  if (choice === 'preview') expect(screen.getByRole('img', { name: 'Photo of me wearing it' })).toHaveAttribute('src', url)
   expect(screen.queryByRole('img', { name: 'Photo from Oct 1, 2026' })).not.toBeInTheDocument()
 })
 

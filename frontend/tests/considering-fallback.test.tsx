@@ -29,11 +29,16 @@ it('pastes a link, confirms, and creates only after save', async () => {
   await waitFor(() => expect(api.get).toHaveBeenCalledWith('/considering'));
   expect(api.post).toHaveBeenCalledWith('/considering', expect.objectContaining({ source_url: product.source_url }));
 });
-it('cancels an extracted link without creating anything', async () => {
+it('discards a delayed link response after cancel without creating anything', async () => {
+  let finish!: (value: unknown) => void;
+  vi.mocked(api.post).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  render(<ImportPage />); readLink(); fireEvent.click(screen.getByText('cancel'));
+  await act(async () => finish(product));
+  expect(screen.getByLabelText('link')).toHaveValue(''); expect(screen.queryByDisplayValue('Shirt')).not.toBeInTheDocument();
   vi.mocked(api.post).mockResolvedValue(product);
-  render(<ImportPage />); readLink(); await screen.findByDisplayValue('Shirt');
+  readLink(); await screen.findByDisplayValue('Shirt');
   fireEvent.click(screen.getByText('cancel'));
-  await screen.findByLabelText('link'); expect(api.post).toHaveBeenCalledTimes(1);
+  await screen.findByLabelText('link'); expect(api.post).toHaveBeenCalledTimes(2);
 });
 it.each(['', 'not a URL', 'file:///tmp/photo', 'https://user:password@shop.example'])('rejects empty or malformed input: %s', async value => {
   render(<ImportPage />); fireEvent.change(screen.getByLabelText('link'), { target: { value } });
@@ -45,27 +50,18 @@ it.each([null, { ...product, images: [] }])('offers image input for an unreadabl
   render(<ImportPage />); readLink(); expect(await screen.findByRole('alert')).toHaveTextContent('linkFailed');
   expect(screen.getByLabelText('imageDrop')).toBeVisible(); expect(api.post).toHaveBeenCalledTimes(1);
 });
-it('discards a delayed response after reset', async () => {
-  let finish!: (value: unknown) => void;
-  vi.mocked(api.post).mockReturnValue(new Promise(resolve => { finish = resolve; }));
-  render(<ImportPage />); readLink(); fireEvent.click(screen.getByText('cancel'));
-  await act(async () => finish(product));
-  expect(screen.getByLabelText('link')).toHaveValue(''); expect(screen.queryByDisplayValue('Shirt')).not.toBeInTheDocument();
-});
-it('keeps a dropped file in memory and releases its preview on cancel', async () => {
+it('rejects corrupt files and releases a valid preview on cancel', async () => {
+  vi.mocked(createImageBitmap).mockRejectedValueOnce(Error('decode'));
   render(<ImportPage />);
+  fireEvent.change(screen.getByLabelText('imageDrop'), { target: { files: [new File(['broken'], 'shirt.png', { type: 'image/png' })] } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('imageFailed');
+  expect(URL.createObjectURL).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
   const file = new File(['png'], 'shirt.png', { type: 'image/png' });
   fireEvent.change(screen.getByLabelText('imageDrop'), { target: { files: [file] } });
   await screen.findByLabelText('name'); expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:preview');
   expect(fetch).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled(); expect(sessionStorage.length).toBe(0);
   fireEvent.click(screen.getByText('cancel')); await screen.findByLabelText('link');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview');
-});
-it('rejects malformed image bytes without creating a preview or item', async () => {
-  vi.mocked(createImageBitmap).mockRejectedValue(Error('decode'));
-  render(<ImportPage />); fireEvent.change(screen.getByLabelText('imageDrop'), { target: { files: [new File(['broken'], 'shirt.png', { type: 'image/png' })] } });
-  expect(await screen.findByRole('alert')).toHaveTextContent('imageFailed');
-  expect(URL.createObjectURL).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
 });
 it('clears a file preview before opening a link in a new account', async () => {
   const view = render(<ImportPage />);
@@ -76,11 +72,16 @@ it('clears a file preview before opening a link in a new account', async () => {
   await screen.findByDisplayValue('Shirt');
   expect(screen.getByRole('img')).toHaveAttribute('src', product.images[0]);
 });
-it('offers checked discard for an invalid stored capture and resets it', async () => {
-  sessionStorage.setItem('considering-import:user', JSON.stringify({ capture: null, fileBacked: false }));
+it.each([
+  ['invalid capture', { capture: null, fileBacked: false }],
+  ['file without its contents', { capture: { ...product, source_url: '', images: [] }, fileBacked: true, creating: false }],
+])('offers checked discard for %s', async (_name, draft) => {
+  sessionStorage.setItem('considering-import:user', JSON.stringify(draft));
   render(<ImportPage />); expect(await screen.findByRole('alert')).toHaveTextContent('recoveryFailed');
+  expect(screen.queryByLabelText('name')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('discardChecked'));
   expect(sessionStorage.length).toBe(0); expect(screen.getByLabelText('link')).toBeEnabled();
+  expect(screen.getByLabelText('imageDrop')).toBeEnabled();
 });
 
 it('keeps a local discard on the fallback route', async () => {
@@ -91,15 +92,6 @@ it('keeps a local discard on the fallback route', async () => {
   await screen.findByLabelText('link');
   await waitFor(() => expect(screen.queryByDisplayValue('Shirt')).not.toBeInTheDocument());
   expect(push).not.toHaveBeenCalled();
-});
-it('refuses a file draft with no File and no pending or partial save on reload', async () => {
-  sessionStorage.setItem('considering-import:user', JSON.stringify({ capture: { ...product, source_url: '', images: [] }, fileBacked: true, creating: false }));
-  render(<ImportPage />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('recoveryFailed');
-  expect(screen.queryByLabelText('name')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('discardChecked'));
-  expect(screen.getByLabelText('imageDrop')).toBeEnabled();
-  expect(sessionStorage.length).toBe(0);
 });
 it('does not bypass a recovery error by submitting the link form directly', async () => {
   sessionStorage.setItem('considering-import:user', '{broken');

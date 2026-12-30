@@ -122,32 +122,23 @@ describe('outfit detail source label', () => {
     Object.assign(outfit, { scheduled_for: '2026-10-05', unowned_item_ids: [] })
   })
 
-  it('shows the translated occasion and no source label on the German locale', () => {
+  it('translates the occasion and replacement title without a source label', () => {
     const de = {
       outfits: messages('de', 'outfits'),
       common: messages('de', 'common'),
       history: messages('de', 'history'),
       constants: messages('de', 'constants'),
     }
-    render(
+    const view = render(
       <NextIntlClientProvider locale="de" messages={de} onError={() => {}}>
         <OutfitDetailPage />
       </NextIntlClientProvider>,
     )
     expect(screen.getByText(de.constants.occasions.casual)).toBeInTheDocument()
     expect(screen.queryByText(de.constants.outfitSources.onDemand)).not.toBeInTheDocument()
-  })
-
-  it('shows the translated wore-instead title for an unnamed replacement', () => {
     outfit.name = null
     outfit.is_replacement = true
-    const de = {
-      outfits: messages('de', 'outfits'),
-      common: messages('de', 'common'),
-      history: messages('de', 'history'),
-      constants: messages('de', 'constants'),
-    }
-    render(
+    view.rerender(
       <NextIntlClientProvider locale="de" messages={de} onError={() => {}}>
         <OutfitDetailPage />
       </NextIntlClientProvider>,

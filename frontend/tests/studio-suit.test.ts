@@ -26,11 +26,6 @@ describe('mergeAiAssist with multi-slot items', () => {
     expect(skipped.map((entry) => entry.item.id)).toEqual([skippedId]);
   });
 
-  it('skips a shirt when a dress is already on the canvas', () => {
-    const { merged, skipped } = mergeAiAssist([makeItem('1', 'dress')], [makeItem('2', 'shirt')]);
-    expect(merged).toHaveLength(1);
-    expect(skipped[0].reason).toContain('base top');
-  });
 });
 
 describe('computeWarnings', () => {

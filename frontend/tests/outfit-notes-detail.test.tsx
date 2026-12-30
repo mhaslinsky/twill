@@ -120,12 +120,18 @@ beforeEach(() => {
   vi.mocked(toast.error).mockClear()
 })
 
-it.each([null, '2026-10-05'])('opens note feedback for outfit dated %s', (scheduled) => {
+it.each([null, '2026-10-05'])('opens an empty note for outfit dated %s', async (scheduled) => {
   outfit.scheduled_for = scheduled
+  if (scheduled) outfit.feedback = { worn_at: '2026-10-05', comment: 'what that wear said', rating: null } as Outfit['feedback']
   renderOutfit()
   choose('Add note')
   expect(screen.getByRole('dialog')).toBeVisible()
   expect(screen.queryByText('Overall Rating')).not.toBeInTheDocument()
+  const field = within(screen.getByRole('dialog')).getByRole('textbox')
+  expect(field).toHaveValue('')
+  fireEvent.change(field, { target: { value: 'Runs warm' } })
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(submitFeedback).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { comment: 'Runs warm' } }))
 })
 
 it.each([[null, 0], [4, 1]] as const)('marks the saved stars on the page for rating %s', (rating, pressed) => {
@@ -137,17 +143,6 @@ it.each([[null, 0], [4, 1]] as const)('marks the saved stars on the page for rat
 })
 
 vi.mock('@/components/outfit-preview', () => ({ OutfitPreview: ({ children }: { children: React.ReactNode }) => children }))
-
-it('sends a note from a worn outfit page to the outfit, starting empty and naming no wear', async () => {
-  outfit.feedback = { worn_at: '2026-10-05', comment: 'what that wear said', rating: null } as Outfit['feedback']
-  renderOutfit()
-  choose('Add note')
-  const field = within(screen.getByRole('dialog')).getByRole('textbox')
-  expect(field).toHaveValue('')
-  fireEvent.change(field, { target: { value: 'Runs warm' } })
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Submit' }))
-  await waitFor(() => expect(submitFeedback).toHaveBeenCalledWith({ outfitId: 'o1', feedback: { comment: 'Runs warm' } }))
-})
 
 it('still offers Edit on a worn outfit', () => {
   outfit.feedback = { worn_at: '2026-10-05' } as Outfit['feedback']

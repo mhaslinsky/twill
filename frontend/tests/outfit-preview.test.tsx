@@ -518,7 +518,7 @@ it('keeps the preview after a failed deletion and removes it after retry', async
   vi.mocked(fetch).mockResolvedValueOnce(response(saved) as Response)
     .mockResolvedValueOnce(response({ detail: 'PREVIEW_IN_PROGRESS' }, 409) as Response)
     .mockResolvedValue(response(null, 204) as Response);
-  render(<OutfitPreview outfitId="one" />);
+  render(<OutfitPreview outfitId="one"><div data-testid="outfit-content">Textured Navy Outfit</div></OutfitPreview>);
   fireEvent.click(await screen.findByRole('button', { name: 'delete' }));
   expect(screen.getByRole('dialog', { name: 'deleteConfirm' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
@@ -532,6 +532,8 @@ it('keeps the preview after a failed deletion and removes it after retry', async
   fireEvent.click(screen.getByRole('button', { name: 'delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
   expect(await screen.findByRole('button', { name: 'see' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
+  expect(screen.getByTestId('outfit-content')).toBeVisible();
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
   expect(fetch).toHaveBeenLastCalledWith('/api/v1/outfits/one/preview', expect.objectContaining({ method: 'DELETE' }));
 });
@@ -568,15 +570,17 @@ it.each([
   [['clothes'], ['clothesChanged']],
   [['person'], ['personChanged']],
   [['clothes', 'person'], ['clothesChanged', 'personChanged']],
+  [['preferences'], ['preferencesChanged']],
   [['unknown'], ['changed']],
   [[], []],
 ])('shows stale reasons %j', async (reasons, labels) => {
   vi.mocked(fetch).mockResolvedValue(response({ ...saved, stale: reasons.length > 0, stale_reasons: reasons }) as Response);
   render(<OutfitPreview outfitId="one" />);
   await screen.findByRole('img');
-  for (const label of ['clothesChanged', 'personChanged', 'changed']) {
+  for (const label of ['clothesChanged', 'personChanged', 'preferencesChanged', 'changed']) {
     expect(Boolean(screen.queryByText(label))).toBe(labels.includes(label));
   }
+  if (labels.includes('preferencesChanged')) expect(screen.getByText('preferencesChanged')).toBeVisible();
 });
 
 const outfitCatalogs = import.meta.glob('../messages/*/outfits.json', { eager: true, import: 'default' });
@@ -611,12 +615,6 @@ it.each([
   expect(reasonContainer.nextElementSibling).toBe(actions);
   expect(within(actions).getAllByRole('button')).toHaveLength(2);
   expect(actions).toHaveClass('flex-wrap');
-});
-
-it('labels previews made with older preferences', async () => {
-  vi.mocked(fetch).mockResolvedValue(response({ ...saved, stale: true, stale_reasons: ['preferences'] }) as Response);
-  render(<OutfitPreview outfitId="one" />);
-  expect(await screen.findByText('preferencesChanged')).toBeVisible();
 });
 
 it('keeps the preview draft and original revision after a refetch and conflict', async () => {
@@ -670,18 +668,6 @@ it('keeps the saved revision for an immediate second edit while refetch is pendi
 
 
 
-it('preserves card content when a saved preview is removed', async () => {
-  vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'DELETE'
-    ? response(null, 204) as Response : response(saved) as Response);
-  render(<OutfitPreview outfitId="one"><div data-testid="outfit-content">Textured Navy Outfit</div></OutfitPreview>);
-  await screen.findByRole('img');
-  fireEvent.click(screen.getByRole('button', { name: 'delete' }));
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'delete' }));
-  await waitFor(() => expect(screen.queryByRole('img')).not.toBeInTheDocument());
-  expect(screen.getByTestId('outfit-content')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'see' })).toBeEnabled();
-});
-
 it('purchase preview opens the box once and sends one drawing on confirmation', async () => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => response(
     options?.method === 'POST' ? saved : { detail: 'NO_PREVIEW' },
@@ -713,6 +699,11 @@ it.each([true, false])('opens and scrolls to the photo hash on arrival=%s', asyn
   expect(screen.getByRole('button', { expanded: true })).toBeVisible();
   expect(scroll).toHaveBeenCalled();
   expect(mountedAtScroll.every(Boolean)).toBe(true);
+  if (arrival) {
+    scroll.mockClear();
+    fireEvent.load(screen.getByRole('img'));
+    expect(scroll).toHaveBeenCalled();
+  }
   window.history.replaceState(null, '', window.location.pathname);
 });
 
@@ -737,18 +728,6 @@ it('keeps unsaved preview preferences mounted while photos hide and show', async
   expect(screen.getByLabelText('shirts')).toHaveValue('untucked');
 });
 
-
-it('realigns the hash card after photo dimensions load', async () => {
-  window.history.replaceState(null, '', '#preview-photo');
-  const scroll = vi.fn();
-  Element.prototype.scrollIntoView = scroll;
-  vi.mocked(fetch).mockResolvedValue(response(saved) as Response);
-  render(<PreviewPhotoSettings />);
-  const image = await screen.findByRole('img');
-  scroll.mockClear();
-  fireEvent.load(image);
-  expect(scroll).toHaveBeenCalled();
-});
 
 it('compares only after paid confirmation and submits the edited note with provenance', async () => {
   vi.mocked(fetch).mockImplementation(async (url, options) => {
@@ -917,20 +896,11 @@ it('keeps the note from a manual attempt after an automatic lookup fails', async
   expect(screen.queryByRole('dialog')).toBeNull();
   openDrawing();
   const box = within(screen.getByRole('dialog', { name: 'see' }));
+  expect(screen.queryByText('failed')).toBeNull();
   fireEvent.change(box.getByRole('textbox'), { target: { value: 'Show the shoes' } });
   sendDrawing();
   expect(await screen.findByRole('alert')).toHaveTextContent('refused');
   expect(screen.getByRole('textbox')).toHaveValue('Show the shoes');
-});
-
-it('omits the old failure when opening a fresh box', async () => {
-  knowPoseSetting();
-  vi.mocked(fetch).mockResolvedValue(response({}, 503) as Response);
-  render(<OutfitPreview outfitId="one" cardImageIsPreview={false} />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('failed');
-  openDrawing();
-  expect(screen.getByRole('dialog', { name: 'see' })).toBeVisible();
-  expect(screen.queryByText('failed')).toBeNull();
 });
 
 it.each(['PREVIEW_FAILED', 'NO_PREVIEW_PHOTO'])('shows %s only in the reopened box', async (detail) => {

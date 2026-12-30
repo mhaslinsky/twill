@@ -119,37 +119,27 @@ it('shows only the pieces with neither picture, and draws when asked', async () 
   expect(ai.draw).toHaveBeenCalledTimes(1)
 })
 
-it('holds an empty frame beside the pieces while the first picture is drawn', async () => {
+it.each([false, true])('shows drawing progress beside the pieces with an existing picture: %s', async (hasPicture) => {
+  ai.preview = hasPicture ? generated : null
   ai.drawing = true
   renderPage()
   await screen.findByText('Not worn yet')
-  expect(hero()).toBeNull()
+  if (hasPicture) expect(hero()).toHaveAttribute('src', '/photos/ai_medium.jpg')
+  else expect(hero()).toBeNull()
   const beside = document.querySelector('[data-layout="picture-beside"]')
   expect(beside).toContainElement(screen.getByRole('status'))
   expect(beside).toContainElement(piece())
   expect(screen.getByRole('status')).toHaveTextContent('Drawing your pictureAbout a minute')
 })
 
-it('says over the AI picture that a new one is being drawn', async () => {
-  ai.preview = generated
-  ai.drawing = true
-  renderPage()
-  await screen.findByText('Not worn yet')
-  expect(hero()).toHaveAttribute('src', '/photos/ai_medium.jpg')
-  expect(document.querySelector('[data-layout="picture-beside"]')).toContainElement(screen.getByRole('status'))
-})
-
-it('leaves the own photo clear and gives the drawing a place of its own', async () => {
+it('keeps the own photo clear while drawing and offers a redraw on the page', async () => {
   outfit = { ...base, selfie_photo: photo }
   ai.drawing = true
-  renderPage()
+  const view = renderPage()
   await screen.findByText('Not worn yet')
   expect(document.querySelector('[data-layout="picture-beside"]')).not.toContainElement(screen.getByRole('status'))
-})
-
-it('offers to draw on the page, not in the menu, when only the own photo exists', async () => {
-  outfit = { ...base, selfie_photo: photo }
-  renderPage()
+  ai.drawing = false
+  view.followRoute()
   await screen.findByText('Not worn yet')
   fireEvent.click(screen.getByRole('button', { name: 'See it on me' }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'See it on me' }))
