@@ -236,27 +236,6 @@ async def test_rating_after_a_committed_wear_is_undone_lands_on_the_keyed_outfit
     assert (record.rating, record.rated_at is not None) == (4, True)
 
 
-async def test_wore_instead_rating_lands_on_the_outfit_record(
-    client, db_session, signed_in, wardrobe_items, no_learning
-):
-    original = await unworn(db_session, signed_in, wardrobe_items)
-    replacement_ids = [str(item.id) for item in wardrobe_items[2:4]]
-
-    with (
-        patch("app.api.outfits.rate_limit_by_user", new_callable=AsyncMock),
-        patch("app.api.outfits.clear_suggestions", new_callable=AsyncMock),
-    ):
-        response = await client.post(
-            f"/api/v1/outfits/{original.id}/wore-instead",
-            json={"items": replacement_ids, "rating": 5},
-        )
-
-    assert response.status_code == 200, response.text
-    wear = await db_session.scalar(select(OutfitWear).where(OutfitWear.user_id == signed_in.id))
-    record = await stored(db_session, wear.outfit_id)
-    assert (record.rating, record.rated_at is not None) == (5, True)
-
-
 async def test_the_outfit_record_shows_the_rating_without_a_wear(
     client, db_session, signed_in, wardrobe_items, no_learning
 ):

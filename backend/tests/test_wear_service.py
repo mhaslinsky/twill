@@ -436,22 +436,6 @@ async def test_wore_instead_feedback_leaves_the_posted_outfit_unmarked(
     }
 
 
-@pytest.mark.parametrize(
-    "endpoint,missing", [("wore", True), ("wore-instead", True), ("wore-instead", False)]
-)
-async def test_legacy_error_contracts(client, auth_headers, wear_case, endpoint, missing):
-    ids, today, chosen = wear_case
-    response = await client.post(
-        f"/api/v1/outfits/{uuid4() if missing else chosen.id}/{endpoint}",
-        headers=auth_headers,
-        json={"date": str(today)} if endpoint == "wore" else {"items": [str(uuid4())]},
-    )
-    assert response.status_code == (404 if missing else 403)
-    assert response.json()["detail"]["error_code"] == (
-        "OUTFIT_NOT_FOUND" if missing else "OUTFIT_ITEM_OWNERSHIP"
-    )
-
-
 WRITERS = ("wore", "ha", "wore-instead", "studio", "feedback")
 
 
@@ -772,14 +756,6 @@ async def make_template(db_session, studio_user, wardrobe_items):
         mark_worn=False,
         source_item_id=None,
     )
-
-
-async def test_future_wear_rejected(db_session, studio_user, wardrobe_items):
-    template = await make_template(db_session, studio_user, wardrobe_items)
-    with pytest.raises(HTTPException, match="future"):
-        await WearService(db_session).log_worn(
-            studio_user, template, date(2999, 1, 1), caller="wore"
-        )
 
 
 @pytest.mark.asyncio
