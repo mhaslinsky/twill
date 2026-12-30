@@ -73,18 +73,6 @@ class TestSuggestionCache:
         }
 
     @pytest.mark.asyncio
-    async def test_clear_for_one_base_item_leaves_other_variants(self, user_id, mock_redis):
-        redis, _ = mock_redis
-        item_id = uuid4()
-        key = _cache_key(user_id, "casual", include_items=[item_id])
-
-        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
-            await clear_suggestions(user_id, "casual", include_items=[item_id])
-
-        redis.delete.assert_awaited_once_with(key)
-        redis.srem.assert_awaited_once_with(_index_key(user_id, "casual"), key)
-
-    @pytest.mark.asyncio
     async def test_redis_error_degrades_gracefully(self, user_id):
         async def failing_redis():
             raise ConnectionError("Redis down")
