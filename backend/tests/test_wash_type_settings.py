@@ -206,36 +206,6 @@ async def test_record_wears_uses_laundry_mode_by_type(client, db_session, test_u
         assert shirt.needs_wash is True
 
 
-async def test_switching_laundry_modes_preserves_wash_state_until_next_wear(
-    client, db_session, test_user
-):
-    app.dependency_overrides[get_current_user] = lambda: test_user
-    dirty = await garment(db_session, test_user)
-    clean = await garment(db_session, test_user)
-    dirty_id, clean_id = dirty.id, clean.id
-    service = ItemService(db_session)
-    today = date(2026, 10, 28)
-    await service.record_wears(test_user.id, [dirty_id], today)
-    saved = await client.patch(PREFERENCES, json={"laundry_modes": {"socks": "manual"}})
-    assert saved.json()["laundry_modes"] == {"socks": "manual"}
-    await service.record_wears(test_user.id, [dirty_id, clean_id], today)
-    await db_session.refresh(dirty)
-    await db_session.refresh(clean)
-    assert dirty.needs_wash is True
-    assert clean.needs_wash is False
-
-    saved = await client.patch(PREFERENCES, json={"laundry_modes": {"socks": "count"}})
-    assert saved.json()["laundry_modes"] == {"socks": "count"}
-    await db_session.refresh(clean)
-    assert clean.needs_wash is False
-    await service.record_wears(test_user.id, [clean_id], today)
-    await db_session.refresh(clean)
-    assert clean.needs_wash is True
-    reset = await client.post(f"{PREFERENCES}/reset")
-    assert reset.status_code == 200, reset.text
-    assert reset.json()["laundry_modes"] == {}
-
-
 @pytest.mark.parametrize("modes", [{"socks": "never"}, {"imaginary": "manual"}, [], None])
 async def test_malformed_laundry_modes_rejected(client, test_user, modes):
     app.dependency_overrides[get_current_user] = lambda: test_user

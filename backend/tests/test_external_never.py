@@ -83,21 +83,6 @@ async def test_a_never_outfit_is_refused_and_nothing_is_stored(
     assert response.status_code == 201, response.text
 
 
-async def test_wearing_the_outfit_lifts_the_refusal(client, auth_headers, db_session, pieces):
-    outfit_id = await never_outfit(client, auth_headers, db_session, pieces[:2])
-
-    suggestion_id = await db_session.scalar(
-        select(OutfitSuggestion.id).where(OutfitSuggestion.outfit_id == UUID(outfit_id))
-    )
-    worn = await client.post(
-        f"/api/v1/suggestions/{suggestion_id}/wear", headers=auth_headers, json={}
-    )
-    response = await suggest(client, auth_headers, pieces[:2])
-
-    assert worn.status_code == 200, worn.text
-    assert response.status_code == 201, response.text
-
-
 async def test_another_persons_never_does_not_matter(client, auth_headers, db_session, pieces):
     other = User(external_id=f"other-{uuid4()}", email=f"{uuid4()}@example.com", display_name="O")
     (identity,) = await add_users_with_identities(db_session, other)

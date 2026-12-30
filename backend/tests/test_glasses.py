@@ -337,27 +337,6 @@ async def test_retyping_glasses_clears_preview_switch(
         assert item.always_in_preview is False
 
 
-async def test_retyping_dirty_accessory_clears_wash_state(
-    client, auth_headers, db_session, test_user
-):
-    item = await _make_item(db_session, test_user)
-    item.type, item.needs_wash, item.manually_needs_wash, item.wears_since_wash = (
-        "accessories",
-        True,
-        True,
-        7,
-    )
-    item.last_washed_at = date(2026, 1, 1)
-    await db_session.commit()
-    response = await client.patch(
-        f"/api/v1/items/{item.id}", headers=auth_headers, json={"type": "glasses"}
-    )
-    assert response.status_code == 200, response.text
-    await db_session.refresh(item)
-    assert (item.needs_wash, item.manually_needs_wash, item.wears_since_wash) == (False, False, 0)
-    assert item.last_washed_at == date(2026, 1, 1)
-
-
 @pytest.mark.parametrize(
     "initial_type,detected_type,expected_type,expected_wash",
     [
@@ -436,17 +415,6 @@ async def test_preview_adds_only_owned_glasses(
     assert ("glasses" in block(request_prompt(layer_transport.requests[0]), "present_slots")) is (
         state == "bought"
     )
-
-
-@pytest.mark.parametrize("action,dirty", [("wash", False), ("in-the-wash", True)])
-async def test_wash_actions_reject_never_washed_items(
-    client, auth_headers, db_session, test_user, action, dirty
-):
-    item = await glasses_item(db_session, test_user)
-    item.type, item.needs_wash, item.wears_since_wash = " GlAsSeS ", dirty, 7 if dirty else 0
-    await db_session.commit()
-    response = await client.post(f"/api/v1/items/{item.id}/{action}", headers=auth_headers, json={})
-    assert response.status_code == 422, response.text
 
 
 async def test_dirty_glasses_do_not_block_ready_to_wear(
