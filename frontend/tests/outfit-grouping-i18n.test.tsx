@@ -17,11 +17,9 @@ function card(wear_count: number) {
 }
 
 describe('grouped wear counts', () => {
-  it('uses the singular form for one wear', () => {
+  it('uses the singular form and hides a zero wear count', () => {
     card(1)
     expect(screen.getByText('Worn 1 time')).toBeInTheDocument()
-  })
-  it('hides zero wears', () => {
     card(0)
     expect(screen.queryByText(/Worn 0/)).not.toBeInTheDocument()
   })

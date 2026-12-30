@@ -12,24 +12,19 @@ async function refused(code: string): Promise<boolean> {
 }
 
 describe('the fixed color lint rule', () => {
-  it.each([
-    'text-green-600',
-    'dark:bg-red-950',
-    '[&>div]:bg-amber-500',
-    'hover:!border-blue-400',
-    'bg-black/60',
-    'border-t-zinc-200',
-    'bg-[#ff0000]',
-    'text-[rgb(0,0,0)]',
-  ])('refuses %s in a string and in a template', async (name) => {
-    expect(await refused(`export const classes = '${name}';`)).toBe(true);
-    expect(await refused(`export const classes = (extra: string) => \`${name} \${extra}\`;`)).toBe(true);
+  it('refuses fixed colors in strings and templates', async () => {
+    for (const name of [
+      'text-green-600', 'dark:bg-red-950', '[&>div]:bg-amber-500', 'hover:!border-blue-400',
+      'bg-black/60', 'border-t-zinc-200', 'bg-[#ff0000]', 'text-[rgb(0,0,0)]',
+    ]) {
+      expect(await refused(`export const classes = '${name}';`), name).toBe(true);
+      expect(await refused(`export const classes = (extra: string) => \`${name} \${extra}\`;`), name).toBe(true);
+    }
   });
 
-  it.each(['text-success', 'bg-photo-ink/60', 'bg-[hsl(var(--plate))]', 'whitespace-nowrap', '#C44536'])(
-    'passes %s',
-    async (name) => {
-      expect(await refused(`export const classes = '${name}';`)).toBe(false);
-    },
-  );
+  it('allows theme tokens and unrelated strings', async () => {
+    for (const name of ['text-success', 'bg-photo-ink/60', 'bg-[hsl(var(--plate))]', 'whitespace-nowrap', '#C44536']) {
+      expect(await refused(`export const classes = '${name}';`), name).toBe(false);
+    }
+  });
 });

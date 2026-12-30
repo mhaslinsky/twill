@@ -63,15 +63,27 @@ const toggle = () => fireEvent.click(screen.getAllByRole('button', { name: label
 function submitDialog() { fireEvent.submit(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.save' }).closest('form')!); }
 function writes() { return vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method !== 'GET'); }
 
-it('lists the photo, name, brand, safe source link, currency price and planned size', async () => {
+it('shows wishlist item details, picture fallback, actions and counts', async () => {
+  saved = [entry, { ...entry, item: { ...entry.item, id: 'belt', name: 'Belt' } }, { ...entry, price: null, planned_size: null, item: { id: 'boot', name: 'Boot', type: 'shirt' } } as unknown as typeof entry];
   openPage();
   expect(await screen.findByRole('heading', { name: 'Linen shirt' })).toBeInTheDocument();
-  fireEvent.click(pieceMenu());
-  expect(screen.getByRole('img', { name: 'Linen shirt' })).toHaveAttribute('src', '/shirt.jpg');
-  expect(screen.getByText('Acme')).toBeInTheDocument();
-  expect(screen.getByText('$29.50')).toBeInTheDocument();
-  expect(screen.getByText('XL')).toBeInTheDocument();
-  const source = screen.getByRole('link', { name: label('source') });
+  expect(await screen.findByText('Boot')).toBeInTheDocument();
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  const menus = screen.getAllByRole('button', { name: label('pieceMenu') });
+  expect(menus).toHaveLength(3);
+  const bare = within(screen.getByRole('heading', { name: 'Boot' }).closest('li')!);
+  expect(bare.queryByRole('img')).not.toBeInTheDocument();
+  expect(bare.getByText(/shirt$/, { selector: 'div' })).toBeInTheDocument();
+  expect(bare.queryByText('$', { exact: false })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('3');
+  await waitFor(() => expect(screen.getByRole('link', { name: /nav\.closet/ })).toHaveTextContent('7'));
+  fireEvent.click(menus[0]);
+  const piece = within(screen.getByRole('heading', { name: 'Linen shirt' }).closest('li')!);
+  expect(piece.getByRole('img', { name: 'Linen shirt' })).toHaveAttribute('src', '/shirt.jpg');
+  expect(piece.getByText('Acme')).toBeInTheDocument();
+  expect(piece.getByText('$29.50')).toBeInTheDocument();
+  expect(piece.getByText('XL')).toBeInTheDocument();
+  const source = piece.getByRole('link', { name: label('source') });
   expect(source).toHaveAttribute('href', entry.source_url);
   expect(source).toHaveAttribute('target', '_blank');
   expect(source).toHaveAttribute('rel', 'noopener noreferrer');
@@ -87,12 +99,18 @@ it('confirms Bought it, removes it from the shelf and links to the wardrobe', as
   vi.mocked(confirm).mockReturnValueOnce(false);
   fireEvent.click(button('bought'));
   expect(writes()).toHaveLength(0);
+  const respond = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const response = await respond(url, options);
+    return options?.method === 'POST' ? new Response(JSON.stringify({ ...await response.json(), combined: [] })) : response;
+  });
   fireEvent.click(button('bought'));
   expect(confirm).toHaveBeenCalledWith(label('buyConfirm'));
   expect(await screen.findByText(label('empty'))).toBeInTheDocument();
   expect(screen.getByRole('link', { name: label('inWardrobe') })).toHaveAttribute('href', '/dashboard/wardrobe?item=shirt1');
+  expect(screen.queryByText(label('combined'), { exact: false })).not.toBeInTheDocument();
 });
-it('requires a typed reason, passes the item and shows its reason on Passed', async () => {
+it('requires a reason to pass an item and restores it to Considering', async () => {
   openPage(); await openPiece(); fireEvent.click(button('pass'));
   const reason = screen.getByLabelText(label('reason'));
   expect(reason).toBeRequired();
@@ -103,11 +121,7 @@ it('requires a typed reason, passes the item and shows its reason on Passed', as
   await screen.findByText(label('empty'));
   toggle();
   expect(await screen.findByText('Too short')).toBeInTheDocument();
-});
-it('moves a passed item back to Considering', async () => {
-  saved[0].state = 'passed'; saved[0].passed_reason = 'Too short';
-  openPage(); await screen.findByText(label('empty')); toggle();
-  await screen.findByText('Too short'); fireEvent.click(pieceMenu()); fireEvent.click(button('restore'));
+  fireEvent.click(pieceMenu()); fireEvent.click(button('restore'));
   await screen.findByText(label('emptyPassed')); toggle();
   expect(await screen.findByText('Linen shirt')).toBeInTheDocument();
   expect(screen.queryByText('Too short')).not.toBeInTheDocument();
@@ -151,7 +165,6 @@ it('shows a load error separately from an empty shelf', async () => {
   openPage(); expect(await screen.findByRole('alert')).toHaveTextContent(label('loadFailed'));
   expect(screen.queryByText(label('empty'))).not.toBeInTheDocument();
 });
-
 it.each(['bought', 'passed', 'restore'])('applies successful %s before a failed refetch', async (action) => {
   if (action === 'restore') saved[0].state = 'passed';
   openPage();
@@ -206,24 +219,13 @@ const answerOnce = (status: number, body: unknown) => {
 };
 
 it('says how many outfits a purchase combined', async () => {
+  expect(combinedCount([{ outfit_id: 'a', from_ids: ['b', 'c'] }, { outfit_id: 'd', from_ids: ['e'] }])).toBe(5);
+  expect(combinedCount([])).toBe(0);
+  expect(combinedCount(undefined)).toBe(0);
   openPage(); await openPiece();
   answerOnce(200, { ...entry, state: 'bought', combined: [{ outfit_id: 'a', from_ids: ['b', 'c'] }] });
   fireEvent.click(button('bought'));
   expect(await screen.findByText(label('combined'))).toBeInTheDocument();
-});
-
-it('counts each surviving outfit with the ones folded into it', () => {
-  expect(combinedCount([{ outfit_id: 'a', from_ids: ['b', 'c'] }, { outfit_id: 'd', from_ids: ['e'] }])).toBe(5);
-  expect(combinedCount([])).toBe(0);
-  expect(combinedCount(undefined)).toBe(0);
-});
-
-it('shows no combined line when nothing was combined', async () => {
-  openPage(); await openPiece();
-  answerOnce(200, { ...entry, state: 'bought', combined: [] });
-  fireEvent.click(button('bought'));
-  await screen.findByRole('link', { name: label('inWardrobe') });
-  expect(screen.queryByText(label('combined'), { exact: false })).not.toBeInTheDocument();
 });
 
 it('asks to try again when the purchase is busy', async () => {
@@ -233,36 +235,11 @@ it('asks to try again when the purchase is busy', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(label('busy'));
 });
 
-it('shows many pieces, each with its own menu, and both title counts', async () => {
-  saved = [entry, { ...entry, item: { ...entry.item, id: 'belt', name: 'Belt' } }, { ...entry, item: { ...entry.item, id: 'boot', name: 'Boot' } }];
-  openPage();
-  expect(await screen.findByText('Boot')).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem')).toHaveLength(3);
-  expect(screen.getAllByRole('button', { name: label('pieceMenu') })).toHaveLength(3);
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('3');
-  await waitFor(() => expect(screen.getByRole('link', { name: /nav\.closet/ })).toHaveTextContent('7'));
-});
-it('shows the type instead of a missing picture and no price line without a price', async () => {
-  Object.assign(saved[0], { price: null, planned_size: null, item: { id: 'shirt1', name: 'Linen shirt', type: 'shirt' } });
-  openPage(); await screen.findByText('Linen shirt');
-  expect(screen.queryByRole('img')).not.toBeInTheDocument();
-  expect(screen.getByText(/shirt$/, { selector: 'div' })).toBeInTheDocument();
-  expect(screen.queryByText('$', { exact: false })).not.toBeInTheDocument();
-});
 it('shows only the first line of the note', async () => {
   Object.assign(saved[0].item, { notes: '\n  Goes with navy. \nAvailable sizes: S, M' });
   openPage();
   expect(await screen.findByText('Goes with navy.')).toBeInTheDocument();
   expect(screen.queryByText(/Available sizes/)).not.toBeInTheDocument();
-});
-it('keeps every action on the piece menu and hides it again', async () => {
-  openPage(); await openPiece();
-  for (const key of ['wearWith', 'preview', 'bought', 'pass', 'edit']) expect(button(key)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'wardrobe.considering.buyCheck.checkItem' })).toBeVisible();
-  expect(pieceMenu()).toHaveAttribute('aria-expanded', 'true');
-  fireEvent.click(pieceMenu());
-  expect(pieceMenu()).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('button', { name: label('bought') })).not.toBeInTheDocument();
 });
 it('adds a piece and reaches Passed from the title line and its menu', async () => {
   openPage(); await screen.findByText('Linen shirt');

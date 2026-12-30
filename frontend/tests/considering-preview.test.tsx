@@ -35,8 +35,11 @@ function open() {
   render(<QueryClientProvider client={client}><ConsideringPreviewAction itemId="anchor" /></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: label('preview') }));
 }
-it('previews alone and reuses the saved outfit after cancel and reopen', async () => {
+it('previews alone with an empty picker and reuses the saved outfit', async () => {
+  empty = true;
   open();
+  expect(await screen.findByText(label('emptyPicker'))).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: label('previewAlone') })).toBeEnabled();
   fireEvent.click(await screen.findByRole('button', { name: label('previewAlone') }));
   expect(await screen.findByTestId('preview')).toHaveTextContent('saved-outfit');
   expect(requests[0].body).toEqual({ companion_ids: [] });
@@ -55,11 +58,6 @@ it('offers owned dirty pieces, excludes unready pieces and submits selected IDs'
   expect(requests[0].body).toEqual({ companion_ids: ['dirty'] });
   const url = vi.mocked(fetch).mock.calls.find(([path]) => String(path).includes('/items'))?.[0];
   expect(String(url)).not.toContain('needs_wash');
-});
-it('shows the empty picker and permits a solo preview', async () => {
-  empty = true; open();
-  expect(await screen.findByText(label('emptyPicker'))).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: label('previewAlone') })).toBeEnabled();
 });
 it('reports a failed request and permits a retry', async () => {
   fail = true; open();

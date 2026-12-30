@@ -15,54 +15,24 @@ const mockT = vi.fn((key: string, params?: Record<string, unknown>) =>
 )
 
 describe('formatWornAgo', () => {
-  const dateStrInTimezone = (timezone: string, offsetDays = 0) => {
-    const d = new Date();
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    const date = new Date(d);
-    date.setDate(date.getDate() + offsetDays);
-    return formatter.format(date);
-  };
-
-  it('should return "wornAgo.today" when days is 0', () => {
-    const dateStr = dateStrInTimezone('UTC');
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.today')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.today')
-  })
-
-  it('should return "wornAgo.yesterday" when days is 1', () => {
-    const dateStr = dateStrInTimezone('UTC', -1);
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.yesterday')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.yesterday')
-  })
-
-  it('should return "wornAgo.daysAgo" with days param when days > 1', () => {
-    const dateStr = dateStrInTimezone('UTC', -5);
-    mockT.mockClear()
-    const result = formatWornAgo(dateStr, 'UTC', mockT)
-    expect(result).toBe('wornAgo.daysAgo:{"days":5}')
-    expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
-  })
-
-
-  it('counts whole days across a daylight-saving change in the browser zone', () => {
+  it('labels whole days across a daylight-saving change in the browser zone', () => {
     const originalTz = process.env.TZ
     process.env.TZ = 'Australia/Sydney'
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-05T03:00:00Z'))
     try {
+      mockT.mockClear()
+      expect(formatWornAgo('2026-10-05', 'Australia/Sydney', mockT)).toBe('wornAgo.today')
       expect(formatWornAgo('2026-10-04', 'Australia/Sydney', mockT)).toBe('wornAgo.yesterday')
       expect(formatWornAgo('2026-09-30', 'Australia/Sydney', mockT)).toBe(
         'wornAgo.daysAgo:{"days":5}'
       )
+      expect(formatWornAgo('2026-10-05', 'UTC', mockT)).toBe('wornAgo.today')
+      expect(formatWornAgo('2026-10-04', 'UTC', mockT)).toBe('wornAgo.yesterday')
+      expect(formatWornAgo('2026-09-30', 'UTC', mockT)).toBe('wornAgo.daysAgo:{"days":5}')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.today')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.yesterday')
+      expect(mockT).toHaveBeenCalledWith('wornAgo.daysAgo', { days: 5 })
     } finally {
       vi.useRealTimers()
       process.env.TZ = originalTz
@@ -71,22 +41,7 @@ describe('formatWornAgo', () => {
 })
 
 describe('chunkArray utility', () => {
-  it('should split items evenly across chunks', () => {
-    const result = chunkArray([1, 2, 3, 4], 2)
-    expect(result).toEqual([[1, 2], [3, 4]])
-  })
-
-  it('should return a single chunk when items fit within size', () => {
-    const result = chunkArray([1, 2, 3], 20)
-    expect(result).toEqual([[1, 2, 3]])
-  })
-
-  it('should return an empty array for empty input', () => {
-    const result = chunkArray([], 20)
-    expect(result).toEqual([])
-  })
-
-  it('should not lose or duplicate items across many chunks', () => {
+  it('splits items into chunks without losing or duplicating them', () => {
     const items = Array.from({ length: 45 }, (_, i) => i)
     const result = chunkArray(items, 20)
     expect(result).toEqual([
@@ -95,18 +50,19 @@ describe('chunkArray utility', () => {
       items.slice(40, 45),
     ])
     expect(result.flat()).toEqual(items)
+    expect(chunkArray([1, 2, 3, 4], 2)).toEqual([[1, 2], [3, 4]])
+    expect(chunkArray([1, 2, 3], 20)).toEqual([[1, 2, 3]])
+    expect(chunkArray([], 20)).toEqual([])
   })
 })
 
 describe('isDeliverableEmail', () => {
-  it.each([
-    ['user@example.com', true],
-    ['abc@detached.invalid', false],
-    [' ABC@Detached.INVALID ', false],
-    ['', false],
-    [undefined, false],
-  ])('%j -> %s', (email, expected) => {
-    expect(isDeliverableEmail(email)).toBe(expected)
+  it('recognizes valid notification addresses and rejects placeholders', () => {
+    expect(isDeliverableEmail('user@example.com')).toBe(true)
+    expect(isDeliverableEmail('abc@detached.invalid')).toBe(false)
+    expect(isDeliverableEmail(' ABC@Detached.INVALID ')).toBe(false)
+    expect(isDeliverableEmail('')).toBe(false)
+    expect(isDeliverableEmail(undefined)).toBe(false)
   })
 })
 
@@ -127,34 +83,22 @@ describe('date helpers', () => {
       vi.useFakeTimers()
     })
 
-    it('keeps the local day just before midnight west of UTC', () => {
+    it('formats the local day on either side of UTC with zero padding', () => {
       inTimezone('America/New_York')
       vi.setSystemTime(new Date('2026-03-15T03:30:00Z'))
       expect(formatDateKey(new Date())).toBe('2026-03-14')
-    })
-
-    it('keeps the local day just after midnight east of UTC', () => {
       inTimezone('Asia/Kathmandu')
       vi.setSystemTime(new Date('2026-03-14T20:00:00Z'))
       expect(formatDateKey(new Date())).toBe('2026-03-15')
-    })
-
-    it('zero-pads month and day', () => {
       expect(formatDateKey(new Date(2026, 0, 5))).toBe('2026-01-05')
     })
   })
 
   describe('formatShortDate', () => {
-    it('formats a date key as the same local calendar day west of UTC', () => {
+    it('formats date keys and Date objects in the given locale', () => {
       inTimezone('America/Los_Angeles')
       expect(formatShortDate('2026-10-05', 'en')).toBe('Mon, Oct 5')
-    })
-
-    it('uses the given locale rather than the runtime default', () => {
       expect(formatShortDate('2026-10-05', 'de')).toBe('Mo., 5. Okt.')
-    })
-
-    it('accepts a Date', () => {
       expect(formatShortDate(new Date(2026, 9, 5), 'en')).toBe('Mon, Oct 5')
     })
   })
@@ -171,19 +115,12 @@ describe('date helpers', () => {
   describe('formatRelativeDate', () => {
     const today = '2026-10-05'
 
-    it.each([
-      ['en', ['in 3 days', '3 days ago', 'tomorrow', 'today']],
-      ['de', ['in 3 Tagen', 'vor 3 Tagen', 'morgen', 'heute']],
-      ['ja', ['3 日後', '3 日前', '明日', '今日']],
-    ])('words the distance in calendar days on the %s locale', (locale, expected) => {
-      expect(
-        ['2026-10-08', '2026-10-02', '2026-10-06', '2026-10-05'].map((key) =>
-          formatRelativeDate(key, locale as string, today)
-        )
-      ).toEqual(expected)
-    })
-
-    it('switches to weeks, months and years as the distance grows', () => {
+    it('words relative dates in each locale and switches units with distance', () => {
+      const dates = ['2026-10-08', '2026-10-02', '2026-10-06', '2026-10-05']
+      const format = (locale: string) => dates.map((key) => formatRelativeDate(key, locale, today))
+      expect(format('en')).toEqual(['in 3 days', '3 days ago', 'tomorrow', 'today'])
+      expect(format('de')).toEqual(['in 3 Tagen', 'vor 3 Tagen', 'morgen', 'heute'])
+      expect(format('ja')).toEqual(['3 日後', '3 日前', '明日', '今日'])
       expect(formatRelativeDate('2026-10-19', 'en', today)).toBe('in 2 weeks')
       expect(formatRelativeDate('2026-08-05', 'en', today)).toBe('2 months ago')
       expect(formatRelativeDate('2025-10-05', 'en', today)).toBe('last year')

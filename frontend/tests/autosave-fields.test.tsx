@@ -2,18 +2,14 @@ import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useAutosaveFields } from '@/lib/hooks/use-autosave-fields';
 
-it('R1-1: skips an unchanged commit without protecting the field from refetch', async () => {
+it('adopts refetches after unchanged and saved values and uses them for rollback', async () => {
   const persist = vi.fn(async (patch) => patch);
   const { result, rerender } = renderHook(({ initial }) => useAutosaveFields(initial, persist), { initialProps: { initial: { unit: 'celsius' } } });
   await act(async () => { await result.current.commit({ unit: 'celsius' }); });
   expect(persist).not.toHaveBeenCalled();
   rerender({ initial: { unit: 'fahrenheit' } });
   expect(result.current.values.unit).toBe('fahrenheit');
-});
-
-it('R1-3: adopts refetches after saving and uses them as the rollback baseline', async () => {
-  const persist = vi.fn(async (patch) => patch);
-  const { result, rerender } = renderHook(({ initial }) => useAutosaveFields(initial, persist), { initialProps: { initial: { unit: 'celsius' } } });
+  rerender({ initial: { unit: 'celsius' } });
   await act(async () => { await result.current.commit({ unit: 'fahrenheit' }); });
   rerender({ initial: { unit: 'celsius' } });
   expect(result.current.values.unit).toBe('celsius');
