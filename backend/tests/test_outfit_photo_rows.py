@@ -111,6 +111,8 @@ async def test_compare_reads_photo_rows_instead_of_legacy_paths(compared, db_ses
     with pytest.raises(HTTPException) as error:
         await run_compare(db_session, compared)
     assert error.value.detail == "COMPARISON_IMAGES_REQUIRED"
+    outfit = await db_session.get(Outfit, compared["outfit"])
+    outfit.selfie_paths = None
     stored = store_photo(user_id, _jpeg_bytes(), "row.jpg")
     db_session.add(OutfitPhoto(outfit_id=compared["outfit"], user_id=user_id, paths=stored))
     await db_session.commit()
