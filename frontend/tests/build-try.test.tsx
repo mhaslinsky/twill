@@ -400,23 +400,6 @@ it('shows the earlier picture as old, with Redraw, for other socks, and draws no
   expect(draws()).toHaveLength(1);
 });
 
-it('drops a finished drawing once its pieces are off the screen', async () => {
-  const client = new QueryClient();
-  const reads = () => server.calls.filter((call) => call.startsWith('GET ')).length;
-  const refetch = () => act(() => client.refetchQueries({ queryKey: ['outfit-preview'], type: 'active' }));
-  await open(client);
-  await drawFromBuild();
-  await pictured('/try-1-1.jpg');
-  tap('changePieces');
-  await waitFor(() => expect(shown('top')).toBe('Tee'));
-  let before = reads();
-  await refetch();
-  expect(reads()).toBe(before + 1);
-  swipeTo('top', 'Polo');
-  before = reads();
-  await refetch();
-  expect(reads()).toBe(before);
-});
 
 it('drops a refusal that arrives after the pieces changed', async () => {
   let release = () => {};

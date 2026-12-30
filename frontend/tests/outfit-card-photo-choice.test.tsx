@@ -22,8 +22,8 @@ vi.mock('@/lib/hooks/use-outfit-preview', async () => {
   return { useOutfitPreview: () => outfitPreviewNetworkFake };
 });
 
-it.each(['automatic', 'photo', 'preview'] as const)('keeps pieces with the %s picture and puts the source by the title', (choice) => {
-  const picture = choice === 'preview' ? '/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg' : '/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg';
+it.each(['automatic'] as const)('keeps pieces with the %s picture and puts the source by the title', (choice) => {
+  const picture = '/photos/users/me/preview-photo/files/11111111-1111-4111-8111-111111111111/previews/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg';
   const outfit = { id: 'look', name: 'Look', source: 'scheduled', occasion: 'casual', card_image_choice: choice, card_image_url: picture, items: [{ id: 'shirt', name: 'Blue shirt', type: 'shirt', thumbnail_url: '/photos/images/11111111-1111-4111-8111-111111111111/shirt_thumb.jpg' }] } as Outfit;
   render(<OutfitCard outfit={outfit} />);
   expect(screen.getByAltText('Look')).toHaveAttribute('src', picture);

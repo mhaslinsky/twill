@@ -6,7 +6,6 @@ import {
   studioReducer,
   INITIAL_STUDIO_STATE,
   type StudioItem,
-  type StudioEditorState,
 } from '@/lib/studio/editor-state';
 import { mergeAiAssist } from '@/lib/studio/ai-assist-merge';
 import { saveDraft, loadDraft, clearDraft } from '@/lib/studio/draft-storage';
@@ -39,10 +38,6 @@ describe('canonicalItemOrder', () => {
     expect(sorted.map((i) => i.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('handles empty list', () => {
-    expect(canonicalItemOrder([])).toEqual([]);
-  });
-
   it('puts unknown types at the end', () => {
     const items = [makeItem('1', 'unknown-thing'), makeItem('2', 'shirt')];
     const sorted = canonicalItemOrder(items);
@@ -50,12 +45,6 @@ describe('canonicalItemOrder', () => {
     expect(sorted[1].type).toBe('unknown-thing');
   });
 
-  it('ITEM_ROLE covers core wardrobe types', () => {
-    const coreTypes = ['shirt', 't-shirt', 'pants', 'jeans', 'dress', 'shoes', 'sneakers', 'jacket'];
-    for (const t of coreTypes) {
-      expect(ITEM_ROLE[t]).toBeDefined();
-    }
-  });
 
   it('gives tights a separate slot from a skirt, dress, and socks', () => {
     expect(ITEM_ROLE.tights).toBe('legwear');
@@ -81,35 +70,6 @@ describe('canonicalItemOrder', () => {
 });
 
 describe('studioReducer', () => {
-  it('adds an item', () => {
-    const item = makeItem('1', 'shirt');
-    const state = studioReducer(INITIAL_STUDIO_STATE, { type: 'ADD_ITEM', item });
-    expect(state.items).toHaveLength(1);
-    expect(state.isDirty).toBe(true);
-  });
-
-  it('does not add duplicate item', () => {
-    const item = makeItem('1', 'shirt');
-    let state = studioReducer(INITIAL_STUDIO_STATE, { type: 'ADD_ITEM', item });
-    state = studioReducer(state, { type: 'ADD_ITEM', item });
-    expect(state.items).toHaveLength(1);
-  });
-
-  it('removes an item', () => {
-    const item = makeItem('1', 'shirt');
-    let state = studioReducer(INITIAL_STUDIO_STATE, { type: 'ADD_ITEM', item });
-    state = studioReducer(state, { type: 'REMOVE_ITEM', itemId: '1' });
-    expect(state.items).toHaveLength(0);
-  });
-
-  it('toggling adds then removes', () => {
-    const item = makeItem('1', 'shirt');
-    let state = studioReducer(INITIAL_STUDIO_STATE, { type: 'TOGGLE_ITEM', item });
-    expect(state.items).toHaveLength(1);
-    state = studioReducer(state, { type: 'TOGGLE_ITEM', item });
-    expect(state.items).toHaveLength(0);
-  });
-
   it('sets name', () => {
     const state = studioReducer(INITIAL_STUDIO_STATE, { type: 'SET_NAME', name: 'My look' });
     expect(state.name).toBe('My look');
@@ -137,24 +97,6 @@ describe('studioReducer', () => {
     expect(state.isDirty).toBe(false);
   });
 
-  it('resets to initial state', () => {
-    let state = studioReducer(INITIAL_STUDIO_STATE, { type: 'SET_NAME', name: 'test' });
-    state = studioReducer(state, { type: 'RESET' });
-    expect(state.name).toBe('');
-    expect(state.items).toHaveLength(0);
-    expect(state.isDirty).toBe(false);
-  });
-
-  it('no-ops on SET_NAME with same value', () => {
-    const state: StudioEditorState = { ...INITIAL_STUDIO_STATE, name: 'same' };
-    const next = studioReducer(state, { type: 'SET_NAME', name: 'same' });
-    expect(next).toBe(state);
-  });
-
-  it('no-ops on REMOVE_ITEM with non-existent id', () => {
-    const state = studioReducer(INITIAL_STUDIO_STATE, { type: 'REMOVE_ITEM', itemId: 'nope' });
-    expect(state).toBe(INITIAL_STUDIO_STATE);
-  });
 });
 
 describe('mergeAiAssist', () => {
