@@ -241,9 +241,9 @@
     "byBrand": "브랜드: {brand}",
     "kind": "{subtype} ({type})",
     "labels": {
-      "indoorOnly": "?? ??",
-      "quantity": "??: {value}",
-      "size": "???: {value}",
+      "indoorOnly": "실내 전용",
+      "quantity": "수량: {value}",
+      "size": "사이즈: {value}",
       "color": "색상: {value}",
       "description": "설명: {value}",
       "details": "세부 정보: {value}",
@@ -277,6 +277,9 @@
     "lengthAutomatic": "자동",
     "lengthGuess": "자동: {value}",
     "actions": {
+      "stillClean": "아직 깨끗해요",
+      "stillCleanSuccess": "깨끗한 상태로 변경했어요",
+      "stillCleanError": "깨끗한 상태로 변경하지 못했어요",
       "backgroundRemoveError": "배경 제거 실패",
       "backgroundRemoved": "배경이 제거되었어요",
       "cancelEditing": "편집 취소",

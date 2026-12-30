@@ -241,9 +241,9 @@
     "byBrand": "ブランド：{brand}",
     "kind": "{subtype}（{type}）",
     "labels": {
-      "indoorOnly": "????",
-      "quantity": "???{value}",
-      "size": "????{value}",
+      "indoorOnly": "屋内のみ",
+      "quantity": "数量：{value}",
+      "size": "サイズ：{value}",
       "color": "色：{value}",
       "description": "説明：{value}",
       "details": "詳細：{value}",
@@ -277,6 +277,9 @@
     "lengthAutomatic": "自動",
     "lengthGuess": "自動：{value}",
     "actions": {
+      "stillClean": "まだきれい",
+      "stillCleanSuccess": "きれいに戻しました",
+      "stillCleanError": "きれいに戻せませんでした",
       "backgroundRemoveError": "背景の削除に失敗しました",
       "backgroundRemoved": "背景を削除しました",
       "cancelEditing": "編集をキャンセル",
