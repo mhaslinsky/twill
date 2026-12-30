@@ -46,7 +46,9 @@ def photo_size(client, item, field="image_url"):
 
 @pytest.mark.local_only
 def test_add_and_rotate_photo(account):
-    assert request(account, "GET", "/items")["total"] == 0
+    empty = request(account, "GET", "/items")
+    assert empty["total"] == 0
+    assert empty["items"] == []
     item = request(
         account,
         "POST",
@@ -80,6 +82,9 @@ def test_import_photos_and_complete_analysis(account):
     assert (result["total"], result["successful"], result["failed"]) == (2, 2, 0), result
     items = [entry["item"] for entry in result["results"]]
     assert all(entry["success"] for entry in result["results"])
+    assert all(
+        not entry["duplicate"] and entry["existing_item_id"] is None for entry in result["results"]
+    )
     for item in items:
         assert item["status"] == "processing"
         assert item["tagging_status"] == "pending"
