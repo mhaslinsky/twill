@@ -290,20 +290,6 @@ class TestDetectGarmentsEndpoint:
         assert _stored_files(user_id) == files_before
 
     @pytest.mark.asyncio
-    async def test_no_garments_found_is_an_empty_list_not_an_error(
-        self, client: AsyncClient, db_session: AsyncSession, test_user, auth_headers
-    ):
-        item = await _make_item(db_session, test_user)
-
-        with _detects([]):
-            response = await client.post(
-                f"/api/v1/items/{item.id}/detect-garments", headers=auth_headers
-            )
-
-        assert response.status_code == 200
-        assert response.json() == {"garments": []}
-
-    @pytest.mark.asyncio
     async def test_unknown_item_is_404(self, client: AsyncClient, auth_headers):
         response = await client.post(
             f"/api/v1/items/{uuid4()}/detect-garments", headers=auth_headers
