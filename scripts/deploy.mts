@@ -388,17 +388,20 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
       }
       goBack(error instanceof Error ? error.message : String(error));
     }
-    remote(`rm -f ${record}`);
-    counts();
     log("site answers");
+    // Live has changed by now, so the branch moves even when the steps after it fail.
+    withCleanup(() => {
+      remote(`rm -f ${record}`, { step: "dump record removal" });
+      counts();
+    }, moveLiveBranch);
   }
 
   // Forced, because going back to an older release moves the branch back as well.
   function moveLiveBranch() {
-    const push = ["push", "--quiet", "--force", "origin", `${commit}:refs/heads/${liveBranch}`];
+    const push = ["push", "--quiet", "--no-follow-tags", "--force", "origin", `${commit}:refs/heads/${liveBranch}`];
     if (options.dryRun) return log(`[local] git ${push.join(" ")}`);
     if (runner("git", push, { showErrors: true }).status !== 0) {
-      throw new Error(`Live runs ${commit}, but the branch ${liveBranch} was not moved to it. Run the same command again.`);
+      throw new Error(`Live runs ${commit}, but the branch ${liveBranch} was not moved to it. Do not deploy again; run: git ${push.join(" ")}`);
     }
   }
 
@@ -417,7 +420,6 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
     checkDisk();
     if (options.mode === "live") {
       startLive(commit, build(commit, scratch), options.tag, options.allowMigration);
-      moveLiveBranch();
       prune();
       return true;
     }

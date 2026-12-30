@@ -17,7 +17,7 @@ type World = {
   free?: number; lockHeld?: boolean; heads?: string; wrongLabel?: boolean; noTag?: boolean;
   filesChanged?: boolean; baseImage?: boolean; healthFails?: number; liveChanges?: boolean; images?: string;
   migrationFails?: boolean; pruneFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
-  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean; pushFails?: boolean;
+  migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean; pushFails?: boolean; recordStays?: boolean;
 };
 
 function fake(world: World = {}) {
@@ -52,6 +52,7 @@ function fake(world: World = {}) {
     if (script.includes("pg_dump -Fc") && world.movedDuringDump) broken = true;
     if (script.includes("pg_database_size")) return ok(String(20 * 1024 ** 2));
     if (script.includes("docker image ls --no-trunc") && world.pruneFails) return fail;
+    if (/^set -eu\nrm -f \S+\/pre-migration-dump\s*$/.test(script) && world.recordStays) return fail;
     if (script.includes("rmdir /opt")) return world.lockStuck ? fail : ok();
     if (script.includes("alembic upgrade head") && world.migrationLost) {
       if (world.migrationLost === "killed") throw new Error("ssh did not complete (SIGTERM).");
@@ -191,7 +192,7 @@ const pushed = (host: { calls: string[] }) => host.calls.filter(call => call.sta
 test("prod moves to the commit that live runs, and only then", () => {
   const released = start(live);
   released.go();
-  assert.deepEqual(pushed(released), [`git push --quiet --force origin ${commit}:refs/heads/prod`]);
+  assert.deepEqual(pushed(released), [`git push --quiet --no-follow-tags --force origin ${commit}:refs/heads/prod`]);
 
   const failed = start(live, { healthFails: 99 });
   assert.throws(failed.go);
@@ -202,15 +203,17 @@ test("prod moves to the commit that live runs, and only then", () => {
   assert.deepEqual([failed, dev, dry].flatMap(pushed), []);
 });
 
-test("prod moves even when removing old images fails", () => {
-  const host = start(live, { pruneFails: true });
-  assert.throws(host.go);
-  assert.equal(pushed(host).length, 1);
+test("prod moves even when a clean-up step after the release fails", () => {
+  for (const world of [{ pruneFails: true }, { recordStays: true }]) {
+    const host = start(live, world);
+    assert.throws(host.go);
+    assert.equal(pushed(host).length, 1);
+  }
 });
 
 test("a prod branch that could not be moved is reported, and live stays up", () => {
   const host = start(live, { pushFails: true });
-  assert.throws(host.go, /Live runs a{40}, but the branch prod was not moved/);
+  assert.throws(host.go, /Live runs a{40}, but the branch prod was not moved.*git push .*a{40}:refs\/heads\/prod/);
   assert.doesNotMatch(host.output.join("\n"), /Going back/);
   assert.match(host.all(), /rmdir \/opt\/wardrowbe-deploy\/lock/);
 });
