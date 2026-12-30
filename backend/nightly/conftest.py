@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import socket
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -15,6 +17,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from PIL import Image
 from redis import Redis
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -70,6 +73,14 @@ class AIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path.startswith("/v1beta/models/"):
+            picture = BytesIO()
+            Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
+            encoded = base64.b64encode(picture.getvalue()).decode()
+            self.respond(
+                {"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]}
+            )
+            return
         self.respond({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
 
     def respond(self, payload):
@@ -177,6 +188,8 @@ def server():
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",
+            "AI_IMAGE_MODEL": "nightly",
+            "AI_API_KEY": "nightly-test-key",
             "WARDROWBE_HA_TOKEN": HA_TEST_TOKEN,
             "HA_USER_EMAIL": f"nightly-{HA_ACCOUNT}@example.com",
             "NIGHTLY_ALLOWED_PORTS": f"{database.port or 5432},{redis.port or 6379},{stub.server_port}",
