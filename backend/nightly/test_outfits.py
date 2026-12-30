@@ -748,6 +748,7 @@ def test_draw_choose_and_remove_a_picture(account, picture_stub):
     )
     assert angle["photos"]["side"]["image_url"]
     stale = request(account, "GET", preview_path)
+    assert "person" in stale["stale_reasons"]
     assert stale["stale"] is True
     assert stale["image_url"] == drawn["image_url"]
     image_url = drawn["image_url"].replace("/photos/", "/api/v1/", 1)
@@ -825,6 +826,7 @@ def test_draw_choose_and_remove_a_picture(account, picture_stub):
     assert today_wear["outfit"]["card_image_url"] == photo_saved["selfie_photo"]["medium_url"]
     request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "preview"})
     wears = request(account, "GET", "/wears")["wears"]
+    assert len(wears) == 2
     assert all(wear["outfit"]["card_image_url"] is None for wear in wears)
     assert all(wear["outfit"]["other_day_photo_url"] is None for wear in wears)
 
