@@ -5,6 +5,12 @@
 - Default to fewer comments. Explain why rather than restating code. Comments on non-exported functions should be at most about three lines. Do not narrate provenance such as reviewer names, review rounds, or PR numbers; a ticket key is fine.
 - Use descriptive names, never single-letter variable names.
 
+## Merging
+
+- Merge with the comment `@mergifyio queue` on a pull request that is ready, reviewed and green. Mergify tests the queued pull requests together once, then merges them. Only mhaslinsky can queue.
+- A push takes the pull request out of the queue. Push first, then queue.
+- Changes to `.github/` or `scripts/ci-*` cannot be queued. Read them, then merge them by hand.
+
 ## Tests
 
 Fewer tests that catch real breakage beat many small ones. Before you add a test, look for one that already runs the same code and extend it.
