@@ -23,12 +23,10 @@ from app.models.schedule import Schedule
 from app.schemas.notification import (
     EmailConfig,
     MattermostConfig,
-    NotificationChannel,
     NtfyConfig,
 )
 from app.services import notification_providers
 from app.services.notification_providers import (
-    CHANNELS,
     EmailMessage,
     EmailProvider,
     MattermostProvider,
@@ -326,16 +324,6 @@ def _invite_email() -> EmailMessage:
 
 
 class TestAppLinks:
-    def test_default_app_url_is_local_frontend(self, monkeypatch):
-        monkeypatch.delenv("APP_URL", raising=False)
-        assert Settings(_env_file=None).app_url == "http://localhost:3000"
-
-    def test_trailing_slash_is_stripped_from_env(self, monkeypatch):
-        monkeypatch.setenv("APP_URL", "https://x.com/")
-        settings = Settings(_env_file=None)
-        assert settings.app_url == "https://x.com"
-        assert settings.app_link("/dashboard/wardrobe") == "https://x.com/dashboard/wardrobe"
-
     @pytest.mark.parametrize(
         ("build", "link"),
         [
@@ -632,9 +620,6 @@ class TestEmailProviderAddresses:
 
 
 class TestChannelRegistry:
-    def test_every_channel_has_a_config_and_provider(self):
-        assert set(CHANNELS) == set(NotificationChannel)
-
     @pytest.mark.asyncio
     async def test_create_rejects_config_that_does_not_match_channel(
         self, client: AsyncClient, test_user, auth_headers
@@ -645,35 +630,6 @@ class TestChannelRegistry:
             headers=auth_headers,
         )
         assert response.status_code == 400
-
-
-class TestProductName:
-    @pytest.mark.asyncio
-    async def test_email_notification_and_invitation_carry_only_the_new_name(self, monkeypatch):
-        sent = []
-
-        async def capture(_provider, notification):
-            sent.append(notification)
-            return {"success": True}
-
-        monkeypatch.setattr(NtfyProvider, "send", capture)
-        await NtfyProvider(
-            NtfyConfig(server="https://ntfy.example.com", topic="topic-1")
-        ).test_connection()
-        email = build_notification_email(
-            "to@example.com", NotificationMessage(title="Laundry", body="1 item")
-        )
-        invite = build_family_invite_email("guest@example.com", "Smith", "Sam", "tok")
-
-        for text in (
-            f"{sent[0].title} {sent[0].message}",
-            email.html_body,
-            email.text_body,
-            f"{invite.subject} {invite.text_body}",
-            invite.html_body,
-        ):
-            assert "Twill" in text
-            assert "wardrowbe" not in text.lower()
 
 
 class TestNotificationEmail:

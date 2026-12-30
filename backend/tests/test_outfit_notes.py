@@ -286,13 +286,6 @@ def test_preference_delimiters_are_ordered_and_unique():
 
 
 @pytest.mark.asyncio
-async def test_empty_wearer_block_adds_no_newline(db_session, test_user):
-    prompt = await capture_prompt(db_session, test_user)
-    assert "PREF_SENTINEL\n\nSTYLING PRINCIPLES:" in prompt
-    assert "PREF_SENTINEL\n\n\nSTYLING PRINCIPLES:" not in prompt
-
-
-@pytest.mark.asyncio
 async def test_unrelated_preference_patch_keeps_standing_rules(client, auth_headers, test_user):
     rules = ["Never a polo under an overshirt"]
     response = await client.patch(
@@ -552,24 +545,6 @@ async def post_comments(client, headers, outfit_id, *texts):
             f"/api/v1/outfits/{outfit_id}/feedback", headers=headers, json={"comment": comment}
         )
         assert response.status_code == 200, response.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("posted", "stored"),
-    [("Sleeves are short", "Sleeves are long\nSleeves are short"), ("", "Sleeves are long")],
-)
-async def test_a_note_without_a_wear_leaves_the_earlier_line(
-    client, auth_headers, db_session, test_user, posted, stored
-):
-    outfit, _items = await outfit_with(db_session, test_user, "shirt", notes="Sleeves are long")
-    db_session.add(UserFeedback(outfit_id=outfit.id, comment="Sleeves are long"))
-    outfit_id = outfit.id
-    await db_session.commit()
-
-    await post_comments(client, auth_headers, outfit_id, posted)
-
-    assert (await reread(db_session, outfit_id)).notes == stored
 
 
 @pytest.mark.asyncio

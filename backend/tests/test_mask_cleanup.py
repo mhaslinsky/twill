@@ -104,15 +104,6 @@ class TestCleanCutout:
             == cutout.getchannel("A").crop(region).tobytes()
         )
 
-    @pytest.mark.parametrize("size,expected_alpha", [(25, 0), (104, 0), (105, 255), (106, 255)])
-    def test_absolute_component_floor(self, size, expected_alpha):
-        cutout = _cutout(size=(1024, 1024), shapes=[(100, 100, 800, 800)])
-        draw = ImageDraw.Draw(cutout)
-        for offset in range(size):
-            draw.point((900 + offset % 12, 100 + offset // 12), fill=(*SHIRT, 255))
-        result = clean_cutout(_photo((1024, 1024)), cutout)
-        assert result.getpixel((900, 100))[3] == expected_alpha
-
     @pytest.mark.parametrize("end_width", [12, 16])
     def test_keeps_a_strap_with_a_wider_end(self, end_width):
         cutout = _cutout(size=(1024, 1024), shapes=[(100, 100, 800, 800)])

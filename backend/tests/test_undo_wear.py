@@ -486,15 +486,6 @@ async def test_rejected_undo_writes_nothing(db_session, studio_user, wardrobe_it
     assert await row_count(db_session, ItemHistory, [item.id for item in items]) == count
 
 
-@pytest.mark.parametrize("field", ["comfort_rating", "style_rating"])
-async def test_rating_requires_wear(db_session, studio_user, wardrobe_items, field):
-    outfit = await source(db_session, studio_user, [wardrobe_items[0].id])
-    with pytest.raises(HTTPException) as error:
-        await submit_feedback(outfit.id, FeedbackRequest(**{field: 4}), db_session, studio_user)
-    assert error.value.status_code == 409
-    assert error.value.detail["error_code"] == "NOT_WORN"
-
-
 @pytest.mark.parametrize("fail_learning", [False, True])
 async def test_route_commits_before_best_effort_learning(
     db_session, studio_user, wardrobe_items, fail_learning

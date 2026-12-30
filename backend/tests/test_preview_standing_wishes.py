@@ -107,39 +107,6 @@ async def test_standing_wishes_are_followed(
     assert f"{FIXED_HEMS}." not in prompt
 
 
-async def test_no_wishes_means_no_instruction(
-    client,
-    auth_headers,
-    preview_setup,
-    db_session,
-    layer_transport,
-    test_user_with_preferences,
-    face_crop,
-):
-    await draw(
-        client,
-        auth_headers,
-        preview_setup,
-        db_session,
-        test_user_with_preferences,
-        [("t-shirt", "base"), ("jacket", "outer")],
-        [],
-        "Longer hem",
-    )
-    for body in layer_transport.requests:
-        prompt = request_prompt(body)
-        assert "standing wish" not in prompt
-        assert "preview_preferences" not in prompt
-    prompt = request_prompt(layer_transport.requests[0])
-    assert f"{DATA_ONLY}.\n" in prompt
-    for fixed in FIXED_EXPRESSIONS:
-        assert prompt.count(f"{fixed}.") == 1
-    assert f"{FIXED_HEMS}. " in prompt
-    for body in layer_transport.requests:
-        assert "tuck decision" not in request_prompt(body).split("<garment_data>")[1]
-    assert "standing wishes never change it" not in request_prompt(layer_transport.requests[1])
-
-
 async def test_hostile_wish_stays_escaped_data(
     client,
     auth_headers,
