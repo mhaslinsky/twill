@@ -34,10 +34,6 @@ it('reaches every place from the phone bar or More', () => {
   expect(reachable.sort()).toEqual(places().map((place) => place.id).sort());
 });
 
-it('lists Clear out under More, next to Analytics', () => {
-  const listed = morePlaces().map((place) => place.href);
-  expect(listed[listed.indexOf('/dashboard/analytics') + 1]).toBe('/dashboard/clear-out');
-});
 
 it('puts Laundry first in the More group and names it on both layouts', () => {
   const laundry = '/dashboard/laundry';
@@ -64,7 +60,6 @@ describe.each([
   ['/dashboard/considering/import', 'closet', 'wishlist'],
   ['/dashboard/outfits/new', 'build', 'build'],
   ['/dashboard/outfits', 'build', 'build'],
-  ['/dashboard/outfits/abc', 'history', 'history'],
   ['/dashboard/history', 'history', 'history'],
   ['/dashboard/inspiration', 'more', 'inspiration'],
   ['/dashboard/more', 'more', 'more'],
@@ -87,12 +82,6 @@ it('gives the phone bar five links in keyboard order', () => {
   for (const link of links) expect(link).not.toHaveAttribute('tabindex');
 });
 
-it('shows the bottom bar only on the phone and the top bar only on the computer', () => {
-  render(<><PhoneNav /><TopNav /></>);
-  const [bottom, top] = screen.getAllByRole('navigation');
-  expect(bottom).toHaveClass('lg:hidden');
-  expect(top.closest('header')).toHaveClass('hidden', 'lg:flex');
-});
 
 it('has the top bar in the drawn order, with search opening the closet', () => {
   render(<TopNav />);

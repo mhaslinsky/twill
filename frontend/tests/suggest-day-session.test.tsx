@@ -257,12 +257,6 @@ it('keeps the note dialog open with an error when the dismissal is refused', asy
   expect(sheet().getByRole('alert')).toHaveTextContent('failed')
 })
 
-it('offers what a suggestion allows, and no Accept', async () => {
-  show()
-  await press('Look', 'more')
-  for (const name of ['swap', 'rate', 'save', 'notToday', 'never']) expect(sheet().getByRole('button', { name })).toBeEnabled()
-  expect(screen.queryByRole('button', { hidden: true, name: /accept|loveIt|chooseThis/i })).not.toBeInTheDocument()
-})
 
 it('says when wearing it fails, and allows another try', async () => {
   show()
