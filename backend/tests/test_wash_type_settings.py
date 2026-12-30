@@ -163,6 +163,18 @@ async def test_malformed_setting_rejected(client, test_user, values):
     assert response.status_code == 422, response.text
 
 
+async def test_missing_and_reset_preferences(client, test_user):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    response = await client.get(PREFERENCES)
+    assert response.json()["wash_intervals"] == {}
+    assert response.json()["wash_interval_defaults"]["socks"] == 1
+    await setting(client, {"socks": 2, "underwear": 3})
+    await setting(client, {"underwear": 3})
+    response = await client.post(f"{PREFERENCES}/reset")
+    assert response.status_code == 200, response.text
+    assert response.json()["wash_intervals"] == {}
+
+
 @pytest.mark.parametrize("modes", [{"socks": "manual", "shirt": "count"}, {}])
 async def test_record_wears_uses_laundry_mode_by_type(client, db_session, test_user, modes):
     app.dependency_overrides[get_current_user] = lambda: test_user
@@ -229,6 +241,16 @@ async def test_malformed_laundry_modes_rejected(client, test_user, modes):
     app.dependency_overrides[get_current_user] = lambda: test_user
     response = await client.patch(PREFERENCES, json={"laundry_modes": modes})
     assert response.status_code == 422, response.text
+
+
+async def test_patch_without_laundry_modes_preserves_them(client, test_user):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    modes = {"socks": "manual"}
+    saved = await client.patch(PREFERENCES, json={"laundry_modes": modes})
+    assert saved.status_code == 200, saved.text
+    await setting(client, {"socks": 2})
+    loaded = await client.get(PREFERENCES)
+    assert loaded.json()["laundry_modes"] == modes
 
 
 @pytest.mark.parametrize(
@@ -301,6 +323,15 @@ async def test_stored_invalid_type_settings_are_ignored(client, db_session, test
         detail = await client.get(f"{ITEMS}/{item_id}")
         assert detail.status_code == 200, detail.text
         assert detail.json()["effective_wash_interval"] == DEFAULT_WASH_INTERVALS[kind]
+
+
+async def test_type_change_refreshes_setting(client, db_session, test_user):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    await setting(client, {"socks": 2, "shirt": 4})
+    item = await garment(db_session, test_user)
+    response = await client.patch(f"{ITEMS}/{item.id}", json={"type": "shirt"})
+    assert response.status_code == 200, response.text
+    assert response.json()["effective_wash_interval"] == 4
 
 
 @pytest.mark.parametrize("interval", [2, 999])

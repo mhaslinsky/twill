@@ -166,6 +166,23 @@ class TestPatchTags:
         assert refreshed.material == "100% Linen"
 
     @pytest.mark.asyncio
+    async def test_stored_values_are_cleaned_in_json_and_column(
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+    ):
+        item = await _make_item(db_session, test_user, tags={"pattern": "solid"}, pattern="solid")
+
+        response = await _patch(
+            client, auth_headers, item.id, {"tags": {"pattern": " Striped ", "style": ["Casual"]}}
+        )
+
+        assert response.status_code == 200
+        refreshed = await _reload(db_session, item.id)
+        assert refreshed.tags["pattern"] == "striped"
+        assert refreshed.pattern == "striped"
+        assert refreshed.tags["style"] == ["casual"]
+        assert refreshed.style == ["casual"]
+
+    @pytest.mark.asyncio
     async def test_null_inside_tags_clears_that_one_tag_and_its_column(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):

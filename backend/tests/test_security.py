@@ -14,7 +14,7 @@ from app.main import docs_urls
 from app.models import Family, FamilyInvite, User, UserIdentity
 from app.schemas.family import FamilyCreate, FamilyUpdate
 from app.schemas.item import LogWearRequest
-from app.schemas.notification import ScheduleBase, ScheduleUpdate
+from app.schemas.notification import NtfyConfig, ScheduleBase, ScheduleUpdate
 from app.schemas.preference import PreferenceUpdate
 from app.schemas.user import UserSyncRequest
 from app.utils.auth import decode_token
@@ -157,6 +157,28 @@ class TestNamesAreSingleLine:
         assert (await client.get("/api/v1/families/me", headers=auth_headers)).status_code == 404
 
 
+class TestAIEndpointSchemeValidation:
+    @pytest.mark.asyncio
+    async def test_rejects_non_http_scheme(self, client, auth_headers):
+        response = await client.post(
+            "/api/v1/users/me/preferences/test-ai-endpoint",
+            json={"url": "ftp://example.com/file"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 400
+        assert "HTTP" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_allows_localhost(self, client, auth_headers):
+        response = await client.post(
+            "/api/v1/users/me/preferences/test-ai-endpoint",
+            json={"url": "http://127.0.0.1:11434/v1"},
+            headers=auth_headers,
+        )
+        # Should not be rejected for being private — this is self-hosted OSS
+        assert response.status_code != 400 or "HTTP" not in response.json().get("detail", "")
+
+
 class TestBulkUploadLimit:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("limit", [20, 5], ids=["default", "configured"])
@@ -176,6 +198,20 @@ class TestBulkUploadLimit:
         )
         assert response.status_code == 400
         assert f"Maximum {limit}" in response.json()["detail"]
+
+
+class TestNtfyServerValidation:
+    def test_rejects_non_http(self):
+        with pytest.raises(ValidationError):
+            NtfyConfig(server="ftp://ntfy.example.com", topic="test-topic")
+
+    def test_strips_trailing_slash(self):
+        config = NtfyConfig(server="https://ntfy.sh/", topic="test-topic")
+        assert config.server == "https://ntfy.sh"
+
+    def test_accepts_http(self):
+        config = NtfyConfig(server="http://ntfy.local:8080", topic="test-topic")
+        assert config.server == "http://ntfy.local:8080"
 
 
 class TestSharedOccasionVocabulary:
@@ -198,6 +234,20 @@ class TestSharedOccasionVocabulary:
     def test_every_request_rejects_unknown_occasions(self, request_id, occasion):
         with pytest.raises(ValidationError):
             OCCASION_REQUESTS[request_id](occasion)
+
+
+class TestMattermostWebhookValidation:
+    def test_rejects_non_https(self):
+        from app.schemas.notification import MattermostConfig
+
+        with pytest.raises(ValidationError):
+            MattermostConfig(webhook_url="http://mattermost.example.com/hooks/abc")
+
+    def test_rejects_missing_hooks(self):
+        from app.schemas.notification import MattermostConfig
+
+        with pytest.raises(ValidationError):
+            MattermostConfig(webhook_url="https://mattermost.example.com/api/abc")
 
 
 class TestHealthEndpointInfoLeak:

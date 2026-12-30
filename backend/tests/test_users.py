@@ -175,6 +175,12 @@ class TestBadStoredTimezone:
 
 class TestUserLocale:
     @pytest.mark.asyncio
+    async def test_default_locale_is_en(self, client: AsyncClient, test_user, auth_headers):
+        response = await client.get("/api/v1/users/me", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json()["locale"] == "en"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("locale", "display_name"),
         [(locale, None) for locale in ("en", "zh-CN", "zh-TW", "ko", "ja", "fr", "de", "it")]

@@ -66,6 +66,35 @@ async def test_api_sends_insight_keys_alongside_the_english_text(
 
 
 @pytest.mark.asyncio
+async def test_never_worn_insight_counts_every_unworn_item_not_the_capped_list(
+    client: AsyncClient, db_session, test_user, auth_headers
+):
+    def add(count, *, wear_count=0, status=ItemStatus.ready):
+        for i in range(count):
+            db_session.add(
+                ClothingItem(
+                    user_id=test_user.id,
+                    type="shirt",
+                    status=status,
+                    image_path=f"test/{status.value}-{wear_count}-{i}.jpg",
+                    wear_count=wear_count,
+                )
+            )
+
+    add(7)
+    add(1, wear_count=2)
+    add(1, status=ItemStatus.processing)
+    await db_session.commit()
+
+    response = await client.get("/api/v1/analytics", headers=auth_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["never_worn"]) == 5
+    assert {"key": "insightNeverWorn", "params": {"count": 7}} in body["insight_items"]
+
+
+@pytest.mark.asyncio
 async def test_acceptance_trend_sends_iso_period_starts_alongside_the_old_label(
     client: AsyncClient, test_user, auth_headers
 ):
@@ -220,3 +249,24 @@ async def test_legacy_worn_copy_does_not_add_a_second_wear(
 
     assert body["wardrobe"]["total_wears"] == 1
     assert body["wardrobe"]["total_outfits"] == 1
+
+
+async def test_empty_account_returns_zero_counts(client, test_user, auth_headers):
+    body = await analytics(client, auth_headers)
+
+    assert body["insight_items"] == [{"key": "insightStartAdding", "params": {}}]
+    assert body["insights"] == ["Start by adding some items to your wardrobe!"]
+    assert body["wardrobe"] == {
+        "total_items": 0,
+        "items_by_status": {"ready": 0, "processing": 0, "archived": 0, "error": 0},
+        "total_outfits": 0,
+        "outfits_this_week": 0,
+        "outfits_this_month": 0,
+        "acceptance_rate": None,
+        "average_rating": None,
+        "total_wears": 0,
+    }
+    assert all(
+        week["total"] == week["accepted"] == week["rejected"] == week["rate"] == 0
+        for week in body["acceptance_trend"]
+    )

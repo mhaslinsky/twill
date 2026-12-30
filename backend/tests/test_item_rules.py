@@ -67,6 +67,49 @@ async def _holders(db_session, *items):
     return list(await db_session.scalars(rules))
 
 
+async def test_a_never_is_listed_on_both_pieces_and_a_with_on_its_own_only(
+    db_session, test_user, add, listed
+):
+    tee, jeans, hat = await _save(db_session, test_user, TEE, JEANS, HAT)
+    created = await add(tee, "never", jeans)
+    assert (created["item_id"], created["piece"]["id"]) == (str(tee.id), str(jeans.id))
+    await add(tee, "with", hat)
+    await add(tee, "with", "belt")
+    await add(hat, "never", "jeans")
+    assert await listed(tee) == {
+        ("never", None, str(jeans.id), False),
+        ("with", None, str(hat.id), False),
+        ("with", "belt", None, False),
+    }
+    await add(jeans, "with", "belt")
+    assert await listed(jeans) == {
+        ("with", "belt", None, False),
+        ("never", None, str(tee.id), True),
+        ("never", "jeans", str(hat.id), True),
+    }
+    assert await listed(hat) == {("never", "jeans", None, False)}
+
+
+async def test_a_listed_rule_says_whether_the_piece_at_the_other_end_is_archived(
+    client, db_session, test_user, auth_headers, add
+):
+    tee, jeans, hat = await _save(db_session, test_user, TEE, JEANS, {**HAT, "is_archived": True})
+    await add(tee, "never", jeans)
+    await add(tee, "with", "belt")
+    created = await add(tee, "with", hat)
+    assert created["piece_archived"] is True
+
+    async def archived(item):
+        rules = (await client.get(url(item), headers=auth_headers)).json()
+        return {(rule["piece"] or {}).get("id"): rule["piece_archived"] for rule in rules}
+
+    assert await archived(tee) == {str(jeans.id): False, None: False, str(hat.id): True}
+    tee.is_archived = True
+    await db_session.commit()
+    # The other end of a rule that another piece holds is that piece.
+    assert await archived(jeans) == {str(tee.id): True}
+
+
 async def test_only_an_owned_piece_lists_its_rules(
     client, db_session, test_user, auth_headers, add, listed
 ):
@@ -142,6 +185,15 @@ async def test_another_persons_rules_are_out_of_reach(client, db_session, test_u
     ]
     assert [answer.status_code for answer in answers] == [404, 404, 404]
     assert await _holders(db_session, theirs) == [theirs.id]
+
+
+async def test_the_same_rule_twice_is_refused(db_session, test_user, add):
+    tee, jeans = await _save(db_session, test_user, TEE, JEANS)
+    for kind, target in (("never", jeans), ("with", "hat")):
+        await add(tee, kind, target)
+        await add(tee, kind, target, refused=(409, "RULE_EXISTS"))
+    # "Never" already holds both ways.
+    await add(jeans, "never", tee, refused=(409, "RULE_EXISTS"))
 
 
 @pytest.mark.parametrize("with_first", [True, False])
