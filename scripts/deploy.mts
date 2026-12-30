@@ -398,7 +398,7 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
     const push = ["push", "--quiet", "--force", "origin", `${commit}:refs/heads/${liveBranch}`];
     if (options.dryRun) return log(`[local] git ${push.join(" ")}`);
     if (runner("git", push, { showErrors: true }).status !== 0) {
-      throw new Error(`Live runs ${commit}, but the branch ${liveBranch} was not moved to it. Run: git ${push.join(" ")}`);
+      throw new Error(`Live runs ${commit}, but the branch ${liveBranch} was not moved to it. Run the same command again.`);
     }
   }
 
@@ -417,8 +417,8 @@ cd ${liveDirectory} && ${compose} run --rm --no-deps backend alembic upgrade hea
     checkDisk();
     if (options.mode === "live") {
       startLive(commit, build(commit, scratch), options.tag, options.allowMigration);
-      prune();
       moveLiveBranch();
+      prune();
       return true;
     }
     const before = snapshot();

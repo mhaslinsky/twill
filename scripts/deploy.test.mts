@@ -16,7 +16,7 @@ const template = readFileSync(new URL("../nginx/templates/default.conf.template"
 type World = {
   free?: number; lockHeld?: boolean; heads?: string; wrongLabel?: boolean; noTag?: boolean;
   filesChanged?: boolean; baseImage?: boolean; healthFails?: number; liveChanges?: boolean; images?: string;
-  migrationFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
+  migrationFails?: boolean; pruneFails?: boolean; after?: string; previousHead?: string; uploads?: number; devUploads?: number; lockStuck?: boolean; recorded?: string;
   migrationLost?: "exit 255" | "killed"; previousUnreadable?: boolean; movedDuringDump?: boolean; pushFails?: boolean;
 };
 
@@ -51,6 +51,7 @@ function fake(world: World = {}) {
     }
     if (script.includes("pg_dump -Fc") && world.movedDuringDump) broken = true;
     if (script.includes("pg_database_size")) return ok(String(20 * 1024 ** 2));
+    if (script.includes("docker image ls --no-trunc") && world.pruneFails) return fail;
     if (script.includes("rmdir /opt")) return world.lockStuck ? fail : ok();
     if (script.includes("alembic upgrade head") && world.migrationLost) {
       if (world.migrationLost === "killed") throw new Error("ssh did not complete (SIGTERM).");
@@ -199,6 +200,12 @@ test("prod moves to the commit that live runs, and only then", () => {
   const dry = start([...live, "--dry-run"]);
   dry.go();
   assert.deepEqual([failed, dev, dry].flatMap(pushed), []);
+});
+
+test("prod moves even when removing old images fails", () => {
+  const host = start(live, { pruneFails: true });
+  assert.throws(host.go);
+  assert.equal(pushed(host).length, 1);
 });
 
 test("a prod branch that could not be moved is reported, and live stays up", () => {
