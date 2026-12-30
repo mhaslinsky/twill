@@ -387,6 +387,18 @@ def test_choose_between_suggested_socks(account):
     assert first["is_starter_suggestion"] is True
     assert {shirt["id"], jeans["id"], shoes["id"]} <= {piece["id"] for piece in first["items"]}
     request(account, "POST", f"/suggestions/{first['suggestion_id']}/skip")
+    repeated_starter = request(
+        account,
+        "POST",
+        "/outfits/suggest",
+        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
+    )
+    assert {piece["id"] for piece in repeated_starter["items"]} == {
+        piece["id"] for piece in first["items"]
+    }
+    assert repeated_starter["id"] == first["id"]
+    assert repeated_starter["suggestion_id"] != first["suggestion_id"]
+    request(account, "POST", f"/suggestions/{repeated_starter['suggestion_id']}/skip")
     socks.append(add_piece(account, "socks", label="blue"))
     options = request(
         account,
@@ -413,20 +425,6 @@ def test_choose_between_suggested_socks(account):
     )
     assert {card["id"] for card in cards} == {option["suggestion_id"] for option in options[1:]}
     assert request(account, "GET", f"/outfits/{options[0]['id']}")["status"] == "pending"
-    again = request(
-        account,
-        "POST",
-        "/outfits/suggest-options",
-        json={"occasion": "casual", "weather_override": {"temperature": 20, "condition": "clear"}},
-    )
-    assert len(again) == len(options)
-    assert {frozenset(piece["id"] for piece in option["items"]) for option in again} == {
-        frozenset(piece["id"] for piece in option["items"]) for option in options
-    }
-    assert {option["id"] for option in again} == {options[0]["id"]}
-    assert {option["suggestion_id"] for option in again}.isdisjoint(
-        {option["suggestion_id"] for option in options}
-    )
     alternate_jeans = add_piece(account, "jeans", label="clean-alternative")
     request(account, "POST", f"/items/{jeans['id']}/in-the-wash")
     clean_options = request(
