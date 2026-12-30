@@ -1,6 +1,7 @@
 """Merged outfit deletion and lookup after live merges."""
 
 from datetime import date
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -21,6 +22,7 @@ from tests.outfit_migration_helpers import (
     empty_database,  # noqa: F401
     seed_outfit,
     seed_user,
+    write_file,
 )
 
 DAY = date(2026, 3, 10)
@@ -55,6 +57,19 @@ async def test_a_row_still_pointing_at_a_merged_outfit_stops_the_delete(db_sessi
         await delete_merged_outfits(db_session, user.id, [merged.id])
 
     assert await db_session.scalar(select(Outfit.id).where(Outfit.id == merged.id))
+
+
+async def test_a_photo_the_survivor_took_over_stays_on_disk(db_session, storage_root):
+    user, survivor, merged = await _merged_pair(db_session)
+    path = f"{user.id}/worn.jpg"
+    photo = write_file(Path(storage_root), path)
+    survivor.selfie_paths = merged.selfie_paths = {"image_path": path}
+    await db_session.commit()
+
+    await delete_merged_outfits(db_session, user.id, [merged.id])
+    await db_session.commit()
+
+    assert photo.is_file()
 
 
 async def test_links_among_the_deleted_rows_do_not_count(db_session):
