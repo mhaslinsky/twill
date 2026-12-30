@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { follow, type Parts } from "./follow-dev.mts";
+import { lockHeld } from "./run.mts";
 
 const tip = "a".repeat(40);
 const next = "b".repeat(40);
@@ -108,6 +109,25 @@ test("an update that ended with an error is alerted although a newer commit is a
   assert.equal(check(), 0);
   assert.equal(host.dev, next);
   assert.deepEqual(seen.alerts, [tip]);
+});
+
+test("a lock held by another deploy is waited for, and alerted once when it stays", () => {
+  const { host, seen, check } = fake();
+  host.deployStatus = lockHeld;
+  assert.equal(check(), 0);
+  host.dev = tip;
+  assert.deepEqual([check(), check()], [0, 0]);
+  assert.deepEqual(seen.alerts, []);
+  Object.assign(host, { dev: next });
+  assert.deepEqual([check(), check(), check(), check()], [0, 0, 1, 1]);
+  assert.deepEqual(seen.alerts, [tip]);
+  host.reachable = false;
+  check();
+  host.reachable = true;
+  assert.deepEqual([check(), check(), check()], [0, 0, 1]);
+  assert.deepEqual(seen.alerts, [tip]);
+  host.deployStatus = 0;
+  assert.equal(check(), 0);
 });
 
 test("a missing branch is a failure, and an alert that was not sent is sent at the next check", () => {
