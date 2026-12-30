@@ -69,7 +69,10 @@ class TestEnqueueHappensAfterCommit:
         self, client: AsyncClient, auth_headers, db_session: AsyncSession
     ):
         rec = _OrderRecorder()
-        files = [("images", (f"i{i}.jpg", _image_bytes(i + 2), "image/jpeg")) for i in range(3)]
+        files = [
+            ("images", (f"i{index}.jpg", _image_bytes(index + 2), "image/jpeg"))
+            for index in range(3)
+        ]
         with (
             patch("app.api.items.create_pool", new_callable=AsyncMock) as pool,
             _patch_commit(rec),

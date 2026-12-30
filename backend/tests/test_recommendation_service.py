@@ -311,13 +311,6 @@ def _ctx(weather=None, time="morning", prefs=_FIT_PREFS, measurements=None) -> d
         (_ctx(prefs=_fit_prefs(variety_level="high")), _ctx(), False),
         (_ctx(measurements={"height": 170}), _ctx(measurements={"height": 170}), True),
         (_ctx(measurements={"height": 170}), _ctx(measurements={"height": 180}), False),
-        (None, _ctx(), False),
-        ({}, _ctx(), False),
-        (
-            {key: value for key, value in _ctx().items() if key != "body_measurements"},
-            _ctx(),
-            False,
-        ),
     ],
     ids=[
         "same",
@@ -337,14 +330,18 @@ def _ctx(weather=None, time="morning", prefs=_FIT_PREFS, measurements=None) -> d
         "preferences-edited",
         "same-measurements",
         "measurements-edited",
-        "missing-context",
-        "empty-context",
-        "old-context",
     ],
 )
 def test_cached_suggestion_fits_only_the_context_it_was_made_for(cached, now, expected):
     stored = json.loads(json.dumps(cached))
     assert cached_suggestion_fits(stored, now, _FIT_PREFS) is expected
+
+
+def test_a_cached_suggestion_without_context_does_not_fit():
+    assert cached_suggestion_fits(None, _ctx(), _FIT_PREFS) is False
+    assert cached_suggestion_fits({}, _ctx(), _FIT_PREFS) is False
+    older = {key: value for key, value in _ctx().items() if key != "body_measurements"}
+    assert cached_suggestion_fits(older, _ctx(), _FIT_PREFS) is False
 
 
 class TestSuggestRequestTimeOfDay:
