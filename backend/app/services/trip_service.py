@@ -55,7 +55,7 @@ def reuse_limit(item, laundry_modes: object) -> float:
     if interval == 999:
         return 1 if single_wear else float("inf")
     remaining = max(
-        0,
+        1,
         interval - (item.wears_since_wash or 0),
     )
     return min(1, remaining) if single_wear else remaining

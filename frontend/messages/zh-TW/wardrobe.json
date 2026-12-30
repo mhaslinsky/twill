@@ -241,9 +241,9 @@
     "byBrand": "品牌：{brand}",
     "kind": "{subtype}（{type}）",
     "labels": {
-      "indoorOnly": "??????",
-      "quantity": "???{value}",
-      "size": "???{value}",
+      "indoorOnly": "僅限室內",
+      "quantity": "數量：{value}",
+      "size": "尺寸：{value}",
       "color": "顏色：{value}",
       "description": "描述：{value}",
       "details": "詳情：{value}",
@@ -277,6 +277,9 @@
     "lengthAutomatic": "自動",
     "lengthGuess": "自動：{value}",
     "actions": {
+      "stillClean": "還乾淨",
+      "stillCleanSuccess": "已標記為乾淨",
+      "stillCleanError": "無法標記為乾淨",
       "backgroundRemoveError": "移除背景失敗",
       "backgroundRemoved": "背景已移除",
       "cancelEditing": "取消編輯",

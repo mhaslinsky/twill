@@ -242,7 +242,7 @@
     "kind": "{subtype} ({type})",
     "labels": {
       "indoorOnly": "Solo al chiuso",
-      "quantity": "quantit?: {value}",
+      "quantity": "quantità: {value}",
       "size": "taglia: {value}",
       "color": "colore: {value}",
       "description": "Descrizione: {value}",
@@ -277,6 +277,9 @@
     "lengthAutomatic": "Automatica",
     "lengthGuess": "Automatica: {value}",
     "actions": {
+      "stillClean": "Ancora pulito",
+      "stillCleanSuccess": "Segnato come pulito",
+      "stillCleanError": "Impossibile segnare come pulito",
       "backgroundRemoveError": "Rimozione sfondo fallita",
       "backgroundRemoved": "Sfondo rimosso",
       "cancelEditing": "Annulla modifica",

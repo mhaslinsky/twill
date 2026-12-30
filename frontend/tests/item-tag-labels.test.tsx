@@ -127,6 +127,25 @@ describe('log wear', () => {
 })
 
 describe('manual wash', () => {
+  it.each([false, true])('marks a dirty copy still clean (offline: %s)', async (offline) => {
+    const clean = { ...item, quantity: 2, clean_count: 2 };
+    const dirty = { ...clean, clean_count: 1 };
+    const post = vi.mocked(api.post).mockReset();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    if (offline) post.mockRejectedValueOnce(new Error('offline'));
+    else post.mockResolvedValueOnce(clean);
+    const dialog = (piece: Item) => <ItemDetailDialog item={piece} open onOpenChange={() => {}} />;
+    const { rerender } = render(dialog(clean), { wrapper: wrapperFor('en') });
+    expect(screen.queryByRole('button', { name: 'Still clean' })).toBeNull();
+    rerender(dialog(dirty));
+    fireEvent.click(screen.getByRole('button', { name: 'Still clean' }));
+    const notice = offline ? toast.error : toast.success;
+    await waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls).toEqual([['/items/i1/still-clean']]);
+    if (offline) expect(screen.getByRole('button', { name: 'Still clean' })).toBeEnabled();
+  });
+
   it('puts a clean item in the wash without logging a wear', async () => {
     vi.mocked(api.post).mockClear().mockResolvedValueOnce({ ...item, needs_wash: true })
     render(<ItemDetailDialog item={{ ...item, needs_wash: false }} open onOpenChange={() => {}} />, {

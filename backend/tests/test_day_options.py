@@ -851,10 +851,15 @@ async def scheduled_batch(db_session, test_user, client, auth_headers, http_ai):
         return str(schedule.id)
 
     service = RecommendationService(db_session)
+    weather = WeatherData(16, 16, 50, 0, 0, 0, "sunny", 0, True, 0, datetime.now(UTC))
     with (
         patch("app.workers.notifications.get_db_session", return_value=db_session),
         patch.object(db_session, "close", new_callable=AsyncMock),
         patch("app.workers.notifications.RecommendationService", return_value=service),
+        patch(
+            "app.workers.notifications.WeatherService.get_tomorrow_weather",
+            AsyncMock(return_value=weather),
+        ),
         patch.object(NotificationDispatcher, "enabled_channels", AsyncMock(return_value=["ntfy"])),
         patch.object(NotificationDispatcher, "send_suggestion_notification", AsyncMock()) as send,
     ):
