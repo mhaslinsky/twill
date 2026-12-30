@@ -111,10 +111,21 @@ class AIHandler(BaseHTTPRequestHandler):
         if self.path == "/ai-events":
             self.respond(self.server.ai_events)
             return
+        if self.path == "/picture-requests":
+            self.respond(self.server.picture_requests)
+            return
         self.respond({"data": [{"id": "nightly"}]})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/picture":
+            config = json.loads(body)
+            self.server.picture_reply = config.get("reply")
+            self.server.picture_text = config.get("text")
+            if config.get("clear"):
+                self.server.picture_requests = []
+            self.respond({"ok": True})
+            return
         if self.path == "/reply":
             config = json.loads(body)
             self.server.ai_reply = config["content"]
@@ -144,12 +155,29 @@ class AIHandler(BaseHTTPRequestHandler):
             self.respond({"data": {"status": "ok", "id": "nightly"}})
             return
         elif self.path.startswith("/v1beta/models/"):
+            payload = json.loads(body)
+            self.server.picture_requests.append(
+                {
+                    "prompt": payload["contents"][0]["parts"][0]["text"],
+                    "modalities": payload.get("generationConfig", {}).get("responseModalities"),
+                }
+            )
+            if self.server.picture_reply is not None:
+                reply, self.server.picture_reply = self.server.picture_reply, None
+                self.respond(reply)
+                return
+            if payload.get("generationConfig", {}).get("responseModalities") == ["TEXT"]:
+                self.respond(
+                    {"candidates": [{"content": {"parts": [{"text": self.server.ai_reply}]}}]}
+                )
+                return
             picture = BytesIO()
             Image.new("RGB", (600, 600), "purple").save(picture, format="JPEG")
             image = base64.b64encode(picture.getvalue()).decode()
-            self.respond(
-                {"candidates": [{"content": {"parts": [{"inlineData": {"data": image}}]}}]}
-            )
+            parts = [{"inlineData": {"data": image}}]
+            if self.server.picture_text:
+                parts.insert(0, {"text": self.server.picture_text})
+            self.respond({"candidates": [{"content": {"parts": parts}}]})
             return
         elif self.path.startswith("/v1/"):
             if not self.server.ai_release.wait(HANG_CEILING):
@@ -284,6 +312,9 @@ def server():
         stub.ai_reply = "{}"
         stub.ai_failures = 0
         stub.ai_events = []
+        stub.picture_requests = []
+        stub.picture_reply = None
+        stub.picture_text = None
         stub.ai_release = threading.Event()
         stub.ai_release.set()
         stub_address = f"http://127.0.0.1:{stub.server_port}"

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from conftest import HANG_CEILING_SECONDS
+from conftest import HANG_CEILING
 from PIL import Image, ImageDraw
 
 
@@ -604,7 +604,7 @@ def test_suggestion_wear_swap_and_undo(account, ha_headers):
     considering_id = purchase["item"]["id"]
 
     def wait_for_piece(item_id):
-        deadline = time.monotonic() + HANG_CEILING_SECONDS
+        deadline = time.monotonic() + HANG_CEILING
         while time.monotonic() < deadline:
             item = request(account, "GET", f"/considering/{item_id}")["item"]
             if item["status"] == "ready":

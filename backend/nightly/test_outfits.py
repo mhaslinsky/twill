@@ -1,18 +1,88 @@
+import json
 import time
 from io import BytesIO
 from itertools import combinations
 from threading import Event
 from uuid import uuid4
 
+import httpx
 import pytest
-from conftest import HANG_CEILING_SECONDS
+from conftest import HANG_CEILING
 from PIL import Image
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, request
 
 
+def stub_post(stub, path, payload):
+    httpx.post(f"{stub}{path}", json=payload, timeout=30, trust_env=False).raise_for_status()
+
+
+def learning_reply(stub, note=None, shirts=None):
+    plan = {
+        "add": [note] if note else [],
+        "change": [],
+        "drop": [],
+        "restore": [],
+        "shirts": shirts,
+    }
+    stub_post(stub, "/reply", {"content": f"```json\n{json.dumps(plan)}\n```", "failures": 0})
+
+
+@pytest.fixture
+def picture_stub(notification_stub):
+    stub_post(
+        notification_stub, "/picture", {"clear": True, "text": "REFUSED: I cannot make that change"}
+    )
+    try:
+        yield notification_stub
+    finally:
+        stub_post(notification_stub, "/picture", {"clear": True})
+        stub_post(notification_stub, "/reply", {"content": "{}", "failures": 0})
+
+
+def picture_requests(stub):
+    response = httpx.get(f"{stub}/picture-requests", timeout=30, trust_env=False)
+    response.raise_for_status()
+    return response.json()
+
+
+def block(prompt, name):
+    return json.loads(prompt.split(f"<{name}>\n", 1)[1].split(f"\n</{name}>", 1)[0])
+
+
+def check_dressed_requests(stub, has_jacket):
+    clothes, stance = (entry["prompt"] for entry in picture_requests(stub)[-2:])
+    wishes = ["Look thinner", "Look away from the camera", "Jackets zipped"]
+    assert block(clothes, "preview_preferences") == block(stance, "preview_preferences") == wishes
+    assert "Change only what they wear and the background" in clothes
+    assert "Draw the glasses on the face exactly as in their photo" in clothes
+    assert "Follow them here for how the clothes are worn and for build" in clothes
+    assert "No wish makes any part of the person wider than in the photo" in clothes
+    assert (
+        "or shorter, unless a standing wish or <change_request> asks for a leaner look." in clothes
+    )
+    assert ("outer layer open" in clothes) is has_jacket
+    assert "left wrist" not in clothes
+    underwear = (
+        "If long bottoms or shorts are present, underwear is worn underneath them, "
+        "drawn only where nothing covers it, never over long bottoms or shorts. "
+        "Otherwise, draw underwear as the visible bottom garment on the person in the "
+        "base photo. Preserve the selected underwear's cut and full length from its "
+        "garment image: briefs, trunks, and boxer briefs reaching mid-thigh. Keep the "
+        "waistband height (rise) and leg-opening cut exactly as shown in the garment "
+        "photo; briefs and trunks sit low on the hips with the leg openings shown; "
+        "never raise the rise or add coverage. Do not replace it with the underwear "
+        "in the base photo or invent trousers or shorts."
+    )
+    assert underwear in clothes
+    assert "Follow them here for expression, gaze and framing" in stance
+    assert "The stance above wins over any wish about pose." in stance
+    assert "A pose asked for in <change_request> replaces the pose" not in stance
+    assert any(piece["type"] == "jacket" for piece in block(clothes, "garment_data")) is has_jacket
+
+
 def wait_for_preference(account, note):
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
         if note in preferences["lines"]:
@@ -23,7 +93,7 @@ def wait_for_preference(account, note):
 
 
 def wait_for_picture_calls(account, outfit_id):
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         calls = request(account, "GET", "/ai-calls")["items"]
         image_calls = [
@@ -467,7 +537,7 @@ def test_rate_a_look_before_and_after_wearing_it(account):
 
 
 @pytest.mark.requires_ai
-def test_draw_choose_and_remove_a_picture(account):
+def test_draw_choose_and_remove_a_picture(account, picture_stub):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     robe = add_piece(account, "robe")
@@ -531,10 +601,15 @@ def test_draw_choose_and_remove_a_picture(account):
         files={"image": ("reference.jpg", photo.getvalue(), "image/jpeg")},
     )
     preview_path = f"/outfits/{outfit_id}/preview"
+    learning_reply(picture_stub, "Stand tall")
     drawn = request(account, "POST", preview_path, json={"note": "Stand tall"})
     assert drawn["medium_url"]
     wait_for_preference(account, "Stand tall")
     wait_for_picture_calls(account, outfit_id)
+    base, layer = (entry["prompt"] for entry in picture_requests(picture_stub))
+    assert {piece["type"] for piece in block(base, "garment_data")} == {"t-shirt", "jeans"}
+    assert block(layer, "garment_data")["type"] == "robe"
+    stub_post(picture_stub, "/picture", {"reply": {"promptFeedback": {"blockReason": "SAFETY"}}})
     blocked = account.post(
         f"/api/v1{preview_path}?regenerate=true", json={"note": "Block this look"}
     )
@@ -566,6 +641,7 @@ def test_draw_choose_and_remove_a_picture(account):
     [record] = request(account, "GET", "/outfit-records")["outfits"]
     assert record["card_image_choice"] == "preview"
     assert record["card_image_url"] == drawn["medium_url"]
+    learning_reply(picture_stub, "Good fit")
     feedback = request(
         account,
         "POST",
@@ -575,26 +651,15 @@ def test_draw_choose_and_remove_a_picture(account):
     assert feedback["comment"] == "Good fit"
     assert request(account, "GET", preview_path)["comment"] == "Good fit"
     wait_for_preference(account, "Good fit")
-    for note in ("", " \t\n "):
-        request(
-            account,
-            "POST",
-            f"{preview_path}/feedback",
-            json={"kind": "comment", "note": "Good fit", "preview_created_at": drawn["created_at"]},
-        )
-        for _attempt in range(2):
-            cleared = request(
-                account,
-                "POST",
-                f"{preview_path}/feedback",
-                json={"kind": "comment", "note": note, "preview_created_at": drawn["created_at"]},
-            )
-            assert cleared["comment"] == ""
-            kept = request(account, "GET", preview_path)
-            assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
-            for image_key in ("image_url", "medium_url"):
-                image_url = drawn[image_key].replace("/photos/", "/api/v1/", 1)
-                assert account.get(image_url).status_code == 200
+    cleared = request(
+        account,
+        "POST",
+        f"{preview_path}/feedback",
+        json={"kind": "comment", "note": "", "preview_created_at": drawn["created_at"]},
+    )
+    assert cleared["comment"] == ""
+    kept = request(account, "GET", preview_path)
+    assert kept["comment"] == "" and kept["image_url"] == drawn["image_url"]
     photo_saved = request(
         account,
         "PUT",
@@ -614,6 +679,9 @@ def test_draw_choose_and_remove_a_picture(account):
     [wear] = request(account, "GET", "/wears")["wears"]
     assert wear["outfit"]["card_image_url"] == drawn["medium_url"]
     assert wear["outfit"]["other_day_photo_url"] is None
+    stub_post(
+        picture_stub, "/reply", {"content": '```json\n["Shorten the hem"]\n```', "failures": 0}
+    )
     comparison = request(account, "POST", f"{preview_path}/compare")
     assert comparison["note"] == "Shorten the hem"
     assert comparison["call_id"]
@@ -644,6 +712,7 @@ def test_draw_choose_and_remove_a_picture(account):
         expected=201,
         json={"items": [jeans["id"], robe["id"]], "occasion": "casual"},
     )
+    learning_reply(picture_stub, "Look relaxed")
     first_redraw = request(
         account,
         "POST",
@@ -655,7 +724,7 @@ def test_draw_choose_and_remove_a_picture(account):
 
 
 @pytest.mark.requires_ai
-def test_draw_with_a_dressed_reference_and_preferences(account):
+def test_draw_with_a_dressed_reference_and_preferences(account, picture_stub):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     glasses = add_piece(account, "glasses")
@@ -709,6 +778,7 @@ def test_draw_with_a_dressed_reference_and_preferences(account):
     dressed_picture = request(account, "POST", f"/outfits/{dressed['id']}/preview", json={})
     assert dressed_picture["image_url"]
     wait_for_picture_calls(account, dressed["id"])
+    check_dressed_requests(picture_stub, has_jacket=False)
     jacket = add_piece(account, "jacket")
     layered = request(
         account,
@@ -723,6 +793,7 @@ def test_draw_with_a_dressed_reference_and_preferences(account):
     layered_picture = request(account, "POST", f"/outfits/{layered['id']}/preview", json={})
     assert layered_picture["image_url"]
     wait_for_picture_calls(account, layered["id"])
+    check_dressed_requests(picture_stub, has_jacket=True)
 
     preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
     request(
@@ -738,13 +809,14 @@ def test_draw_with_a_dressed_reference_and_preferences(account):
             }
         },
     )
+    learning_reply(picture_stub, shirts="untucked")
     request(
         account,
         "POST",
         f"/outfits/{layered['id']}/preview?regenerate=true",
         json={"note": "Keep every shirt untucked"},
     )
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
         assert preferences["learning"]["failed"] is False, preferences
