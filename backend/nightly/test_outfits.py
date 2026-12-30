@@ -12,6 +12,22 @@ from PIL import Image
 from test_journeys import account as account
 from test_journeys import add_piece, day_before, request
 
+FIRST_REFUSAL = (
+    "This is the first of two steps, and the later step follows the rest of <change_request>. "
+    "If you would refuse to draw any part of <change_request>, also a part for the later step, "
+    "do not draw any picture. Answer in text only, with one line that starts with REFUSED: "
+    "and says why. Never draw something else instead."
+)
+LAST_REFUSAL = (
+    "If you will not draw what <change_request> asks for, do not draw any picture. Answer in text "
+    "only, with one line that starts with REFUSED: and says why. Never draw something else instead."
+)
+
+
+def check_refusal_instructions(first, last):
+    assert FIRST_REFUSAL in first and LAST_REFUSAL not in first
+    assert LAST_REFUSAL in last and FIRST_REFUSAL not in last
+
 
 def stub_post(stub, path, payload):
     httpx.post(f"{stub}{path}", json=payload, timeout=30, trust_env=False).raise_for_status()
@@ -606,7 +622,10 @@ def test_draw_choose_and_remove_a_picture(account, picture_stub):
     assert drawn["medium_url"]
     wait_for_preference(account, "Stand tall")
     wait_for_picture_calls(account, outfit_id)
-    base, layer = (entry["prompt"] for entry in picture_requests(picture_stub))
+    first_calls = picture_requests(picture_stub)
+    assert [entry["modalities"] for entry in first_calls] == [["TEXT", "IMAGE"]] * 2
+    base, layer = (entry["prompt"] for entry in first_calls)
+    check_refusal_instructions(base, layer)
     assert {piece["type"] for piece in block(base, "garment_data")} == {"t-shirt", "jeans"}
     assert block(layer, "garment_data")["type"] == "robe"
     stub_post(picture_stub, "/picture", {"reply": {"promptFeedback": {"blockReason": "SAFETY"}}})
@@ -636,6 +655,9 @@ def test_draw_choose_and_remove_a_picture(account, picture_stub):
     drawn = request(account, "POST", preview_path, json={})
     assert drawn["stale"] is False
     assert request(account, "GET", preview_path)["stale_reasons"] == []
+    calls_without_note = picture_requests(picture_stub)[-2:]
+    assert [entry["modalities"] for entry in calls_without_note] == [["IMAGE"]] * 2
+    assert all("REFUSED:" not in entry["prompt"] for entry in calls_without_note)
 
     request(account, "PATCH", f"/outfits/{outfit_id}/photo-choice", json={"choice": "preview"})
     [record] = request(account, "GET", "/outfit-records")["outfits"]
@@ -778,6 +800,9 @@ def test_draw_with_a_dressed_reference_and_preferences(account, picture_stub):
     dressed_picture = request(account, "POST", f"/outfits/{dressed['id']}/preview", json={})
     assert dressed_picture["image_url"]
     wait_for_picture_calls(account, dressed["id"])
+    calls_without_note = picture_requests(picture_stub)[-2:]
+    assert [entry["modalities"] for entry in calls_without_note] == [["IMAGE"]] * 2
+    assert all("REFUSED:" not in entry["prompt"] for entry in calls_without_note)
     check_dressed_requests(picture_stub, has_jacket=False)
     jacket = add_piece(account, "jacket")
     layered = request(
@@ -816,6 +841,9 @@ def test_draw_with_a_dressed_reference_and_preferences(account, picture_stub):
         f"/outfits/{layered['id']}/preview?regenerate=true",
         json={"note": "Keep every shirt untucked"},
     )
+    calls_with_note = picture_requests(picture_stub)[-2:]
+    assert [entry["modalities"] for entry in calls_with_note] == [["TEXT", "IMAGE"]] * 2
+    check_refusal_instructions(*(entry["prompt"] for entry in calls_with_note))
     deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
         preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
