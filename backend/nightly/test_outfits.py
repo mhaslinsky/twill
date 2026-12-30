@@ -55,6 +55,7 @@ def test_build_and_save_a_look(account):
     assert {item["id"] for item in saved["items"]} == set(pieces)
     listed = request(account, "GET", "/outfits")
     assert [outfit["id"] for outfit in listed["outfits"]] == [outfit_id]
+    assert (listed["page"], listed["page_size"]) == (1, 20)
 
     changed = request(
         account,
