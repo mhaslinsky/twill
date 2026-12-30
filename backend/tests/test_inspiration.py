@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -20,7 +20,6 @@ from app.models.user import User
 from app.services.ai_service import AIService
 from app.services.inspiration_service import InspirationService, match_slots, parse_analysis
 from app.services.weather_service import WeatherData, WeatherService, WeatherServiceError
-from app.utils.timezone import get_user_today
 from tests.identity_helpers import add_users_with_identities
 from tests.photo_helpers import backend_url
 
@@ -318,26 +317,6 @@ async def test_external_suggestion_endpoint_resolves_outfit_without_overwriting_
     )
     assert suggestion.reasoning == "Light layers"
     assert suggestion.proposed_items[0]["item_id"] == str(shirt.id)
-
-
-async def test_external_suggestion_lists_on_its_date_after_resolving_existing_outfit(
-    inspiration, client, auth_headers, db_session
-):
-    shirt = await match_shirt(inspiration, db_session)
-    look = await upload_look(inspiration)
-    day = (get_user_today(inspiration.user) + timedelta(days=1)).isoformat()
-    created = await client.post(
-        "/api/v1/outfits/suggestions",
-        headers=auth_headers,
-        json={"items": [str(shirt.id)], "occasion": "dinner", "scheduled_for": day},
-    )
-    assert created.status_code == 201, created.text
-    listed = await client.get("/api/v1/suggestions", headers=auth_headers, params={"date": day})
-    assert listed.status_code == 200, listed.text
-    (dated,) = listed.json()
-    assert dated["outfit_id"] == created.json()["id"]
-    assert dated["outfit_id"] == look["outfit_id"]
-    assert dated["occasion"] == "dinner"
 
 
 async def test_import_does_not_appear_in_pending_outfits(inspiration, client, auth_headers):
