@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -98,6 +99,28 @@ class TestSuggestionCache:
 
             await push_suggestions(user_id, "casual", [{"items": [1]}])
             await clear_suggestions(user_id, "casual")
+
+    @pytest.mark.asyncio
+    async def test_push_and_pop_with_include_items(self, user_id, mock_redis):
+        redis, pipe = mock_redis
+        item1 = uuid4()
+        item2 = uuid4()
+
+        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
+            suggestions = [
+                {"items": [1, 2], "headline": "Alt 1"},
+                {"items": [1, 3], "headline": "Alt 2"},
+            ]
+            await push_suggestions(user_id, "casual", suggestions, include_items=[item2, item1])
+
+            key = _cache_key(user_id, "casual", include_items=[item1, item2])
+            assert pipe.rpush.call_count == 2
+            assert pipe.rpush.call_args_list[0][0][0] == key
+
+            redis.lpop.return_value = json.dumps({"items": [1, 2], "headline": "Alt 1"})
+            popped = await pop_suggestion(user_id, "casual", include_items=[item1, item2])
+            assert popped == {"items": [1, 2], "headline": "Alt 1"}
+            redis.lpop.assert_called_with(key)
 
     def test_cache_key_deterministic_sorting(self, user_id):
         id_a = uuid4()
