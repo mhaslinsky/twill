@@ -336,7 +336,8 @@ class TestGenerateTextTruncatedResponse:
         # Reasoning effort is already at its floor, so the cutoff repeats and is not retried.
         assert mock_post.call_count == 1
 
-    @pytest.mark.asyncio
+
+
 class TestGenerateTextErrorEnvelope:
     """HTTP 200 provider error envelopes must use normal retry/fallback handling."""
 
