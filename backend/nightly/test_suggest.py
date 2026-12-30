@@ -158,6 +158,8 @@ def test_suggestion_dismiss_and_undo(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
     boots = add_piece(account, "boots")
+    sneakers = add_piece(account, "sneakers")
+    socks = add_piece(account, "socks")
     day = account.nightly_today.isoformat()
     first = request(
         account,
@@ -165,7 +167,7 @@ def test_suggestion_dismiss_and_undo(account):
         "/outfits/suggestions",
         expected=201,
         json={
-            "items": [jeans["id"], shirt["id"]],
+            "items": [jeans["id"], shirt["id"], sneakers["id"], socks["id"]],
             "occasion": "casual",
             "scheduled_for": day,
             "name": "Weekend look",
@@ -194,7 +196,12 @@ def test_suggestion_dismiss_and_undo(account):
         "Pairs well with the canvas tote",
     )
     assert first["scheduled_for"] == day
-    assert [piece["id"] for piece in first["items"]] == [jeans["id"], shirt["id"]]
+    assert [piece["id"] for piece in first["items"]] == [
+        jeans["id"],
+        shirt["id"],
+        sneakers["id"],
+        socks["id"],
+    ]
     assert first["id"] in {
         outfit["id"]
         for outfit in request(account, "GET", "/outfits", params={"source": "external"})["outfits"]
@@ -210,13 +217,6 @@ def test_suggestion_dismiss_and_undo(account):
             "scheduled_for": day,
         },
     )
-    cards = request(account, "GET", "/suggestions", params={"date": day})
-    first_card = next(card for card in cards if card["outfit_id"] == first["id"])
-    assert {card["outfit_id"] for card in cards} == {first["id"], second["id"]}
-    dismissed = request(
-        account, "POST", f"/suggestions/{first_card['id']}/not-today", json={"comment": "Too warm"}
-    )
-    assert dismissed["status"] == "not_today"
     yesterday = (account.nightly_today - timedelta(days=1)).isoformat()
     older = request(
         account,
@@ -224,11 +224,31 @@ def test_suggestion_dismiss_and_undo(account):
         "/outfits/suggestions",
         expected=201,
         json={
-            "items": [shirt["id"], jeans["id"]],
+            "items": [shirt["id"], jeans["id"], sneakers["id"], socks["id"]],
             "occasion": "casual",
             "scheduled_for": yesterday,
         },
     )
+    assert older["id"] == first["id"]
+    record = request(account, "GET", f"/outfit-records/{first['id']}")
+    assert record["wears"] == []
+    assert [(row["suggested_for"], row["status"]) for row in record["suggested_dates"]] == [
+        (day, "suggested"),
+        (yesterday, "expired"),
+    ]
+    assert {piece["type"]: piece["counts"] for piece in record["pieces"]} == {
+        "t-shirt": True,
+        "jeans": True,
+        "sneakers": True,
+        "socks": False,
+    }
+    cards = request(account, "GET", "/suggestions", params={"date": day})
+    first_card = next(card for card in cards if card["outfit_id"] == first["id"])
+    assert {card["outfit_id"] for card in cards} == {first["id"], second["id"]}
+    dismissed = request(
+        account, "POST", f"/suggestions/{first_card['id']}/not-today", json={"comment": "Too warm"}
+    )
+    assert dismissed["status"] == "not_today"
     history = request(
         account, "GET", "/suggestions", params={"date_from": yesterday, "date_to": day}
     )
@@ -249,7 +269,7 @@ def test_suggestion_dismiss_and_undo(account):
         "/outfits/suggestions",
         expected=201,
         json={
-            "items": [shirt["id"], jeans["id"]],
+            "items": [shirt["id"], jeans["id"], sneakers["id"], socks["id"]],
             "occasion": "casual",
             "scheduled_for": day,
             "style_notes": "Tuck it",
