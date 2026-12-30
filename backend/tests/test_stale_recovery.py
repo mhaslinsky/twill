@@ -379,3 +379,30 @@ class TestRecoverStaleProcessingItemsBackgroundRemoval:
         # off ai_failed_at, and this job never touched AI tagging at all.
         assert updated.ai_failed_at is None
         assert updated.ai_raw_response is None
+
+    @pytest.mark.asyncio
+    async def test_live_job_left_alone(self, db_session: AsyncSession, test_user, monkeypatch):
+        monkeypatch.setattr(worker_module, "Job", self._fake_job_class(JobStatus.in_progress))
+        item = ClothingItem(
+            user_id=test_user.id,
+            type="shirt",
+            image_path="test/live-bg-removal.jpg",
+            status=ItemStatus.processing,
+            processing_kind="background_removal",
+            ai_job_id="fake-job-id",
+            ai_started_at=datetime.now(UTC) - timedelta(hours=2),
+        )
+        db_session.add(item)
+        await db_session.commit()
+        item_id = item.id
+
+        with (
+            patch("app.workers.worker.get_db_session", return_value=db_session),
+            patch.object(db_session, "close", new_callable=AsyncMock),
+        ):
+            await recover_stale_processing_items({"redis": _FAKE_REDIS})
+
+        result = await db_session.execute(select(ClothingItem).where(ClothingItem.id == item_id))
+        updated = result.scalar_one()
+        assert updated.status == ItemStatus.processing
+        assert updated.processing_kind == "background_removal"

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from app.main import app
 from app.models.family import Family
@@ -10,6 +10,7 @@ from app.models.item import ItemHistory
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitSource, UserFeedback
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion, OutfitWear
 from app.models.user import User
+from app.services.item_service import ItemService
 from app.services.studio_service import StudioService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
@@ -602,6 +603,32 @@ async def test_deleting_the_source_template_after_a_swap_keeps_the_logged_occasi
     assert await feed_occasions(client, db_session, studio_user) == ["work"]
 
 
+async def test_a_wear_with_no_worn_copy_shows_the_history_rows_occasion(
+    client, db_session, studio_user, wardrobe_items
+):
+    pieces = [item.id for item in wardrobe_items[:2]]
+    suggestion = await open_suggestion(db_session, studio_user, pieces, "work")
+    wear = OutfitWear(
+        outfit_id=suggestion.outfit_id,
+        user_id=studio_user.id,
+        local_date=get_user_today(studio_user),
+        suggestion_id=suggestion.id,
+    )
+    db_session.add(wear)
+    await db_session.flush()
+    await ItemService(db_session).record_wears(
+        studio_user.id,
+        pieces,
+        wear.local_date,
+        occasion="date",
+        outfit_id=wear.outfit_id,
+        outfit_wear_id=wear.id,
+    )
+    await outfit_occasion(db_session, wear.outfit_id, "sporty")
+
+    assert await feed_occasions(client, db_session, studio_user) == ["date"]
+
+
 async def test_a_wear_with_no_history_rows_shows_the_outfits_occasion(
     client, db_session, studio_user, wardrobe_items
 ):
@@ -611,6 +638,32 @@ async def test_a_wear_with_no_history_rows_shows_the_outfits_occasion(
     await outfit_occasion(db_session, wear.outfit_id, "sporty")
 
     assert await feed_occasions(client, db_session, studio_user) == ["sporty"]
+
+
+async def test_the_feed_reads_the_newest_non_null_occasion_and_breaks_ties_by_id(
+    client, db_session, studio_user, wardrobe_items
+):
+    pieces = [item.id for item in wardrobe_items[:4]]
+    wear = await logged_wear(db_session, studio_user, pieces, get_user_today(studio_user))
+    rows = list(
+        await db_session.scalars(
+            select(ItemHistory.id).where(ItemHistory.outfit_wear_id == wear.id)
+        )
+    )
+    older = datetime(2026, 1, 1, tzinfo=UTC)
+    tied = older + timedelta(hours=1)
+    # Ids ascend in this order, so the oldest non-null row has the highest id.
+    values = [("work", tied), ("date", tied), ("formal", older), (None, tied + timedelta(hours=1))]
+    new_ids = sorted(uuid4() for _ in rows)
+    for row_id, new_id, (occasion, created_at) in zip(rows, new_ids, values, strict=True):
+        await db_session.execute(
+            update(ItemHistory)
+            .where(ItemHistory.id == row_id)
+            .values(id=new_id, occasion=occasion, created_at=created_at)
+        )
+    await db_session.commit()
+
+    assert await feed_occasions(client, db_session, studio_user) == ["date"]
 
 
 @pytest.mark.parametrize(

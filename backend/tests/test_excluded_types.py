@@ -14,11 +14,17 @@ from app.services.item_scorer import score_items
 from app.services.preview_service import PreviewService
 from app.services.recommendation_service import RecommendationService
 from app.services.wear_service import WearService
+from app.utils import garment_vocabulary
 from app.utils.garment_vocabulary import (
     DEFAULT_WASH_INTERVALS,
+    ITEM_ROLE,
+    NEAR_FACE_TYPES,
+    TYPES,
     is_outfit_type,
     is_suggestion_type,
+    render_tagging_prompt,
 )
+from app.utils.prompts import load_prompt
 from app.utils.timezone import get_user_today
 from app.utils.washing import never_washed, wash_interval
 from tests.test_ha_actions import LAUNDRY_DONE, TOKEN, _ha_settings
@@ -44,6 +50,14 @@ async def typed_item(db_session, test_user, kind="robe"):
     item.type = kind
     await db_session.commit()
     return item
+
+
+def test_robe_vocabulary_and_tagging():
+    assert "robe" in TYPES
+    assert ITEM_ROLE["robe"] == "outer_layer"
+    assert "robe" in NEAR_FACE_TYPES
+    assert "robe" in render_tagging_prompt(load_prompt("clothing_analysis"))
+    assert "'robe'" in (ROOT / "frontend/lib/generated/garment-vocabulary.ts").read_text()
 
 
 @pytest.mark.parametrize("kind", ["robe", " RoBe ", "glasses", "underwear"])
@@ -144,6 +158,16 @@ async def test_robe_wear_and_laundry_reset(client, db_session, test_user, kind):
     await db_session.refresh(robe)
     assert (robe.wears_since_wash, robe.needs_wash, robe.manually_needs_wash) == (0, False, False)
     assert robe.wear_count == 3 and robe.last_washed_at is not None
+
+
+def test_shared_rejection_and_existing_type_controls():
+    helper = garment_vocabulary.suggestion_rejection_message
+    assert helper([None, "", "shirt", " RoBe "]) == REJECTION
+    assert helper(["glasses"]) == REJECTION
+    assert helper(["underwear"]) == "Underwear can't be part of an outfit"
+    for kind in (None, "", "unknown", "invalid", "shirt"):
+        assert is_suggestion_type(kind)
+    assert not is_suggestion_type("underwear")
 
 
 async def test_manual_robe_preview(

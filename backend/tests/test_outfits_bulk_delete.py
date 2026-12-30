@@ -95,6 +95,37 @@ class TestBulkDeleteExplicitIds:
 class TestBulkDeleteSelectAll:
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("before_cutover")
+    async def test_deletes_all_matching_filters(
+        self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
+    ):
+        item = _make_item(test_user.id)
+        db_session.add(item)
+        await db_session.flush()
+
+        lookbook = _make_outfit(test_user.id, [item], is_lookbook=True)
+        worn = _make_outfit(test_user.id, [item], is_lookbook=False)
+        db_session.add_all([lookbook, worn])
+        await db_session.commit()
+        await db_session.refresh(lookbook)
+        await db_session.refresh(worn)
+
+        response = await client.post(
+            "/api/v1/outfits/bulk/delete",
+            json={"select_all": True, "filters": {"is_lookbook": True}},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["deleted"] == 1
+        assert data["failed"] == 0
+
+        remaining = await db_session.execute(select(Outfit).where(Outfit.user_id == test_user.id))
+        remaining_ids = {o.id for o in remaining.scalars().all()}
+        assert remaining_ids == {worn.id}
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("before_cutover")
     async def test_select_all_respects_excluded_ids(
         self, client: AsyncClient, test_user, auth_headers, db_session: AsyncSession
     ):

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -128,6 +129,15 @@ async def test_forecast_scoring_uses_explicit_window_averages(weather_service, h
     assert (weather.for_scoring().temperature, weather.for_scoring().feels_like) == expected
 
 
+async def test_forecast_timestamp_is_generation_time(weather_service):
+    before = datetime.utcnow()
+    with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data={"hourly": {}})):
+        weather = await weather_service.get_forecast_weather(
+            40, -74, DailyForecast("2026-03-01", 6, 25, 0, "sunny", 0)
+        )
+    assert before <= weather.timestamp <= datetime.utcnow()
+
+
 async def test_null_current_temperature_raises_weather_error(weather_service, mock_redis):
     payload = {"current": {**SAMPLE_API_RESPONSE["current"], "temperature_2m": None}}
     with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=payload)):
@@ -182,6 +192,24 @@ SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS = {
 }
 
 
+def _make_weather_data(**overrides) -> WeatherData:
+    defaults = {
+        "temperature": 22.5,
+        "feels_like": 21.0,
+        "humidity": 65,
+        "precipitation_chance": 30,
+        "precipitation_mm": 0.0,
+        "wind_speed": 12.3,
+        "condition": "partly cloudy",
+        "condition_code": 2,
+        "is_day": True,
+        "uv_index": 5.0,
+        "timestamp": datetime(2026, 2, 28, 12, 0, 0),
+    }
+    defaults.update(overrides)
+    return WeatherData(**defaults)
+
+
 @pytest.fixture
 def weather_service():
     return WeatherService()
@@ -212,6 +240,15 @@ class TestGetCurrentWeather:
         assert result.is_day is True
 
     @pytest.mark.asyncio
+    async def test_returns_cached_data(self, weather_service, mock_redis):
+        cached = _make_weather_data(temperature=15.0)
+        mock_redis.get.return_value = json.dumps(cached.to_dict())
+
+        result = await weather_service.get_current_weather(40.71, -74.01)
+
+        assert result.temperature == 15.0
+
+    @pytest.mark.asyncio
     async def test_skips_cache_when_disabled(self, weather_service, mock_redis):
         mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
         with patch("httpx.AsyncClient.get", return_value=mock_response):
@@ -230,6 +267,15 @@ class TestGetCurrentWeather:
     ):
         with pytest.raises(ValueError, match=message):
             await weather_service.get_current_weather(latitude, longitude)
+
+    @pytest.mark.asyncio
+    async def test_accepts_coordinates_on_the_bounds(self, weather_service, mock_redis):
+        mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
+        with patch("httpx.AsyncClient.get", return_value=mock_response):
+            north_east = await weather_service.get_current_weather(90.0, 180.0)
+            south_west = await weather_service.get_current_weather(-90.0, -180.0)
+
+        assert north_east.temperature == south_west.temperature == 22.5
 
     @pytest.mark.asyncio
     async def test_unknown_weather_code_reads_unknown(self, weather_service, mock_redis):
@@ -415,6 +461,13 @@ class TestGetCurrentWeatherWindow:
         return result, mock_get
 
     @pytest.mark.asyncio
+    async def test_requests_full_day_of_hourly_temperatures(self, weather_service, mock_redis):
+        _, mock_get = await self._fetch(weather_service, SAMPLE_API_RESPONSE)
+        params = mock_get.call_args[1]["params"]
+        assert "temperature_2m" in params["hourly"]
+        assert params["forecast_hours"] == 24
+
+    @pytest.mark.asyncio
     async def test_morning_window_spans_current_hour_through_evening(
         self, weather_service, mock_redis
     ):
@@ -497,6 +550,21 @@ class TestGetCurrentWeatherWindow:
         result, _ = await self._fetch(weather_service, response_data)
         assert result.window_min == pytest.approx(12.0)
         assert result.window_max == pytest.approx(20.0)
+
+    @pytest.mark.asyncio
+    async def test_late_evening_has_no_window(self, weather_service, mock_redis):
+        temps = [20.0, 12.0] + [10.0] * 22
+        response_data = {
+            "current": {
+                **SAMPLE_API_RESPONSE["current"],
+                "time": "2026-02-28T21:30",
+                "temperature_2m": 19.0,
+            },
+            "hourly": _hourly(21, temps),
+        }
+        result, _ = await self._fetch(weather_service, response_data)
+        assert result.window_min is None
+        assert result.window_max is None
 
     @pytest.mark.asyncio
     async def test_window_never_crosses_midnight(self, weather_service, mock_redis):
@@ -585,6 +653,20 @@ class TestGeocodeLocationName:
 
         assert result == cached == (51.5074, -0.1278, "London, England, UK")
 
+    @pytest.mark.asyncio
+    async def test_uses_cache_without_http(self, weather_service, mock_redis):
+        mock_redis.get.return_value = json.dumps(
+            {"lat": 51.5074, "lon": -0.1278, "display_name": "London, England, UK"}
+        )
+
+        with patch(
+            "httpx.AsyncClient.get", side_effect=AssertionError("must not call HTTP")
+        ) as get:
+            result = await weather_service.geocode_location_name("London")
+
+        assert result == (51.5074, -0.1278, "London, England, UK")
+        get.assert_not_called()
+
 
 class TestGetDailyForecast:
     @pytest.mark.asyncio
@@ -598,6 +680,15 @@ class TestGetDailyForecast:
         assert result[0].temp_max == 18.0
         assert result[0].condition == "sunny"
         assert result[1].condition == "light rain"
+
+    @pytest.mark.asyncio
+    async def test_caps_days_at_16(self, weather_service, mock_redis):
+        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE)
+        with patch("httpx.AsyncClient.get", return_value=mock_response) as mock_get:
+            await weather_service.get_daily_forecast(40.71, -74.01, days=30)
+
+        call_params = mock_get.call_args[1]["params"]
+        assert call_params["forecast_days"] == 16
 
     @pytest.mark.asyncio
     async def test_raises_on_api_error(self, weather_service, mock_redis):
@@ -769,6 +860,10 @@ class TestWearingHoursSettings:
     def test_a_day_that_cannot_form_a_window_is_refused(self, start, end):
         with pytest.raises(ValueError, match="WEARING_DAY_END_HOUR must be later"):
             Settings(_env_file=None, wearing_day_start_hour=start, wearing_day_end_hour=end)
+
+    def test_ten_to_six_is_accepted(self):
+        settings = Settings(_env_file=None, wearing_day_start_hour=10, wearing_day_end_hour=18)
+        assert (settings.wearing_day_start_hour, settings.wearing_day_end_hour) == (10, 18)
 
 
 class TestTomorrowFallbackIsLogged:

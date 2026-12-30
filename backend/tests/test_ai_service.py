@@ -10,6 +10,7 @@ from app.services.ai_service import (
     DESCRIPTION_LANGUAGES,
     AIResponseTruncatedError,
     AIService,
+    ClothingTags,
 )
 from app.utils.locale import SUPPORTED_LOCALES
 
@@ -199,6 +200,18 @@ class TestTagParsing:
         assert tags.primary_color == "black"
         assert tags.material == "denim"
 
+    def test_parse_invalid_type(self):
+        """Test that invalid type returns unknown."""
+        service = AIService()
+        response = """
+        {
+            "type": "invalid_type_xyz",
+            "primary_color": "blue"
+        }
+        """
+        tags = service._parse_tags_from_response(response)
+        assert tags.type == "unknown"
+
     def test_rejected_type_is_kept_as_unrecognized(self):
         service = AIService()
         tags = service._parse_tags_from_response('{"type": " Culottes ", "primary_color": "black"}')
@@ -325,6 +338,39 @@ class TestTagParsing:
         service = AIService()
         tags = service._parse_tags_from_response('{"type": "jacket", "material": "down"}')
         assert tags.material == "down"
+
+
+class TestClothingTags:
+    """Tests for ClothingTags model."""
+
+    def test_default_values(self):
+        """Test default values for ClothingTags."""
+        tags = ClothingTags()
+        assert tags.type == "unknown"
+        assert tags.colors == []
+        assert tags.style == []
+        assert tags.confidence == 0.0
+
+    def test_full_construction(self):
+        """Test constructing ClothingTags with all fields."""
+        tags = ClothingTags(
+            type="jacket",
+            subtype="blazer",
+            primary_color="navy",
+            colors=["navy", "white"],
+            pattern="solid",
+            material="wool",
+            style=["formal", "classic"],
+            formality="formal",
+            season=["fall", "winter"],
+            confidence=0.92,
+            description="A classic navy blazer",
+        )
+        assert tags.type == "jacket"
+        assert tags.subtype == "blazer"
+        assert tags.primary_color == "navy"
+        assert len(tags.colors) == 2
+        assert tags.confidence == 0.92
 
 
 class TestGenerateTextTruncatedResponse:
@@ -458,6 +504,20 @@ class TestEmptyCompletion:
                 }
             ],
         }
+
+    @pytest.mark.asyncio
+    async def test_blank_completion_is_not_treated_as_success(self):
+        service = AIService()
+        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+        mock_response = _mock_response(self._empty_vision_response())
+
+        with patch("httpx.AsyncClient.post", return_value=mock_response):
+            content, error, _ = await service._call_with_fallback(
+                [{"role": "user", "content": "tag this"}], "tags"
+            )
+
+        assert content is None
+        assert isinstance(error, AIResponseTruncatedError)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -744,6 +804,18 @@ class TestReasoningEffort:
                 "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
             }
         )
+
+    @pytest.mark.asyncio
+    async def test_generate_text_includes_default_reasoning_effort(self):
+        service = AIService()
+        mock_response = self._success_response()
+
+        with patch("httpx.AsyncClient.post", return_value=mock_response) as mock_post:
+            await service.generate_text("suggest an outfit")
+
+        assert mock_post.call_count == 1
+        body = mock_post.call_args.kwargs["json"]
+        assert body.get("reasoning_effort") == "none"
 
     @pytest.mark.asyncio
     async def test_generate_text_retries_without_reasoning_effort_after_rejection(self):

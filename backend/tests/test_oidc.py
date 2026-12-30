@@ -103,6 +103,18 @@ class TestValidateOidcIdToken:
 
 
 class TestGetJwkClient:
+    def test_cache_hit_returns_same_instance(self):
+        oidc._jwk_clients.clear()
+        oidc._jwks_cache_times.clear()
+
+        uri = "https://auth.example.com/jwks/"
+        with patch("app.utils.oidc.PyJWKClient") as mock_cls:
+            mock_cls.side_effect = lambda *args, **kwargs: MagicMock()
+            c1 = oidc._get_jwk_client(uri, ca_bundle=None)
+            c2 = oidc._get_jwk_client(uri, ca_bundle=None)
+
+        assert c1 is c2
+
     def test_different_ca_bundles_produce_separate_cache_entries(self):
         oidc._jwk_clients.clear()
         oidc._jwks_cache_times.clear()

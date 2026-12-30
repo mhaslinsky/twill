@@ -14,6 +14,8 @@ from app.models.user import User
 from app.services import recommendation_service
 from app.services.item_scorer import TOP_N, ScoredItem
 from app.services.recommendation_service import (
+    RECOMMENDATION_PROMPT,
+    AIRecommendationError,
     RecommendationService,
     cached_suggestion_fits,
     format_active_hours_weather,
@@ -177,6 +179,16 @@ class TestWeeklyRotation:
         assert call["wear_counts_30_days"] == {items[0].id: 4}
         assert call["weekly_wear_counts"][items[0].id] == 2
 
+    def test_weekly_rotation_floor_breaks_equal_wears_by_id(self):
+        items = [
+            ClothingItem(id=uuid4(), type="jeans", last_worn_at=date(2026, 10, 27))
+            for _ in range(6)
+        ]
+        counts = {item.id: 2 for item in items}
+        service = RecommendationService(MagicMock())
+        kept = service._apply_weekly_wear_cap(items, counts, set())
+        assert {item.id for item in kept} == set(sorted(counts)[:4])
+
 
 @pytest.mark.parametrize(
     ("wear_count", "frequency"),
@@ -248,6 +260,95 @@ class TestGetTimeOfDay:
         assert result == "night"
 
 
+class TestPromptTemplate:
+    def test_prompt_contains_fashion_principles(self):
+        from app.services.recommendation_service import RECOMMENDATION_PROMPT
+
+        prompt = RECOMMENDATION_PROMPT
+        assert "Color coordination" in prompt
+        assert "Monochrome" in prompt
+        assert "Neutral base" in prompt
+        assert "Analogous" in prompt
+        assert "Texture and fabric" in prompt
+        assert "Proportion and silhouette" in prompt
+        assert "Time of day" in prompt
+        assert "Full day" in prompt
+        assert "{time_of_day}" in prompt
+
+    def test_prompt_format_accepts_time_of_day(self):
+        from app.services.recommendation_service import RECOMMENDATION_PROMPT
+
+        formatted = RECOMMENDATION_PROMPT.format(
+            occasion="casual",
+            time_of_day="evening",
+            temperature=22,
+            temperature_unit="C",
+            feels_like=20,
+            condition="clear",
+            precipitation_chance=10,
+            temp_range_text="",
+            preferences_text="",
+            items_text="[1] shirt | blue | cotton",
+            mandatory_items_section="",
+        )
+        assert "evening" in formatted
+        assert "casual" in formatted
+        assert "22" in formatted
+
+    def test_prompt_format_all_time_of_day_values(self):
+        from app.services.recommendation_service import RECOMMENDATION_PROMPT
+
+        for tod in ["morning", "afternoon", "evening", "night", "full day"]:
+            formatted = RECOMMENDATION_PROMPT.format(
+                occasion="work",
+                time_of_day=tod,
+                temperature=15,
+                temperature_unit="C",
+                feels_like=13,
+                condition="cloudy",
+                precipitation_chance=30,
+                temp_range_text="",
+                preferences_text="",
+                items_text="[1] shirt",
+                mandatory_items_section="",
+            )
+            assert tod in formatted
+
+
+class TestPromptTemplateTempRange:
+    def test_empty_formats_cleanly(self):
+        formatted = RECOMMENDATION_PROMPT.format(
+            occasion="casual",
+            time_of_day="evening",
+            temperature=22,
+            temperature_unit="C",
+            feels_like=20,
+            condition="clear",
+            precipitation_chance=10,
+            temp_range_text="",
+            preferences_text="",
+            items_text="[1] shirt",
+            mandatory_items_section="",
+        )
+        assert "Temperature ahead" not in formatted
+
+    def test_non_empty_appears_in_output(self):
+        formatted = RECOMMENDATION_PROMPT.format(
+            occasion="casual",
+            time_of_day="evening",
+            temperature=22,
+            temperature_unit="C",
+            feels_like=20,
+            condition="clear",
+            precipitation_chance=10,
+            temp_range_text="- Temperature ahead ranges from 5.0°C to 30.0°C, a large swing.",
+            preferences_text="",
+            items_text="[1] shirt",
+            mandatory_items_section="",
+        )
+        assert "ranges from 5.0°C to 30.0°C" in formatted
+
+
 class TestTempRangeText:
     @pytest.mark.parametrize(
         "unit,expected", [("fahrenheit", "57 to 68°F"), ("celsius", "14 to 20°C")]
@@ -293,6 +394,10 @@ class TestTempRangeText:
         assert "adaptable layers" in text
         assert "°" not in text
         assert not any(character.isdigit() for character in text)
+
+    def test_degenerate_equal_bounds(self):
+        weather = _weather(temp=20, window_min=20, window_max=20)
+        assert format_temp_range_text(weather) == ""
 
 
 def _fit_prefs(**kwargs) -> UserPreference:
@@ -402,6 +507,18 @@ class TestSuggestRequestTimeOfDay:
             headers=auth_headers,
         )
         assert response.status_code != 422
+
+    @pytest.mark.asyncio
+    async def test_suggest_rejects_invalid_time_of_day(self, client, test_user, auth_headers):
+        response = await client.post(
+            "/api/v1/outfits/suggest",
+            json={
+                "occasion": "casual",
+                "time_of_day": "brunch",
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_suggest_accepts_full_day(self, client, test_user, auth_headers):
@@ -649,6 +766,13 @@ class TestFormatPrefsBody:
         assert "- Body: dress size 8, shoe size 10" in text
 
 
+class TestPromptPreRanking:
+    def test_pre_ranking_hint_present(self):
+        from app.services.recommendation_service import RECOMMENDATION_PROMPT
+
+        assert "pre-ranked" in RECOMMENDATION_PROMPT
+
+
 class TestIncludeItems:
     def test_format_mandatory_items_section(self):
         service = RecommendationService.__new__(RecommendationService)
@@ -889,6 +1013,13 @@ class TestHotDayLegwear:
         )
         assert (items[2].id in kept) is tights_kept
         assert {items[0].id, items[1].id, items[3].id} <= kept
+
+    @pytest.mark.asyncio
+    async def test_an_answer_of_only_tights_is_not_saved_as_an_empty_outfit(
+        self, db_session, test_user
+    ):
+        with pytest.raises(AIRecommendationError):
+            await self._materialize(db_session, test_user, ("tights",), [1], True)
 
     async def _hot_day_outfits(
         self,

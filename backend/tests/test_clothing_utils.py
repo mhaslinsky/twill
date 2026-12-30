@@ -6,6 +6,7 @@ import pytest
 from app.utils.clothing import (
     ITEM_ROLE,
     WardrobeComposition,
+    _slots_for_type,
     canonical_item_order,
     count_composition,
     covered_body_slots,
@@ -14,6 +15,14 @@ from app.utils.clothing import (
     repair_top_layers,
     top_to_wear_under,
 )
+from app.utils.garment_vocabulary import (
+    DEFAULT_WASH_INTERVALS,
+    NEEDS_BASE_TOP_TYPES,
+    ROLES,
+    render_outfit_prompt,
+    render_tagging_prompt,
+)
+from app.utils.prompts import load_prompt
 
 
 def _ids(n):
@@ -35,6 +44,19 @@ def test_removes_duplicate_bottom(second_bottom):
     assert len(result) == 3
 
 
+def test_removes_duplicate_base_top():
+    tshirt_id, polo_id, pants_id = _ids(3)
+    item_type_map = {
+        tshirt_id: "t-shirt",
+        polo_id: "polo",
+        pants_id: "jeans",
+    }
+    result = deduplicate_by_body_slot([tshirt_id, polo_id, pants_id], item_type_map)
+    assert tshirt_id in result
+    assert polo_id not in result
+    assert pants_id in result
+
+
 def test_allows_layering_base_top_plus_mid_layer():
     tshirt_id, cardigan_id, pants_id = _ids(3)
     item_type_map = {
@@ -46,6 +68,17 @@ def test_allows_layering_base_top_plus_mid_layer():
     assert tshirt_id in result
     assert cardigan_id in result
     assert pants_id in result
+    assert len(result) == 3
+
+
+def test_allows_layering_base_top_plus_outer_layer():
+    shirt_id, jacket_id, pants_id = _ids(3)
+    item_type_map = {
+        shirt_id: "shirt",
+        jacket_id: "jacket",
+        pants_id: "pants",
+    }
+    result = deduplicate_by_body_slot([shirt_id, jacket_id, pants_id], item_type_map)
     assert len(result) == 3
 
 
@@ -96,6 +129,19 @@ def test_two_coats_still_keep_only_the_first():
     assert deduplicate_by_body_slot([coat, jacket], item_type_map) == [coat]
 
 
+def test_layerable_top_is_not_added_over_a_dress():
+    dress, shirt = _ids(2)
+    item_type_map = {dress: "dress", shirt: "shirt"}
+    assert deduplicate_by_body_slot([dress, shirt], item_type_map) == [dress]
+
+
+def test_keeps_first_item_per_slot():
+    jeans_id, skirt_id = _ids(2)
+    item_type_map = {jeans_id: "jeans", skirt_id: "skirt"}
+    result = deduplicate_by_body_slot([jeans_id, skirt_id], item_type_map)
+    assert result == [jeans_id]
+
+
 def test_full_body_removes_separate_top_and_bottom():
     dress_id, shirt_id, pants_id, shoes_id = _ids(4)
     item_type_map = {
@@ -137,6 +183,15 @@ def test_no_duplicates_passes_through():
     assert result == ids
 
 
+def test_socks_get_own_slot():
+    socks_id, shoes_id, shirt_id = _ids(3)
+    item_type_map = {socks_id: "socks", shoes_id: "sneakers", shirt_id: "shirt"}
+    result = deduplicate_by_body_slot([socks_id, shoes_id, shirt_id], item_type_map)
+    assert socks_id in result
+    assert shoes_id in result
+    assert len(result) == 3
+
+
 def test_tights_coexist_with_skirt_and_socks_but_only_one_legwear_item():
     skirt, tights, other_tights, socks, shoes = _ids(5)
     item_type_map = {
@@ -154,6 +209,13 @@ def test_tights_coexist_with_dress():
     dress, tights, shoes = _ids(3)
     item_type_map = {dress: "dress", tights: "tights", shoes: "shoes"}
     assert deduplicate_by_body_slot([dress, tights, shoes], item_type_map) == [dress, tights, shoes]
+
+
+def test_overalls_leave_room_for_a_top():
+    overalls, tshirt, heels = _ids(3)
+    item_type_map = {overalls: "overalls", tshirt: "t-shirt", heels: "heels"}
+    result = deduplicate_by_body_slot([overalls, tshirt, heels], item_type_map)
+    assert result == [overalls, tshirt, heels]
 
 
 def test_multiple_accessories_allowed():
@@ -226,6 +288,27 @@ def test_canonical_order_puts_suit_with_the_outer_layers():
     assert canonical_item_order([shoes, suit, shirt], item_type_map) == [shirt, suit, shoes]
 
 
+def test_canonical_order_covers_every_item_role():
+    assert set(ITEM_ROLE.values()) <= set(ROLES)
+
+
+def test_canonical_role_order_is_the_vocabulary_role_order():
+    assert ROLES == (
+        "full_body",
+        "base_top",
+        "mid_layer",
+        "suit",
+        "outer_layer",
+        "bottom",
+        "legwear",
+        "footwear",
+        "socks",
+        "neckwear",
+        "accessory",
+        "underwear",
+    )
+
+
 def test_canonical_item_order_sorts_by_role():
     dress_id, shoes_id, hat_id = _ids(3)
     item_type_map = {
@@ -263,6 +346,11 @@ def test_canonical_order_full_outfit():
     role_order = [ITEM_ROLE.get(item_type_map[iid], "") for iid in result]
     expected_roles = ["base_top", "outer_layer", "bottom", "footwear", "socks"]
     assert role_order == expected_roles
+
+
+def test_canonical_order_empty_list():
+    result = canonical_item_order([], {})
+    assert result == []
 
 
 def test_mandatory_item_overrides_earlier_duplicate():
@@ -365,6 +453,15 @@ def test_count_composition_buckets_by_role():
         ]
     )
     assert c == WardrobeComposition(base_tops=3, layers=8, bottoms=4, full_body=3)
+
+
+def test_count_composition_covers_every_role_in_item_role():
+    c = count_composition([(t, 1) for t in ITEM_ROLE])
+    roles = list(ITEM_ROLE.values())
+    assert c.base_tops == roles.count("base_top")
+    assert c.layers == roles.count("mid_layer")
+    assert c.bottoms == roles.count("bottom")
+    assert c.full_body == roles.count("full_body")
 
 
 def test_remove_legwear_keeps_requested_tights_and_everything_else():
@@ -653,6 +750,28 @@ def test_a_new_bottom_type_is_the_outfits_one_bottom(first, second):
     shirt, kept, dropped = uuid4(), uuid4(), uuid4()
     item_type_map = {shirt: "shirt", kept: first, dropped: second}
     assert deduplicate_by_body_slot([shirt, kept, dropped], item_type_map) == [shirt, kept]
+
+
+def test_overshirt_is_a_mid_layer_with_three_wears_between_washes():
+    assert ITEM_ROLE.get("overshirt") == "mid_layer"
+    assert DEFAULT_WASH_INTERVALS.get("overshirt") == 3
+    assert "overshirt" in NEEDS_BASE_TOP_TYPES
+    assert _slots_for_type("overshirt") == {"mid_layer"}
+    assert count_composition([("overshirt", 2)]) == WardrobeComposition(layers=2)
+
+
+def test_tagger_classifies_shirt_jackets_and_shackets_as_overshirts():
+    prompt = render_tagging_prompt(load_prompt("clothing_analysis"))
+    assert (
+        "Classify shirt jackets, utility overshirts and shackets as overshirt, not shirt or jacket."
+        in prompt
+    )
+
+
+def test_recommendation_prompt_names_overshirt_as_a_middle_layer():
+    prompt = render_outfit_prompt(load_prompt("recommendation"))
+    assert "a vest, cardigan, overshirt" in prompt
+    assert "An overshirt (type overshirt" in prompt
 
 
 def test_overshirt_type_gets_a_thin_base_top():

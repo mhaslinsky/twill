@@ -740,6 +740,46 @@ class TestBulkCreateUploadKeyIdempotency:
 
 class TestBulkCreateSkipAI:
     @pytest.mark.asyncio
+    async def test_skip_ai_marks_items_ready_without_queueing(
+        self, client: AsyncClient, auth_headers
+    ):
+        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
+        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
+            mock_redis = AsyncMock()
+            mock_create_pool.return_value = mock_redis
+            response = await client.post(
+                "/api/v1/items/bulk",
+                files=files,
+                data={"skip_ai": "true"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 201
+        data = response.json()
+        assert data["successful"] == 1, data["results"][0].get("error")
+        assert data["results"][0]["item"]["status"] == "ready"
+        mock_redis.enqueue_job.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_default_queues_ai_tagging(self, client: AsyncClient, auth_headers):
+        files = [("images", ("shirt.jpg", _make_test_image_bytes(), "image/jpeg"))]
+        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
+            mock_redis = AsyncMock()
+            mock_redis.enqueue_job.return_value.job_id = "fake-job-id"
+            mock_create_pool.return_value = mock_redis
+            response = await client.post(
+                "/api/v1/items/bulk",
+                files=files,
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 201
+        data = response.json()
+        assert data["successful"] == 1
+        assert data["results"][0]["item"]["status"] == "processing"
+        mock_redis.enqueue_job.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_default_queues_persists_ai_job_id(
         self, client: AsyncClient, auth_headers, db_session: AsyncSession
     ):
@@ -836,6 +876,26 @@ class TestCancelAnalysis:
         ):
             mock_create_pool.return_value = AsyncMock()
             mock_job_cls.return_value.abort = AsyncMock(side_effect=Exception("job gone"))
+
+            response = await client.post(
+                f"/api/v1/items/{item.id}/cancel-analysis", headers=auth_headers
+            )
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "ready"
+
+    @pytest.mark.asyncio
+    async def test_cancel_still_flips_to_ready_when_abort_times_out(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
+    ):
+        item = await self._create_item(db_session, test_user, ai_job_id="job-789")
+
+        with (
+            patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool,
+            patch("app.api.items.Job") as mock_job_cls,
+        ):
+            mock_create_pool.return_value = AsyncMock()
+            mock_job_cls.return_value.abort = AsyncMock(side_effect=TimeoutError())
 
             response = await client.post(
                 f"/api/v1/items/{item.id}/cancel-analysis", headers=auth_headers
@@ -1470,6 +1530,29 @@ class TestRetryCooldownEndpoint:
         assert body["status"] == "queued"
         assert body["job_id"] == "ready-job-id"
         mock_redis.enqueue_job.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_orphaned_processing_item_never_routed_through_cooldown_claim(
+        self, client: AsyncClient, auth_headers, db_session: AsyncSession, test_user
+    ):
+        # The documented processing+no-job recovery fallthrough (a prior enqueue
+        # silently failed) must also skip the error-only cooldown claim.
+        item = await self._create_item(
+            db_session, test_user, status=ItemStatus.processing, ai_job_id=None
+        )
+        item_id = item.id
+
+        with patch("app.api.items.create_pool", new_callable=AsyncMock) as mock_create_pool:
+            mock_redis = AsyncMock()
+            mock_redis.enqueue_job.return_value.job_id = "recovered-job-id"
+            mock_create_pool.return_value = mock_redis
+
+            response = await client.post(f"/api/v1/items/{item_id}/analyze", headers=auth_headers)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "queued"
+        assert body["job_id"] == "recovered-job-id"
 
     @pytest.mark.asyncio
     async def test_retry_regression_real_failure_then_immediate_retry_blocked(

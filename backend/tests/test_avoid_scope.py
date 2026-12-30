@@ -92,6 +92,10 @@ def test_only_soft_seasons_ask_for_close_depth(season, expected):
     assert ("black and stark white" in rendered) == expected
 
 
+def test_prompt_without_colors_is_unchanged():
+    assert prompt(preferences()) == "\nUSER PREFERENCES:\n- Preferred styles: casual (70%)"
+
+
 def test_item_list_marks_only_liked_items_in_a_near_face_color():
     items = [
         black("t-shirt", favorite=True),
@@ -322,3 +326,22 @@ async def test_buy_check_without_enough_to_score_still_names_the_avoid_color(
     assert result["status"] == "insufficient"
     assert [reason["kind"] for reason in result["minuses"]] == ["avoid_color"]
     assert not provider[0]
+
+
+@pytest.mark.parametrize("row", [False, True])
+async def test_buy_check_input_is_unchanged_without_colors(
+    client,
+    auth_headers,
+    shelf,  # noqa: F811
+    provider,  # noqa: F811
+    db_session,
+    test_user,
+    row,
+):
+    from app.services.buy_check_service import QUESTIONS
+
+    if row:
+        await existing(db_session, test_user, color_favorites=["blue"])
+    await check(client, auth_headers, shelf)
+    assert "color_preferences" not in provider[0][0]["state"]
+    assert provider[0][0]["questions"] == json.loads(json.dumps(QUESTIONS))

@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -9,6 +10,8 @@ from app.models.item import ClothingItem, ItemStatus
 from app.models.user import User
 from app.schemas.item import BulkDeleteRequest, ItemFilter
 from app.services.item_service import ItemService
+from app.utils.garment_vocabulary import TYPES
+from app.utils.item_search import GROUPS, group_of_type, types_in_group
 
 # name: (type, brand, colors, seasons, extra columns)
 CLOSET = {
@@ -130,6 +133,14 @@ async def test_one_word_still_matches_inside_longer_words(db_session, closet):
 )  # fmt: skip
 async def test_season_and_group(db_session, closet, filters, expected):
     assert await _names(db_session, closet, **filters) == expected
+
+
+def test_every_type_belongs_to_exactly_one_group():
+    grouped = Counter(kind for group in GROUPS for kind in types_in_group(group))
+    assert grouped == Counter(TYPES)
+    assert {group_of_type(kind) for kind in TYPES} == set(GROUPS)
+    layers = {"jacket", "coat", "overshirt", "hoodie", "cardigan", "sweater"}
+    assert layers <= set(types_in_group("layers"))
 
 
 async def test_list_endpoint_takes_the_new_filters(client, auth_headers, closet):

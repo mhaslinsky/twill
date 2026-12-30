@@ -204,6 +204,13 @@ def test_a_rule_names_the_piece_that_asks():
     assert broken.asked_by == BOOTS.id
 
 
+def test_cropped_wins_a_clash_with_shorts():
+    outfit = [SHORTS, CROPPED, LOW_SNEAKERS]
+    assert broken_rules([*outfit, socks("crew")], None) == []
+    (broken,) = broken_rules([*outfit, socks("ankle")], None)
+    assert broken.code == "cropped_bottom"
+
+
 def test_unknown_socks_and_no_socks_break_nothing():
     assert broken_rules([CROPPED, BOOTS, socks()], None) == []
     assert broken_rules([CROPPED, BOOTS], None) == []

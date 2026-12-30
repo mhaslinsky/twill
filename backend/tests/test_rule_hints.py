@@ -1,6 +1,7 @@
 """The hints Build gets for a person's own rules, and the pieces that would mend them."""
 
 import pytest
+from sqlalchemy import event
 
 from app.models.item import ItemStatus
 from tests.test_item_rules import HAT, JEANS, _shelve
@@ -144,3 +145,30 @@ class TestHints:
         assert hint["socks"] == hint["fixes"] and hint["fixes"][0]["id"] == str(crew.id)
         await add(chinos, "with", low)
         assert await _hints(client, auth_headers, [chinos.id, low.id]) == []
+
+    async def test_more_rules_and_pieces_cost_no_more_queries(
+        self, client, db_session, async_engine, test_user, auth_headers, add
+    ):
+        async def count(pieces):
+            statements = []
+
+            def note(_connection, _cursor, statement, *_rest):
+                statements.append(statement)
+
+            event.listen(async_engine.sync_engine, "before_cursor_execute", note)
+            try:
+                hints = await _hints(client, auth_headers, [piece.id for piece in pieces])
+            finally:
+                event.remove(async_engine.sync_engine, "before_cursor_execute", note)
+            return len(hints), len(statements)
+
+        tee, jeans, hat, belt, *_ = await _save(
+            db_session, test_user, TEE, JEANS, HAT, {"type": "belt"}, *[JEANS, HAT] * 5
+        )
+        await add(tee, "never", jeans)
+        found, few = await count([tee, jeans])
+        assert found == 1
+        await add(tee, "never", "hat")
+        await add(belt, "with", "scarf")
+        await add(belt, "never", jeans)
+        assert await count([tee, jeans, hat, belt]) == (4, few)

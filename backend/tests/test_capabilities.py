@@ -2,7 +2,11 @@
 guard. Covers the AI-off and AI-on paths and asserts defaults preserve current
 behavior (internal AI on)."""
 
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
+from arq import Retry
 from httpx import AsyncClient
 
 from app.config import Settings
@@ -43,6 +47,14 @@ def test_effective_flag_resolution(internal, vision, text, exp_vision, exp_text)
     assert settings.ai_enabled is (exp_vision or exp_text)
 
 
+def test_defaults_keep_internal_ai_on():
+    settings = Settings()
+    assert settings.ai_internal_enabled is True
+    assert settings.effective_ai_vision_enabled is True
+    assert settings.effective_ai_text_enabled is True
+    assert settings.ai_enabled is True
+
+
 def test_empty_string_env_var_inherits_master(monkeypatch):
     # env_ignore_empty=True: compose :-  default sends "" which must map to None,
     # so the sub-switch inherits the master rather than clamping to True.
@@ -65,6 +77,16 @@ def test_get_ai_service_raises_when_disabled(monkeypatch):
     )
     with pytest.raises(AIDisabledError):
         get_ai_service()
+
+
+def test_get_ai_service_constructs_when_enabled(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.ai_service.get_settings",
+        lambda: Settings(ai_internal_enabled=True),
+    )
+    monkeypatch.setattr("app.services.ai_service._ai_service", None)
+    service = get_ai_service()
+    assert isinstance(service, AIService)
 
 
 # --- /capabilities endpoint -------------------------------------------------
@@ -122,6 +144,13 @@ async def test_ai_health_reports_disabled(client: AsyncClient, monkeypatch):
 # --- require_internal_ai() guard (per-capability) ---------------------------
 
 
+def test_require_internal_ai_passes_when_on(monkeypatch):
+    monkeypatch.setattr("app.services.ai_service.get_settings", lambda: Settings())
+    # Neither call raises when internal AI is on.
+    require_internal_ai("vision")
+    require_internal_ai("text")
+
+
 def test_require_internal_ai_capability_isolation(monkeypatch):
     """vision off + text on: the text guard passes, the vision guard raises."""
     monkeypatch.setattr(
@@ -172,6 +201,59 @@ async def test_tag_item_image_skips_when_vision_disabled(monkeypatch):
     result = await tagging.tag_item_image({}, item_id, "/unused/path.jpg")
     assert result["status"] == "skipped"
     assert marked["id"] == item_id
+
+
+@pytest.mark.asyncio
+async def test_tag_item_image_runs_ai_when_enabled(monkeypatch):
+    """Regression: vision on still reaches the AI path (constructs a client)."""
+    from app.workers import tagging
+
+    monkeypatch.setattr(tagging, "get_settings", lambda: Settings())
+
+    constructed = {"called": False}
+
+    class _StubAI:
+        def __init__(self, *args, **kwargs):
+            constructed["called"] = True
+
+        async def analyze_image(self, path, locale="en"):  # pragma: no cover - not reached
+            raise RuntimeError("stop after construction")
+
+    monkeypatch.setattr(tagging, "AIService", _StubAI)
+
+    async def _err(ctx, item_id, msg):
+        return None
+
+    monkeypatch.setattr(tagging, "update_item_status_to_error", _err)
+
+    # The prefs lookup now runs before the AI client is built, so stub the session
+    # out to let the run reach the AI path at all.
+    class _Result:
+        def scalar_one_or_none(self):
+            return SimpleNamespace(
+                user_id=uuid4(), ai_endpoints=None, image_path=None, is_archived=False
+            )
+
+    class _Session:
+        async def execute(self, *args, **kwargs):
+            return _Result()
+
+        async def commit(self):
+            return None
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(tagging, "get_db_session", lambda ctx: _Session())
+
+    # Missing image short-circuits before construction, so point at this file.
+    # The failure comes back as Retry because attempts remain; what matters here
+    # is that the AI client was built at all.
+    with pytest.raises(Retry):
+        await tagging.tag_item_image({}, str(uuid4()), __file__)
+
+    # It did NOT take the "skipped" branch, it proceeded into the AI path.
+    assert constructed["called"] is True
 
 
 # --- Worker startup: no AI client when fully disabled -----------------------
