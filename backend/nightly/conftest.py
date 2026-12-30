@@ -79,7 +79,19 @@ class AIHandler(BaseHTTPRequestHandler):
             Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
             encoded = base64.b64encode(picture.getvalue()).decode()
             self.respond(
-                {"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]}
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "REFUSED: I cannot make that change"},
+                                    {"inlineData": {"data": encoded}},
+                                ]
+                            },
+                            "finishReason": "STOP",
+                        }
+                    ]
+                }
             )
             return
         content = "{}"

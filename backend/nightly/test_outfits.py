@@ -9,6 +9,17 @@ from test_journeys import account as account
 from test_journeys import add_piece, request
 
 
+def wait_for_preference(account, note):
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    while time.monotonic() < deadline:
+        preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
+        if note in preferences["lines"]:
+            return
+        assert preferences["learning"]["failed"] is False, preferences
+        Event().wait(0.1)
+    pytest.fail(f"The worker did not learn the picture note: {note}")
+
+
 @pytest.mark.local_only
 def test_build_and_save_a_look(account):
     shirt = add_piece(account, "t-shirt")
@@ -91,6 +102,10 @@ def test_rate_a_look_before_and_after_wearing_it(account):
             "items": [shoes["id"], jeans["id"], shirt["id"]],
             "occasion": "casual",
             "name": "Afternoon look",
+            "season": "summer",
+            "formality": "smart-casual",
+            "palette": ["blue", "white"],
+            "notes": "For a lake trip",
         },
     )
     assert (outfit["source"], outfit["name"], outfit["occasion"], outfit["scheduled_for"]) == (
@@ -100,8 +115,18 @@ def test_rate_a_look_before_and_after_wearing_it(account):
         None,
     )
     assert [item["type"] for item in outfit["items"]] == ["t-shirt", "jeans", "sneakers"]
-    assert all(outfit[field] is None for field in ("season", "formality", "palette", "notes"))
+    assert (outfit["season"], outfit["formality"], outfit["palette"], outfit["notes"]) == (
+        "summer",
+        "smart-casual",
+        ["blue", "white"],
+        "For a lake trip",
+    )
     outfit_id = outfit["id"]
+    for field in ("comfort_rating", "style_rating"):
+        refused = account.post(f"/api/v1/outfits/{outfit_id}/feedback", json={field: 4})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["error_code"] == "NOT_WORN"
+    assert request(account, "GET", f"/outfit-records/{outfit_id}")["rating"] is None
     rated = request(account, "PUT", f"/outfits/{outfit_id}/rating", json={"rating": 4})
     assert rated["rating"] == 4
     record = request(account, "GET", f"/outfit-records/{outfit_id}")
@@ -145,12 +170,13 @@ def test_rate_a_look_before_and_after_wearing_it(account):
 def test_draw_choose_and_remove_a_picture(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
+    jacket = add_piece(account, "jacket")
     outfit = request(
         account,
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [shirt["id"], jeans["id"]], "occasion": "casual"},
+        json={"items": [shirt["id"], jeans["id"], jacket["id"]], "occasion": "casual"},
     )
     outfit_id = outfit["id"]
     glasses = add_piece(account, "glasses")
@@ -194,8 +220,9 @@ def test_draw_choose_and_remove_a_picture(account):
         files={"image": ("reference.jpg", photo.getvalue(), "image/jpeg")},
     )
     preview_path = f"/outfits/{outfit_id}/preview"
-    drawn = request(account, "POST", preview_path, json={})
+    drawn = request(account, "POST", preview_path, json={"note": "Stand tall"})
     assert drawn["medium_url"]
+    wait_for_preference(account, "Stand tall")
     [record] = request(account, "GET", "/outfit-records")["outfits"]
     assert record["card_image_choice"] == "automatic"
     assert record["card_image_url"] == drawn["medium_url"]
@@ -229,15 +256,7 @@ def test_draw_choose_and_remove_a_picture(account):
     )
     assert feedback["comment"] == "Good fit"
     assert request(account, "GET", preview_path)["comment"] == "Good fit"
-    deadline = time.monotonic() + HANG_CEILING_SECONDS
-    while time.monotonic() < deadline:
-        preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
-        if "Good fit" in preferences["lines"]:
-            break
-        assert preferences["learning"]["failed"] is False, preferences
-        Event().wait(0.1)
-    else:
-        pytest.fail("The worker did not learn the picture comment")
+    wait_for_preference(account, "Good fit")
     for note in ("", "", " \t\n ", " \t\n "):
         cleared = request(
             account,
