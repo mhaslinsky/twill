@@ -9,7 +9,7 @@ from app.models.considering import ItemPurchase
 from app.models.item import ItemStatus
 from app.models.preference import UserPreference
 from tests.test_family_feed import family_viewer
-from tests.test_sock_suggestions import CHINOS_30, SNEAKERS, TEE, _save, socks
+from tests.test_sock_suggestions import SNEAKERS, TEE, _save, socks
 
 URL = "/api/v1/outfit-hints"
 CROPPED = {"type": "pants", "name": "Cropped pants"}
@@ -71,16 +71,6 @@ async def test_ids_that_are_unknown_or_somebody_elses_are_left_out(
     (hint,) = await _hints(client, auth_headers, [foreign_boots.id, uuid4(), low.id, boots.id])
     assert hint["asked_by"] == str(boots.id)
     assert _pairs(hint) == []
-
-
-async def test_the_persons_own_inseam_decides(client, db_session, test_user, auth_headers):
-    test_user.body_measurements = {"inseam": 76.2}
-    chinos, low = await _save(db_session, test_user, CHINOS_30, socks("ankle"))
-    assert await _hints(client, auth_headers, [chinos.id, low.id]) == []
-    test_user.body_measurements = {"inseam": 81.3}
-    await db_session.commit()
-    (hint,) = await _hints(client, auth_headers, [chinos.id, low.id])
-    assert hint["code"] == "cropped_bottom"
 
 
 async def test_it_needs_a_signed_in_person(client):

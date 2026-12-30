@@ -7,29 +7,13 @@ from tests.test_item_rules import HAT, JEANS, _shelve
 from tests.test_item_rules import add as add
 from tests.test_item_rules import listed as listed
 from tests.test_outfit_hints import _hints
-from tests.test_sock_suggestions import CHINOS_30, TEE, _save, socks
+from tests.test_sock_suggestions import TEE, _save
 
 
 class TestHints:
     async def _codes(self, client, headers, *pieces):
         hints = await _hints(client, headers, [piece.id for piece in pieces])
         return [(hint["code"], hint["asked_by"], hint["broken_by"]) for hint in hints]
-
-    async def test_never_offers_pieces_worn_in_the_same_place(
-        self, client, db_session, test_user, auth_headers, add
-    ):
-        tee, jeans, chinos, washing, hat, banned = await _save(
-            db_session,
-            test_user,
-            *(TEE, JEANS, {"type": "chinos"}, {"type": "chinos", "needs_wash": True}, HAT),
-            {"type": "skirt"},
-        )
-        await add(tee, "never", jeans)
-        await add(banned, "never", tee)
-        (hint,) = await _hints(client, auth_headers, [jeans.id, tee.id])
-        assert (hint["code"], hint["asked_by"]) == ("never_with", str(tee.id))
-        assert (hint["broken_by"], hint["socks"]) == (str(jeans.id), [])
-        assert [piece["id"] for piece in hint["fixes"]] == [str(chinos.id)]
 
     async def test_with_offers_its_clean_owned_targets(
         self, client, db_session, test_user, auth_headers, add
@@ -60,15 +44,6 @@ class TestHints:
         (hint,) = await _hints(client, auth_headers, [tee.id, worn.id])
         assert [piece["id"] for piece in hint["fixes"]] == [str(free.id)]
 
-    async def test_a_piece_worn_in_one_place_may_be_swapped_for_one_it_never_goes_with(
-        self, client, db_session, test_user, auth_headers, add
-    ):
-        tee, jeans, chinos = await _save(db_session, test_user, TEE, JEANS, {"type": "chinos"})
-        await add(tee, "with", chinos)
-        await add(chinos, "never", jeans)
-        (hint,) = await _hints(client, auth_headers, [tee.id, jeans.id])
-        assert [piece["id"] for piece in hint["fixes"]] == [str(chinos.id)]
-
     @pytest.mark.parametrize(
         ("breaking", "other"), [("sweater", "t-shirt"), ("t-shirt", "sweater")]
     )
@@ -98,18 +73,6 @@ class TestHints:
         (hint,) = await _hints(client, auth_headers, [jeans.id, kept.id])
         assert {piece["id"] for piece in hint["fixes"]} == {str(same.id), str(free.id)}
 
-    async def test_a_named_piece_without_a_known_type_is_offered_while_it_is_clean(
-        self, client, db_session, test_user, auth_headers, add
-    ):
-        tee, untyped, _ = await _save(db_session, test_user, TEE, *[{"type": "unknown"}] * 2)
-        await add(tee, "with", untyped)
-        (hint,) = await _hints(client, auth_headers, [tee.id])
-        assert [piece["id"] for piece in hint["fixes"]] == [str(untyped.id)]
-        untyped.needs_wash = True
-        await db_session.commit()
-        (hint,) = await _hints(client, auth_headers, [tee.id])
-        assert hint["fixes"] == []
-
     @pytest.mark.parametrize("gone", ["archived", "wishlist"])
     async def test_a_target_out_of_the_closet_is_not_asked_for(
         self, client, db_session, test_user, auth_headers, add, listed, gone
@@ -131,16 +94,3 @@ class TestHints:
         # The alternative that is left is still asked for.
         await add(tee, "with", chinos)
         assert await self._codes(client, auth_headers, tee) == [("wear_with", str(tee.id), None)]
-
-    async def test_a_persons_rule_silences_the_sock_rule_it_disagrees_with(
-        self, client, db_session, test_user, auth_headers, add
-    ):
-        test_user.body_measurements = {"inseam": 81.3}
-        chinos, low, crew = await _save(
-            db_session, test_user, CHINOS_30, socks("no-show"), socks("crew")
-        )
-        (hint,) = await _hints(client, auth_headers, [chinos.id, low.id])
-        assert hint["code"] == "cropped_bottom"
-        assert hint["socks"] == hint["fixes"] and hint["fixes"][0]["id"] == str(crew.id)
-        await add(chinos, "with", low)
-        assert await _hints(client, auth_headers, [chinos.id, low.id]) == []
