@@ -724,7 +724,7 @@ def test_manage_notification_schedule(server, notification_stub):
                 "notification_time": "07:00",
                 "occasion": "work",
                 "notify": False,
-                "notify_day_before": True,
+                "notify_day_before": False,
             },
         )
         schedule_path = f"{path}/{created['id']}"
@@ -733,7 +733,7 @@ def test_manage_notification_schedule(server, notification_stub):
             "07:00",
             "work",
         )
-        assert created["notify"] is False
+        assert (created["notify"], created["notify_day_before"]) == (False, False)
         updated_setting = request(
             client, "PATCH", setting_path, json={"enabled": False, "priority": 5}
         )
@@ -749,9 +749,11 @@ def test_manage_notification_schedule(server, notification_stub):
                 "notification_time": "09:30",
                 "occasion": "casual",
                 "enabled": False,
+                "notify": True,
                 "notify_day_before": True,
             },
         )
+        assert updated["notify"] is True
         assert (updated["day_of_week"], updated["notification_time"], updated["enabled"]) == (
             2,
             "09:30",

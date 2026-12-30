@@ -201,6 +201,16 @@ async def test_malformed_laundry_modes_rejected(client, test_user, modes):
     assert response.status_code == 422, response.text
 
 
+async def test_patch_without_laundry_modes_preserves_them(client, test_user):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    modes = {"socks": "manual"}
+    saved = await client.patch(PREFERENCES, json={"laundry_modes": modes})
+    assert saved.status_code == 200, saved.text
+    await setting(client, {"socks": 2})
+    loaded = await client.get(PREFERENCES)
+    assert loaded.json()["laundry_modes"] == modes
+
+
 @pytest.mark.parametrize(
     "quantity, interval, home_wears, marked_dirty",
     [(1, None, 1, False), (3, 2, 2, False), (1, None, 1, True)],

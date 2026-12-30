@@ -407,8 +407,9 @@ class TestProcessScheduledNotification:
 
     @pytest.mark.asyncio
     async def test_no_enabled_channels_returns_skipped(
-        self, db_session: AsyncSession, schedule_user: User
+        self, db_session: AsyncSession, schedule_user: User, ntfy_channel
     ):
+        ntfy_channel.enabled = False
         schedule = _make_due_schedule(schedule_user)
         db_session.add(schedule)
         await db_session.commit()
