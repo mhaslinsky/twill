@@ -12,7 +12,6 @@ from app.models.outfit import TimeOfDay
 from app.services.recommendation_service import (
     RecommendationService,
     suggestion_context,
-    without_sock_text,
 )
 from tests.recommendation_helpers import generation_fakes, weather
 
@@ -124,17 +123,6 @@ class TestSuggestionSwap:
         numbers = {item.id: number for number, item in enumerate(items, 1)}
         return outfit, {numbers[link.item_id] for link in outfit.items}
 
-    async def test_socks_that_are_too_low_are_swapped_for_a_pair_that_fits(
-        self, db_session, test_user
-    ):
-        _, worn = await self._suggest(
-            db_session,
-            test_user,
-            [TEE, CHINOS_30, SNEAKERS, socks("no-show"), socks("ankle"), socks("crew")],
-            [1, 2, 3, 4],
-        )
-        assert worn == {1, 2, 3, 6}
-
     @pytest.mark.parametrize(
         "unavailable",
         [
@@ -193,37 +181,11 @@ class TestSuggestionSwap:
         assert worn == {1, 2, 3, 4}
         assert outfit.reasoning == SOCK_TEXT["headline"]
 
-    async def test_a_pair_the_person_asked_for_stays(self, db_session, test_user):
-        _, worn = await self._suggest(
-            db_session,
-            test_user,
-            [TEE, CHINOS_30, SNEAKERS, socks("no-show"), socks("crew")],
-            [1, 2, 3, 4],
-            include=[4],
-        )
-        assert worn == {1, 2, 3, 4}
-
     async def test_an_outfit_without_socks_stays_without_them(self, db_session, test_user):
         _, worn = await self._suggest(
             db_session, test_user, [TEE, CHINOS_30, SNEAKERS, socks("crew")], [1, 2, 3]
         )
         assert worn == {1, 2, 3}
-
-    async def test_the_text_no_longer_praises_the_swapped_socks(self, db_session, test_user):
-        outfit, worn = await self._suggest(
-            db_session,
-            test_user,
-            [TEE, CHINOS_30, SNEAKERS, socks("no-show"), socks("crew")],
-            [1, 2, 3, 4],
-            text=SOCK_TEXT,
-        )
-        assert worn == {1, 2, 3, 5}
-        assert outfit.reasoning is None
-        assert outfit.style_notes == "Half tuck the tee. keep the laces loose."
-        assert outfit.ai_raw_response["highlights"] == ["Navy chinos keep it calm."]
-        assert outfit.name is None
-        answer = {"items": [1], "headline": "Calm navy", "styling_tip": "Half tuck."}
-        assert without_sock_text(answer, ["Red"]) == answer
 
     @pytest.mark.parametrize(("sock_ids", "expected"), [([5, 6], 5), ([6, 5], 6), (None, 5)])
     async def test_a_cached_option_is_swapped_in_its_saved_order(

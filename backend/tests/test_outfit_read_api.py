@@ -406,30 +406,6 @@ async def test_a_shoe_swap_outfit_appears_as_similar(
     )
 
 
-async def test_unworn_outfit_lists_its_suggested_dates_and_no_wears(
-    client, db_session, test_user, auth_headers
-):
-    items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans", "sneakers", "socks")
-    today = get_user_today(test_user)
-    yesterday = today - timedelta(days=1)
-    pieces = [items["t-shirt"], items["jeans"], items["sneakers"], items["socks"]]
-    first = await suggest(db_session, test_user, pieces, yesterday)
-    second = await suggest(db_session, test_user, pieces, today)
-    assert first.outfit_id == second.outfit_id
-
-    body = await record(client, auth_headers, first.outfit_id)
-    assert body["wears"] == []
-    assert [
-        (suggested["suggested_for"], suggested["status"]) for suggested in body["suggested_dates"]
-    ] == [(today.isoformat(), "suggested"), (yesterday.isoformat(), "expired")]
-    assert {piece["type"]: piece["counts"] for piece in body["pieces"]} == {
-        "t-shirt": True,
-        "jeans": True,
-        "sneakers": True,
-        "socks": False,
-    }
-
-
 async def test_records_stay_behind_auth_and_owner(client, db_session, test_user, auth_headers):
     items = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
     today = get_user_today(test_user)

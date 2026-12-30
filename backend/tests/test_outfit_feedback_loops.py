@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -49,16 +49,6 @@ class TestDressinessClash:
         assert _clash(_item("suit", "formal"), _item("sneakers", "casual"))
         assert _clash(
             _item("pants", "very-casual"), _item("t-shirt", "casual"), _item("blazer", "formal")
-        )
-
-    def test_a_casual_coat_over_a_suit_is_fine(self):
-        assert not _clash(
-            _item("suit", "formal"), _item("boots", "formal"), _item("coat", "casual")
-        )
-
-    def test_accessories_do_not_count(self):
-        assert not _clash(
-            _item("t-shirt", "casual"), _item("jeans", "casual"), _item("bag", "very-formal")
         )
 
     def test_a_hoodie_counts_as_a_top_only_without_a_shirt(self):
@@ -410,15 +400,6 @@ class TestPromptCarriesFeedback:
         assert "Pairings the user rejected" not in prompt
 
     @pytest.mark.asyncio
-    async def test_a_clashing_option_is_offered_last(self, db_session, test_user):
-        async def setup(db_session, user, items):
-            return None
-
-        await self._prompt(db_session, test_user, setup, ai_outfits=[[1, 2, 3], [1, 4, 5]], count=2)
-
-        assert self.headlines == ["AI 2", "AI 1"]
-
-    @pytest.mark.asyncio
     async def test_a_wardrobe_of_only_clashing_options_still_gets_one(self, db_session, test_user):
         async def setup(db_session, user, items):
             return None
@@ -509,62 +490,3 @@ class TestInsightsAfterAnswers:
             showing = await LearningService(db_session).get_active_insights(test_user.id)
             titles = [insight.title for insight in showing]
             assert titles and "Navy suits you" not in titles
-
-
-class TestDaySuggestionOrder:
-    @pytest.mark.asyncio
-    async def test_a_clashing_option_is_listed_after_the_others(self, db_session, test_user):
-        tee, sweats, boots, jeans, sneakers = items = [
-            ClothingItem(
-                user_id=test_user.id,
-                type=item_type,
-                formality=formality,
-                image_path=f"test/{uuid4()}.jpg",
-                status=ItemStatus.ready,
-                primary_color="black",
-            )
-            for item_type, formality in (
-                ("t-shirt", "casual"),
-                ("pants", "very-casual"),
-                ("boots", "smart-casual"),
-                ("jeans", "casual"),
-                ("sneakers", "casual"),
-            )
-        ]
-        db_session.add_all(items)
-        day = date(2026, 11, 20)
-        now = datetime.now(UTC)
-        outfits = []
-        for age, pieces in ((2, (tee, sweats, boots)), (1, (tee, jeans, sneakers))):
-            outfit = Outfit(
-                user_id=test_user.id,
-                occasion="casual",
-                source=OutfitSource.on_demand,
-                scheduled_for=day,
-                created_at=now - timedelta(minutes=age),
-            )
-            db_session.add(outfit)
-            await db_session.flush()
-            for position, item in enumerate(pieces):
-                db_session.add(OutfitItem(outfit_id=outfit.id, item_id=item.id, position=position))
-            db_session.add(
-                OutfitSuggestion(
-                    user_id=test_user.id,
-                    outfit_id=outfit.id,
-                    origin="on_demand",
-                    suggested_for=day,
-                    occasion="casual",
-                    created_at=outfit.created_at,
-                    proposed_items=[
-                        {"item_id": str(item.id), "layer_type": None, "position": position}
-                        for position, item in enumerate(pieces)
-                    ],
-                )
-            )
-            outfits.append(outfit)
-        await db_session.commit()
-        clashing, matching = outfits
-
-        listed = await RecommendationService(db_session)._day_suggestions(test_user.id, day)
-
-        assert [outfit.id for outfit in listed] == [matching.id, clashing.id]

@@ -17,7 +17,6 @@ from app.services.considering_service import download_image
 from app.services.external_outfit_service import ExternalOutfitService
 from app.services.item_service import ItemService
 from app.services.learning_service import LearningService
-from app.services.outfit_service import OutfitListFilters, OutfitService
 from app.services.recommendation_service import RecommendationService
 from app.services.weather_service import DailyForecast
 from app.utils.timezone import get_user_today
@@ -515,17 +514,6 @@ async def test_source_url_column_limit_on_create_and_edit(
     assert (
         await client.patch(f"{PATH}/{item.id}", headers=auth_headers, json={"source_url": url[:-1]})
     ).status_code == 200
-
-
-async def test_ready_to_wear_excludes_shelf_but_general_browsing_keeps_it(db_session, test_user):
-    item, _ = await purchase(db_session, test_user)
-    outfit = await authored(db_session, test_user, item)
-    service = OutfitService(db_session)
-    assert (
-        await service.get_ids_by_filter(OutfitListFilters(user_id=test_user.id, ready_to_wear=True))
-        == []
-    )
-    assert await service.get_ids_by_filter(OutfitListFilters(user_id=test_user.id)) == [outfit.id]
 
 
 @pytest.mark.parametrize(

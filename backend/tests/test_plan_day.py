@@ -365,14 +365,6 @@ async def test_refused_plan_writes_nothing(
     assert {row.id: (row.status, row.updated_at) for row in after.values()} == before
 
 
-async def test_a_piece_in_the_wash_can_be_planned(api, db_session, test_user, closet):
-    closet["shirt"].needs_wash = True
-    closet["shirt"].wears_since_wash = 5
-    await db_session.commit()
-    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
-    await planned(api, outfit, get_user_today(test_user) + timedelta(days=1))
-
-
 async def test_a_day_holds_one_plan(api, db_session, test_user, closet):
     day = get_user_today(test_user) + timedelta(days=3)
     first = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])

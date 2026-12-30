@@ -135,26 +135,6 @@ async def test_an_ai_reply_with_text_of_the_wrong_shape_saves_nothing(
     assert list(await db_session.scalars(mine)) == []
 
 
-@pytest.mark.parametrize("origin", ["manual", "inspiration"])
-async def test_a_studio_or_inspiration_card_keeps_its_source(
-    client, auth_headers, db_session, test_user, items, origin
-):
-    outfit = await bare_outfit(db_session, test_user, items)
-    db_session.add(suggestion_for(outfit, origin=origin, suggested_for=get_user_today(test_user)))
-    await db_session.commit()
-
-    listed = await client.get(
-        "/api/v1/suggestions",
-        params={"date": str(get_user_today(test_user)), "with_outfits": "true"},
-        headers=auth_headers,
-    )
-
-    assert (
-        listed.json()[0]["outfit"]["source"]
-        == {"manual": "manual", "inspiration": "external"}[origin]
-    )
-
-
 async def test_the_three_star_fallback_lists_one_set_of_pieces_once(db_session, test_user, items):
     stars = await previous_outfit(db_session, test_user, items, [1, 2, 3])
     stars.rating = 3

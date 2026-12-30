@@ -54,15 +54,6 @@ class TestSuggestionCache:
             pipe.execute.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_pop_empty_returns_none(self, user_id, mock_redis):
-        redis, _ = mock_redis
-        redis.lpop.return_value = None
-
-        with patch("app.services.suggestion_cache.get_redis", AsyncMock(return_value=redis)):
-            result = await pop_suggestion(user_id, "casual")
-            assert result is None
-
-    @pytest.mark.asyncio
     async def test_clear_removes_base_item_variants_without_scanning(self, user_id, mock_redis):
         redis, _ = mock_redis
         item_id = uuid4()

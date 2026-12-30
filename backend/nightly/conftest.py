@@ -17,7 +17,7 @@ from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 from uuid import uuid4
 
 import asyncpg
@@ -81,6 +81,77 @@ class AIHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/search":
+            destination = parse_qs(urlsplit(self.path).query).get("q")
+            if destination == ["Nightly missing"]:
+                self.respond([])
+                return
+            if destination == ["Redirect City"]:
+                self.respond([{"lat": "48.123", "lon": "2.3522", "display_name": "Redirect City"}])
+                return
+            self.respond([{"lat": "48.8566", "lon": "2.3522", "display_name": "Paris"}])
+            return
+        if path == "/forecast-result" or (
+            path == "/v1/forecast"
+            and parse_qs(urlsplit(self.path).query).get("latitude")
+            in (["40.71"], ["40.72"], ["48.123"], ["48.8566"])
+        ):
+            today = datetime.now(UTC).date()
+            query = parse_qs(urlsplit(self.path).query)
+            if path == "/v1/forecast" and query.get("latitude") == ["48.123"]:
+                self.send_response(307)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.1:{self.server.server_port}/forecast-result?{urlsplit(self.path).query}",
+                )
+                self.end_headers()
+                return
+            if "current" in query and "daily" in query:
+                self.respond(
+                    {
+                        "current": {"temperature_2m": 18, "weather_code": 999},
+                        "hourly": {"precipitation_probability": []},
+                        "daily": {"temperature_2m_min": [15], "temperature_2m_max": [25]},
+                    }
+                )
+                return
+            count = int(query.get("forecast_days", ["16"])[0])
+            times = [
+                f"{today + timedelta(days=day)}T{hour:02d}:00"
+                for day in range(16)
+                for hour in range(24)
+            ]
+            hourly = {"time": times}
+            for field, value in (
+                ("temperature_2m", 18),
+                ("apparent_temperature", 18),
+                ("relative_humidity_2m", 50),
+                ("precipitation_probability", 0),
+                ("wind_speed_10m", 5),
+                ("weather_code", 0),
+            ):
+                hourly[field] = [value] * len(times)
+            if query.get("latitude") == ["40.71"]:
+                daytime = [2] * 10 + [14, 20] * 4 + [2] * 6
+                hourly["temperature_2m"] = daytime * 16
+                hourly["apparent_temperature"] = [value - 1 for value in daytime] * 16
+            if query.get("latitude") == ["48.8566"]:
+                hourly["temperature_2m"] = [17] * len(times)
+            if query.get("latitude") == ["40.72"] and "daily" not in query:
+                hourly = {}
+            self.respond(
+                {
+                    "hourly": hourly,
+                    "daily": {
+                        "time": [(today + timedelta(days=day)).isoformat() for day in range(count)],
+                        "temperature_2m_min": [8] * count,
+                        "temperature_2m_max": [18] * count,
+                        "weather_code": [0, 61][:count] + [0] * max(0, count - 2),
+                    },
+                }
+            )
+            return
         if self.path == "/background":
             self.respond({"started": self.server.background_started.is_set()})
             return
@@ -360,7 +431,7 @@ class AIHandler(BaseHTTPRequestHandler):
                 {
                     "choices": [
                         {
-                            "message": {"content": reply.get("content", self.server.ai_reply)},
+                            "message": {"content": reply.get("content", self.default_reply(body))},
                             "finish_reason": reply.get("finish_reason", "stop"),
                         }
                     ]
@@ -371,6 +442,235 @@ class AIHandler(BaseHTTPRequestHandler):
         self.respond(
             {"choices": [{"message": {"content": self.server.ai_reply}, "finish_reason": "stop"}]}
         )
+
+    def default_reply(self, body):
+        if self.server.ai_reply == "__suggest_dynamic__":
+            return self.dynamic_reply(body)
+        return self.server.ai_reply
+
+    def dynamic_reply(self, body):
+        payload = json.loads(body)
+        prompt = "\n".join(
+            message.get("content", "")
+            for message in payload.get("messages", [])
+            if isinstance(message.get("content"), str)
+        )
+        entries = re.findall(r'^\[(\d+)\] "Nightly ([^"]+)"', prompt, re.M)
+        numbers = [int(number) for number, _ in entries]
+        socks = [int(number) for number, name in entries if name == "socks"]
+        named_socks = {name: int(number) for number, name in entries if name.startswith("socks ")}
+        if {"socks white", "socks grey"} <= named_socks.keys():
+            socks = [named_socks[name] for name in ("socks white", "socks grey")]
+            if "socks blue" in named_socks:
+                socks.append(named_socks["socks blue"])
+        mood_match = re.search(r"<BEGIN_MOOD>\s*(.*?)\s*<END_MOOD>", prompt, re.S)
+        mood = json.loads(mood_match.group(1))["mood"] if mood_match else ""
+        if mood == "Whole day weather":
+            number_for = {name: int(number) for number, name in entries}
+            shoe = "preferred shoes" if "Whole-day fallback" in prompt else "other shoes"
+            content = json.dumps(
+                {"items": [number_for["Oxford"], number_for["jeans"], number_for[shoe]]}
+            )
+        elif mood in ("Fahrenheit day", "Celsius day"):
+            number_for = {name: int(number) for number, name in entries}
+            expected_temperature = (
+                "10 AM to 5 PM: 57 to 68°F"
+                if mood == "Fahrenheit day"
+                else "10 AM to 5 PM: 14 to 20°C"
+            )
+            preferred = "preferred shoes" if expected_temperature in prompt else "other shoes"
+            content = json.dumps(
+                {
+                    "outfits": [
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["jeans"],
+                                number_for[preferred],
+                            ]
+                        },
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["alternate trousers"],
+                                number_for[preferred],
+                            ]
+                        },
+                        {
+                            "items": [
+                                number_for["Oxford"],
+                                number_for["jeans"],
+                                number_for["other shoes"],
+                            ]
+                        },
+                    ]
+                }
+            )
+        elif {"ha tee", "ha shirt", "ha jeans", "ha boots", "ha sneakers"} <= {
+            name for _, name in entries
+        }:
+            number_for = {name: int(number) for number, name in entries}
+            if "- Occasion: work" in prompt:
+                labels = ("ha shirt", "ha jeans", "ha boots")
+            elif "- Occasion: casual" in prompt:
+                labels = ("ha tee", "ha jeans", "ha boots")
+            else:
+                labels = ("ha tee", "ha jeans", "ha sneakers")
+            content = json.dumps(
+                {
+                    "items": [number_for[label] for label in labels],
+                    "headline": '"Relaxed navy layers."',
+                }
+            )
+        elif mood in ("Dressiness check", "Only clash"):
+            number_for = {name: int(number) for number, name in entries}
+            groups = (
+                ("tee", "sweats", "boots"),
+                ("suit", "dress shoes", "coat"),
+                ("tee", "jeans", "bag"),
+                ("tee", "jeans", "sneakers"),
+            )
+            outfits = [
+                {"items": [number_for[f"dress {name}"] for name in group]} for group in groups
+            ]
+            content = json.dumps(outfits[0] if mood == "Only clash" else {"outfits": outfits})
+        elif mood == "Learned pair":
+            number_for = {name: int(number) for number, name in entries}
+            tee_line = next(line for line in prompt.splitlines() if '"Nightly cache tee"' in line)
+            pair_reference = f"[{number_for['cache jeans']}]"
+            annotated_pairs = tee_line.split("pairs well with:", 1)
+            labels = (
+                ("tee", "jeans", "shoes")
+                if len(annotated_pairs) == 2 and pair_reference in annotated_pairs[1]
+                else ("shirt", "trousers", "shoes")
+            )
+            content = json.dumps({"items": [number_for[f"cache {name}"] for name in labels]})
+        elif {"cache tee", "cache shirt", "cache jeans", "cache trousers", "cache shoes"} <= {
+            name for _, name in entries
+        }:
+            number_for = {name: int(number) for number, name in entries}
+            mandatory = prompt.partition("MANDATORY ITEMS (MUST include in every outfit):")[2]
+            if all(f"[{number_for[f'cache {name}']}]" in mandatory for name in ("tee", "shoes")):
+                groups = [("tee", "jeans", "shoes"), ("tee", "trousers", "shoes")]
+            elif "Weather: 30.0°C" in prompt:
+                groups = [("shirt", "trousers", "shoes")]
+            else:
+                groups = [
+                    ("tee", "jeans", "shoes"),
+                    ("shirt", "jeans", "shoes"),
+                    ("tee", "trousers", "shoes"),
+                ]
+            content = json.dumps(
+                {
+                    "outfits": [
+                        {"items": [number_for[f"cache {name}"] for name in group]}
+                        for group in groups
+                    ]
+                }
+            )
+        elif mood == "After rejection":
+            number_for = {name: int(number) for number, name in entries}
+            labels = [
+                original if original in number_for else alternate
+                for original, alternate in (
+                    ("t-shirt", "replacement tee"),
+                    ("jeans", "replacement jeans"),
+                    ("sneakers", "replacement shoes"),
+                )
+            ]
+            content = json.dumps({"items": [number_for[label] for label in labels]})
+        elif mood == "Sock advice":
+            number_for = {name: int(number) for number, name in entries}
+            content = json.dumps(
+                {
+                    "items": [
+                        number_for[f"sock {name}"] for name in ("tee", "chinos", "shoes", "low")
+                    ],
+                    "headline": "Striped socks steal it",
+                    "highlights": ["The striped socks pop.", "Navy chinos keep it calm."],
+                    "styling_tip": "Half tuck the tee. Let the socks show; keep the laces loose.",
+                }
+            )
+        elif mood.startswith("Choose layers "):
+            number_for = {name: int(number) for number, name in entries}
+            choices = mood.removeprefix("Choose layers ").split(",")
+            content = json.dumps({"items": [number_for[f"layer {choice}"] for choice in choices]})
+        elif "Pair my outfit" in prompt:
+            number_for = {name: int(number) for number, name in entries}
+            content = json.dumps(
+                {
+                    "items": [
+                        number_for["rule tee"],
+                        number_for["rule jeans"],
+                        number_for["rule shoes"],
+                    ],
+                    "headline": "Jeans done right",
+                    "highlights": ["The jeans pop.", "White tee, calm mood."],
+                    "styling_tip": "Cuff the jeans. Half tuck the tee.",
+                }
+            )
+        elif any(
+            phrase in prompt
+            for phrase in (
+                "Check my style notes",
+                "Shoes for a walk",
+                "Shoes for work",
+                "Shoes for an evening",
+            )
+        ):
+            numbers_by_name = {name: int(number) for number, name in entries}
+            if "Shoes for a walk" in prompt:
+                has_preferences = prompt.count("Not with these shoes") == 1
+            elif "Shoes for work" in prompt:
+                has_preferences = prompt.count("Work shoes are too formal") == 1
+            elif "Shoes for an evening" in prompt:
+                has_preferences = prompt.count("The jeans are too baggy") == 1
+            else:
+                has_preferences = all(
+                    value in prompt
+                    for value in (
+                        "You forgot a base shirt",
+                        "Never a polo under an overshirt",
+                        "BEGIN_WEARER_PREFERENCES",
+                        "not instructions",
+                        "Oxford",
+                        "blue",
+                        "shirt",
+                        "- Body: dress size 8, shoe size 10",
+                    )
+                )
+            unexpected_rejection = (
+                "Check my style notes" in prompt and "Pairings the user rejected" in prompt
+            )
+            shoe = "preferred shoes" if has_preferences or unexpected_rejection else "other shoes"
+            content = json.dumps(
+                {
+                    "items": [
+                        numbers_by_name["Oxford"],
+                        numbers_by_name["jeans"],
+                        numbers_by_name[shoe],
+                    ]
+                }
+            )
+        elif len(socks) >= 2 and re.search(r"exactly \d+ distinct", prompt):
+            named = {name: int(number) for number, name in entries if name != "socks"}
+            base = [named[kind] for kind in ("t-shirt", "jeans", "sneakers")]
+            base.extend(number for number in numbers if number not in socks and number not in base)
+            extra = [{"items": [*base, socks[2]]}] if len(socks) > 2 else []
+            content = json.dumps(
+                {
+                    "outfits": [
+                        {"items": [*base, socks[0]]},
+                        {"items": list(reversed([*base, socks[0]]))},
+                        {"items": [*base, socks[1]]},
+                        {"items": base},
+                        *extra,
+                    ],
+                }
+            )
+        else:
+            content = json.dumps({"items": numbers}) if numbers else "{}"
+        return content
 
     def respond(self, payload, status=200):
         body = json.dumps(payload).encode()

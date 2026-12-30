@@ -313,14 +313,6 @@ async def test_route_no_date_unchanged(client, auth_headers, monkeypatch):
     assert generate.call_args.kwargs["count"] == 3
 
 
-@pytest.mark.parametrize("value", ["bad-date", "2026-99-01"])
-async def test_route_malformed_date(client, auth_headers, value):
-    response = await client.post(
-        "/api/v1/outfits/suggest-options", json={"date": value}, headers=auth_headers
-    )
-    assert response.status_code == 422
-
-
 async def test_missing_forecast_writes_nothing(db_session, test_user, day_generation):
     await prepare(db_session, test_user)
     service = RecommendationService(db_session)

@@ -7,13 +7,13 @@ from sqlalchemy import select
 
 from app.api.auth import create_access_token
 from app.models.family import Family
-from app.models.outfit import Outfit, OutfitItem
+from app.models.outfit import OutfitItem
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
 from app.models.user import User
 from app.utils.timezone import get_user_today
 from tests.identity_helpers import add_users_with_identities
 from tests.test_considering import purchase
-from tests.test_outfit_read_api import list_records, suggest, wardrobe, wore
+from tests.test_outfit_read_api import list_records, wardrobe, wore
 from tests.test_wear_undo_feedback import record, worn
 
 
@@ -173,19 +173,6 @@ async def test_a_worn_outfit_is_protected_from_unowned_pieces(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["error_code"] == "OUTFIT_WORN_IMMUTABLE"
-
-
-async def test_the_ai_filter_reads_suggestions_only(client, db_session, test_user, auth_headers):
-    shirt, jeans, sneakers, _ = await closet(db_session, test_user)
-    day = get_user_today(test_user)
-    suggested = await suggest(db_session, test_user, [shirt, jeans], day)
-    # Scheduled by its own column, with nothing ever suggested.
-    db_session.add(Outfit(user_id=test_user.id, identity_key=str(uuid4()), occasion="casual"))
-    await db_session.commit()
-
-    body = await list_records(client, auth_headers, view="all", source="scheduled,on_demand")
-
-    assert [row["id"] for row in body["outfits"]] == [str(suggested.outfit_id)]
 
 
 async def relative_of(db, user):

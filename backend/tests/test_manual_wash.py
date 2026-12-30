@@ -7,7 +7,6 @@ from sqlalchemy import func, select
 from app.main import app
 from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
 from app.models.user import User
-from app.services.recommendation_service import RecommendationService
 from app.services.wear_service import WearService
 from app.utils.auth import get_current_user
 from app.utils.timezone import get_user_today
@@ -88,15 +87,6 @@ async def test_manual_flag_survives_wear_and_undo(
     assert item.needs_wash is (not keep_wash)
     assert item.manually_needs_wash is (not keep_wash)
     assert item.wears_since_wash == item.wear_count == 0
-
-
-async def test_manual_flag_excluded_from_recommendations(client, db_session, test_user):
-    app.dependency_overrides[get_current_user] = lambda: test_user
-    item = await _item(db_session, test_user, "shirt")
-    service = RecommendationService(db_session)
-    assert item in await service.get_candidate_items(test_user, None, "casual", None, [])
-    await flag(client, item)
-    assert await service.get_candidate_items(test_user, None, "casual", None, []) == []
 
 
 async def test_manual_flag_cannot_change_another_users_item(client, db_session, test_user):

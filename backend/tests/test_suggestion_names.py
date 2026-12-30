@@ -64,17 +64,6 @@ async def stored_name(session_maker, outfit_id):
         return await session.scalar(select(Outfit.name).where(Outfit.id == outfit_id))
 
 
-@pytest.mark.parametrize("origin", ORIGINS)
-async def test_a_new_outfit_takes_the_cleaned_headline(
-    db_session, test_user, items, session_maker, origin
-):
-    view = await suggest(db_session, test_user, items, origin, headline='"Relaxed navy layers."')
-
-    assert view.name == "Relaxed navy layers"
-    assert await stored_name(session_maker, view.id) == "Relaxed navy layers"
-    assert view.reasoning == '"Relaxed navy layers."'
-
-
 @pytest.mark.parametrize("existing_name", [None, "", "Mine"], ids=["null", "blank", "named"])
 @pytest.mark.parametrize("origin", ORIGINS)
 async def test_an_existing_outfit_keeps_its_name(

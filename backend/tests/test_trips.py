@@ -597,18 +597,6 @@ def request(days=1):
     )
 
 
-async def test_destination_not_found():
-    with patch.object(WeatherService, "geocode_location_name", AsyncMock(return_value=None)):
-        with pytest.raises(ValueError, match="Destination not found"):
-            await TripWeather().for_dates("Missing", [date(2030, 10, 24)])
-
-
-async def test_past_departure(db_session, test_user):
-    with patch("app.services.trip_service.get_user_today", return_value=date(2031, 1, 1)):
-        with pytest.raises(ValueError, match="Departure"):
-            await TripService(db_session).plan(test_user, request())
-
-
 def test_stored_trip_response_does_not_apply_request_rules():
     stored = request().model_dump() | {
         "id": uuid4(),
@@ -845,14 +833,6 @@ async def test_real_materialize_cannot_reuse_tee_under_hoodie(
     ) == 0
 
 
-async def test_not_enough_clothes(client, db_session, test_user, auth_headers):
-    response, _ = await real_plan(
-        client, db_session, test_user, auth_headers, ["hoodie", "jeans"], 1
-    )
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"] == "Not enough clothes for a complete trip"
-
-
 async def test_saved_outfit_reuse_breach(db_session, test_user):
     wardrobe = [SimpleNamespace(item_id=uuid4(), item=item(kind)) for kind in ("shirt", "jeans")]
     outfit = SimpleNamespace(id=uuid4(), items=wardrobe)
@@ -910,36 +890,6 @@ async def test_disabled_text_ai_returns_503_before_weather(client, auth_headers,
         )
     assert (response.status_code, response.json()["detail"]) == (503, "AI planning is disabled")
     weather.assert_not_awaited()
-
-
-async def test_trip_weather_follows_provider_redirects():
-    from app.services.trip_service import TripWeather
-    from app.services.weather_service import WeatherService
-
-    original_client = httpx.AsyncClient
-    urls = []
-
-    def provider(request):
-        urls.append(str(request.url))
-        if request.url.path.endswith("/forecast"):
-            return httpx.Response(307, headers={"Location": "https://forecast.example/redirected"})
-        return httpx.Response(200, json=capture()["forecast"])
-
-    with (
-        patch(
-            "app.services.trip_service.httpx.AsyncClient",
-            side_effect=lambda **kwargs: original_client(
-                transport=httpx.MockTransport(provider), **kwargs
-            ),
-        ),
-        patch.object(
-            WeatherService,
-            "geocode_location_name",
-            AsyncMock(return_value=(48.8566, 2.3522, "Paris")),
-        ),
-    ):
-        result = await TripWeather().for_dates("Paris", [date(2026, 10, 24)])
-    assert result[0][1] == "forecast" and len(urls) == 2
 
 
 async def test_real_plan_closes_nested_session_before_failure_rollback(

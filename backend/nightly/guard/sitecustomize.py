@@ -51,12 +51,20 @@ def check_http(request):
         reject((url.host, url.port))
 
 
+def route_place_search(request):
+    url = request.url
+    if (url.host, url.path) == ("nominatim.openstreetmap.org", "/search"):
+        request.url = url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
+
+
 def send(client, request, *args, **kwargs):
+    route_place_search(request)
     check_http(request)
     return original_send(client, request, *args, **kwargs)
 
 
 async def async_send(client, request, *args, **kwargs):
+    route_place_search(request)
     if request.url.host == "openrouter.ai" and request.url.path == "/api/v1/systemone":
         request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ai_port)
     if request.url.host == shop_address and request.url.port == ai_port:

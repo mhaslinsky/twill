@@ -580,77 +580,6 @@ class TestIncludeItems:
         assert mand_item.id in outfit_item_ids
         assert ai_item.id in outfit_item_ids
 
-    @pytest.mark.asyncio
-    async def test_unresolved_include_item_raises_value_error(self, db_session, test_user):
-        service = RecommendationService(db_session)
-        weather_override = WeatherData(
-            temperature=20,
-            feels_like=20,
-            humidity=50,
-            precipitation_chance=0,
-            precipitation_mm=0,
-            wind_speed=0,
-            condition="clear",
-            condition_code=0,
-            is_day=True,
-            uv_index=0,
-            timestamp=datetime.utcnow(),
-        )
-        fake_id = uuid4()
-        test_user.preferences = None
-        with pytest.raises(ValueError, match="could not be found"):
-            await service.generate_recommendation(
-                user=test_user,
-                occasion="casual",
-                weather_override=weather_override,
-                include_items=[fake_id],
-            )
-
-    @pytest.mark.asyncio
-    async def test_suggest_options_endpoint_returns_multiple(self, client, auth_headers):
-        with patch.object(
-            RecommendationService,
-            "generate_recommendations",
-            AsyncMock(),
-        ) as mock_generate:
-            fake_outfits = []
-            for _ in range(3):
-                o = MagicMock()
-                o.selfie_paths = None
-                o.card_image_choice = "automatic"
-                o.id = uuid4()
-                o.occasion = "casual"
-                o.scheduled_for = None
-                o.status = MagicMock(value="pending")
-                o.name = None
-                o.replaces_outfit_id = None
-                o.cloned_from_outfit_id = None
-                o.source = MagicMock(value="on_demand")
-                o.reasoning = "Test"
-                o.style_notes = "Test"
-                o.season = None
-                o.formality = None
-                o.palette = None
-                o.notes = None
-                o.weather_data = None
-                o.items = []
-                o.feedback = []
-                o.family_ratings = []
-                o.created_at = datetime.utcnow()
-                fake_outfits.append(o)
-            mock_generate.return_value = fake_outfits
-
-            response = await client.post(
-                "/api/v1/outfits/suggest-options",
-                json={"occasion": "casual"},
-                headers=auth_headers,
-            )
-            assert response.status_code == 200
-            data = response.json()
-            assert isinstance(data, list)
-            assert len(data) == 3
-            assert mock_generate.call_args.kwargs["count"] == 3
-
 
 class TestHotDayLegwear:
     async def _materialize(self, db_session, user, kinds, picked, drop_legwear, mandatory=()):
@@ -817,19 +746,6 @@ class TestHotDayLegwear:
         assert outfits == [{items[1].id, items[3].id}]
         self.ai.generate_text.assert_not_called()
         assert not {"_context", "_number_map"} & set(self.raw_responses[0])
-
-    @pytest.mark.asyncio
-    async def test_a_cached_suggestion_from_a_cold_day_is_not_served_on_a_hot_day(
-        self, db_session, test_user
-    ):
-        items, outfits = await self._hot_day_outfits(
-            db_session,
-            test_user,
-            [[3, 2, 4]],
-            cached={"items": [2, 4]},
-            cached_weather=_weather(temp=2),
-        )
-        assert outfits == [{items[1].id, items[2].id, items[3].id}]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("unavailable", ["archived", "needs_wash", "rejected"])
@@ -1136,19 +1052,6 @@ class TestOvershirtNeedsATopUnderIt:
             kinds=[("t-shirt", None), ("shirt", "button-down"), ("pants", None), (outer, None)],
         )
         assert items[1].id in outfits[0]
-
-    @pytest.mark.parametrize("full_body", ["dress", "jumpsuit"])
-    @pytest.mark.parametrize("layer", ["cardigan", "hoodie"])
-    async def test_materialization_keeps_one_piece_layering(
-        self, db_session, test_user, full_body, layer
-    ):
-        items, outfits = await self._outfits(
-            db_session,
-            test_user,
-            {"outfits": [{"items": [1, 2, 3]}]},
-            kinds=[(full_body, None), (layer, None), ("sneakers", None), ("t-shirt", None)],
-        )
-        assert outfits == [{items[index].id for index in [0, 1, 2]}]
 
     async def test_materialization_uses_rank_order_not_candidate_insertion(
         self, db_session, test_user

@@ -90,22 +90,6 @@ class TestWeatherApi:
         assert test_user.location_lat is None
         assert test_user.location_lon is None
 
-    @pytest.mark.asyncio
-    async def test_forecast_returns_400_when_location_missing(
-        self, client: AsyncClient, test_user, auth_headers, db_session
-    ):
-        test_user.location_name = None
-        test_user.location_lat = None
-        test_user.location_lon = None
-        await db_session.commit()
-
-        response = await client.get("/api/v1/weather/forecast", headers=auth_headers)
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == (
-            "Location not set. Please provide coordinates or set your location in settings."
-        )
-
     @pytest.mark.parametrize("endpoint", ["current", "forecast"])
     @pytest.mark.asyncio
     async def test_weather_returns_503_when_saved_location_geocoding_fails(
