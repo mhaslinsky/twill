@@ -88,6 +88,22 @@ class AIHandler(BaseHTTPRequestHandler):
                     }
                 )
                 return
+            prompt = payload["contents"][0]["parts"][0]["text"]
+            if '<change_request>\n"Stand tall"\n</change_request>' in prompt:
+                try:
+                    garments = json.loads(
+                        prompt.split("<garment_data>\n", 1)[1].split("\n</garment_data>", 1)[0]
+                    )
+                    valid = (
+                        {piece["type"] for piece in garments} == {"t-shirt", "jeans"}
+                        if isinstance(garments, list)
+                        else garments["type"] == "robe"
+                    )
+                except (IndexError, KeyError, TypeError, ValueError):
+                    valid = False
+                if not valid:
+                    self.send_error(422, "The selected garments did not reach the picture")
+                    return
             picture = BytesIO()
             Image.new("RGB", (80, 120), "blue").save(picture, format="PNG")
             encoded = base64.b64encode(picture.getvalue()).decode()

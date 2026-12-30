@@ -296,13 +296,13 @@ def test_rate_a_look_before_and_after_wearing_it(account):
 def test_draw_choose_and_remove_a_picture(account):
     shirt = add_piece(account, "t-shirt")
     jeans = add_piece(account, "jeans")
-    jacket = add_piece(account, "jacket")
+    robe = add_piece(account, "robe")
     outfit = request(
         account,
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [shirt["id"], jeans["id"], jacket["id"]], "occasion": "casual"},
+        json={"items": [shirt["id"], jeans["id"], robe["id"]], "occasion": "casual"},
     )
     outfit_id = outfit["id"]
     glasses = add_piece(account, "glasses")
@@ -450,7 +450,7 @@ def test_draw_choose_and_remove_a_picture(account):
         "POST",
         "/outfits/studio",
         expected=201,
-        json={"items": [jeans["id"], jacket["id"]], "occasion": "casual"},
+        json={"items": [jeans["id"], robe["id"]], "occasion": "casual"},
     )
     first_redraw = request(
         account,
