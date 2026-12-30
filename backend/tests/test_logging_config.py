@@ -16,10 +16,6 @@ def app_logger():
     return logger
 
 
-def test_log_level_is_case_insensitive():
-    assert Settings(log_level="debug").log_level == "DEBUG"
-
-
 def test_unknown_log_level_is_rejected():
     with pytest.raises(ValidationError):
         Settings(log_level="loud")
@@ -29,7 +25,9 @@ def test_configure_logging_twice_keeps_one_handler(app_logger):
     configure_logging(Settings(log_level="INFO"))
     assert logging.getLogger("app.workers.worker").isEnabledFor(logging.INFO)
     assert len(app_logger.handlers) == 1
-    configure_logging(Settings(log_level="DEBUG"))
+    debug_settings = Settings(log_level="debug")
+    assert debug_settings.log_level == "DEBUG"
+    configure_logging(debug_settings)
 
     assert len(app_logger.handlers) == 1
     assert app_logger.level == logging.DEBUG

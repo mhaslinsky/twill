@@ -38,10 +38,11 @@ async def test_current_readings_are_separate_from_outfit_averages(weather_servic
 
 
 @pytest.mark.parametrize(
-    "current_hour,expected_range,expected_mean", [(14, (20, 23), 21.5), (17, (None, None), None)]
+    "current_hour,expected_range,expected_mean,expected_start",
+    [(7, (10, 23), 15.8, 10), (14, (20, 23), 21.5, 14), (17, (None, None), None, None)],
 )
 async def test_today_only_uses_remaining_hours(
-    weather_service, mock_redis, current_hour, expected_range, expected_mean
+    weather_service, mock_redis, current_hour, expected_range, expected_mean, expected_start
 ):
     payload = {
         "current": {
@@ -51,15 +52,15 @@ async def test_today_only_uses_remaining_hours(
         },
         "hourly": {
             "time": [f"2026-10-29T{hour:02d}:00" for hour in range(24)],
-            "temperature_2m": [1] * 14 + [20, 21, 22, 23] + [2] * 6,
+            "temperature_2m": [1] * 10 + [10] * 4 + [20, 21, 22, 23] + [2] * 6,
         },
     }
     with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=payload)):
         weather = await weather_service.get_current_weather(40, -74, active_hours=(10, 17))
     assert (weather.window_min, weather.window_max) == expected_range
     assert weather.window_temperature == expected_mean
-    if current_hour == 14:
-        assert (weather.window_start_hour, weather.window_end_hour) == (14, 17)
+    if expected_start is not None:
+        assert (weather.window_start_hour, weather.window_end_hour) == (expected_start, 17)
 
 
 @pytest.mark.parametrize("offset", [0, 1])
@@ -245,14 +246,23 @@ class TestGetCurrentWeather:
 
         assert result.temperature == 22.5
 
+    @pytest.mark.parametrize(
+        ("method", "message"),
+        [
+            ("get_current_weather", "Failed to fetch weather"),
+            ("get_daily_forecast", "Failed to fetch forecast"),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_raises_on_api_error(self, weather_service, mock_redis):
+    async def test_weather_and_forecast_report_api_errors(
+        self, weather_service, mock_redis, method, message
+    ):
         with patch(
             "httpx.AsyncClient.get",
             side_effect=httpx.ConnectError("connection refused"),
         ):
-            with pytest.raises(WeatherServiceError, match="Failed to fetch weather"):
-                await weather_service.get_current_weather(40.71, -74.01)
+            with pytest.raises(WeatherServiceError, match=message):
+                await getattr(weather_service, method)(40.71, -74.01)
 
     @pytest.mark.asyncio
     async def test_handles_missing_hourly_precipitation(self, weather_service, mock_redis):
@@ -441,9 +451,19 @@ class TestGeocodeLocationName:
 
 
 class TestGetDailyForecast:
+    @pytest.mark.parametrize(
+        ("payload", "humidity", "wind", "uv", "next_humidity"),
+        [
+            (SAMPLE_FORECAST_RESPONSE, None, None, None, None),
+            (SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS, 40, 12.0, 6.5, 42),
+        ],
+        ids=["missing-daily-fields", "daily-fields"],
+    )
     @pytest.mark.asyncio
-    async def test_returns_forecast_days(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE)
+    async def test_returns_forecast_days(
+        self, weather_service, mock_redis, payload, humidity, wind, uv, next_humidity
+    ):
+        mock_response = _mock_response(json_data=payload)
         with patch("httpx.AsyncClient.get", return_value=mock_response):
             result = await weather_service.get_daily_forecast(40.71, -74.01, days=2)
 
@@ -452,29 +472,10 @@ class TestGetDailyForecast:
         assert result[0].temp_max == 18.0
         assert result[0].condition == "sunny"
         assert result[1].condition == "light rain"
-        assert result[0].humidity is None
-        assert result[0].wind_speed is None
-        assert result[0].uv_index is None
-
-    @pytest.mark.asyncio
-    async def test_raises_on_api_error(self, weather_service, mock_redis):
-        with patch(
-            "httpx.AsyncClient.get",
-            side_effect=httpx.ConnectError("timeout"),
-        ):
-            with pytest.raises(WeatherServiceError, match="Failed to fetch forecast"):
-                await weather_service.get_daily_forecast(40.71, -74.01)
-
-    @pytest.mark.asyncio
-    async def test_parses_humidity_wind_uv(self, weather_service, mock_redis):
-        mock_response = _mock_response(json_data=SAMPLE_FORECAST_RESPONSE_WITH_DAILY_FIELDS)
-        with patch("httpx.AsyncClient.get", return_value=mock_response):
-            result = await weather_service.get_daily_forecast(40.71, -74.01, days=2)
-
-        assert result[0].humidity == 40
-        assert result[0].wind_speed == pytest.approx(12.0)
-        assert result[0].uv_index == pytest.approx(6.5)
-        assert result[1].humidity == 42
+        assert result[0].humidity == humidity
+        assert result[0].wind_speed == wind
+        assert result[0].uv_index == uv
+        assert result[1].humidity == next_humidity
 
 
 class TestGetTomorrowWeather:
@@ -566,27 +567,6 @@ def _route(hourly_response: httpx.Response | Exception):
     return get
 
 
-class TestGetTomorrowWeatherWearingHours:
-    @pytest.mark.asyncio
-    async def test_uses_only_the_wearing_hours(self, weather_service, mock_redis, ten_to_six):
-        hourly = _mock_response(json_data=_tomorrow_hourly())
-        with patch("httpx.AsyncClient.get", side_effect=_route(hourly)) as mock_get:
-            result = await weather_service.get_tomorrow_weather(40.71, -74.01)
-
-        day = TOMORROW_HOURS[10:19]
-        assert result.window_min == pytest.approx(11.0)
-        assert result.window_max == pytest.approx(13.0)
-        assert result.temperature == pytest.approx(round(sum(day) / len(day), 1))
-        assert result.feels_like == pytest.approx(round(sum(day) / len(day) - 1, 1))
-        # The daily range is still reported as the day's range.
-        assert result.temp_min == pytest.approx(12.0)
-        assert result.temp_max == pytest.approx(22.0)
-        hourly_params = mock_get.call_args_list[1][1]["params"]
-        assert hourly_params["hourly"] == ["temperature_2m", "apparent_temperature"]
-        assert hourly_params["forecast_days"] == 10
-        assert hourly_params["past_days"] == 1
-
-
 class TestWearingHoursSettings:
     @pytest.mark.parametrize(("start", "end"), [(18, 10), (10, 10)])
     def test_a_day_that_cannot_form_a_window_is_refused(self, start, end):
@@ -608,29 +588,6 @@ class TestTomorrowFallbackIsLogged:
 
         assert (result.window_min, result.window_max) == (pytest.approx(12.0), pytest.approx(22.0))
         assert "Only 0 wearing hours forecast for 2026-03-01" in caplog.text
-
-
-class TestCurrentWeatherWearingHours:
-    @pytest.mark.asyncio
-    async def test_hours_before_the_day_starts_do_not_count(
-        self, weather_service, mock_redis, ten_to_six
-    ):
-        temps = [2.0, 3.0, 5.0, 11.0, 12.0, 13.0, 13.0, 12.0, 12.0, 11.0, 11.0, 11.5, 10.0]
-        temps += [4.0] * 11
-        response_data = {
-            "current": {
-                **SAMPLE_API_RESPONSE["current"],
-                "time": "2026-02-28T07:30",
-                "temperature_2m": 1.5,
-            },
-            "hourly": _hourly(7, temps),
-        }
-        with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=response_data)):
-            result = await weather_service.get_current_weather(40.71, -74.01, use_cache=False)
-
-        # 10:00 to 18:00 only: the 7 AM reading, 7 to 9 AM and 7 PM on are left out.
-        assert result.window_min == pytest.approx(11.0)
-        assert result.window_max == pytest.approx(13.0)
 
 
 async def test_current_weather_cache_separates_users_hours(weather_service, mock_redis):
@@ -671,11 +628,23 @@ async def test_current_weather_cache_separates_users_hours(weather_service, mock
     assert expiries and all(expiry for expiry in expiries)
 
 
-async def test_tomorrow_user_hours_override_server(weather_service, mock_redis, ten_to_six):
+async def test_tomorrow_uses_server_hours_until_user_hours_override_them(
+    weather_service, mock_redis, ten_to_six
+):
     with patch(
         "httpx.AsyncClient.get", side_effect=_route(_mock_response(json_data=_tomorrow_hourly()))
-    ):
+    ) as mock_get:
+        default = await weather_service.get_tomorrow_weather(40.71, -74.01)
         result = await weather_service.get_tomorrow_weather(40, -74, active_hours=(12, 14))
+    day = TOMORROW_HOURS[10:19]
+    assert (default.window_min, default.window_max) == (11.0, 13.0)
+    assert default.temperature == pytest.approx(round(sum(day) / len(day), 1))
+    assert default.feels_like == pytest.approx(round(sum(day) / len(day) - 1, 1))
+    assert (default.temp_min, default.temp_max) == (12.0, 22.0)
+    hourly_params = mock_get.call_args_list[1][1]["params"]
+    assert hourly_params["hourly"] == ["temperature_2m", "apparent_temperature"]
+    assert hourly_params["forecast_days"] == 10
+    assert hourly_params["past_days"] == 1
     assert (result.window_min, result.window_max) == (12, 13)
     assert result.temperature == 12.5
     assert result.feels_like == 11.5

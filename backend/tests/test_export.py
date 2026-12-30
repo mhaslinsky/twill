@@ -162,30 +162,6 @@ async def test_never_exports_another_users_items(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["ids", "archived_filter", "unknown_filter"])
-async def test_export_rejects_or_excludes_archived_inventory(
-    client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession, scope: str
-):
-    active, archived = await _add(
-        db_session,
-        _item(test_user, "shirt", name="Active shirt"),
-        _item(test_user, "shirt", name="Archived shirt", is_archived=True),
-    )
-    selection = {
-        "ids": {"item_ids": [str(active.id), str(archived.id)]},
-        "archived_filter": {"filters": {"is_archived": True}},
-        "unknown_filter": {"filters": {"is_archvied": True}},
-    }[scope]
-    response = await client.post(URL, json={"format": "json", **selection}, headers=auth_headers)
-    if scope == "unknown_filter":
-        assert response.status_code == 422
-    else:
-        assert response.status_code == 200
-        expected = ["Active shirt"] if scope == "ids" else []
-        assert [item["name"] for item in response.json()["items"]] == expected
-
-
-@pytest.mark.asyncio
 async def test_skill_flattens_material_and_omits_blank_fields(
     client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
 ):
@@ -208,10 +184,10 @@ async def test_skill_flattens_material_and_omits_blank_fields(
 
 
 @pytest.mark.asyncio
-async def test_filters_and_exclusions_require_unambiguous_selection(
+async def test_filters_and_exclusions_require_unambiguous_active_inventory(
     client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
 ):
-    kept, excluded, _, _ = await _add(
+    kept, excluded, _, archived = await _add(
         db_session,
         _item(test_user, "shirt", name="Kept shirt"),
         _item(test_user, "shirt", name="Excluded shirt"),
@@ -239,14 +215,39 @@ async def test_filters_and_exclusions_require_unambiguous_selection(
         headers=auth_headers,
     )
     assert response.status_code == 422
+    for selection, expected in (
+        ({"item_ids": [str(kept.id), str(archived.id)]}, ["Kept shirt"]),
+        ({"filters": {"is_archived": True}}, []),
+    ):
+        response = await client.post(
+            URL, json={"format": "json", **selection}, headers=auth_headers
+        )
+        assert response.status_code == 200
+        assert [item["name"] for item in response.json()["items"]] == expected
+    response = await client.post(
+        URL, json={"format": "json", "filters": {"is_archvied": True}}, headers=auth_headers
+    )
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_profile_is_included_only_when_asked(
     client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
 ):
-    test_user.body_measurements = {"shoe_size": "43", "waist": ""}
-    db_session.add(UserPreference(user_id=test_user.id, color_favorites=["olive"]))
+    test_user.body_measurements = {
+        "shoe_size": "43",
+        "waist": "",
+        "inseam": 81,
+        "dress_size": "M",
+        "height": 180,
+    }
+    db_session.add(
+        UserPreference(
+            user_id=test_user.id,
+            color_favorites=["olive"],
+            style_profile={"casual": 50, "minimal": 80},
+        )
+    )
     await _add(db_session, _item(test_user, "shirt"))
 
     with_profile = await client.post(URL, json={"format": "skill"}, headers=auth_headers)
@@ -260,6 +261,10 @@ async def test_profile_is_included_only_when_asked(
     assert "Favorite colors: olive" in with_profile.text
     assert "shoe size: 43" in with_profile.text
     assert "waist" not in with_profile.text
+    assert "height: 180cm" in with_profile.text
+    assert "inseam: 81cm" in with_profile.text
+    assert "dress size: M" in with_profile.text
+    assert "Preferred styles: minimal\n" in with_profile.text
     assert "olive" not in without_profile.text
     assert "shoe size" not in without_profile.text
     assert "profile" not in json.loads(as_json.text)
@@ -370,22 +375,3 @@ async def test_skill_marks_inventory_as_data_and_flattens_free_text(
     note = next(line for line in body.splitlines() if "Notes:" in line)
     assert len(note) < 1100
     assert note.endswith("…")
-
-
-@pytest.mark.asyncio
-async def test_profile_lists_every_measurement_with_units_and_only_real_style_leanings(
-    client: AsyncClient, test_user: User, auth_headers, db_session: AsyncSession
-):
-    test_user.body_measurements = {"inseam": 81, "dress_size": "M", "height": 180}
-    db_session.add(
-        UserPreference(user_id=test_user.id, style_profile={"casual": 50, "minimal": 80})
-    )
-    await _add(db_session, _item(test_user, "shirt"))
-
-    body = (await client.post(URL, json={"format": "skill"}, headers=auth_headers)).text
-
-    assert "height: 180cm" in body
-    assert "inseam: 81cm" in body
-    assert "dress size: M" in body
-    assert "Preferred styles: minimal" in body
-    assert "Preferred styles: minimal\n" in body

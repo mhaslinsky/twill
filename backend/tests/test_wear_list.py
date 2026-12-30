@@ -431,19 +431,6 @@ async def test_a_chosen_ai_picture_keeps_winning_over_every_photo(
         assert reply["card_image_url"] is None
 
 
-async def test_an_outfit_without_a_photo_has_no_picture(
-    client, db_session, test_user, auth_headers
-):
-    shirt, jeans, _, _ = await closet(db_session, test_user)
-    outfit = await record(db_session, test_user, [shirt, jeans])
-    await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
-    await db_session.commit()
-
-    reply = (await wears(client, auth_headers))["wears"][0]["outfit"]
-
-    assert (reply["card_image_url"], reply["other_day_photo_url"]) == (None, None)
-
-
 async def test_a_photo_of_no_day_stands_only_for_the_day_it_was_added(
     client, db_session, test_user, auth_headers
 ):
@@ -465,16 +452,18 @@ async def test_a_photo_of_no_day_stands_only_for_the_day_it_was_added(
     assert "evening.jpg" in later["outfit"]["other_day_photo_url"]
 
 
-async def test_another_persons_photo_of_the_outfit_is_never_shown(
+async def test_no_photo_or_another_persons_photo_is_shown(
     client, db_session, test_user, auth_headers
 ):
     shirt, jeans, _, _ = await closet(db_session, test_user)
     outfit = await record(db_session, test_user, [shirt, jeans])
-    other, _ = await relative_of(db_session, test_user)
-    db_session.add(stored_photo(outfit, other, "theirs"))
     await worn(db_session, outfit, get_user_today(test_user), [shirt, jeans])
     await db_session.commit()
-
     reply = (await wears(client, auth_headers))["wears"][0]["outfit"]
+    assert (reply["card_image_url"], reply["other_day_photo_url"]) == (None, None)
 
+    other, _ = await relative_of(db_session, test_user)
+    db_session.add(stored_photo(outfit, other, "theirs"))
+    await db_session.commit()
+    reply = (await wears(client, auth_headers))["wears"][0]["outfit"]
     assert (reply["card_image_url"], reply["other_day_photo_url"]) == (None, None)
