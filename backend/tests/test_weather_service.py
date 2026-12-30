@@ -232,39 +232,6 @@ class TestGetCurrentWeather:
         assert result.condition_code == 999
 
     @pytest.mark.asyncio
-    async def test_nearby_coordinates_read_back_every_cached_field(
-        self, weather_service, mock_redis
-    ):
-        stored = {}
-        expiries = []
-        mock_redis.get.side_effect = lambda key: stored.get(key)
-
-        def record_set(key, value, **kwargs):
-            stored[key] = value
-            expiries.append(kwargs.get("ex"))
-
-        mock_redis.set.side_effect = record_set
-        response_data = {
-            "current": {**SAMPLE_API_RESPONSE["current"], "time": "2026-02-28T07:00"},
-            "hourly": {
-                "time": [f"2026-02-28T{hour:02d}:00" for hour in range(24)],
-                "temperature_2m": [float(hour) for hour in range(24)],
-                "apparent_temperature": [float(hour - 1) for hour in range(24)],
-            },
-            "daily": {"temperature_2m_max": [25.0], "temperature_2m_min": [15.0]},
-        }
-        with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=response_data)):
-            fetched = await weather_service.get_current_weather(
-                40.7142, -74.0059, active_hours=(10, 17)
-            )
-        with patch("httpx.AsyncClient.get", side_effect=AssertionError("must not call HTTP")):
-            cached = await weather_service.get_current_weather(40.71, -74.01, active_hours=(10, 17))
-
-        assert fetched.temp_min is not None and fetched.window_min is not None
-        assert cached == fetched
-        assert expiries and all(expiry for expiry in expiries)
-
-    @pytest.mark.asyncio
     async def test_fetches_when_redis_is_unavailable(self, weather_service):
         mock_response = _mock_response(json_data=SAMPLE_API_RESPONSE)
         with (
@@ -668,8 +635,14 @@ class TestCurrentWeatherWearingHours:
 
 async def test_current_weather_cache_separates_users_hours(weather_service, mock_redis):
     stored = {}
+    expiries = []
     mock_redis.get.side_effect = lambda key: stored.get(key)
-    mock_redis.set.side_effect = lambda key, value, **kwargs: stored.update({key: value})
+
+    def record_set(key, value, **kwargs):
+        stored[key] = value
+        expiries.append(kwargs.get("ex"))
+
+    mock_redis.set.side_effect = record_set
     response = {
         "current": {**SAMPLE_API_RESPONSE["current"], "time": "2026-02-28T07:00"},
         "hourly": {
@@ -677,11 +650,12 @@ async def test_current_weather_cache_separates_users_hours(weather_service, mock
             "temperature_2m": [float(hour) for hour in range(24)],
             "apparent_temperature": [float(hour - 1) for hour in range(24)],
         },
+        "daily": {"temperature_2m_max": [25.0], "temperature_2m_min": [15.0]},
     }
     with patch("httpx.AsyncClient.get", return_value=_mock_response(json_data=response)) as request:
-        early = await weather_service.get_current_weather(40, -74, active_hours=(10, 17))
-        late = await weather_service.get_current_weather(40, -74, active_hours=(18, 23))
-        cached = await weather_service.get_current_weather(40, -74, active_hours=(10, 17))
+        early = await weather_service.get_current_weather(40.7142, -74.0059, active_hours=(10, 17))
+        late = await weather_service.get_current_weather(40.7142, -74.0059, active_hours=(18, 23))
+        cached = await weather_service.get_current_weather(40.71, -74.01, active_hours=(10, 17))
     assert (
         early.window_min,
         early.window_max,
@@ -690,8 +664,11 @@ async def test_current_weather_cache_separates_users_hours(weather_service, mock
     ) == (10, 17, 13.5, 12.5)
     assert (early.temperature, early.feels_like) == (22.5, 21.0)
     assert (late.window_min, late.window_max) == (18, 23)
+    assert early.temp_min is not None and early.window_min is not None
+    assert cached == early
     assert cached.to_dict() == early.to_dict()
     assert request.call_count == 2
+    assert expiries and all(expiry for expiry in expiries)
 
 
 async def test_tomorrow_user_hours_override_server(weather_service, mock_redis, ten_to_six):

@@ -338,16 +338,23 @@ class TestAppLinks:
 
 
 class TestEmailProviderSettings:
-    def test_reads_smtp_config_from_settings(self, monkeypatch):
+    @pytest.mark.parametrize("explicit", [False, True], ids=["defaults", "explicit"])
+    def test_reads_smtp_config_from_settings(self, monkeypatch, explicit):
         settings = Settings(
             _env_file=None,
             smtp_host="smtp.example.com",
-            smtp_port=2525,
             smtp_user="mailer",
-            smtp_password="secret",
-            smtp_use_tls=False,
-            smtp_from_name="Closet",
-            smtp_from_email="closet@example.com",
+            **(
+                {
+                    "smtp_port": 2525,
+                    "smtp_password": "secret",
+                    "smtp_use_tls": False,
+                    "smtp_from_name": "Closet",
+                    "smtp_from_email": "closet@example.com",
+                }
+                if explicit
+                else {}
+            ),
         )
         monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
 
@@ -355,22 +362,13 @@ class TestEmailProviderSettings:
 
         assert provider.is_configured()
         assert provider.smtp_host == "smtp.example.com"
-        assert provider.smtp_port == 2525
         assert provider.smtp_user == "mailer"
-        assert provider.smtp_password == "secret"
-        assert provider.smtp_use_tls is False
-        assert provider.from_name == "Closet"
-        assert provider.from_email == "closet@example.com"
-
-    def test_from_email_falls_back_to_smtp_user(self, monkeypatch):
-        settings = Settings(_env_file=None, smtp_host="smtp.example.com", smtp_user="mailer")
-        monkeypatch.setattr("app.services.notification_providers.get_settings", lambda: settings)
-
-        provider = EmailProvider(EmailConfig(address="to@example.com"))
-
-        assert provider.smtp_use_tls is True
-        assert provider.from_name == "Twill"
-        assert provider.from_email == "mailer"
+        if explicit:
+            assert provider.smtp_port == 2525
+            assert provider.smtp_password == "secret"
+        assert provider.smtp_use_tls is (not explicit)
+        assert provider.from_name == ("Closet" if explicit else "Twill")
+        assert provider.from_email == ("closet@example.com" if explicit else "mailer")
 
     def test_unconfigured_without_smtp_host(self, monkeypatch):
         settings = Settings(_env_file=None)
@@ -1394,14 +1392,10 @@ async def test_schedule_notify_round_trip(client, test_user, auth_headers):
     )
     assert default.status_code == 201
     assert default.json()["notify"] is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("notify", [None, "invalid"])
-async def test_schedule_rejects_invalid_notify(client, test_user, auth_headers, notify):
-    response = await client.post(
-        "/api/v1/notifications/schedules",
-        headers=auth_headers,
-        json={"day_of_week": 5, "notification_time": "20:00", "notify": notify},
-    )
-    assert response.status_code == 422
+    for notify in (None, "invalid"):
+        response = await client.post(
+            "/api/v1/notifications/schedules",
+            headers=auth_headers,
+            json={"day_of_week": 5, "notification_time": "20:00", "notify": notify},
+        )
+        assert response.status_code == 422
