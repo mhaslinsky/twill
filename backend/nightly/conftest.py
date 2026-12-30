@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import socket
@@ -10,6 +11,8 @@ import tempfile
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from email.parser import BytesParser
+from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -118,6 +121,33 @@ class AIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/face":
+            self.server.face_enabled = json.loads(body)["enabled"]
+            self.respond({"ok": True})
+            return
+        if self.path == "/api/remove-background":
+            if not self.server.face_enabled:
+                self.send_error(503, "No face mask selected")
+                return
+            header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
+            message = BytesParser(policy=default).parsebytes(header + body)
+            part = next(
+                part
+                for part in message.iter_parts()
+                if part.get_param("name", header="content-disposition") == "file"
+            )
+            source = Image.open(BytesIO(part.get_payload(decode=True))).convert("RGBA")
+            with Image.open(BACKEND / "tests/fixtures/preview-person-mask.png") as mask:
+                source.putalpha(mask.resize(source.size, Image.Resampling.BILINEAR))
+            result = BytesIO()
+            source.save(result, format="PNG")
+            data = result.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/picture":
             config = json.loads(body)
             self.server.picture_reply = config.get("reply")
@@ -156,10 +186,22 @@ class AIHandler(BaseHTTPRequestHandler):
             return
         elif self.path.startswith("/v1beta/models/"):
             payload = json.loads(body)
+            images = []
+            for part in payload["contents"][0]["parts"][1:]:
+                raw = base64.b64decode(part["inlineData"]["data"])
+                with Image.open(BytesIO(raw)) as picture:
+                    images.append(
+                        {
+                            "sha256": hashlib.sha256(raw).hexdigest(),
+                            "size": picture.size,
+                            "pixel": picture.convert("RGB").getpixel((0, 0)),
+                        }
+                    )
             self.server.picture_requests.append(
                 {
                     "prompt": payload["contents"][0]["parts"][0]["text"],
                     "modalities": payload.get("generationConfig", {}).get("responseModalities"),
+                    "images": images,
                 }
             )
             if self.server.picture_reply is not None:
@@ -315,6 +357,7 @@ def server():
         stub.picture_requests = []
         stub.picture_reply = None
         stub.picture_text = None
+        stub.face_enabled = False
         stub.ai_release = threading.Event()
         stub.ai_release.set()
         stub_address = f"http://127.0.0.1:{stub.server_port}"
@@ -346,6 +389,8 @@ def server():
             "AI_IMAGE_MODEL": "nightly",
             "AI_PREVIEW_MODEL": "nightly",
             "AI_API_KEY": "nightly",
+            "BG_REMOVAL_PROVIDER": "http",
+            "BG_REMOVAL_URL": stub_address,
             "MAX_BULK_ACTION_COUNT": str(NIGHTLY_BULK_LIMIT),
             "SMTP_HOST": "127.0.0.1",
             "SMTP_PORT": str(mail.server_address[1]),
