@@ -89,7 +89,9 @@ class AIHandler(BaseHTTPRequestHandler):
                 )
                 return
             prompt = payload["contents"][0]["parts"][0]["text"]
-            dressed_start = '"size": "58x88"' in prompt
+            dressed_start = (
+                '"size": "58x88"' in prompt and getattr(self.server, "dressed_runs", 0) < 2
+            )
             dressed_finish = getattr(self.server, "dressed_pending", False)
             if dressed_start or dressed_finish:
                 if dressed_start:
@@ -125,6 +127,7 @@ class AIHandler(BaseHTTPRequestHandler):
                     valid = valid and underwear in prompt
                 else:
                     self.server.dressed_pending = False
+                    self.server.dressed_runs = getattr(self.server, "dressed_runs", 0) + 1
                     valid = (
                         "Follow them here for expression, gaze and framing" in prompt
                         and "The stance above wins over any wish about pose." in prompt
@@ -192,13 +195,14 @@ class AIHandler(BaseHTTPRequestHandler):
                 except (ValueError, TypeError):
                     continue
                 if isinstance(note, dict) and "note_kind" in note:
+                    shirt_setting = note["note"] == "Keep every shirt untucked"
                     plan = json.dumps(
                         {
-                            "add": [note["note"]],
+                            "add": [] if shirt_setting else [note["note"]],
                             "change": [],
                             "drop": [],
                             "restore": [],
-                            "shirts": None,
+                            "shirts": "untucked" if shirt_setting else None,
                         }
                     )
                     content = f"```json\n{plan}\n```"

@@ -583,3 +583,36 @@ def test_draw_with_a_dressed_reference_and_preferences(account):
     layered_picture = request(account, "POST", f"/outfits/{layered['id']}/preview", json={})
     assert layered_picture["image_url"]
     wait_for_picture_calls(account, layered["id"])
+
+    preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
+    request(
+        account,
+        "PATCH",
+        "/users/me/preferences",
+        json={
+            "preview_preferences": {
+                "lines": [],
+                "tuck": "outfit",
+                "pose": preferences["pose"],
+                "rev": preferences["rev"],
+            }
+        },
+    )
+    request(
+        account,
+        "POST",
+        f"/outfits/{layered['id']}/preview?regenerate=true",
+        json={"note": "Keep every shirt untucked"},
+    )
+    deadline = time.monotonic() + HANG_CEILING_SECONDS
+    while time.monotonic() < deadline:
+        preferences = request(account, "GET", "/users/me/preferences")["preview_preferences"]
+        assert preferences["learning"]["failed"] is False, preferences
+        if not preferences["learning"]["waiting"]:
+            assert preferences["tuck"] == "untucked", preferences
+            break
+        Event().wait(0.1)
+    else:
+        pytest.fail("The worker did not learn the shirt preference")
+    assert preferences["lines"] == []
+    assert preferences["learning"]["added"] == 0
