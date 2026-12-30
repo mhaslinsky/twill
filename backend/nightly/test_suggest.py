@@ -504,13 +504,13 @@ def test_weather_change_refreshes_cached_suggestions(account):
             account, "PATCH", f"/items/{item['id']}", json={"name": f"Nightly cache {label}"}
         )["id"]
 
-    def suggest(temperature):
+    def suggest(temperature, occasion="casual"):
         return request(
             account,
             "POST",
             "/outfits/suggest",
             json={
-                "occasion": "casual",
+                "occasion": occasion,
                 "weather_override": {"temperature": temperature, "condition": "clear"},
             },
         )
@@ -540,6 +540,41 @@ def test_weather_change_refreshes_cached_suggestions(account):
         hot["id"],
     }
     assert manual["id"] not in {outfit["id"] for outfit in filtered["outfits"]}
+    request(account, "POST", f"/suggestions/{first['suggestion_id']}/skip")
+    formal = suggest(12, "formal")
+    assert formal["id"] == first["id"]
+    formal_card = next(
+        card
+        for card in request(
+            account,
+            "GET",
+            "/suggestions",
+            params={
+                "date_from": account.nightly_today.isoformat(),
+                "date_to": account.nightly_today.isoformat(),
+            },
+        )
+        if card["id"] == formal["suggestion_id"]
+    )
+    assert formal_card["occasion"] == "formal"
+    request(account, "POST", f"/outfits/{formal['id']}/skip")
+    after_skip = request(
+        account,
+        "GET",
+        "/suggestions",
+        params={
+            "date_from": account.nightly_today.isoformat(),
+            "date_to": account.nightly_today.isoformat(),
+        },
+    )
+    assert (
+        next(card for card in after_skip if card["id"] == formal["suggestion_id"])["status"]
+        == "skipped"
+    )
+    formal_again = suggest(12, "formal")
+    assert {piece["id"] for piece in formal_again["items"]} == {
+        pieces[name] for name in ("tee", "jeans", "shoes")
+    }
     for days_ago in (2, 1):
         request(
             account,
