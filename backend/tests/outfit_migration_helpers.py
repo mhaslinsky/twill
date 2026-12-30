@@ -9,7 +9,6 @@ from sqlalchemy import text
 
 from app.models.outfit import Outfit, OutfitItem, OutfitSource
 from app.models.user import User
-from app.services.outfit_migration import Step
 from tests.identity_helpers import add_users_with_identities
 
 CREATED = datetime(2026, 1, 1, tzinfo=UTC)
@@ -56,10 +55,6 @@ def write_file(root: Path, path: str, content: bytes = b"photo") -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(content)
     return target
-
-
-def step(run) -> Step:
-    return Step("test", "test step", run)
 
 
 async def table_contents(async_engine) -> dict[str, list[str]]:

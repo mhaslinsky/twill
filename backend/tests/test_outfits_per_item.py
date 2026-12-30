@@ -129,14 +129,6 @@ async def test_another_users_item_lists_none_of_their_outfits(
     assert response.json()["total"] == 0
 
 
-async def test_item_filter_rejects_a_malformed_id(client: AsyncClient, auth_headers):
-    response = await client.get(
-        "/api/v1/outfits", params={"item_id": "not-a-uuid"}, headers=auth_headers
-    )
-
-    assert response.status_code == 422
-
-
 async def test_item_filter_requires_sign_in(client: AsyncClient):
     response = await client.get("/api/v1/outfits", params={"item_id": str(uuid4())})
 

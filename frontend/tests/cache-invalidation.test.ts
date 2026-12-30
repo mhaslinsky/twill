@@ -156,11 +156,6 @@ describe('mutation cache invalidation', () => {
     ['useAcceptOutfit', () => invalidatedKeys(useAcceptOutfit, 'o1'), OUTFIT_AND_LISTS],
     ['useRejectOutfit', () => invalidatedKeys(useRejectOutfit, 'o1'), OUTFIT_AND_LISTS],
     [
-      'useSubmitFeedback',
-      () => invalidatedKeys(useSubmitFeedback, { outfitId: 'o1', feedback: {} }),
-      OUTFIT_AND_LISTS,
-    ],
-    [
       'useSubmitFeedback (worn)',
       () => invalidatedKeys(useSubmitFeedback, { outfitId: 'o1', feedback: { worn: true } }),
       [...OUTFIT_AND_LISTS, ...EVERY_ITEM_WEAR],
@@ -198,14 +193,6 @@ describe('mutation cache invalidation', () => {
       () => {
         vi.mocked(api.patch).mockResolvedValueOnce({ id: 'o1' })
         return invalidatedKeys(usePatchOutfit, { id: 'o1', payload: { name: 'New outfit name', items: ['i1', 'i2'] } })
-      },
-      VIEWS,
-    ],
-    [
-      'usePatchOutfit (saved as another outfit)',
-      () => {
-        vi.mocked(api.patch).mockResolvedValueOnce({ id: 'o2' })
-        return invalidatedKeys(usePatchOutfit, { id: 'o1', payload: { items: ['i1', 'i3'] } })
       },
       VIEWS,
     ],

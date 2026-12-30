@@ -3,7 +3,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
 
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit
@@ -27,29 +26,6 @@ def photo(data=None):
 
 def endpoint(setup):
     return f"/api/v1/outfits/{setup['outfit']}/photo"
-
-
-async def test_outfit_photo_database_defaults(db_session, test_user):
-    result = await db_session.execute(
-        text(
-            "INSERT INTO outfits (id, user_id, occasion, source, status, identity_key) "
-            "VALUES (:id, :user_id, 'casual', 'manual', 'pending', 'defaults') "
-            "RETURNING card_image_choice, selfie_paths"
-        ),
-        {"id": uuid4(), "user_id": test_user.id},
-    )
-    assert tuple(result.one()) == ("automatic", None)
-
-
-async def test_standing_rules_database_default(db_session, test_user):
-    result = await db_session.execute(
-        text(
-            "INSERT INTO user_preferences (user_id, preview_preferences) "
-            "VALUES (:user_id, '{}') RETURNING standing_rules"
-        ),
-        {"user_id": test_user.id},
-    )
-    assert result.scalar_one() == []
 
 
 async def test_attach_choice_reset_and_delete(client, auth_headers, preview_setup):

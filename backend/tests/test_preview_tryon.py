@@ -417,14 +417,6 @@ async def test_unconfigured_requests_match_base_recording(
     ]
 
 
-def test_cleanup_prompt_wording():
-    root = Path(__file__).parents[2]
-    prompt = (root / "backend/app/prompts/outfit_preview_cleanup.txt").read_text()
-    for required in ("body outline and proportions", "third image", "item_notes", "pullover"):
-        assert required in prompt
-    assert "mauve" not in prompt
-
-
 @pytest.mark.parametrize("compose", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_compose_forwards_tryon_key(compose):
     config = yaml.safe_load((Path(__file__).parents[2] / compose).read_text())

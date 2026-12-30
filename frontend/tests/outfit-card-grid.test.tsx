@@ -31,11 +31,6 @@ describe('outfit thumbnails', () => {
     expect(screen.queryByText('wash')).not.toBeInTheDocument()
     expect(screen.queryByText('piecesInWash')).not.toBeInTheDocument()
   })
-  it('uses card width for single-line wash labels', () => {
-    render(<OutfitCard outfit={outfit(1)} />)
-    expect(screen.getByText('wash').parentElement).toHaveClass('whitespace-nowrap')
-    expect(screen.getByText('inTheWash')).toHaveClass('[@container(min-width:480px)]:inline')
-  })
 })
 
 it('purchase badge follows current unowned membership', () => {

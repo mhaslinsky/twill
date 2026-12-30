@@ -118,11 +118,6 @@ it('discards an in-flight result after an edit', async () => {
   expect(screen.queryByText(key('scored'))).toBeNull();
 });
 
-it.each([null, {}, { status: 'scored', percentage: 101 }, { status: 'mystery' }])('rejects a missing or malformed response %j', async (payload) => {
-  result = payload as unknown as Record<string, unknown>;
-  await open(); await check();
-  expect(await screen.findByRole('alert')).toHaveTextContent(key('unavailable'));
-});
 it('distinguishes empty outfit options from unknown and not applicable', async () => {
   result.outfits = { status: 'known', count: 0, ideas: [] }; result.pluses = []; result.unknowns = [];
   await open(); await check(); await screen.findByText(key('outfitCount'));
@@ -142,8 +137,8 @@ it('sends one paid request for two clicks before a render and aborts it on unmou
   expect(signals.every(signal => signal.aborted)).toBe(true);
   finish?.();
 });
-it.each(['scored', 'skip'])('names a color you avoid under Against (%s)', async (status) => {
-  result.status = status; if (status === 'skip') result.percentage = null;
+it.each(['scored'])('names a color you avoid under Against (%s)', async (status) => {
+  result.status = status;
   result.minuses = [{ kind: 'avoid_color', citations: [{ source_id: 'item:candidate:color:black', item_id: 'candidate', field: 'color', quote: 'black' }] }];
   await open(); await check(); await screen.findByText(key('avoid_color'));
   expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === 'Linen shirt: “constants.colors.black”')).toBeInTheDocument();

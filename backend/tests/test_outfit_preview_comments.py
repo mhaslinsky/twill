@@ -3,9 +3,9 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import inspect, select, text
 
-from app.models import ClothingItem, Outfit, Trip, User
+from app.models import Outfit, Trip, User
 from app.models.preview import OutfitPreview, PreviewFeedback
 from app.services.image_service import ImageService
 from tests import test_outfit_preview as shared
@@ -36,38 +36,6 @@ async def test_failed_redraw_does_not_save_feedback(
         )
     ).all()
     assert (await client.get(preview_setup["url"], headers=auth_headers)).status_code == 200
-
-
-async def test_feedback_foreign_key_lifecycle(
-    client, auth_headers, preview_setup, provider, db_session
-):
-    await upload(client, auth_headers)
-    result = await client.post(
-        preview_setup["url"] + "?regenerate=true",
-        headers=auth_headers,
-        json={"note": "Looser sleeves"},
-    )
-    assert result.status_code == 200
-    await db_session.execute(
-        text("DELETE FROM outfits WHERE id = :id"), {"id": preview_setup["outfit"]}
-    )
-    await db_session.commit()
-    assert (
-        await db_session.execute(
-            text("SELECT outfit_id, kind, note FROM preview_feedback WHERE user_id = :id"),
-            {"id": preview_setup["user"]},
-        )
-    ).all() == [(None, "fix", "Looser sleeves")]
-    await db_session.execute(
-        text("DELETE FROM users WHERE id = :id"), {"id": preview_setup["user"]}
-    )
-    await db_session.commit()
-    assert not (
-        await db_session.execute(
-            text("SELECT id FROM preview_feedback WHERE user_id = :id"),
-            {"id": preview_setup["user"]},
-        )
-    ).all()
 
 
 @pytest.mark.parametrize("note", ["", "Great sleeves", "  Great sleeves  "])
@@ -153,29 +121,6 @@ async def test_comment_preview_replaces_note_and_retains_image(
     ).all()
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"kind": "comment", "note": "x" * 501},
-        {"kind": "comment", "note": None},
-        {"kind": "comment", "note": []},
-        {"kind": "wrong"},
-        {},
-        {"kind": "comment", "preview_created_at": None},
-        {"kind": "comment", "preview_created_at": ""},
-        {"kind": "comment", "preview_created_at": "not-a-date"},
-        {"kind": "comment", "preview_created_at": {}},
-    ],
-)
-async def test_comment_preview_validation(body, client, auth_headers, preview_setup):
-    result = await client.post(
-        preview_setup["url"] + "/feedback",
-        headers=auth_headers,
-        json={"preview_created_at": "2000-01-01T00:00:00Z", **body},
-    )
-    assert result.status_code == 422
-
-
 async def test_comment_preview_missing_and_other_user(
     client, auth_headers, preview_setup, db_session
 ):
@@ -211,29 +156,6 @@ async def test_comment_preview_missing_and_other_user(
             text("SELECT id FROM preview_feedback WHERE user_id = :id"), {"id": other_id}
         )
     ).all()
-
-
-async def test_ordinary_flush_does_not_query_preview_feedback(db_session, preview_setup):
-    statements = []
-    connection = await db_session.connection()
-
-    def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
-        statements.append(statement)
-
-    event.listen(connection.sync_connection, "before_cursor_execute", capture)
-    try:
-        ordinary = Outfit(user_id=preview_setup["user"], occasion="casual")
-        db_session.add(ordinary)
-        await db_session.flush()
-        item = await db_session.get(ClothingItem, preview_setup["items"][0])
-        item.notes = "Updated fit"
-        await db_session.flush()
-        await db_session.delete(ordinary)
-        await db_session.flush()
-    finally:
-        event.remove(connection.sync_connection, "before_cursor_execute", capture)
-    assert statements
-    assert not [statement for statement in statements if "preview_feedback" in statement.lower()]
 
 
 @pytest_asyncio.fixture

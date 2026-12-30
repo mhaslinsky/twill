@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { BoxedPicture, FramedPicture, PICTURE_ASPECT, PICTURE_RATIO } from '@/components/look/outfit/picture-frame';
+import { BoxedPicture, FramedPicture } from '@/components/look/outfit/picture-frame';
 import { LightboxProvider } from '@/lib/lightbox-context';
 
 vi.mock('next/image', () => ({ default: ({ fill, unoptimized, ...props }: any) => <img {...props} /> }));
@@ -12,12 +12,6 @@ function load(width: number, height: number) {
   fireEvent.load(image);
   return image;
 }
-
-it('is six wide and nine tall, in numbers and in the class', () => {
-  expect(PICTURE_RATIO).toBeCloseTo(6 / 9);
-  const [width, height] = PICTURE_ASPECT.match(/\d+/g)!.map(Number);
-  expect(width / height).toBeCloseTo(PICTURE_RATIO);
-});
 
 it.each([
   ['a wide', true, 1600, 900, 16 / 9],

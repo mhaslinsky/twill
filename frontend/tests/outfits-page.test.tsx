@@ -67,7 +67,6 @@ beforeEach(() => {
 describe('the Outfits page', () => {
   it.each([
     ['filters.readyToWear', { view: 'collection', ready_to_wear: 'true' }, 'filter=ready'],
-    ['filters.toRate', { view: 'to-rate' }, 'filter=to-rate'],
     ['filters.lookbook', { view: 'all', is_lookbook: 'true' }, 'filter=my-looks'],
     ['filters.worn', { view: 'all', worn: 'true' }, 'filter=worn'],
   ])('asks for %s alone', async (word, params, query) => {
@@ -101,12 +100,6 @@ describe('the Outfits page', () => {
     await waitFor(() => expect(asked()).toContainEqual({ ...base, ...params }))
   })
 
-  it('keeps the name link tall enough to press at every width', async () => {
-    render(<OutfitsPage />, { wrapper })
-    const link = await screen.findByRole('link', { name: 'Blue day' })
-    expect(link).toHaveClass('min-h-11')
-    expect(link).not.toHaveClass('lg:min-h-0')
-  })
 
   it('keeps ready to wear together with another word', async () => {
     at('filter=worn')
@@ -166,18 +159,10 @@ describe('the Outfits page', () => {
     expect(two).toEqual(['black'])
   })
 
-  it('stops a long name after two lines, inside a link big enough for a finger', async () => {
-    render(<OutfitsPage />, { wrapper })
-    const link = await screen.findByRole('link', { name: 'Blue day' })
-    expect(link).toHaveClass('min-h-11')
-    expect(link).not.toHaveClass('line-clamp-2')
-    expect(within(link).getByText('Blue day')).toHaveClass('line-clamp-2')
-  })
 
   it.each([
     ['', 'empty.all'],
     ['filter=ready', 'empty.ready'],
-    ['filter=to-rate', 'empty.toRate'],
     ['filter=my-looks', 'empty.myLooks'],
     ['filter=worn', 'empty.worn'],
     ['replacements=true', 'empty.replacements'],

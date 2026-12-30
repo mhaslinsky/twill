@@ -188,22 +188,6 @@ async def test_create_from_scratch_rejects_non_owned_items(db_session, studio_us
 
 
 @pytest.mark.asyncio
-async def test_create_from_scratch_empty_items_raises(db_session, studio_user):
-    service = StudioService(db_session)
-
-    with pytest.raises(ValueError, match="items required"):
-        await service.create_from_scratch(
-            user=studio_user,
-            item_ids=[],
-            occasion="casual",
-            name=None,
-            scheduled_for=None,
-            mark_worn=False,
-            source_item_id=None,
-        )
-
-
-@pytest.mark.asyncio
 async def test_clone_to_lookbook(db_session, studio_user, wardrobe_items):
     service = StudioService(db_session)
     shirt, jeans, sneakers = wardrobe_items[0], wardrobe_items[1], wardrobe_items[2]

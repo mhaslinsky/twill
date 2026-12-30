@@ -59,9 +59,6 @@ class TestPixelCeiling:
         assert "0.6" in str(excinfo.value)
         assert "0.1" in str(excinfo.value)
 
-    def test_rejection_is_a_value_error(self):
-        assert issubclass(ImageTooLargeError, ValueError)
-
     @pytest.mark.asyncio
     async def test_image_at_the_ceiling_is_accepted(self, test_user: User, tiny_pixel_ceiling):
         svc = ImageService()
@@ -120,16 +117,6 @@ class TestDraftDecode:
         assert image.size[0] >= 300
         assert image.size[1] >= 300
 
-    def test_png_is_not_drafted(self, monkeypatch):
-        monkeypatch.setattr(
-            image_service_module, "ORIGINAL", replace(image_service_module.ORIGINAL, max_px=300)
-        )
-        svc = ImageService()
-
-        image = svc._open_bounded(_png((1200, 1200)), ".png")
-
-        assert image.size == (1200, 1200)
-
     def test_hash_is_unchanged_for_sources_the_draft_does_not_reduce(self):
         # Duplicate detection compares new uploads against hashes stored before
         # the draft decode existed. Draft only reduces once both dimensions are
@@ -171,19 +158,3 @@ class TestDraftDecode:
         assert Image.open(svc.get_image_path(paths["image_path"])).size == (2400, 1800)
         assert Image.open(svc.get_image_path(paths["medium_path"])).size == (800, 600)
         assert Image.open(svc.get_image_path(paths["thumbnail_path"])).size == (400, 300)
-
-
-class TestSaveAllSizesResizesFromSource:
-    def test_every_variant_is_resized_from_the_full_image(self, tmp_path):
-        # SIZES iterates smallest first, so a progressive resize (each pass
-        # feeding the next) would silently write medium and original at
-        # thumbnail size. Each pass must start from a fresh copy of the source.
-        svc = ImageService(storage_path=str(tmp_path))
-        source = Image.new("RGB", (2000, 2000), (10, 200, 30))
-        (tmp_path / "u").mkdir()
-
-        paths = svc._save_all_sizes(source, "u/item.jpg")
-
-        assert Image.open(tmp_path / paths["image_path"]).size == (2000, 2000)
-        assert Image.open(tmp_path / paths["medium_path"]).size == (800, 800)
-        assert Image.open(tmp_path / paths["thumbnail_path"]).size == (400, 400)

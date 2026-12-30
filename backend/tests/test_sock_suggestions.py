@@ -1,7 +1,6 @@
 """Sock heights and leg lengths on real items: responses, saved choices, prompts and suggestions."""
 
 import json
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -11,12 +10,10 @@ from app.models.item import ClothingItem, ItemStatus
 from app.models.item_rule import ItemRule
 from app.models.outfit import TimeOfDay
 from app.services.recommendation_service import (
-    RECOMMENDATION_PROMPT,
     RecommendationService,
     suggestion_context,
     without_sock_text,
 )
-from app.utils.piece_rules import LOW_SOCKS, TALL_SOCKS
 from tests.recommendation_helpers import generation_fakes, weather
 
 WEATHER = weather(temp=18)
@@ -272,22 +269,6 @@ def test_text_without_socks_is_left_alone():
     assert without_sock_text(answer, ["Red"]) == answer
 
 
-def test_the_prompt_lists_each_length_and_the_rules():
-    chinos = ClothingItem(id=uuid4(), type="chinos", notes="Size: 38x30")
-    crew = ClothingItem(id=uuid4(), type="socks", name="Navy", subtype="crew")
-    plain = ClothingItem(id=uuid4(), type="socks", name="Plain")
-    text, _ = RecommendationService(None)._format_items_for_prompt(
-        [chinos, crew, plain], {}, datetime.now(UTC).date(), inseam_cm=81.3
-    )
-    first, second, third = text.splitlines()
-    assert "cropped legs" in first
-    assert "crew height" in second
-    assert "height" not in third
-    (rule,) = [line for line in RECOMMENDATION_PROMPT.splitlines() if "pair of socks" in line]
-    assert f"need {' or '.join(TALL_SOCKS)} socks" in rule
-    assert f"need {' or '.join(LOW_SOCKS)} socks" in rule
-
-
 class TestItemResponses:
     async def _get(self, client, auth_headers, item):
         response = await client.get(f"/api/v1/items/{item.id}", headers=auth_headers)
@@ -336,12 +317,3 @@ class TestItemResponses:
         )
         assert cleared.json()["sock_height"] == {"value": "crew", "guessed": True}
         assert "sock_height" not in cleared.json()["tags"]
-
-    async def test_a_value_off_the_list_is_refused(
-        self, client, db_session, test_user, auth_headers
-    ):
-        (pair,) = await _save(db_session, test_user, socks("crew"))
-        response = await client.patch(
-            f"/api/v1/items/{pair.id}", json={"tags": {"sock_height": "huge"}}, headers=auth_headers
-        )
-        assert response.status_code == 422

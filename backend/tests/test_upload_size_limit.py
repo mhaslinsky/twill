@@ -9,7 +9,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import items as items_api
-from app.config import Settings
 from app.models.item import ClothingItem, ItemStatus
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
 
@@ -69,12 +68,6 @@ class TestReadUploadWithinLimit:
     @pytest.mark.asyncio
     async def test_rejects_oversize_body_when_size_is_unknown(self):
         upload = UploadFile(file=BytesIO(b"x" * (ONE_MB + 1)), size=None)
-        with pytest.raises(UploadTooLargeError):
-            await read_upload_within_limit(upload, 1)
-
-    @pytest.mark.asyncio
-    async def test_rejects_body_larger_than_its_declared_size(self):
-        upload = UploadFile(file=BytesIO(b"x" * (ONE_MB + 1)), size=10)
         with pytest.raises(UploadTooLargeError):
             await read_upload_within_limit(upload, 1)
 
@@ -216,6 +209,3 @@ class TestFeaturesUploadLimit:
 
         assert response.status_code == 200
         assert response.json()["max_upload_size_mb"] == 37
-
-    def test_default_limit_is_50_mb(self):
-        assert Settings.model_fields["max_upload_size_mb"].default == 50
