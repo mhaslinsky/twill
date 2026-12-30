@@ -1022,6 +1022,15 @@ def test_feedback_and_rules_shape_the_next_suggestion(account):
         (outfit["weather"]["window_min"], outfit["weather"]["window_max"]) == (14, 20)
         for outfit in planned
     )
+    request(account, "PATCH", "/users/me/preferences", json={"temperature_unit": "celsius"})
+    celsius_day = (account.nightly_today + timedelta(days=3)).isoformat()
+    celsius = request(
+        account,
+        "POST",
+        "/outfits/suggest-options",
+        json={"date": celsius_day, "occasion": "casual", "mood": "Celsius day"},
+    )
+    assert any(preferred["id"] in {piece["id"] for piece in outfit["items"]} for outfit in celsius)
     request(account, "PATCH", "/users/me", json={"location_lat": 40.72})
     fallback_day = (account.nightly_today + timedelta(days=2)).isoformat()
     fallback = request(

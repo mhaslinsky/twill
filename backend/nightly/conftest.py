@@ -255,11 +255,14 @@ class AIHandler(BaseHTTPRequestHandler):
             content = json.dumps(
                 {"items": [number_for["Oxford"], number_for["jeans"], number_for[shoe]]}
             )
-        elif mood == "Fahrenheit day":
+        elif mood in ("Fahrenheit day", "Celsius day"):
             number_for = {name: int(number) for number, name in entries}
-            preferred = (
-                "preferred shoes" if "10 AM to 5 PM: 57 to 68°F" in prompt else "other shoes"
+            expected_temperature = (
+                "10 AM to 5 PM: 57 to 68°F"
+                if mood == "Fahrenheit day"
+                else "10 AM to 5 PM: 14 to 20°C"
             )
+            preferred = "preferred shoes" if expected_temperature in prompt else "other shoes"
             content = json.dumps(
                 {
                     "outfits": [
