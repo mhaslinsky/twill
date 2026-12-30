@@ -255,7 +255,7 @@ it.each([['ArrowRight', 'b'], ['ArrowLeft', 'a']])('ignores the end of a drag wh
   await waitFor(() => expect(screen.getAllByRole('button').every((button) => !(button as HTMLButtonElement).disabled)).toBe(true))
   expect(saved()).toHaveLength(before)
 })
-describe('offline', () => {
+describe('failed saves', () => {
   const goOffline = () => {
     onlineManager.setOnline(false)
     vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
@@ -271,14 +271,16 @@ describe('offline', () => {
     expect(screen.getByRole('button', { name: 'Sell' })).toBeEnabled()
     expect(client.isMutating()).toBe(0)
   })
-  it('fails Undo at once and keeps it', async () => {
+  it.each(['offline', 'server'])('keeps the current card and Undo when Undo fails (%s)', async (failure) => {
     show()
     await card('a')
     press('Keep')
     await card('b')
-    goOffline()
+    if (failure === 'offline') goOffline()
+    else server.refuse = [500]
     press('Undo')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not save'))
+    if (failure === 'server') expect(await card('b')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
   })
 })
@@ -309,29 +311,20 @@ it('takes one answer while a save runs', async () => {
   expect(saved()).toHaveLength(1)
 })
 
-it('brings the last card back with Undo', async () => {
+it('brings the last card back and refreshes the closet after answering and Undo', async () => {
   show()
   await card('a')
+  await waitFor(() => expect(reads('/items')).toBe(1))
   press('Keep')
+  await waitFor(() => expect(reads('/items')).toBe(2))
   await card('b')
   press('Undo')
+  await waitFor(() => expect(reads('/items')).toBe(3))
   await card('a')
   expect(saved().at(-1)).toEqual(['DELETE', '/clear-out/a'])
   expect(screen.getByRole('status')).toHaveTextContent('Undone')
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
 })
-it('keeps the answer and Undo when Undo fails', async () => {
-  show()
-  await card('a')
-  press('Keep')
-  await card('b')
-  server.refuse = [500]
-  press('Undo')
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not save'))
-  expect(await card('b')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
-})
-
 it.each([[12, '7 left for another time'], [5, 'That is all for now']])('ends after five of %i, without asking for more', async (total, line) => {
   const ids = ['a', 'b', 'c', 'd', 'e']
   Object.assign(server.deck, { pieces: ids.map((id) => piece(id)), total })
@@ -377,17 +370,6 @@ it.each([404, 409])('goes on past a piece that left the closet (%i)', async (sta
   await card('b')
   expect(screen.getByRole('status')).toHaveTextContent('No longer in your closet: Piece a')
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
-})
-
-it('reads the closet lists again after an answer and after Undo', async () => {
-  show()
-  await card('a')
-  await waitFor(() => expect(reads('/items')).toBe(1))
-  press('Keep')
-  await waitFor(() => expect(reads('/items')).toBe(2))
-  await card('b')
-  press('Undo')
-  await waitFor(() => expect(reads('/items')).toBe(3))
 })
 
 it.each([

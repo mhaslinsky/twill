@@ -76,22 +76,14 @@ const item = {
   additional_images: [{ id: 'extra', image_url: '/extra.webp' }],
 } as Item;
 
-it('renders the primary photo URL verbatim before opening the gallery', () => {
-  const client = new QueryClient();
-  const { unmount } = render(<QueryClientProvider client={client}>
-    <ItemDetailDialog item={item} open onOpenChange={vi.fn()} />
-  </QueryClientProvider>);
-  expect(screen.getByLabelText('open', { exact: true }).querySelector('img'))
-    .toHaveAttribute('src', '/photos/images/11111111-1111-4111-8111-111111111111/20261028_000000_1234abcd.jpg');
-  unmount(); client.clear();
-});
-
 it.each(['close', 'escape', 'backdrop'])('opens the gallery, cycles full sources, and closes via %s', async (method) => {
   const onOpenChange = vi.fn();
   render(<QueryClientProvider client={new QueryClient()}>
     <ItemDetailDialog item={item} open onOpenChange={onOpenChange} />
   </QueryClientProvider>);
   const trigger = screen.getByLabelText('open', { exact: true });
+  expect(trigger.querySelector('img'))
+    .toHaveAttribute('src', '/photos/images/11111111-1111-4111-8111-111111111111/20261028_000000_1234abcd.jpg');
   await interact(() => { fireEvent.click(trigger); });
   const current = () => document.querySelector('.yarl__slide_current img');
   expect(current()).toHaveAttribute('src', item.image_url);
@@ -101,6 +93,8 @@ it.each(['close', 'escape', 'backdrop'])('opens the gallery, cycles full sources
   const container = document.querySelector('.yarl__container')!;
   await interact(() => { fireEvent.keyDown(container, { key: 'ArrowRight' }); });
   expect(current()).toHaveAttribute('src', item.image_url);
+  await interact(() => { fireEvent.click(screen.getByLabelText('previous', { exact: true })); });
+  expect(current()).toHaveAttribute('src', '/extra.webp');
   if (method === 'close') await interact(() => { fireEvent.click(screen.getByLabelText('close', { exact: true })); });
   if (method === 'escape') await interact(() => { fireEvent.keyDown(container, { key: 'Escape' }); });
   if (method === 'backdrop') {

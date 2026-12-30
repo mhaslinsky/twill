@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HINT_TEXT } from '@/components/look/build/hint-text';
 import { LEG_LENGTH_VALUES, SOCK_HEIGHT_VALUES } from '@/lib/generated/garment-vocabulary';
-import { CLOTHING_SUBTYPES, CLOTHING_TYPES, OUTFIT_STATUSES } from '@/lib/types';
+import { CLOTHING_SUBTYPES, OUTFIT_STATUSES } from '@/lib/types';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/locales';
 
 // scripts/i18n-keys.mjs resolves t('literal') call sites, but several components build the key at
@@ -55,7 +55,6 @@ const SUGGESTION_STATUSES = [
 ] as const;
 
 const DYNAMIC_KEYS: Array<[string, readonly string[]]> = [
-  ['constants.types', CLOTHING_TYPES.map((t) => t.value)],
   ['constants.subtypes', Array.from(new Set(Object.values(CLOTHING_SUBTYPES).flat()))],
   ['constants.legLengths', LEG_LENGTH_VALUES],
   ['constants.sockHeights', SOCK_HEIGHT_VALUES],

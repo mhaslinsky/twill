@@ -60,7 +60,7 @@ function wrapperFor(locale: string, namespaces: string[]) {
 }
 
 describe('learned score labels', () => {
-  it('translate interpretations, styles and weather types', () => {
+  it('translate labels and retain older English interpretations', () => {
     render(<LearningPage />, { wrapper: wrapperFor('de', ['learning', 'constants', 'common']) })
     const learning = messages('de', 'learning')
     const constants = messages('de', 'constants')
@@ -69,10 +69,6 @@ describe('learned score labels', () => {
     expect(screen.queryByText('strongly liked')).not.toBeInTheDocument()
     expect(screen.getByText(constants.styles.minimalist)).toBeInTheDocument()
     expect(screen.getByText(learning.weatherTypeCold)).toBeInTheDocument()
-  })
-
-  it('keep the English interpretation from an API without interpretation_key', () => {
-    render(<LearningPage />, { wrapper: wrapperFor('de', ['learning', 'constants', 'common']) })
     expect(screen.getByText('disliked')).toBeInTheDocument()
   })
 })

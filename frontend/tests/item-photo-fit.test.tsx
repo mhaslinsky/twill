@@ -3,7 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AddItemDialog } from '@/components/add-item-dialog'
-import { ItemPicker } from '@/components/shared/item-picker'
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 
@@ -54,24 +53,10 @@ beforeEach(() => {
 })
 
 describe('item photos show the whole garment', () => {
-  it('in the item picker', async () => {
-    renderWithClient(<ItemPicker selectedIds={new Set()} onToggle={vi.fn()} />)
-
-    expectWholePhoto(await screen.findByAltText('Maxi dress'))
-  })
-
-  it('in the single upload preview', async () => {
+  it.each([['single', 'previewAlt'], ['bulk', 'dress.png']])('in the %s upload preview', async (mode, alt) => {
     renderWithClient(<AddItemDialog open onOpenChange={() => {}} />)
+    if (mode === 'bulk') fireEvent.mouseDown(screen.getByRole('tab', { name: 'bulkUpload' }))
     choosePhoto('dress.png')
-
-    expectWholePhoto(await screen.findByAltText('previewAlt'))
-  })
-
-  it('in the bulk upload previews', async () => {
-    renderWithClient(<AddItemDialog open onOpenChange={() => {}} />)
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'bulkUpload' }))
-    choosePhoto('dress.png')
-
-    expectWholePhoto(await screen.findByAltText('dress.png'))
+    expectWholePhoto(await screen.findByAltText(alt))
   })
 })

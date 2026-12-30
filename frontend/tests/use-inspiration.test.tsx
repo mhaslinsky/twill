@@ -42,17 +42,21 @@ it('uploads the image with authentication and refreshes saved looks and outfits'
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['inspiration'] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['outfits'] });
 });
-it.each([413])('rejects failed uploads (%s) without claiming success', async (status) => {
+it.each([
+  [413, JSON.stringify({ detail: 'Invalid image' }), { name: 'ApiError', status: 413, data: { detail: 'Invalid image' } }],
+  [503, 'not JSON', { status: 503 }],
+])('rejects failed uploads (%s) without claiming success', async (status, body, expected) => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'POST'
-    ? new Response(JSON.stringify({ detail: 'Invalid image' }), { status })
+    ? new Response(body, { status })
     : new Response('[]'));
   const { result } = renderHook(() => useInspiration(), { wrapper });
   await waitFor(() => expect(result.current.looks.isSuccess).toBe(true));
   await act(async () => {
-    await expect(result.current.create.mutateAsync(new File(['bad'], 'look.jpg'))).rejects.toMatchObject({ name: 'ApiError', status, data: { detail: 'Invalid image' } });
+    await expect(result.current.create.mutateAsync(new File(['bad'], 'look.jpg'))).rejects.toMatchObject(expected);
   });
   expect(result.current.create.isSuccess).toBe(false);
   await waitFor(() => expect(result.current.create.isError).toBe(true));
+  if (status === 503) expect(result.current.create.error).toBeInstanceOf(ApiError);
 });
 it('deletes a saved look and refreshes both lists', async () => {
   vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'DELETE'
@@ -83,17 +87,4 @@ it('waits for session resolution before loading with the session token', async (
   expect(fetch).toHaveBeenCalledWith('/api/v1/inspiration', expect.objectContaining({
     headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
   }));
-});
-
-it('keeps the HTTP status when an upload error body is malformed', async () => {
-  vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'POST'
-    ? new Response('not JSON', { status: 503 }) : new Response('[]'));
-  const { result } = renderHook(() => useInspiration(), { wrapper });
-  await waitFor(() => expect(result.current.looks.isSuccess).toBe(true));
-  await act(async () => {
-    await expect(result.current.create.mutateAsync(new File(['photo'], 'look.jpg')))
-      .rejects.toBeInstanceOf(ApiError);
-  });
-  await waitFor(() => expect(result.current.create.isError).toBe(true));
-  expect(result.current.create.error).toMatchObject({ status: 503 });
 });
