@@ -34,6 +34,7 @@ from app.workers.notifications import (
     wash_reminder_message,
 )
 from app.workers.worker import WorkerSettings
+from tests.notification_helpers import mock_notification_posts
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -302,7 +303,7 @@ class TestProcessScheduledNotification:
                 return_value=mock_rec_service,
             ),
             patch("app.workers.notifications.WeatherService") as weather_service,
-            patch.object(httpx.AsyncClient, "post", post),
+            mock_notification_posts(post),
         ):
             weather_service.return_value.get_tomorrow_weather = AsyncMock()
             result = await process_scheduled_notification({"job_try": 1}, str(schedule.id))
@@ -359,7 +360,7 @@ class TestProcessScheduledNotification:
                 return_value=mock_rec_service,
             ),
             patch("app.workers.notifications.WeatherService"),
-            patch.object(httpx.AsyncClient, "post", _fake_post()),
+            mock_notification_posts(_fake_post()),
         ):
             result = await process_scheduled_notification({"job_try": 1}, str(schedule.id))
 
@@ -536,7 +537,7 @@ class TestWashReminderChannels:
         with (
             patch("app.workers.notifications.get_db_session", return_value=db_session),
             patch.object(db_session, "close", new_callable=AsyncMock),
-            patch.object(httpx.AsyncClient, "post", post),
+            mock_notification_posts(post),
         ):
             await _check_wash_reminders_inner({})
 
@@ -629,7 +630,7 @@ class TestWashReminderChannels:
             for r in await self._reminders(db_session, dirty_user)
         }
         assert rows == {
-            ("mattermost", NotificationStatus.failed, "HTTP 500: boom", False),
+            ("mattermost", NotificationStatus.failed, "HTTP 500", False),
             ("ntfy", NotificationStatus.sent, None, True),
         }
 
@@ -681,8 +682,8 @@ class TestWashReminderChannels:
             for r in await self._reminders(db_session, dirty_user)
         }
         assert failed == {
-            ("mattermost", NotificationStatus.failed, "HTTP 500: boom", None),
-            ("ntfy", NotificationStatus.failed, "HTTP 503: boom", None),
+            ("mattermost", NotificationStatus.failed, "HTTP 500", None),
+            ("ntfy", NotificationStatus.failed, "HTTP 503", None),
         }
 
         await self._run(db_session, _fake_post())
@@ -741,7 +742,7 @@ class TestRetryFailedNotifications:
                 True,
                 1,
                 500,
-                (NotificationStatus.retrying, 2, "HTTP 500: boom"),
+                (NotificationStatus.retrying, 2, "HTTP 500"),
             ),
             (
                 {"webhook_url": WEBHOOK},
@@ -750,7 +751,7 @@ class TestRetryFailedNotifications:
                 True,
                 2,
                 500,
-                (NotificationStatus.failed, 3, "HTTP 500: boom"),
+                (NotificationStatus.failed, 3, "HTTP 500"),
             ),
             ({}, True, True, True, 1, 200, (NotificationStatus.failed, 2, "Field required")),
             (
@@ -826,7 +827,7 @@ class TestRetryFailedNotifications:
         with (
             patch("app.workers.notifications.get_db_session", return_value=db_session),
             patch.object(db_session, "close", new_callable=AsyncMock),
-            patch.object(httpx.AsyncClient, "post", _fake_post({self.WEBHOOK: http_status})),
+            mock_notification_posts(_fake_post({self.WEBHOOK: http_status})),
         ):
             await retry_failed_notifications({})
 
@@ -898,7 +899,7 @@ class TestRetryFailedNotifications:
         with (
             patch("app.workers.notifications.get_db_session", return_value=db_session),
             patch.object(db_session, "close", new_callable=AsyncMock),
-            patch.object(httpx.AsyncClient, "post", _fake_post({self.WEBHOOK: 200})),
+            mock_notification_posts(_fake_post({self.WEBHOOK: 200})),
             patch.object(
                 NotificationDispatcher, "retry_notification", retry_or_abort_the_transaction
             ),
@@ -968,7 +969,7 @@ async def test_silent_schedule_generates_without_delivery(
         patch("app.workers.notifications.get_db_session", return_value=db_session),
         patch.object(db_session, "close", new_callable=AsyncMock),
         patch("app.workers.notifications.RecommendationService") as recommendations,
-        patch.object(httpx.AsyncClient, "post", post),
+        mock_notification_posts(post),
     ):
         recommendations.return_value.generate_recommendation = AsyncMock(side_effect=generate)
         result = await process_scheduled_notification({}, str(schedule.id))
@@ -1039,7 +1040,7 @@ async def test_scheduled_send_uses_the_suggestion_generation_recorded(
     with (
         patch("app.workers.notifications.get_db_session", return_value=db_session),
         patch.object(db_session, "close", new_callable=AsyncMock),
-        patch.object(httpx.AsyncClient, "post", post),
+        mock_notification_posts(post),
     ):
         result = await process_scheduled_notification({"job_try": 1}, str(schedule.id))
 

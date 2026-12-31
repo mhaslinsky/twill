@@ -1,6 +1,8 @@
 {
   "channels": {
+    "deviceNotRegistered": "Dispositivo non registrato",
     "addChannel": "Aggiungi canale",
+    "invalidAddress": "Inserisci un URL valido",
     "addFailed": "Aggiunta canale fallita",
     "channelAdded": "Canale aggiunto",
     "channelDeleted": "Canale eliminato",

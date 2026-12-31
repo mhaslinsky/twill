@@ -26,7 +26,7 @@ from app.services.chat_connection import (
     TurnLimitExceeded,
 )
 from app.services.chat_secrets import open_key
-from app.services.pinned_ai import InvalidAIReply, PinnedAIClient, normalize_address
+from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address
 from app.utils.prompts import load_prompt
 from app.utils.timezone import resolve_timezone
 
@@ -213,7 +213,7 @@ class OwnKeyConnection:
         today = datetime.now(UTC).astimezone(resolve_timezone(timezone)).date()
         try:
             base = normalize_address(address)
-            client = await PinnedAIClient.connect(base, private=False, timeout=self.time_limit)
+            client = await PinnedClient.connect(base, private=False, timeout=self.time_limit)
         except (httpx.HTTPError, ValueError):
             raise ProviderError("service_down") from None
         url = base.copy_with(raw_path=base.raw_path.rstrip(b"/") + b"/chat/completions")
@@ -225,7 +225,7 @@ class OwnKeyConnection:
         self,
         context: RunContext,
         tools: Tools,
-        client: PinnedAIClient,
+        client: PinnedClient,
         url: httpx.URL,
         headers: dict[str, str],
         model: str,
@@ -356,7 +356,7 @@ class OwnKeyConnection:
     async def _call(
         self,
         turn: SavedTurn,
-        client: PinnedAIClient,
+        client: PinnedClient,
         url: httpx.URL,
         headers: dict[str, str],
         model: str,
@@ -395,7 +395,7 @@ class OwnKeyConnection:
         except CancelledError:
             code = "cancelled"
             raise
-        except InvalidAIReply:
+        except InvalidPinnedReply:
             code = "bad_reply"
             raise ProviderError("bad_reply") from None
         except httpx.HTTPError:

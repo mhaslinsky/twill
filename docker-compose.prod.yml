@@ -19,6 +19,7 @@ x-backend-env: &backend-env
   # rely on this default; changing it would silently repoint their AI calls.
   AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:4141/v1}
   AI_ALLOWED_ADDRESSES: ${AI_ALLOWED_ADDRESSES:-}
+  NOTIFICATION_ALLOWED_ADDRESSES: ${NOTIFICATION_ALLOWED_ADDRESSES:-}
   AI_API_KEY: ${AI_API_KEY:-}
   FAL_KEY: ${FAL_KEY:-}
   WARDROWBE_OPENROUTER_API_KEY: ${WARDROWBE_OPENROUTER_API_KEY:-}

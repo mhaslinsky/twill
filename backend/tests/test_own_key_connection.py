@@ -17,7 +17,7 @@ from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
 from app.services.chat_store import ChatStore
 from app.services.own_key_connection import OwnKeyConnection
-from app.services.pinned_ai import PinnedAIClient
+from app.services.pinned_ai import PinnedClient
 from tests.test_chat_runner import HANG_TIMEOUT
 
 ADDRESS = "https://own-key.example/v1"
@@ -79,7 +79,7 @@ def own_chat(db_session, session_maker, test_user, monkeypatch):
             client._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
             return client
 
-        monkeypatch.setattr(PinnedAIClient, "connect", classmethod(connect))
+        monkeypatch.setattr(PinnedClient, "connect", classmethod(connect))
         store = ChatStore(session_maker)
         runner = ChatRunner(
             store, {ConnectionKind.OWN_KEY: OwnKeyConnection(session_maker, cipher)}

@@ -14,24 +14,30 @@ MAX_REPLY_BYTES = 8 * 1024 * 1024
 CONNECT_TIMEOUT = 3
 
 
-class InvalidAIAddress(ValueError):
+class InvalidAddress(ValueError):
     code: Literal["invalid_address"] = "invalid_address"
 
 
-class AIAddressNotAllowed(ValueError):
+class AddressNotAllowed(ValueError):
     code: Literal["address_not_allowed"] = "address_not_allowed"
 
+    def __init__(self, message: str, *, host: str | None = None):
+        super().__init__(message)
+        self.host = host
 
-class InvalidAIReply(httpx.RequestError):
+
+class InvalidPinnedReply(httpx.RequestError):
     pass
 
 
-def normalize_address(value: str, *, allow_http: bool = False) -> httpx.URL:
+def normalize_address(
+    value: str, *, allow_http: bool = False, preserve_path: bool = False
+) -> httpx.URL:
     value = value.strip()
     if len(value) > MAX_ADDRESS_LENGTH or any(
         char in "?#\\\x7f" or char.isspace() or ord(char) < 32 for char in value
     ):
-        raise InvalidAIAddress("Invalid address")
+        raise InvalidAddress("Invalid address")
     try:
         split = urlsplit(value)
         url = httpx.URL(value)
@@ -43,11 +49,13 @@ def normalize_address(value: str, *, allow_http: bool = False) -> httpx.URL:
             or "%" in url.host
             or split.port == 0
         ):
-            raise InvalidAIAddress("Invalid address")
+            raise InvalidAddress("Invalid address")
     except (ValueError, httpx.InvalidURL) as error:
-        raise InvalidAIAddress("Invalid address") from error
+        raise InvalidAddress("Invalid address") from error
     if url.scheme == "http" and not allow_http:
-        raise AIAddressNotAllowed("address_not_allowed")
+        raise AddressNotAllowed("address_not_allowed")
+    if preserve_path:
+        return url
     return url.copy_with(raw_path=url.raw_path.rstrip(b"/") or b"/")
 
 
@@ -55,19 +63,21 @@ def origin(url: httpx.URL) -> tuple[str, bytes]:
     return url.scheme, url.netloc
 
 
-def personal_ai_address(value: str, allowed_addresses: str) -> tuple[httpx.URL, bool]:
-    url = normalize_address(value, allow_http=True)
+def checked_address(
+    value: str, allowed_addresses: str, *, preserve_path: bool = False
+) -> tuple[httpx.URL, bool]:
+    url = normalize_address(value, allow_http=True, preserve_path=preserve_path)
     for allowed in allowed_addresses.split(","):
         if not allowed.strip():
             continue
         try:
             entry = normalize_address(allowed, allow_http=True)
-        except InvalidAIAddress:
+        except InvalidAddress:
             continue
         if entry.raw_path == b"/" and origin(url) == origin(entry):
             return url, True
     if url.scheme == "http":
-        raise AIAddressNotAllowed("address_not_allowed")
+        raise AddressNotAllowed("address_not_allowed", host=url.host)
     return url, False
 
 
@@ -82,7 +92,7 @@ def tags_url(url: httpx.URL) -> httpx.URL | None:
     return None
 
 
-class PinnedAIClient:
+class PinnedClient:
     """An HTTP client scoped to one checked origin."""
 
     @classmethod
@@ -94,15 +104,7 @@ class PinnedAIClient:
         timeout: float,
         verify: bool | ssl.SSLContext = True,
     ) -> Self:
-        try:
-            async with asyncio.timeout(timeout):
-                addresses = await resolve_addresses(url, public_only=not private)
-        except ValueError as error:
-            raise AIAddressNotAllowed("address_not_allowed") from error
-        except TimeoutError as error:
-            raise httpx.ConnectTimeout("AI address lookup timed out") from error
-        except OSError as error:
-            raise httpx.ConnectError("AI address lookup failed") from error
+        addresses = await resolve_checked_addresses(url, private=private, timeout=timeout)
         return cls(url, addresses, timeout=timeout, verify=verify)
 
     def __init__(
@@ -154,7 +156,8 @@ class PinnedAIClient:
         *,
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
-        content: bytes | None = None,
+        content: str | bytes | None = None,
+        read_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> httpx.Response:
         response, _ = await self._request(
@@ -163,6 +166,7 @@ class PinnedAIClient:
             headers=headers,
             json=json,
             content=content,
+            read_body=read_body,
             max_reply_bytes=max_reply_bytes,
         )
         return response
@@ -174,18 +178,19 @@ class PinnedAIClient:
         *,
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
-        content: bytes | None = None,
+        content: str | bytes | None = None,
         address_ip: str | None = None,
+        read_body: bool = True,
         read_error_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
-            raise AIAddressNotAllowed("address_not_allowed")
+            raise AddressNotAllowed("address_not_allowed")
         addresses = self._addresses
         if address_ip is not None:
             if address_ip not in addresses:
-                raise AIAddressNotAllowed("address_not_allowed")
+                raise AddressNotAllowed("address_not_allowed")
             addresses = [address_ip]
         request_headers = httpx.Headers(headers)
         request_headers["Host"] = self._origin.netloc.decode("ascii")
@@ -210,13 +215,17 @@ class PinnedAIClient:
                             last_error = error
                             continue
                         body = bytearray()
-                        if not response.is_redirect and (response.is_success or read_error_body):
+                        if (
+                            read_body
+                            and not response.is_redirect
+                            and (response.is_success or read_error_body)
+                        ):
                             encoding = response.headers.get("Content-Encoding", "identity").strip()
                             if encoding.lower() != "identity":
-                                raise InvalidAIReply("Unsupported AI reply encoding")
+                                raise InvalidPinnedReply("Unsupported reply encoding")
                             async for chunk in response.aiter_raw():
                                 if len(body) + len(chunk) > max_reply_bytes:
-                                    raise InvalidAIReply("AI reply is too large")
+                                    raise InvalidPinnedReply("Reply is too large")
                                 body.extend(chunk)
                         response.request.url = url
                         reply = httpx.Response(
@@ -231,5 +240,17 @@ class PinnedAIClient:
                         )
                         return reply, ip
         except TimeoutError as error:
-            raise httpx.ReadTimeout("AI request timed out") from error
+            raise httpx.ReadTimeout("Request timed out") from error
         raise last_error
+
+
+async def resolve_checked_addresses(url: httpx.URL, *, private: bool, timeout: float) -> list[str]:
+    try:
+        async with asyncio.timeout(timeout):
+            return await resolve_addresses(url, public_only=not private)
+    except ValueError as error:
+        raise AddressNotAllowed("address_not_allowed") from error
+    except TimeoutError as error:
+        raise httpx.ConnectTimeout("Address lookup timed out") from error
+    except OSError as error:
+        raise httpx.ConnectError("Address lookup failed") from error
