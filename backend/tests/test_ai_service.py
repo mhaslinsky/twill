@@ -6,6 +6,7 @@ import httpx
 import pytest
 from PIL import Image
 
+from app.config import get_settings
 from app.services.ai_service import (
     DESCRIPTION_LANGUAGES,
     AIResponseTruncatedError,
@@ -354,6 +355,32 @@ class TestEmptyCompletion:
 
         assert isinstance(error, AIResponseTruncatedError)
         assert error.retryable is retryable
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["vision", "text", "health"])
+    async def test_a_custom_endpoint_never_gets_the_server_key(self, path, monkeypatch):
+        settings = get_settings().__dict__
+        monkeypatch.setitem(settings, "ai_api_key", "server-key")
+        monkeypatch.setitem(settings, "ai_base_url", "https://server.example/v1")
+        monkeypatch.setitem(settings, "ai_max_retries", 1)
+        service = AIService(endpoints=[{"url": "https://custom.example/v1", "name": "custom"}])
+        sent = {}
+
+        async def refuse(_client, url, **request):
+            sent[url.split("/v1")[0]] = (request.get("headers") or {}).get("Authorization")
+            raise httpx.ConnectError("down")
+
+        with patch("httpx.AsyncClient.post", refuse), patch("httpx.AsyncClient.get", refuse):
+            if path == "health":
+                await service.check_health()
+            else:
+                with pytest.raises(Exception, match="down"):
+                    await _complete(service, path)
+
+        assert sent == {
+            "https://custom.example": None,
+            "https://server.example": "Bearer server-key",
+        }
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["vision", "text"])
