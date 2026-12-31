@@ -1,5 +1,4 @@
 import asyncio
-import json
 import socket
 import ssl
 from datetime import UTC, datetime, timedelta
@@ -16,7 +15,9 @@ from app.api.chats import CHATS_PATH
 from app.config import get_settings
 from app.main import app
 from app.models import ChatConnection
+from app.services.harborwall_definition import shipped_definition
 from app.services.public_download import resolve_addresses
+from tests.test_harborwall_connection import KEY, StandIn
 
 PATH = "/api/v1/users/me/chat-connections"
 OWN = PATH + "/own_key"
@@ -159,100 +160,97 @@ def tls_server(tmp_path):
     return context, str(cert_path)
 
 
-@pytest.mark.parametrize("challenge", [b"401 Unauthorized", b"404 Not Found"])
-async def test_probe_tls_challenge_redirect_and_edit(
+async def test_harborwall_setup_and_test(
     session_client,
     db_session,
     test_user,
     settings,
     monkeypatch,
     tmp_path,
-    challenge,
 ):
     context, ca_file = tls_server(tmp_path)
     sni_names = []
     context.set_servername_callback(lambda _socket, name, _context: sni_names.append(name))
     use_dns(monkeypatch, ["127.0.0.2", "127.0.0.1"])
-    requests = []
-    mode = "public"
     reached, release = asyncio.Event(), asyncio.Event()
-    key = Fernet.generate_key().decode()
 
-    async def peer(reader, writer):
-        try:
-            request = await reader.readuntil(b"\r\n\r\n")
-            request_line, *header_lines = request.split(b"\r\n")
-            headers = {
-                name.lower(): value.strip()
-                for name, _, value in (line.partition(b":") for line in header_lines if line)
-            }
-            authorized = headers.get(b"authorization") == f"Bearer {key}".encode()
-            requests.append((request_line, headers.get(b"host"), authorized))
-            status, headers, body = b"200 OK", b"", json.dumps({"data": [{"id": "shown"}]}).encode()
-            if mode == "redirect":
-                status, headers, body = b"302 Found", b"Location: /other\r\n", b""
-            if mode in {"challenge", "wait"} and not authorized:
-                status, body = challenge, b""
-            if mode == "wait" and not authorized:
-                reached.set()
-                await release.wait()
-            writer.write(
-                b"HTTP/1.1 "
-                + status
-                + b"\r\nConnection: close\r\n"
-                + headers
-                + f"Content-Length: {len(body)}\r\n\r\n".encode()
-                + body
-            )
-            await writer.drain()
-        finally:
-            writer.close()
-            await writer.wait_closed()
+    async def no_turn(_message):
+        pytest.fail("Testing the connection started a turn")
 
-    async with await asyncio.start_server(peer, "127.0.0.1", 0, ssl=context) as server:
+    stand_in = StandIn(str(test_user.id), no_turn)
+    capabilities = stand_in.route
+    local = shipped_definition()
+    source_hash = "different-release"
+    paused = False
+
+    async def route(method, target, body):
+        if paused:
+            reached.set()
+            await release.wait()
+        status, payload = await capabilities(method, target, body)
+        if status == 200:
+            payload.update(sourceHash=source_hash, definitionVersion=local["definitionVersion"] + 1)
+        return status, payload
+
+    stand_in.route = route
+    async with await asyncio.start_server(stand_in.serve, "127.0.0.1", 0, ssl=context) as server:
         port = server.sockets[0].getsockname()[1]
         origin = f"https://{HOST}:{port}"
-        address = f"{origin}/v1"
         monkeypatch.setattr(settings, "chat_harborwall_origin", origin)
         monkeypatch.setattr(settings, "chat_harborwall_ca_file", ca_file)
-        encrypted = (
-            Fernet(settings.chat_secrets_key)
-            .encrypt(json.dumps([str(test_user.id), "harborwall", address, key]).encode())
-            .decode()
-        )
+        monkeypatch.setattr(settings, "chat_harborwall_owner_id", str(uuid4()))
         db_session.add(
             ChatConnection(
                 user_id=test_user.id,
                 kind="harborwall",
-                address=address,
+                address=origin,
                 model="absent",
-                encrypted_key=encrypted,
                 revision=uuid4(),
             )
         )
         await db_session.commit()
+        assert (await session_client.get(PATH)).json() == []
+        for method, target, options in (
+            ("PUT", HARBOR, {"json": {"key": "hwapp_v1_test"}}),
+            ("GET", f"{HARBOR}/setup", {}),
+            ("PATCH", f"{HARBOR}/preference", {"json": {"kind": "harborwall"}}),
+            ("DELETE", f"{HARBOR}/key", {}),
+            ("DELETE", HARBOR, {}),
+        ):
+            denied = await session_client.request(method, target, **options)
+            assert (denied.status_code, denied.json()) == (404, {"detail": "connection_not_found"})
         assert (await session_client.post(f"{HARBOR}/test")).status_code == 404
         monkeypatch.setattr(settings, "chat_harborwall_owner_id", str(test_user.id))
+        setup = await session_client.get(f"{HARBOR}/setup")
+        assert (setup.status_code, setup.json()) == (200, local)
+        assert "attachment" in setup.headers["Content-Disposition"]
+        for invalid in ({"key": "wrong-prefix"}, {"key": KEY, "address": "https://other.test"}):
+            assert (await session_client.put(HARBOR, json=invalid)).status_code == 422
+        saved = await session_client.put(HARBOR, json={"key": KEY})
+        assert saved.status_code == 200
+        assert saved.json()["address"].rstrip("/") == origin
+        assert saved.json()["key_status"] == "saved" and KEY not in saved.text
+        assert (
+            await session_client.patch(f"{HARBOR}/preference", json={"kind": "harborwall"})
+        ).status_code == 204
+        assert (await session_client.get(PATH)).json()[0]["preferred"] is True
         test_path = f"{HARBOR}/test"
         monkeypatch.setattr(settings, "chat_harborwall_origin", f"http://{HOST}:{port}")
         assert (await session_client.post(test_path)).json()["test_status"] == "address_not_allowed"
         monkeypatch.setattr(settings, "chat_harborwall_origin", origin)
-        public = (await session_client.post(test_path)).json()
-        assert (public["test_status"], public["model_missing"]) == (
-            "address_works_key_not_checked",
-            True,
-        )
-        mode = "challenge"
+        for scenario, result in (
+            ("revoked", "key_rejected"),
+            ("setup_missing", "setup_missing"),
+            ("", "setup_outdated"),
+        ):
+            stand_in.scenario = scenario
+            assert (await session_client.post(test_path)).json()["test_status"] == result
+        source_hash = local["sourceHash"]
         assert (await session_client.post(test_path)).json()["test_status"] == "key_works"
-        mode = "redirect"
-        assert (await session_client.post(test_path)).json()["test_status"] == "connection_failed"
-        assert requests == [
-            (b"GET /v1/models HTTP/1.1", f"{HOST}:{port}".encode(), sent)
-            for sent in (False, False, True, False)
-        ]
+        assert stand_in.requests == [("GET", "/api/app/v1/capabilities", b"")] * 4
         assert sni_names == [HOST] * 4
 
-        mode = "wait"
+        paused = True
         async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
             pending = tasks.create_task(session_client.post(test_path))
             await reached.wait()
@@ -262,8 +260,9 @@ async def test_probe_tls_challenge_redirect_and_edit(
                 release.set()
         assert pending.result().status_code == 409
         assert pending.result().json()["detail"] == "connection_changed"
-        assert [sent for _, _, sent in requests[4:]] == [False]
         assert (await session_client.get(PATH)).json()[0]["test_status"] is None
+        assert (await session_client.delete(HARBOR)).status_code == 204
+        assert (await session_client.get(PATH)).json()[0]["key_status"] == "no_key"
 
 
 async def test_own_key_refuses_mixed_dns(session_client, settings, monkeypatch):

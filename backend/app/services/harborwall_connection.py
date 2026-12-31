@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Literal
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 from cryptography.fernet import MultiFernet
@@ -28,7 +29,6 @@ from app.services.chat_connection import (
     SavedTurn,
     Tools,
 )
-from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_secrets import open_key
 from app.services.own_key_connection import JSON_NUL, history_messages, wire
 from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address, origin
@@ -36,10 +36,38 @@ from app.utils.locale import language_name
 from app.utils.timezone import resolve_timezone
 
 API = "/api/app/v1"
+APP_ID = "twill"
+KEY_PREFIX = "hwapp_v1_"
 POLL_INTERVAL = 0.25
 REQUEST_TIMEOUT = 4.0
 RETRIES = 3
 MAX_CONTEXT_NOTE_BYTES = 32_768
+
+
+def harborwall_owner(settings: Settings, user_id: UUID) -> bool:
+    return settings.chat_harborwall_owner_id.strip().lower() == str(user_id)
+
+
+def harborwall_origin(settings: Settings) -> httpx.URL:
+    base = normalize_address(settings.chat_harborwall_origin, allow_http=True)
+    if base.raw_path != b"/":
+        raise ValueError("Harborwall requires an origin")
+    return base
+
+
+async def harborwall_client(settings: Settings, base: httpx.URL) -> PinnedClient:
+    ca_file = settings.chat_harborwall_ca_file
+    verify = ssl.create_default_context(cafile=ca_file) if ca_file else True
+    return await PinnedClient.connect(base, private=True, timeout=REQUEST_TIMEOUT, verify=verify)
+
+
+def harborwall_headers(user_id: UUID, key: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {key}",
+        "X-Harborwall-App-User-Id": str(user_id),
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
 
 
 class ConversationMissing(ProviderError):
@@ -117,6 +145,16 @@ class HarborwallAPI:
     headers: dict[str, str]
     model: str
     context_note: str
+
+    async def capabilities(self) -> dict:
+        try:
+            reply = await self.retry("GET", "/capabilities")
+        except ConversationMissing:
+            raise ProviderError("setup_missing") from None
+        if reply.get("appId") != APP_ID:
+            raise ProviderError("key_refused")
+        definition_version(reply)
+        return reply
 
     async def request(
         self,
@@ -258,41 +296,32 @@ class HarborwallConnection:
         if key is None:
             raise ConnectionNotConfigured
         try:
-            base = normalize_address(self.settings.chat_harborwall_origin, allow_http=True)
+            base = harborwall_origin(self.settings)
             addresses = [row.address]
             if saved.address is not None:
                 addresses.append(saved.address)
-            if base.raw_path != b"/" or any(
+            if any(
                 origin(normalize_address(address, allow_http=True)) != origin(base)
                 for address in addresses
             ):
                 raise ConnectionNotConfigured
             if "conversation_id" in saved.state and saved.state.get("origin") != str(base):
                 raise ConnectionNotConfigured
-            ca_file = self.settings.chat_harborwall_ca_file
-            verify = ssl.create_default_context(cafile=ca_file) if ca_file else True
-            client = await PinnedClient.connect(
-                base, private=True, timeout=REQUEST_TIMEOUT, verify=verify
-            )
-        except ValueError:
+            client = await harborwall_client(self.settings, base)
+        except (ValueError, httpx.InvalidURL):
             raise ConnectionNotConfigured from None
         except (httpx.RequestError, OSError):
             raise ProviderError("service_down") from None
         zone = resolve_timezone(timezone)
         today = datetime.now(UTC).astimezone(zone)
         note = f"Date: {today.date()}\nWeekday: {today:%A}\nTime zone: {zone.key}\nLanguage: {language_name(locale)}"
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "X-Harborwall-App-User-Id": str(saved.user_id),
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        }
+        headers = harborwall_headers(saved.user_id, key)
         async with client:
             yield HarborwallAPI(base, client, headers, row.model, note)
 
     async def run(self, context: RunContext, tools: Tools) -> None:
         async with self._connect(context.turn) as api:
-            capabilities = await api.retry("GET", "/capabilities")
+            capabilities = await api.capabilities()
             limits = object_reply(capabilities.get("limits"))
             cap, body_cap = limits.get("maxContextNoteBytes"), limits.get("maxBodyBytes")
             if type(cap) is not int or not 0 <= cap <= MAX_CONTEXT_NOTE_BYTES:
