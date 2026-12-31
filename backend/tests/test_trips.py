@@ -398,10 +398,17 @@ async def test_a_trip_day_banned_while_planning_stays_empty(
     )
 
 
+@pytest.mark.parametrize("recalculate", [False, True], ids=["planned", "recalculated"])
 async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
-    client, db_session, test_user, auth_headers
+    client, db_session, test_user, auth_headers, recalculate
 ):
-    await seed_trip_wardrobe(db_session, test_user)
+    from app.services.trip_service import repack
+
+    pieces = await wardrobe(db_session, test_user.id, "t-shirt", "jeans", "accessories")
+    for kind in ("t-shirt", "jeans"):
+        pieces[kind].name = f"trip-{kind}"
+    await db_session.commit()
+    saved = await suggest(db_session, test_user, list(pieces.values()), request().start_date)
     weather = TripWeather.climate_normal(date(2030, 10, 24), capture()["climate"]["daily"])
     with (
         patch.object(TripWeather, "for_dates", AsyncMock(return_value=[(weather, "forecast")] * 2)),
@@ -417,6 +424,7 @@ async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
     assert response.status_code == 201, response.text
     first, second = response.json()["days"]
     assert first["outfit_id"] == second["outfit_id"]
+    assert first["outfit_id"] == str(saved.outfit_id)
     assert first["suggestion_id"] != second["suggestion_id"]
     assert "legacy_outfit_id" not in first
     assert "legacy_outfit_id" not in second
@@ -426,6 +434,14 @@ async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
         )
     )
     assert str(record.id) == first["outfit_id"]
+    packing = response.json()["packing"]
+    if recalculate:
+        trip = await db_session.get(Trip, UUID(response.json()["id"]))
+        await repack(db_session, trip)
+        packing = trip.packing
+    assert {entry["item_id"]: entry["days_worn"] for entry in packing} == {
+        str(piece.id): 2 for piece in pieces.values()
+    }
 
 
 async def test_trip_plan_stays_out_of_my_looks_and_deletion_keeps_shared_outfit(

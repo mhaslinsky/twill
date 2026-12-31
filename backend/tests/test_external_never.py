@@ -191,7 +191,7 @@ async def test_never_closes_every_other_open_suggestion_from_today_on(
 
 
 async def test_never_empties_the_trip_days_that_held_the_outfit(
-    client, auth_headers, db_session, test_user, outfits
+    client, auth_headers, db_session, test_user, outfits, pieces
 ):
     mine, other = outfits
     today = get_user_today(test_user)
@@ -208,6 +208,7 @@ async def test_never_empties_the_trip_days_that_held_the_outfit(
                 "suggestion_id": str(suggestion_id),
             }
         )
+    db_session.add(OutfitItem(outfit_id=UUID(other), item_id=UUID(pieces[3]), position=2))
     trip = Trip(
         user_id=test_user.id,
         destination="Boston",
@@ -228,8 +229,8 @@ async def test_never_empties_the_trip_days_that_held_the_outfit(
         day["suggestion_id"] for day in days
     ]
     # Yesterday's outfit and the other one share the shirt and differ in trousers.
-    worn = sorted(entry["days_worn"] for entry in listed.json()[0]["packing"])
-    assert worn == [1, 1, 2]
+    worn = {entry["item_id"]: entry["days_worn"] for entry in listed.json()[0]["packing"]}
+    assert worn == {pieces[0]: 2, pieces[1]: 1, pieces[2]: 1, pieces[3]: 1}
 
 
 async def test_undoing_a_wear_does_not_reopen_what_never_closed(
