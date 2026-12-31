@@ -42,8 +42,8 @@ export function RedrawConfirmation({ open, onOpenChange, onConfirm, paidRetry, c
   </AlertDialog>;
 }
 
-export function PhotoRedrawControls({ item, redrawRequest = 0, onBusyChange }: {
-  item: Item; redrawRequest?: number; onBusyChange?: (busy: boolean) => void;
+export function PhotoRedrawControls({ item, redrawRequested = false, onRedrawRequestHandled, onBusyChange }: {
+  item: Item; redrawRequested?: boolean; onRedrawRequestHandled?: () => void; onBusyChange?: (busy: boolean) => void;
 }) {
   const translate = useTranslations('wardrobe.photoRedraw');
   const { data: features } = useFeatures();
@@ -60,7 +60,9 @@ export function PhotoRedrawControls({ item, redrawRequest = 0, onBusyChange }: {
   const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed' || status === 'skipped' || completed);
   const paidRetry = !!(photo?.paid || (photo?.provider_calls ?? 0) > 0);
   useEffect(() => { setConfirm(false); setMessage(null); }, [item.id]);
-  useEffect(() => { if (redrawRequest) setConfirm(true); }, [redrawRequest]);
+  useEffect(() => {
+    if (redrawRequested) { setConfirm(true); onRedrawRequestHandled?.(); }
+  }, [redrawRequested, onRedrawRequestHandled]);
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
 
   async function act(action: () => Promise<unknown>) {

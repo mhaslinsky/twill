@@ -47,6 +47,29 @@ it('deletes a drawing from the menu after confirmation and shows the photo', asy
   const view = render(<QueryClientProvider client={queryClient}>
     <ItemDetailDialog item={drawn} open onOpenChange={vi.fn()} />
   </QueryClientProvider>);
+  for (const processing_kind of ['rotate', 'background_removal'] as const) {
+    view.rerender(<QueryClientProvider client={queryClient}>
+      <ItemDetailDialog item={{ ...drawn, status: 'processing', processing_kind }} open onOpenChange={vi.fn()} />
+    </QueryClientProvider>);
+    openItemMenu();
+    expect(screen.getByRole('menuitem', { name: 'deletePicture' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  }
+  view.rerender(<QueryClientProvider client={queryClient}>
+    <ItemDetailDialog item={drawn} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>);
+  openItemMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'redrawPicture' }));
+  expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
+  view.rerender(<QueryClientProvider client={queryClient}>
+    <ItemDetailDialog item={drawn} open={false} onOpenChange={vi.fn()} />
+  </QueryClientProvider>);
+  view.rerender(<QueryClientProvider client={queryClient}>
+    <ItemDetailDialog item={drawn} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>);
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(mocks.redraw).not.toHaveBeenCalled();
   openItemMenu();
   fireEvent.click(screen.getByRole('menuitem', { name: 'deletePicture' }));
   expect(mocks.remove).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import { ItemPhotoViewer } from '@/components/item-photo-viewer';
 import { garmentImageUrl } from '@/lib/garment-image';
@@ -203,8 +203,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showDeleteDrawing, setShowDeleteDrawing] = useState(false);
-  const [redrawRequest, setRedrawRequest] = useState(0);
   const [redrawItemId, setRedrawItemId] = useState<string | null>(null);
+  const clearRedrawRequest = useCallback(() => setRedrawItemId(null), []);
   const [redrawBusy, setRedrawBusy] = useState(false);
   const deleteDrawing = useDeleteRedrawnPhoto();
   const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
@@ -545,7 +545,10 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
     || restoreOriginal.isPending || replaceImage.isPending;
   const redrawStatus = item.photo_redraw?.status === 'generating' && item.photo_redraw.claim_stale
     ? 'failed' : item.photo_redraw?.status;
-  const drawingBusy = redrawStatus === 'generating' || deleteDrawing.isPending || redrawBusy;
+  const imageJobRunning = item.status === 'processing' &&
+    (item.processing_kind === 'rotate' || item.processing_kind === 'background_removal');
+  const drawingBusy = redrawStatus === 'generating' || deleteDrawing.isPending || redrawBusy ||
+    imageJobRunning || rotateImage.isPending || removeBackground.isPending;
   const redrawAvailable = features?.photo_redraw && item.status === 'ready' &&
     (!redrawStatus || ['failed', 'skipped', 'generated', 'color_drift', 'generating'].includes(redrawStatus)
       || (redrawStatus === 'source_changed' && !!item.photo_choices?.redrawn));
@@ -635,7 +638,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                     {t('titles.replaceImage')}
                   </DropdownMenuItem>
                   {redrawAvailable && <DropdownMenuItem className="min-h-11 gap-3" disabled={drawingBusy}
-                    onSelect={() => { setRedrawItemId(item.id); setRedrawRequest((value) => value + 1); }}>
+                    onSelect={() => setRedrawItemId(item.id)}>
                     <Sparkles aria-hidden className="h-5 w-5 shrink-0" />{tr('redrawPicture')}
                   </DropdownMenuItem>}
                   {item.photo_choices?.redrawn && <DropdownMenuItem className="min-h-11 gap-3" disabled={drawingBusy}
@@ -672,10 +675,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                     <DropdownMenuItem
                       className="min-h-11 gap-3"
                       onSelect={() => setShowSplit(true)}
-                      disabled={
-                        item.status === 'processing' &&
-                        (item.processing_kind === 'rotate' || item.processing_kind === 'background_removal')
-                      }
+                      disabled={imageJobRunning}
                     >
                       <Scissors aria-hidden className="h-5 w-5 shrink-0" />
                       {t('titles.splitPhoto')}
@@ -722,7 +722,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
             {/* Image Gallery */}
             <div className="space-y-2">
               <PhotoRedrawControls key={item.id} item={item}
-                redrawRequest={redrawItemId === item.id ? redrawRequest : 0} onBusyChange={setRedrawBusy} />
+                redrawRequested={redrawItemId === item.id} onRedrawRequestHandled={clearRedrawRequest}
+                onBusyChange={setRedrawBusy} />
               <div className="relative aspect-square bg-muted rounded-lg overflow-hidden">
                 {(() => {
                   const allImages = [
