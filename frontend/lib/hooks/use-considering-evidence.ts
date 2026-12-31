@@ -14,7 +14,15 @@ const duplicateSchema = z.object({
 const evidenceSchema = z.object({
   sources: z.record(z.object({ excerpt: z.string().nullish(), item_id: z.string().nullish() })),
   facts: z.array(z.object({ fact_id: z.string(), source_id: z.string() })),
-  size: z.object({ status: z.enum(['known', 'conflict', 'unknown']), recommended_size_fact_ids: z.array(z.string()) }),
+  size: z.object({
+    status: z.enum(['known', 'conflict', 'unknown']), recommended_size_fact_ids: z.array(z.string()),
+    source: z.enum(['profile', 'chart']).nullable().optional(),
+    chart: z.object({
+      status: z.enum(['known', 'missing', 'unknown']), sizes: z.array(z.string()),
+      missing: z.array(z.enum(['chest', 'waist', 'hips', 'inseam'])),
+      by_measurement: z.record(z.array(z.string())),
+    }).optional(),
+  }),
   skip: z.object({ status: z.enum(['match', 'unresolved', 'no_match']), unresolved: z.array(z.unknown()) }),
   feel: z.object({
     references: z.array(z.object({ item_id: z.string() })),
