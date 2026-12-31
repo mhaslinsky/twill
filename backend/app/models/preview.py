@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Iterator, Mapping
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -58,7 +59,7 @@ class PreviewRequest(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     outfit_id: Mapped[UUID] = mapped_column(ForeignKey("outfits.id", ondelete="CASCADE"))
-    status: Mapped[str] = mapped_column(Text)
+    status: Mapped[Literal["running", "succeeded", "failed"]] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

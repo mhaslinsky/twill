@@ -32,9 +32,10 @@ beforeEach(() => {
 
 it('recovers a drawing after reload, keeps it from another account, and reports it once', async () => {
   let status = 'running';
+  let destination = 'one';
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
-    if (String(url).includes('/preview/requests/')) return response({ status });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: destination });
     return none(false);
   });
   function Drawing() {
@@ -53,6 +54,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   expect(posts()).toBe(1);
   view.rerender(tree('second', false));
   status = 'succeeded';
+  destination = 'combined';
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
   expect(toast.success).not.toHaveBeenCalled();
   view.rerender(tree('first', false));
@@ -60,7 +62,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   expect(toast.success).toHaveBeenCalledTimes(1);
   const action = vi.mocked(toast.success).mock.calls[0][1]?.action as unknown as { onClick: () => void };
   action.onClick();
-  expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
+  expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/combined');
   await wait(4001);
   expect(toast.success).toHaveBeenCalledTimes(1);
   expect(posts()).toBe(1);
@@ -71,7 +73,7 @@ it('does not notify when the open screen already shows the new picture', async (
   let picture: Response = none(false);
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
-    if (String(url).includes('/preview/requests/')) return response({ status });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: 'one' });
     return picture;
   });
   const wrapperWithFollower = ({ children }: { children: ReactNode }) => (
@@ -92,7 +94,7 @@ it('reports a failed drawing after leaving the screen', async () => {
   let status = 'running';
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
-    if (String(url).includes('/preview/requests/')) return response({ status });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: 'one' });
     return none(false);
   });
   function Drawing() {
@@ -113,6 +115,35 @@ it('reports a failed drawing after leaving the screen', async () => {
   action.onClick();
   expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
   expect(posts()).toBe(1);
+});
+
+it('keeps a finished picture until the app is visible after the phone is locked', async () => {
+  let status = 'running';
+  let visibility: DocumentVisibilityState = 'visible';
+  const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: 'one' });
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(); }}>Draw</button>;
+  }
+  const tree = (show: boolean) => <QueryClientProvider client={client}><PictureFollower accountId="first">{show && <Drawing />}</PictureFollower></QueryClientProvider>;
+  const view = render(tree(true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  view.rerender(tree(false));
+  visibility = 'hidden';
+  status = 'succeeded';
+  await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
+  expect(toast.success).not.toHaveBeenCalled();
+  visibility = 'visible';
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  visibilityState.mockRestore();
 });
 
 it('warns when the browser cannot save a drawing for later', async () => {

@@ -19,7 +19,7 @@ from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.models import ClothingItem, Outfit, OutfitItem, Trip, User
-from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
+from app.models.outfit_record import OutfitIdMap, OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview, PreviewPhoto, PreviewRequest
 from app.services.image_service import ImageService, ImageVariant
 from app.services.photo_redraw_service import PhotoRedrawService
@@ -857,6 +857,33 @@ async def test_other_users_outfit_is_hidden(
     await upload(client, auth_headers)
     assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
     assert provider.await_count == 1
+
+
+async def test_picture_request_follows_a_combined_outfit(
+    client, auth_headers, preview_setup, db_session
+):
+    old_id, request_id = uuid4(), uuid4()
+    db_session.add_all(
+        [
+            OutfitIdMap(
+                old_outfit_id=old_id,
+                new_outfit_id=preview_setup["outfit"],
+                user_id=preview_setup["user"],
+            ),
+            PreviewRequest(
+                id=request_id,
+                user_id=preview_setup["user"],
+                outfit_id=preview_setup["outfit"],
+                status="succeeded",
+            ),
+        ]
+    )
+    await db_session.commit()
+    result = await client.get(
+        f"/api/v1/outfits/{old_id}/preview/requests/{request_id}", headers=auth_headers
+    )
+    assert result.status_code == 200
+    assert result.json() == {"status": "succeeded", "outfit_id": str(preview_setup["outfit"])}
 
 
 async def test_jpeg_threads_and_prompt_fence(

@@ -30,6 +30,7 @@ const Context = createContext<Follower | null>(null);
 const CLAIM_LIFETIME = 15 * 60 * 1000;
 const storageKey = (accountId: string) => `picture_requests_v1:${accountId}`;
 const UPDATE_EVENT = 'picture-request-update';
+const appHidden = () => document.visibilityState === 'hidden';
 
 export function refreshPictureRequests() { window.dispatchEvent(new Event(UPDATE_EVENT)); }
 
@@ -75,6 +76,7 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
   useEffect(() => {
     let mounted = true;
     const poll = () => {
+      if (appHidden()) return;
       for (const request of current.current) {
         if (Date.now() - request.startedAt >= CLAIM_LIFETIME) {
           save(current.current.filter((entry) => entry.id !== request.id));
@@ -82,14 +84,15 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
         }
         if (checking.current.has(request.id) || queued.current.has(request.id)) continue;
         checking.current.add(request.id);
-        void api.get<{ status: 'running' | 'succeeded' | 'failed' }>(`/outfits/${request.outfitId}/preview/requests/${request.id}`)
-          .then(async ({ status }) => {
-            if (!mounted || (status !== 'succeeded' && status !== 'failed') || !current.current.some((entry) => entry.id === request.id)) return;
+        void api.get<{ status: 'running' | 'succeeded' | 'failed'; outfit_id: string }>(`/outfits/${request.outfitId}/preview/requests/${request.id}`)
+          .then(async ({ status, outfit_id: outfitId }) => {
+            if (!mounted || appHidden() || typeof outfitId !== 'string' || !outfitId || (status !== 'succeeded' && status !== 'failed') || !current.current.some((entry) => entry.id === request.id)) return;
             await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(request.outfitId) });
-            invalidateOutfitCaches(client, request.outfitId);
-            if (!mounted || !current.current.some((entry) => entry.id === request.id)) return;
+            if (outfitId !== request.outfitId) await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(outfitId) });
+            invalidateOutfitCaches(client, outfitId);
+            if (!mounted || appHidden() || !current.current.some((entry) => entry.id === request.id)) return;
             queued.current.add(request.id);
-            setCompleted((previous) => [...previous, { request, status }]);
+            setCompleted((previous) => [...previous, { request: { ...request, outfitId }, status }]);
           }).catch(() => { /* A later read can recover after a lost connection. */ })
           .finally(() => checking.current.delete(request.id));
       }
@@ -105,6 +108,7 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
   useEffect(() => {
     for (const { request, status } of completed) {
       if (!queued.current.delete(request.id)) continue;
+      if (appHidden()) continue;
       if (!current.current.some((entry) => entry.id === request.id)) continue;
       save(current.current.filter((entry) => entry.id !== request.id));
       const views = visible.current.get(request.outfitId);

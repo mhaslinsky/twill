@@ -2225,13 +2225,15 @@ async def get_preview_request(
     request = await db.scalar(
         select(PreviewRequest).where(
             PreviewRequest.id == request_id,
-            PreviewRequest.outfit_id == outfit_id,
             PreviewRequest.user_id == current_user.id,
         )
     )
-    if request is None:
+    if request is None or (
+        request.outfit_id != outfit_id
+        and await redirected_outfit_id(db, current_user.id, outfit_id) != request.outfit_id
+    ):
         raise HTTPException(404, "PREVIEW_REQUEST_NOT_FOUND")
-    return {"status": request.status}
+    return {"status": request.status, "outfit_id": str(request.outfit_id)}
 
 
 @router.post("/{outfit_id}/preview/compare")

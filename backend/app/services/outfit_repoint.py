@@ -29,7 +29,7 @@ from app.models.outfit_record import (
     OutfitSuggestion,
     OutfitWear,
 )
-from app.models.preview import OutfitPreview, PreviewFeedback, preview_file_paths
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest, preview_file_paths
 from app.models.selfie_confirm import SelfieConfirm
 from app.models.trip import Trip
 from app.services.outfit_migration.rows import keep_updated_at, update_outfits
@@ -46,6 +46,7 @@ MOVED_COLUMNS = (
     FamilyOutfitRating.outfit_id,
     PreviewFeedback.outfit_id,
     OutfitPreview.outfit_id,
+    PreviewRequest.outfit_id,
     OutfitPerformance.outfit_id,
 )
 LINK_COLUMNS = ("replaces_outfit_id", "cloned_from_outfit_id")
@@ -69,6 +70,7 @@ ON_SPLIT = {
     "user_feedback.outfit_id": "stays",
     "outfit_items.outfit_id": "stays",
     "outfit_previews.outfit_id": "stays",
+    "preview_requests.outfit_id": "stays",
     "preview_feedback.outfit_id": "stays",
     "outfit_performances.outfit_id": "stays",
     "inspiration_imports.outfit_id": "stays",
