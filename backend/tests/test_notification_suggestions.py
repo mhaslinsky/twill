@@ -1,5 +1,5 @@
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -15,6 +15,7 @@ from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
 from app.utils.auth import get_current_user
 from app.utils.timezone import get_user_today
+from tests.notification_helpers import mock_notification_posts
 from tests.test_wear_service import source
 
 pytest_plugins = ["tests.test_studio_service"]
@@ -63,7 +64,7 @@ async def test_retry_resends_by_suggestion_id(db_session, studio_user):
     await db_session.commit()
     post = _ntfy_ok()
 
-    with patch.object(httpx.AsyncClient, "post", post):
+    with mock_notification_posts(post):
         result = await NotificationDispatcher(db_session).retry_notification(notification)
 
     assert result.status == NotificationStatus.sent
@@ -214,7 +215,7 @@ async def test_another_users_suggestion_is_refused(db_session, studio_user, path
     dispatcher = NotificationDispatcher(db_session)
     post = _ntfy_ok()
 
-    with patch.object(httpx.AsyncClient, "post", post):
+    with mock_notification_posts(post):
         if path == "send":
             with pytest.raises(ValueError, match="Suggestion not found"):
                 await dispatcher.send_suggestion_notification(intruder.id, suggestion.id)
