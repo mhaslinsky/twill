@@ -1,0 +1,135 @@
+from asyncio import Event, Timeout, get_running_loop
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Annotated, Literal, Protocol, TypeVar
+from uuid import UUID
+
+from pydantic import Field, TypeAdapter
+from typing_extensions import TypedDict
+
+from app.models.chat import EventKind
+
+ErrorCode = Literal["not_configured", "timed_out", "connection_failed", "limit_exceeded"]
+History = list[tuple[Literal["user", "assistant"], str]]
+Result = TypeVar("Result")
+
+
+class TextEvent(TypedDict):
+    kind: Literal[EventKind.TEXT]
+    text: str
+
+
+class ToolCall(TypedDict):
+    kind: Literal[EventKind.TOOL_CALL]
+    call_id: str
+    name: str
+    arguments: dict
+
+
+class ToolResult(TypedDict):
+    kind: Literal[EventKind.TOOL_RESULT]
+    call_id: str
+    result: dict
+
+
+class Question(TypedDict):
+    kind: Literal[EventKind.QUESTION]
+    text: str
+
+
+class Card(TypedDict):
+    kind: Literal[EventKind.CARD]
+    card: dict
+
+
+class Status(TypedDict):
+    kind: Literal[EventKind.STATUS]
+    text: str
+
+
+class UserMessage(TypedDict):
+    kind: Literal[EventKind.USER_MESSAGE]
+    text: str
+
+
+class TurnDone(TypedDict):
+    kind: Literal[EventKind.TURN_DONE]
+    status: Literal["finished", "stopped", "interrupted"]
+
+
+class ErrorEvent(TypedDict):
+    kind: Literal[EventKind.ERROR]
+    code: ErrorCode
+
+
+ConnectionEvent = Annotated[
+    TextEvent | ToolCall | ToolResult | Question | Card | Status, Field(discriminator="kind")
+]
+ChatEventData = Annotated[
+    TextEvent
+    | ToolCall
+    | ToolResult
+    | Question
+    | Card
+    | Status
+    | UserMessage
+    | TurnDone
+    | ErrorEvent,
+    Field(discriminator="kind"),
+]
+connection_event = TypeAdapter(ConnectionEvent)
+Tools = dict[str, Callable[..., Awaitable[dict]]]
+
+
+@dataclass
+class SavedTurn:
+    turn_id: UUID
+    user_id: UUID
+    address: str | None
+    state: dict
+
+
+@dataclass
+class RunContext:
+    turn: SavedTurn
+    history: History
+    stop: Event
+    emit: Callable[[ConnectionEvent, dict | None], Awaitable[None]]
+    deadline: Timeout
+
+    async def wait_for_person(self, reply: Awaitable[Result]) -> Result:
+        loop = get_running_loop()
+        expiry = self.deadline.when()
+        assert expiry is not None
+        remaining = expiry - loop.time()
+        self.deadline.reschedule(None)
+        try:
+            return await reply
+        finally:
+            self.deadline.reschedule(loop.time() + remaining)
+
+
+class ChatConnection(Protocol):
+    time_limit: float
+
+    async def run(self, context: RunContext, tools: Tools) -> None: ...
+
+    async def stop(self, turn: SavedTurn) -> None: ...
+
+
+class ScriptedConnection:
+    time_limit = 10.0
+
+    def __init__(self, *, enabled: bool, events: tuple[ConnectionEvent, ...] = ()) -> None:
+        if not enabled:
+            raise ValueError("Scripted chat requires the test setting")
+        self.events = events
+
+    async def run(self, context: RunContext, tools: Tools) -> None:
+        for event in self.events:
+            if context.stop.is_set():
+                return
+            await context.emit(event, None)
+
+    async def stop(self, turn: SavedTurn) -> None:
+        pass
