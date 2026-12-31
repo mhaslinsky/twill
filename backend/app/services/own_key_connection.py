@@ -242,19 +242,20 @@ class OwnKeyConnection:
     ) -> None:
         prompt = load_prompt("chat").rstrip() + f"\nToday is {today:%A}, {today.isoformat()}."
         system = {"role": "system", "content": prompt}
-        current = {"role": "user", "content": context.history[-1][1] or "[photo]"}
+        current_text = context.history[-1][1]
+        current = {"role": "user", "content": current_text if current_text.strip() else "[photo]"}
         selected = selected_history(context.history)
         history = [message for _index, message in selected]
         photo_messages: list[tuple[dict, list[bytes], str]] = []
         for history_index, message in selected:
             original_text = message["content"]
-            if message["role"] == "user" and not original_text:
+            if message["role"] == "user" and not original_text.strip():
                 message["content"] = "[photo]"
             if history_index in context.turn.photos:
                 photo_messages.append((message, context.turn.photos[history_index], original_text))
         if len(context.history) - 1 in context.turn.photos:
             photo_messages.append(
-                (current, context.turn.photos[len(context.history) - 1], context.history[-1][1])
+                (current, context.turn.photos[len(context.history) - 1], current_text)
             )
         current_has_photos = any(entry is current for entry, _photos, _text in photo_messages)
         rounds: list[list[dict]] = []
@@ -336,7 +337,7 @@ class OwnKeyConnection:
                         }
                         for photo in photos
                     ]
-                    if original_text:
+                    if original_text.strip():
                         content.append({"type": "text", "text": original_text})
                     image_messages.append({**message, "content": content})
                 else:

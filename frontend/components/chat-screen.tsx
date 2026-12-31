@@ -114,7 +114,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [preparingChat, setPreparingChat] = useState<string | null>(null);
   const currentChat = useRef<string | null>(null);
+  const retryDownload = useRef<{ chatId: string; controller: AbortController } | null>(null);
   const createdChats = useRef(new Set<string>());
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -156,6 +158,12 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     },
   });
   const pending = sends.find((send) => send.chatId === chatId);
+  const preparingRetry = preparingChat !== null && preparingChat === chatId;
+
+  useEffect(() => () => {
+    retryDownload.current?.controller.abort();
+    retryDownload.current = null;
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia(`(max-width: ${PHONE_WIDTH_PX - 1}px), (max-height: ${PHONE_WIDTH_PX - 1}px) and (pointer: coarse)`);
@@ -191,6 +199,11 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [open]);
 
   function selectChat(id: string | null, exists = true) {
+    if (id !== currentChat.current && retryDownload.current) {
+      retryDownload.current.controller.abort();
+      retryDownload.current = null;
+      setPreparingChat(null);
+    }
     if (id && currentChat.current === id) setRefresh((value) => value + 1);
     if (id && exists) createdChats.current.add(id);
     currentChat.current = id;
@@ -279,7 +292,11 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
 
   function send(text: string, fromDraft = false, retryPhotos: File[] = []) {
     const photos = fromDraft ? draftPhotos : retryPhotos;
-    if ((!text.trim() && !photos.length) || photos.length > MAX_PHOTOS || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
+    if (
+      (!text.trim() && !photos.length) || photos.length > MAX_PHOTOS || !connectionKind ||
+      !configured || pending || retryDownload.current?.chatId === chatId || composing.current ||
+      (latest && ACTIVE.includes(latest.status))
+    ) return;
     const id = chatId ?? crypto.randomUUID();
     if (!chatId) {
       setLocalChats((previous) => new Map(previous).set(id, { id, first_message: text, last_message_at: null, connection_kind: connectionKind }));
@@ -295,19 +312,33 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }
 
   async function retry(turn: Turn) {
+    if (retryDownload.current?.chatId === chatId) return;
     if (!turn.photos.length) {
       send(turn.user);
       return;
     }
     if (!chatId) return;
+    const attempt = { chatId, controller: new AbortController() };
+    retryDownload.current = attempt;
+    setPreparingChat(chatId);
     try {
       const photos = await Promise.all(turn.photos.map(async (photoId) => {
-        const blob = await api.blob(`/chats/${chatId}/photos/${photoId}`);
+        const blob = await api.blob(`/chats/${chatId}/photos/${photoId}`, attempt.controller.signal);
         return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
       }));
-      if (currentChat.current === chatId) send(turn.user, false, photos);
+      if (retryDownload.current === attempt && currentChat.current === chatId) {
+        retryDownload.current = null;
+        setPreparingChat(null);
+        send(turn.user, false, photos);
+      }
     } catch {
-      setError(true);
+      attempt.controller.abort();
+      if (retryDownload.current === attempt && currentChat.current === chatId) setError(true);
+    } finally {
+      if (retryDownload.current === attempt) {
+        retryDownload.current = null;
+        setPreparingChat(null);
+      }
     }
   }
 
@@ -395,7 +426,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {active && latest?.id === turn.id && <p role="status" className="text-sm text-muted-foreground">{translate('thinking')}</p>}
           {turn.outcome && <div>
             <p role="status" className="text-sm text-muted-foreground">{translate(turn.outcome)}</p>
-            {turn.outcome === 'interrupted' && <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>}
+            {turn.outcome === 'interrupted' && <Button variant="link" disabled={!configured || !!active || !!pending || preparingRetry} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>}
           </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
@@ -405,7 +436,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             {turn.error === 'not_configured' ? (
               <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
             ) : (
-              <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>
+              <Button variant="link" disabled={!configured || !!active || !!pending || preparingRetry} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>
             )}
           </div>}
         </div>)}
@@ -492,7 +523,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }
             catch { setError(true); }
           }}>{translate('stop')}</Button>
-        ) : <Button type="submit" disabled={!configured || !!pending || draftPhotos.length > MAX_PHOTOS || (!draft.trim() && !draftPhotos.length)}>{translate('send')}</Button>}
+        ) : <Button type="submit" disabled={!configured || !!pending || preparingRetry || draftPhotos.length > MAX_PHOTOS || (!draft.trim() && !draftPhotos.length)}>{translate('send')}</Button>}
       </form>}
       <Dialog open={!!largePhoto} onOpenChange={(value) => { if (!value) setLargePhoto(null); }}>
         <DialogContent data-posthog-secret aria-describedby={undefined}>

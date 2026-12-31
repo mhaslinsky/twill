@@ -74,7 +74,7 @@ def _flatten_to_rgb(image: Image.Image) -> Image.Image:
         background = Image.new("RGB", image.size, (255, 255, 255))
         if image.mode == "P":
             image = image.convert("RGBA")
-        background.paste(image, mask=image.split()[-1] if image.mode == "RGBA" else None)
+        background.paste(image, mask=image.getchannel("A"))
         return background
     if image.mode != "RGB":
         return image.convert("RGB")

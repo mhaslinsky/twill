@@ -19,7 +19,7 @@ from app.services.chat_photos import prepare_photo
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
 from app.services.chat_store import ChatStore
-from app.services.image_service import ImageService
+from app.services.image_service import ImageService, _flatten_to_rgb
 from app.services.own_key_connection import OwnKeyConnection
 from app.services.pinned_ai import PinnedClient
 from tests.test_chat_runner import HANG_TIMEOUT
@@ -152,6 +152,27 @@ async def test_photo_reaches_own_key_without_location(own_chat, monkeypatch):
         assert source.getvalue().hex() not in repr(record.__dict__)
         assert "data:image/jpeg;base64," not in repr(record.__dict__)
 
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([0, 0, 0] * 256)
+    palette.info["transparency"] = 0
+    opaque_palette = Image.new("P", (1, 1))
+    opaque_palette.putpalette([12, 34, 56] * 256)
+    grayscale = Image.new("LA", (2, 1))
+    grayscale.putdata([(0, 0), (0, 128)])
+    assert list(_flatten_to_rgb(grayscale).getdata()) == [(255, 255, 255), (127, 127, 127)]
+    cases = [
+        (Image.new("RGBA", (1, 1), (0, 0, 0, 0)), (255, 255, 255)),
+        (Image.new("RGBA", (1, 1), (0, 0, 0, 128)), (127, 127, 127)),
+        (palette, (255, 255, 255)),
+        (opaque_palette, (12, 34, 56)),
+        (Image.new("RGB", (1, 1), (12, 34, 56)), (12, 34, 56)),
+        (Image.new("L", (1, 1), 42), (42, 42, 42)),
+        (Image.new("1", (1, 1), 1), (255, 255, 255)),
+        (Image.new("CMYK", (1, 1), (0, 0, 0, 0)), (255, 255, 255)),
+    ]
+    for image, expected in cases:
+        assert _flatten_to_rgb(image).getpixel((0, 0)) == expected
+
     def damaged_photo(data, extension):
         raise SyntaxError("damaged image")
 
@@ -171,7 +192,7 @@ async def test_photo_followup_and_model_refusal(own_chat, status_code, message, 
     source = BytesIO()
     Image.new("RGB", (20, 10), "blue").save(source, "JPEG")
     sequence = [
-        ("", [source.getvalue()]),
+        (" " if switch_tokens else "", [source.getvalue()]),
         ("And blue trousers?", []),
         ("New photo", [source.getvalue()]),
         ("Text only", []),
