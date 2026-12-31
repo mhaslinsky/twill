@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} modello disponibile} other {{count} modelli disponibili}}",
     "noEndpoints": "Nessun endpoint personalizzato configurato. Utilizzo delle impostazioni server predefinite.",
     "placeholders": {
-      "name": "es., Ollama locale"
+      "name": "es. Il mio server IA"
     },
     "testConnection": "Testa connessione",
-    "testFailed": "Test dell'endpoint fallito",
+    "testErrors": {
+      "invalid_address": "Inserisci un URL IA valido",
+      "address_not_allowed": "Questo indirizzo è bloccato",
+      "connection_failed": "Connessione non riuscita",
+      "timeout": "Connessione scaduta",
+      "invalid_models": "Impossibile leggere l’elenco dei modelli",
+      "rate_limited": "Troppi test. Riprova tra poco."
+    },
     "textModels": "Testo: {models}",
     "title": "Endpoint IA",
     "visionModels": "Visione: {models}",

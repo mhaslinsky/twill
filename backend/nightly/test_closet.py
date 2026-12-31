@@ -826,11 +826,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         account,
         "PATCH",
         "/users/me/preferences",
-        json={
-            "ai_endpoints": [
-                {"name": "local", "url": f"http://127.0.0.1:{httpx.URL(local_ai).port}/v1"}
-            ]
-        },
+        json={"ai_endpoints": [{"name": "local", "url": f"{local_ai}/v1"}]},
     )
     set_ai_replies(
         local_ai,

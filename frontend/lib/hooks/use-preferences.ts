@@ -72,13 +72,17 @@ export function useResetPreferences({ toastsOwnErrors = false } = {}) {
   });
 }
 
-interface AITestResult {
-  status: 'connected' | 'error';
-  available_models?: string[];
-  vision_models?: string[];
-  text_models?: string[];
-  error?: string;
-}
+export type AITestResult =
+  | {
+      status: 'connected';
+      available_models: string[];
+      vision_models: string[];
+      text_models: string[];
+    }
+  | {
+      status: 'error';
+      error: 'invalid_address' | 'address_not_allowed' | 'connection_failed' | 'timeout' | 'invalid_models' | 'rate_limited';
+    };
 
 export function useTestAIEndpoint() {
   const { data: session } = useSession();

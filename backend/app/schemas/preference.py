@@ -144,7 +144,7 @@ class PreviewPreferenceReset(BaseModel):
 
 class AIEndpoint(BaseModel):
     name: str = Field(description="Display name for this endpoint")
-    url: str = Field(description="Base URL for the AI API (e.g., http://localhost:11434/v1)")
+    url: str = Field(description="Base URL for the AI API (e.g., https://ai.example.com/v1)")
     vision_model: str = Field(default="moondream", description="Model for image analysis")
     text_model: str = Field(default="phi3:mini", description="Model for text generation")
     enabled: bool = Field(default=True, description="Whether this endpoint is active")

@@ -16,6 +16,14 @@ from app.config import get_settings
 from app.services.ai_telemetry_service import CallContext, record_ai_call
 from app.services.garment_detector import DETECTION_EXAMPLE, DetectedGarment, parse_detection
 from app.services.image_service import _flatten_to_rgb
+from app.services.pinned_ai import (
+    AIAddressNotAllowed,
+    InvalidAIAddress,
+    PinnedAIClient,
+    models_url,
+    personal_ai_address,
+    tags_url,
+)
 from app.utils.garment_vocabulary import (
     COLORS,
     FITS,
@@ -250,13 +258,24 @@ class AIEndpointConfig:
         vision_model: str = "moondream",
         text_model: str = "phi3:mini",
         name: str = "default",
-        enabled: bool = True,
+        *,
+        source: Literal["server", "personal"] = "personal",
     ):
         self.url = url
         self.vision_model = vision_model
         self.text_model = text_model
         self.name = name
-        self.enabled = enabled
+        self.source = source
+
+    def check_response(self, response: httpx.Response) -> None:
+        if self.source == "server":
+            response.raise_for_status()
+        elif not response.is_success:
+            raise httpx.HTTPStatusError(
+                f"HTTP {response.status_code} from {response.request.url.host}",
+                request=response.request,
+                response=response,
+            )
 
 
 class AIService:
@@ -296,7 +315,6 @@ class AIService:
                             vision_model=ep.get("vision_model", "moondream"),
                             text_model=ep.get("text_model", "phi3:mini"),
                             name=ep.get("name", "custom"),
-                            enabled=True,
                         )
                     )
 
@@ -308,6 +326,7 @@ class AIService:
                 vision_model=self.settings.ai_vision_model,
                 text_model=self.settings.ai_text_model,
                 name="default",
+                source="server",
             )
         )
 
@@ -316,13 +335,24 @@ class AIService:
         self.vision_model = self._endpoints[0].vision_model
         self.text_model = self._endpoints[0].text_model
 
-    def _get_headers(self, url: str) -> dict:
-        """Headers for a request to an endpoint; only the server's own address gets its key."""
+    def _get_headers(self, endpoint: AIEndpointConfig) -> dict:
         headers = {"Content-Type": "application/json"}
-        # Anyone with an account can enter an endpoint, so any other address could collect the key.
-        if self.api_key and url == self.settings.ai_base_url:
+        if self.api_key and endpoint.source == "server":
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
+
+    async def _connect(
+        self, endpoint: AIEndpointConfig, timeout: float
+    ) -> tuple[httpx.AsyncClient | PinnedAIClient, str]:
+        if endpoint.source == "server":
+            return httpx.AsyncClient(timeout=timeout, follow_redirects=True), endpoint.url
+        try:
+            url, private = personal_ai_address(endpoint.url, self.settings.ai_allowed_addresses)
+        except InvalidAIAddress as error:
+            raise AIAddressNotAllowed("address_not_allowed") from error
+        return await PinnedAIClient.connect(url, private=private, timeout=timeout), str(url).rstrip(
+            "/"
+        )
 
     def _preprocess_image(self, image_path: str | Path) -> str:
         """
@@ -459,7 +489,14 @@ class AIService:
             use_reasoning_effort = bool(self.settings.ai_reasoning_effort)
             current_reasoning_effort = self.settings.ai_reasoning_effort
 
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+            try:
+                client, base_url = await self._connect(endpoint, self.timeout)
+            except (AIAddressNotAllowed, httpx.RequestError) as error:
+                last_error = error
+                every_endpoint_repeats = False
+                logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
+                continue
+            async with client:
                 attempt = 0
                 while attempt < self.settings.ai_max_retries:
                     try:
@@ -477,14 +514,14 @@ class AIService:
 
                         response = await record_ai_call(
                             client,
-                            f"{endpoint.url}/chat/completions",
-                            headers=self._get_headers(endpoint.url),
+                            f"{base_url}/chat/completions",
+                            headers=self._get_headers(endpoint),
                             body=request_body,
                             model=request_body["model"],
                             context=self.telemetry,
                             feature="item_description" if task_name == "description" else None,
                         )
-                        response.raise_for_status()
+                        endpoint.check_response(response)
 
                         data = response.json()
                         provider_error = _provider_error_message(data)
@@ -544,6 +581,8 @@ class AIService:
                         last_error = e
                         logger.warning(f"Provider error from {endpoint.name}: {e}")
                     except httpx.HTTPStatusError as e:
+                        if endpoint.source == "personal":
+                            logger.warning("%s", e)
                         # Some providers (e.g. Gemini's OpenAI-compat endpoint, or Gemini
                         # native without the paid tier) reject the logprobs param outright.
                         # Retry the same attempt without it instead of burning the retry
@@ -551,21 +590,24 @@ class AIService:
                         # ai_max_retries since it's a capability mismatch, not a transient
                         # failure.
                         if use_logprobs and _response_rejects_logprobs(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected logprobs for {task_name}, "
-                                f"retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected logprobs for {task_name}, "
+                                    f"retrying without it: {e}"
+                                )
                             use_logprobs = False
                             continue
                         if use_reasoning_effort and _response_rejects_reasoning_effort(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected reasoning_effort for {task_name}, "
-                                f"retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected reasoning_effort for {task_name}, "
+                                    f"retrying without it: {e}"
+                                )
                             use_reasoning_effort = False
                             continue
                         last_error = e
-                        logger.warning(f"HTTP error from {endpoint.name}: {e}")
+                        if endpoint.source == "server":
+                            logger.warning(f"HTTP error from {endpoint.name}: {e}")
                     except httpx.RequestError as e:
                         last_error = e
                         logger.warning(f"Request error from {endpoint.name}: {e}")
@@ -702,10 +744,12 @@ class AIService:
 
         for endpoint in self._endpoints:
             try:
-                async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
+                client, base_url = await self._connect(endpoint, 5)
+                async with client:
+                    url = httpx.URL(base_url)
                     # Try OpenAI-compatible /v1/models endpoint first
                     response = await client.get(
-                        f"{endpoint.url}/models", headers=self._get_headers(endpoint.url)
+                        models_url(url), headers=self._get_headers(endpoint)
                     )
                     if response.status_code == 200:
                         data = response.json()
@@ -725,7 +769,9 @@ class AIService:
                         continue
 
                     # Fallback: Try Ollama-specific endpoint
-                    response = await client.get(endpoint.url.replace("/v1", "/api/tags"))
+                    tags = tags_url(url)
+                    if tags is not None and not response.is_redirect:
+                        response = await client.get(tags)
                     if response.status_code == 200:
                         models = response.json().get("models", [])
                         model_names = [m.get("name", "") for m in models]
@@ -748,13 +794,22 @@ class AIService:
                                 "error": f"HTTP {response.status_code}",
                             }
                         )
+            except AIAddressNotAllowed:
+                endpoints_health.append(
+                    {
+                        "name": endpoint.name,
+                        "url": endpoint.url,
+                        "status": "unhealthy",
+                        "error": "address_not_allowed",
+                    }
+                )
             except Exception as e:
                 endpoints_health.append(
                     {
                         "name": endpoint.name,
                         "url": endpoint.url,
                         "status": "unhealthy",
-                        "error": str(e),
+                        "error": str(e) if endpoint.source == "server" else "connection_failed",
                     }
                 )
 
@@ -793,7 +848,13 @@ class AIService:
             use_reasoning_effort = bool(reasoning_effort)
             current_reasoning_effort = reasoning_effort
 
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+            try:
+                client, base_url = await self._connect(endpoint, self.timeout)
+            except (AIAddressNotAllowed, httpx.RequestError) as error:
+                last_error = error
+                logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
+                continue
+            async with client:
                 for attempt in range(self.settings.ai_max_retries):
                     try:
                         request_body = {
@@ -808,13 +869,13 @@ class AIService:
 
                         response = await record_ai_call(
                             client,
-                            f"{endpoint.url}/chat/completions",
-                            headers=self._get_headers(endpoint.url),
+                            f"{base_url}/chat/completions",
+                            headers=self._get_headers(endpoint),
                             body=request_body,
                             model=request_body["model"],
                             context=self.telemetry,
                         )
-                        response.raise_for_status()
+                        endpoint.check_response(response)
 
                         data = response.json()
                         provider_error = _provider_error_message(data)
@@ -877,14 +938,18 @@ class AIService:
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.HTTPStatusError as e:
+                        if endpoint.source == "personal":
+                            logger.warning("%s", e)
                         if use_reasoning_effort and _response_rejects_reasoning_effort(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected reasoning_effort, retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected reasoning_effort, retrying without it: {e}"
+                                )
                             use_reasoning_effort = False
                             continue
                         last_error = e
-                        logger.warning(f"HTTP error from {endpoint.name}: {e}")
+                        if endpoint.source == "server":
+                            logger.warning(f"HTTP error from {endpoint.name}: {e}")
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.RequestError as e:

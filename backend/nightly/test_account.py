@@ -580,14 +580,14 @@ def test_update_preferences_and_reset(server, notification_stub):
             client, "POST", path + "/test-ai-endpoint", json={"url": endpoint["url"]}
         )
         assert connected["status"] == "connected"
+        assert connected["available_models"] == ["nightly"]
         refused = request(
             client,
             "POST",
             path + "/test-ai-endpoint",
-            expected=400,
             json={"url": "ftp://example.invalid/model"},
         )
-        assert "HTTP" in refused["detail"]
+        assert refused == {"status": "error", "error": "invalid_address"}
         reset = request(client, "POST", path + "/reset")
         assert reset["suggest_underwear"] is False
         assert reset["color_favorites"] == []
