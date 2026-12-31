@@ -12,7 +12,7 @@ from app.models.trip import Trip
 from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.recommendation_service import AIRecommendationError, InsufficientWardrobeError
-from app.services.trip_service import TripOverlapError, TripService
+from app.services.trip_service import TripOverlapError, TripService, packing_for_days
 from app.services.weather_service import WeatherServiceError
 from app.utils.auth import get_current_user
 from app.utils.garment_vocabulary import OCCASIONS
@@ -50,7 +50,7 @@ class TripResponse(BaseModel):
 
 @router.get("", response_model=list[TripResponse])
 async def list_trips(user: Annotated[User, Depends(get_current_user)], db: DbSession):
-    return (
+    trips = (
         (
             await db.execute(
                 select(Trip).where(Trip.user_id == user.id).order_by(Trip.start_date.desc())
@@ -59,6 +59,12 @@ async def list_trips(user: Annotated[User, Depends(get_current_user)], db: DbSes
         .scalars()
         .all()
     )
+    responses = []
+    for trip in trips:
+        response = TripResponse.model_validate(trip)
+        response.packing = await packing_for_days(db, trip.days)
+        responses.append(response)
+    return responses
 
 
 @router.post("", response_model=TripResponse, status_code=201)

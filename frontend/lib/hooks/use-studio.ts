@@ -30,6 +30,7 @@ export function useCreateStudioOutfit() {
       api.post<Outfit & WearReply>('/outfits/studio', payload),
     onSuccess: (_, payload) => {
       invalidateOutfitViews(qc);
+      qc.invalidateQueries({ queryKey: queryKeys.trips.all });
       qc.invalidateQueries({ queryKey: queryKeys.analytics.all });
       qc.invalidateQueries({ queryKey: queryKeys.learning.all });
       if (payload.mark_worn) invalidateEveryItemWearCache(qc);
@@ -82,6 +83,9 @@ export function usePatchOutfit() {
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: PatchOutfitPayload }) =>
       api.patch<Outfit>(`/outfits/${id}`, payload),
-    onSuccess: () => invalidateOutfitViews(qc),
+    onSuccess: () => {
+      invalidateOutfitViews(qc);
+      qc.invalidateQueries({ queryKey: queryKeys.trips.all });
+    },
   });
 }

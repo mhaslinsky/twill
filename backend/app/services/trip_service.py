@@ -72,34 +72,30 @@ def packing_list(outfits) -> list[dict]:
     return list(packing.values())
 
 
-async def repack(db: AsyncSession, trip: Trip) -> None:
-    """Work the packing list out again from the days that still hold an outfit."""
+async def packing_for_days(db: AsyncSession, days: list[dict]) -> list[dict]:
     planned = []
-    for day in trip.days:
+    for day in days:
         if not day.get("outfit_id"):
             continue
-        suggestion = (
-            await db.get(OutfitSuggestion, UUID(day["suggestion_id"]))
-            if day.get("suggestion_id")
-            else None
-        )
-        if suggestion is not None:
-            ids = [UUID(item["item_id"]) for item in suggestion.proposed_items]
-        else:
-            ids = list(
-                await db.scalars(
-                    select(OutfitItem.item_id)
-                    .where(OutfitItem.outfit_id == UUID(day["outfit_id"]))
-                    .order_by(OutfitItem.position)
-                )
+        ids = list(
+            await db.scalars(
+                select(OutfitItem.item_id)
+                .where(OutfitItem.outfit_id == UUID(day["outfit_id"]))
+                .order_by(OutfitItem.position)
             )
+        )
         items = {
             item.id: item
             for item in await db.scalars(select(ClothingItem).where(ClothingItem.id.in_(ids)))
         }
         entries = [SimpleNamespace(item_id=one, item=items[one]) for one in ids if one in items]
         planned.append(SimpleNamespace(items=entries))
-    trip.packing = packing_list(planned)
+    return packing_list(planned)
+
+
+async def repack(db: AsyncSession, trip: Trip) -> None:
+    """Work the packing list out again from the days that still hold an outfit."""
+    trip.packing = await packing_for_days(db, trip.days)
 
 
 class TripWeather:
@@ -584,7 +580,6 @@ class TripService:
                 await self._check_overlap(planning, user.id, request)
                 suggestions = SuggestionService(planning)
                 days = []
-                offered = []
                 for day, outfit, (day_weather, weather_source) in zip(
                     dates, outfits, weather, strict=True
                 ):
@@ -600,7 +595,6 @@ class TripService:
                         user.id, [entry.item_id for entry in outfit.items]
                     ):
                         continue
-                    offered.append(outfit)
                     suggestion = await suggestions.record(
                         user,
                         [
@@ -627,8 +621,9 @@ class TripService:
                     end_date=request.end_date,
                     occasions=request.occasions,
                     days=days,
-                    packing=packing_list(offered),
+                    packing=[],
                 )
+                await repack(planning, trip)
                 planning.add(trip)
                 await planning.commit()
             await self.db.commit()

@@ -163,7 +163,7 @@ describe('mutation cache invalidation', () => {
     [
       'useCreateStudioOutfit',
       () => invalidatedKeys(useCreateStudioOutfit, { items: ['i1'], occasion: 'casual' }),
-      [...VIEWS, ['analytics'], ['learning']],
+      [...VIEWS, ['analytics'], ['learning'], queryKeys.trips.all],
     ],
     [
       'useCreateStudioOutfit (worn)',
@@ -173,7 +173,7 @@ describe('mutation cache invalidation', () => {
           occasion: 'casual',
           mark_worn: true,
         }),
-      [...VIEWS, ['analytics'], ['learning'], ...EVERY_ITEM_WEAR],
+      [...VIEWS, ['analytics'], ['learning'], queryKeys.trips.all, ...EVERY_ITEM_WEAR],
     ],
     [
       'useCreateWoreInstead',
@@ -194,7 +194,7 @@ describe('mutation cache invalidation', () => {
         vi.mocked(api.patch).mockResolvedValueOnce({ id: 'o1' })
         return invalidatedKeys(usePatchOutfit, { id: 'o1', payload: { name: 'New outfit name', items: ['i1', 'i2'] } })
       },
-      VIEWS,
+      [...VIEWS, queryKeys.trips.all],
     ],
     [
       'useDismissDaySuggestion',

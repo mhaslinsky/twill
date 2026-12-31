@@ -179,11 +179,13 @@ describe('counting switches', () => {
   it('applies the previewed change and lists combined and split outfits', async () => {
     vi.mocked(api.post).mockResolvedValue(report)
     const { socks } = await renderSettings()
+    client.setQueryData(queryKeys.trips.all, [])
     fireEvent.click(socks)
     review()
     await tapApply()
 
     const done = within(await screen.findByRole('dialog', { name: 'counting.done' }))
+    expect(client.getQueryState(queryKeys.trips.all)?.isInvalidated).toBe(true)
     expect(api.post).toHaveBeenLastCalledWith('/users/me/preferences/outfit-types/apply', {
       outfit_identity_types: { socks: true },
       token: 'token-1',
