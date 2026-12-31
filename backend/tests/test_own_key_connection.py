@@ -207,13 +207,25 @@ async def test_own_key_provider_errors(own_chat, status_code, payload, code):
     assert records[0].error_kind == code and records[0].answer is None
 
 
-@pytest.mark.parametrize("argument_size", [0, 7000])
-async def test_own_key_final_call_at_request_limits(own_chat, argument_size):
+@pytest.mark.parametrize(
+    ("argument_size", "unexpected_final_calls"),
+    [
+        pytest.param(0, False, id="call-limit"),
+        pytest.param(7000, False, id="byte-limit"),
+        pytest.param(0, True, id="text-with-unexpected-final-call"),
+    ],
+)
+async def test_own_key_final_call_at_request_limits(
+    own_chat, argument_size, unexpected_final_calls
+):
     def respond(body, number):
         assert_closed(body)
         if body["tool_choice"] == "none":
             assert body["tools"]
-            return httpx.Response(200, json=result({"content": "Done"}))
+            message = {"content": "Done"}
+            if unexpected_final_calls:
+                message["tool_calls"] = [lookup("after-final")]
+            return httpx.Response(200, json=result(message))
         args = json.dumps({"invalid": "x" * argument_size}) if argument_size else "{}"
         calls = 12 if argument_size and number == 1 else 1
         return httpx.Response(
@@ -228,8 +240,10 @@ async def test_own_key_final_call_at_request_limits(own_chat, argument_size):
             ),
         )
 
-    status, _, records, requests, sizes = await own_chat(respond)
+    status, events, records, requests, sizes = await own_chat(respond)
     assert status == TurnStatus.FINISHED
+    assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Done"]
+    assert all(event.payload.get("call_id") != "after-final" for event in events)
     assert len(records) == len(requests)
     assert len(requests) == 8 if not argument_size else 1 < len(requests) < 8
     assert sum(sizes) <= 400 * 1024

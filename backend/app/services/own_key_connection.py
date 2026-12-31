@@ -117,10 +117,14 @@ def parse_reply(payload: object, final: bool) -> Reply:
             raise ValueError
         text.encode()
         text = text.replace("\x00", "")
+        if final:
+            if not text.strip():
+                raise ValueError
+            return Reply(text, [])
         calls = message.get("tool_calls", [])
         if calls is None:
             calls = []
-        if not isinstance(calls, list) or (final and calls):
+        if not isinstance(calls, list):
             raise ValueError
         lookups = []
         ids = set()
