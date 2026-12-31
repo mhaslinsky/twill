@@ -98,7 +98,9 @@ def search_parts(search: str):
     return and_(*terms), ClothingItem.notes.icontains(text, autoescape=True)
 
 
-def search_clause(search: str):
+def search_clause(search: str, *, include_notes: bool = True):
     """The pieces a search finds. None for no words."""
     parts = search_parts(search)
-    return None if parts is None else or_(*parts)
+    if parts is None:
+        return None
+    return or_(*parts) if include_notes else parts[0]

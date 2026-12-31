@@ -10,6 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.models.preference import UserPreference
 from app.schemas.preference import PreferenceUpdate, StyleProfile, stored_outfit_identity_types
 from app.services.color_preferences import NEAR_FACE_AVOID_KEY, near_face_after
+from app.services.weather_service import wearing_hours
 from app.utils.preference_defaults import (
     DEFAULT_LAYERING_PREFERENCE,
     DEFAULT_OCCASION,
@@ -68,6 +69,9 @@ class PreferenceService:
             select(UserPreference).where(UserPreference.user_id == user_id)
         )
         return result.scalar_one_or_none()
+
+    async def active_hours(self, user_id: uuid.UUID) -> tuple[int, int]:
+        return wearing_hours(await self.get_preferences(user_id))
 
     @staticmethod
     def default_preferences(user_id: uuid.UUID) -> UserPreference:

@@ -5,10 +5,8 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
 
 from app.database import DbSession
-from app.models.trip import Trip
 from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.recommendation_service import AIRecommendationError, InsufficientWardrobeError
@@ -50,15 +48,7 @@ class TripResponse(BaseModel):
 
 @router.get("", response_model=list[TripResponse])
 async def list_trips(user: Annotated[User, Depends(get_current_user)], db: DbSession):
-    trips = (
-        (
-            await db.execute(
-                select(Trip).where(Trip.user_id == user.id).order_by(Trip.start_date.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    trips = await TripService(db).listed(user.id)
     responses = []
     for trip in trips:
         response = TripResponse.model_validate(trip)

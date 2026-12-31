@@ -258,6 +258,8 @@ class SuggestionService:
 
     async def listed_for_day(self, user: User, day: date) -> list[OutfitSuggestion]:
         """The day's open cards, plans first and newest first; a planned outfit is listed once."""
+        if day < get_user_today(user):
+            return []
         rows = await self.open_for_day(user, day)
         plans: dict[UUID, OutfitSuggestion] = {}
         for row in sorted(rows, key=lambda row: (row.created_at, row.id), reverse=True):
