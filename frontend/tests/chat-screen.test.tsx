@@ -110,8 +110,10 @@ it('reuses the message ID when a dropped connection is retried', async () => {
 
 it('returns a refused message to the field so it can be sent again', async () => {
   let messages = 0;
+  let refuse: (error: ApiError) => void = () => {};
+  const firstSend = new Promise<never>((_resolve, reject) => { refuse = reject; });
   const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
-    if (path.endsWith('/messages') && ++messages === 1) throw new ApiError('rate limited', 429, {});
+    if (path.endsWith('/messages') && ++messages === 1) return firstSend;
     return {} as never;
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
@@ -119,11 +121,17 @@ it('returns a refused message to the field so it can be sent again', async () =>
   await waitFor(() => expect(input).toBeEnabled());
   fireEvent.change(input, { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
+  await act(async () => { refuse(new ApiError('rate limited', 429, {})); });
   await screen.findByRole('alert');
   expect(input).toBeEnabled();
   expect(input).toHaveValue('Hello');
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
+  const paths = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([path]) => path);
+  expect(paths[1]).toBe(paths[0]);
   await waitFor(() => expect(input).toHaveValue(''));
 });
 

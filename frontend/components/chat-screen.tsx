@@ -207,6 +207,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           setError(true);
           timer = setTimeout(send, document.hidden ? HIDDEN_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
         } else {
+          if (currentChat.current !== pending.chatId) selectChat(pending.chatId, createdChats.current.has(pending.chatId));
           setDraft(pending.text);
           setPending(null);
           setError(false);
