@@ -3,6 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlanPage from '@/app/dashboard/plan/page'
+import { ChatOutfitCard } from '@/components/chat-outfit-card'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { createQueryClient } from '@/lib/query-client'
@@ -65,6 +66,7 @@ vi.mock('@/lib/api', async (original) => {
           await state.preferences
           return { default_occasion: 'office', options_per_day: state.perDay }
         }
+        if (path === '/items') return { items: [piece('card')], total: 1, has_more: false }
         if (state.fail.includes(path)) throw new actual.ApiError('Down', 400, {})
         // The day alone names a planned outfit once, plans first; a range has every row, the oldest first.
         if (path === '/suggestions' && state.hold) {
@@ -172,6 +174,36 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   sessionMock.status = 'unauthenticated'
+})
+
+it('keeps a chat card planned after reopening and enables it when the plan changes', async () => {
+  vi.useRealTimers()
+  state.rows = []
+  const pending = later()
+  const plannedRow = { ...row('Blue', 'manual', TOMORROW), proposed_items: [{ item_id: 'card-shirt' }] }
+  state.post.mockImplementation(async () => {
+    await pending.wait
+    state.rows = [plannedRow]
+    return plannedRow
+  })
+  const card = { version: 1 as const, kind: 'outfit' as const, day: TOMORROW, name: 'Blue', reason: 'For the day', piece_ids: ['card-shirt'] }
+  const firstClient = createQueryClient()
+  const first = render(<QueryClientProvider client={firstClient}><ChatOutfitCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  const button = await screen.findByRole('button')
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  fireEvent.click(button)
+  await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1))
+  await act(async () => pending.open())
+  await waitFor(() => expect(firstClient.isMutating()).toBe(0))
+  expect(screen.getByRole('link', { name: 'planned' })).toBeInTheDocument()
+  first.unmount()
+  const secondClient = createQueryClient()
+  render(<QueryClientProvider client={secondClient}><ChatOutfitCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  expect(await screen.findByRole('link', { name: 'planned' })).toBeInTheDocument()
+  state.rows = []
+  await act(async () => { await secondClient.invalidateQueries({ queryKey: queryKeys.daySuggestions.forDate(TOMORROW) }) })
+  expect(await screen.findByRole('button')).toBeEnabled()
 })
 
 describe('the day', () => {
