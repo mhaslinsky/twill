@@ -394,6 +394,7 @@
       "title": "用於"
     },
     "view": {
+      "additionalColor": "其他顏色",
       "addedDate": "新增於 {date}",
       "aiAnalysis": "AI 分析",
       "aiAnalyzing": "AI 分析中...",

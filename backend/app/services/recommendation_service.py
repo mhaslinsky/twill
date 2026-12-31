@@ -943,10 +943,12 @@ class RecommendationService:
             else:
                 parts.append(item_type)
 
-            if item.colors and len(item.colors) > 1:
-                parts.append(f"colors: {', '.join(item.colors)}")
-            elif item.primary_color:
-                parts.append(item.primary_color)
+            main_color = item.primary_color or (item.colors[0] if item.colors else None)
+            accents = [color for color in item.colors or [] if color != main_color]
+            if main_color and accents:
+                parts.append(f"main color: {main_color}; accents: {', '.join(accents)}")
+            elif main_color:
+                parts.append(main_color)
 
             if near_face_color_is_liked(item, preferences):
                 parts.append("liked in its color")

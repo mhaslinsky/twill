@@ -494,6 +494,21 @@ class TestMultiOutfitParse:
 
 
 class TestFormatItemsEnriched:
+    @pytest.mark.parametrize(
+        ("primary", "colors", "expected"),
+        [
+            ("gray", ["gray", "green", "black"], "main color: gray; accents: green, black"),
+            ("gray", ["green", "black"], "main color: gray; accents: green, black"),
+            (None, ["gray", "green"], "main color: gray; accents: green"),
+            ("gray", ["gray"], "gray"),
+        ],
+    )
+    def test_color_roles_in_outfit_input(self, primary, colors, expected):
+        item = ClothingItem(id=uuid4(), type="socks", primary_color=primary, colors=colors)
+        service = RecommendationService.__new__(RecommendationService)
+        text, _ = service._format_items_for_prompt([ScoredItem(item)], {}, date(2026, 12, 30))
+        assert expected in text
+
     def test_pair_annotation(self):
         service = RecommendationService.__new__(RecommendationService)
         item1 = _make_item()

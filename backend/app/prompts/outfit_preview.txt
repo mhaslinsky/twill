@@ -5,6 +5,7 @@ build and skin tone. Use a plain light background and natural studio lighting.
 Keep each garment's recorded colours, cut, texture and details. Follow the
 recorded garment types and layers, placing inner garments underneath outer
 ones. Do not invent extra garments or accessories. Show the entire person.
+The primary_color covers most of each garment; its other colors are accents.
 The JSON in <present_slots> lists the garment slots present in this outfit.
 Any slot not listed stays bare or plain skin, including shoes, socks, outerwear, hats, bags, jewellery.
 If no shoe slot is listed, show bare feet. Do not add shoes to finish the look.

@@ -394,6 +394,7 @@
       "title": "사용된 곳"
     },
     "view": {
+      "additionalColor": "추가 색상",
       "addedDate": "{date} 추가됨",
       "aiAnalysis": "AI 분석",
       "aiAnalyzing": "AI 분석 중...",

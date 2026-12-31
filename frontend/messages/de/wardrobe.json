@@ -394,6 +394,7 @@
       "title": "Verwendet in"
     },
     "view": {
+      "additionalColor": "Weitere Farbe",
       "addedDate": "Hinzugefügt am {date}",
       "aiAnalysis": "KI-Analyse",
       "aiAnalyzing": "KI analysiert...",

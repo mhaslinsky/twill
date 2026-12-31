@@ -394,6 +394,7 @@
       "title": "使用先"
     },
     "view": {
+      "additionalColor": "その他の色",
       "addedDate": "{date}に追加",
       "aiAnalysis": "AI分析",
       "aiAnalyzing": "AI分析中...",
