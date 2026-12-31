@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     debug: bool = False
     secret_key: str = Field(default=DEFAULT_SECRET_KEY)
     studio_disabled: bool = False
+    # Keep chat off when running multiple backend replicas.
+    chat_enabled: bool = False
+    chat_scripted_test: bool = False
     app_url: str = Field(default="http://localhost:3000")
     public_hosts: str = ""
     public_host_by_email: dict[str, str] = Field(default_factory=dict)
