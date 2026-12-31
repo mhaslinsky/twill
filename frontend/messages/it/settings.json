@@ -316,5 +316,45 @@
       "pink": "Rosa",
       "mono": "Monocromatico"
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "address": "Indirizzo",
+    "model": "Modello",
+    "key": "Chiave",
+    "save": "Salva",
+    "test": "Verifica",
+    "removeKey": "Rimuovi chiave",
+    "removeAll": "Rimuovi tutto",
+    "loading": "Caricamento",
+    "retry": "Riprova",
+    "keyStatus": {
+      "saved": "Chiave salvata",
+      "no_key": "Nessuna chiave salvata",
+      "enter_key_again": "Inserisci di nuovo la chiave"
+    },
+    "results": {
+      "address_works_key_not_checked": "Indirizzo valido. Chiave non verificata.",
+      "key_works": "Chiave valida",
+      "key_rejected": "Chiave rifiutata",
+      "address_not_allowed": "Indirizzo non consentito",
+      "connection_failed": "Connessione non riuscita",
+      "invalid_models": "Elenco modelli non valido",
+      "timeout": "Tempo di connessione scaduto",
+      "no_key": "Nessuna chiave salvata",
+      "enter_key_again": "Inserisci di nuovo la chiave"
+    },
+    "modelMissing": "Modello non trovato",
+    "errors": {
+      "load": "Operazione non riuscita",
+      "save": "Salvataggio non riuscito",
+      "test": "Verifica non riuscita",
+      "remove": "Rimozione non riuscita",
+      "invalid_address": "Usa un indirizzo HTTPS",
+      "invalid_model": "Inserisci un modello valido",
+      "invalid_key": "Inserisci una chiave valida",
+      "key_storage_unavailable": "Questo server non può ancora salvare le chiavi",
+      "connection_changed": "Modificato altrove. Ricarica."
+    }
   }
 }

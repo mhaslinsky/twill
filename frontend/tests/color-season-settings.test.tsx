@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   save: vi.fn().mockImplementation(async (patch) => patch),
   reset: vi.fn(),
 }))
+vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: false } }) }))
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: state.preferences, isLoading: false }),
   useUpdatePreferences: () => ({ mutateAsync: state.save, isPending: false }),

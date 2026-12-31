@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   profile: undefined as Partial<UserProfile> | undefined,
   save: vi.fn(), profileSave: vi.fn(), reset: vi.fn(), replace: vi.fn(),
 }));
+vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: false } }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useRouter: () => state, useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: state.preferences, isLoading: false }),

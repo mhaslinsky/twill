@@ -1,0 +1,100 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import AccountPage from '@/app/dashboard/settings/account/page';
+import { ApiError } from '@/lib/api';
+
+const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
+vi.mock('@/lib/api', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: client }));
+vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
+vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: true } }) }));
+vi.mock('@/lib/hooks/use-preference-fields', () => ({ usePreferenceFields: () => ({ busy: false, failed: false }) }));
+vi.mock('@/lib/hooks/use-profile-fields', () => ({ useProfileFields: () => ({ busy: false, failed: false, errors: {} }) }));
+vi.mock('@/components/access-token-settings', () => ({ AccessTokenSettings: () => null }));
+vi.mock('@/components/settings/account-settings', () => ({ AccountSettings: () => null }));
+vi.mock('@/components/settings/ai-endpoint-settings', () => ({ AIEndpointSettings: () => null }));
+vi.mock('@/components/settings/location-settings', () => ({ LocationSettings: () => null }));
+vi.mock('@/components/settings/reset-settings', () => ({ ResetSettings: () => null }));
+
+const connection = { kind: 'own_key', address: 'https://example.com/v1', model: 'model', key_status: 'saved', test_status: null, model_missing: null };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  client.get.mockResolvedValue([]);
+});
+
+async function enterConnection() {
+  const view = render(<AccountPage />);
+  fireEvent.change(await screen.findByLabelText('address'), { target: { value: connection.address } });
+  fireEvent.change(screen.getByLabelText('model'), { target: { value: connection.model } });
+  fireEvent.change(screen.getByLabelText('key'), { target: { value: 'private-key' } });
+  expect(screen.queryByText('autosave.saved')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'save' }));
+  return view;
+}
+
+it('clears the key after saving and never fills it from the saved connection', async () => {
+  client.put.mockResolvedValue(connection);
+  const view = await enterConnection();
+  expect(await screen.findByText('keyStatus.saved')).toBeInTheDocument();
+  expect(screen.getByLabelText('key')).toHaveValue('');
+  expect(screen.queryByDisplayValue('private-key')).not.toBeInTheDocument();
+  view.unmount();
+  client.get.mockResolvedValue([{ ...connection, test_status: 'key_works', model_missing: true }]);
+  const savedView = render(<AccountPage />);
+  expect(await screen.findByText('keyStatus.saved')).toBeInTheDocument();
+  expect(screen.getByLabelText('key')).toHaveValue('');
+  expect(screen.getByText('results.key_works')).toBeInTheDocument();
+  expect(screen.getByText('modelMissing')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('address'), { target: { value: 'https://another.example/v1' } });
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+  expect(screen.queryByText('modelMissing')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('address'), { target: { value: connection.address } });
+  fireEvent.change(screen.getByLabelText('key'), { target: { value: 'replacement-key' } });
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+  client.delete.mockResolvedValue(undefined);
+  fireEvent.click(screen.getByRole('button', { name: 'removeKey' }));
+  expect(await screen.findByText('keyStatus.no_key')).toBeInTheDocument();
+  expect(screen.getByLabelText('key')).toHaveValue('replacement-key');
+  expect(screen.queryByRole('button', { name: 'removeKey' })).not.toBeInTheDocument();
+
+  savedView.unmount();
+  client.get.mockResolvedValue([{ ...connection, key_status: 'enter_key_again', test_status: 'key_works', model_missing: true }]);
+  const unavailableView = render(<AccountPage />);
+  expect(await screen.findByText('keyStatus.enter_key_again')).toBeInTheDocument();
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+  expect(screen.queryByText('modelMissing')).not.toBeInTheDocument();
+  unavailableView.unmount();
+
+  client.get.mockResolvedValue([{ ...connection, test_status: 'key_works', model_missing: true }]);
+  let rejectTest!: (reason: Error) => void;
+  client.post.mockImplementation(() => new Promise((_resolve, reject) => { rejectTest = reject; }));
+  render(<AccountPage />);
+  expect(await screen.findByText('results.key_works')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'test' }));
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+  expect(screen.queryByText('modelMissing')).not.toBeInTheDocument();
+  await act(async () => { rejectTest(new Error('failed')); });
+  expect(await screen.findByText('errors.test')).toBeInTheDocument();
+  expect(screen.queryByText('autosave.error')).not.toBeInTheDocument();
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+});
+
+it('keeps the entered values after a failed save', async () => {
+  client.put.mockRejectedValue(new ApiError('invalid_address', 422, { detail: 'invalid_address' }));
+  await enterConnection();
+  expect(await screen.findByText('errors.invalid_address')).toBeInTheDocument();
+  expect(screen.queryByText('autosave.saved')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('address')).toHaveValue(connection.address);
+  expect(screen.getByLabelText('model')).toHaveValue(connection.model);
+  expect(screen.getByLabelText('key')).toHaveValue('private-key');
+  const changed = { ...connection, address: 'https://changed.example/v1', model: 'updated-model', test_status: 'key_works' };
+  client.get.mockResolvedValue([changed]);
+  client.put.mockRejectedValueOnce(new ApiError('connection_changed', 409, { detail: 'connection_changed' }));
+  fireEvent.click(screen.getByRole('button', { name: 'save' }));
+  expect(await screen.findByDisplayValue(changed.address)).toBeInTheDocument();
+  expect(screen.getByLabelText('model')).toHaveValue(changed.model);
+  expect(screen.getByLabelText('key')).toHaveValue('private-key');
+  expect(screen.getByText('errors.connection_changed')).toBeInTheDocument();
+  expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
+  expect(screen.queryByText('autosave.saved')).not.toBeInTheDocument();
+});

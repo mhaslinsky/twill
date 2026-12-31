@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 IPV6_CLIENT_PREFIX = 64
+RATE_LIMIT_UNAVAILABLE = "rate_limit_unavailable"
 key_prefix = ""
 
 
@@ -111,7 +112,7 @@ async def check_rate_limit(
         raise
     except Exception as e:
         if fail_closed:
-            raise HTTPException(503, "rate_limit_unavailable") from None
+            raise HTTPException(503, RATE_LIMIT_UNAVAILABLE) from None
         logger.warning("Rate limit check failed (allowing request): %s", e)
 
 
