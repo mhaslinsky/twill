@@ -325,6 +325,15 @@
     }
   },
   "chat": {
+    "harborwall": {
+      "key": "Harborwall key",
+      "newChats": "New chats use",
+      "ownKey": "Your own key",
+      "download": "Download setup file",
+      "invalidKey": "Enter a key that starts with hwapp_v1_.",
+      "downloadFailed": "Couldn't download setup file",
+      "outdated": "Harborwall has an older setup. Import the new file."
+    },
     "title": "Chat",
     "address": "Address",
     "model": "Model",

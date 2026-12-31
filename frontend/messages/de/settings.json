@@ -325,6 +325,15 @@
     }
   },
   "chat": {
+    "harborwall": {
+      "key": "Harborwall-Schlüssel",
+      "newChats": "Verbindung für neue Chats",
+      "ownKey": "Eigener Schlüssel",
+      "download": "Einrichtungsdatei herunterladen",
+      "invalidKey": "Gib einen Schlüssel ein, der mit hwapp_v1_ beginnt.",
+      "downloadFailed": "Einrichtungsdatei konnte nicht heruntergeladen werden",
+      "outdated": "Harborwall verwendet eine ältere Einrichtung. Importiere die neue Datei."
+    },
     "title": "Chat",
     "address": "Adresse",
     "model": "Modell",

@@ -31,6 +31,8 @@
     "interrupted": "Antwort unterbrochen.",
     "thinking": "Denkt nach",
     "errors": {
+      "harborwall_unreachable": "Harborwall ist nicht erreichbar.",
+      "setup_missing": "Importiere die Einrichtungsdatei in Harborwall.",
       "not_configured": "Die Verbindung fehlt oder wurde geändert.",
       "timed_out": "Die Antwort hat zu lange gedauert.",
       "person_wait_expired": "Die Antwort hat zu lange gewartet.",

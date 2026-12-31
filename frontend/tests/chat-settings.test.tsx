@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import AccountPage from '@/app/dashboard/settings/account/page';
 import { ApiError } from '@/lib/api';
 
-const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
+const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: client }));
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: true } }) }));
@@ -17,8 +17,41 @@ vi.mock('@/components/settings/reset-settings', () => ({ ResetSettings: () => nu
 
 const connection = { kind: 'own_key', address: 'https://example.com/v1', model: 'model', key_status: 'saved', test_status: null, model_missing: null };
 
+it('lets the Harborwall owner save and test a key', async () => {
+  const harborwall = { ...connection, kind: 'harborwall', address: 'https://harborwall.example', key_status: 'no_key' };
+  const saved = { ...harborwall, key_status: 'saved' };
+  client.get.mockResolvedValueOnce([connection, harborwall]);
+  client.put.mockResolvedValueOnce(saved);
+  client.post.mockResolvedValueOnce({ ...saved, test_status: 'setup_outdated' });
+  const owner = render(<AccountPage />);
+  await screen.findByLabelText('address');
+  const key = screen.getByLabelText('harborwall.key');
+  const section = within(key.closest('section')!);
+  expect(section.getByText(harborwall.address)).toBeInTheDocument();
+  fireEvent.change(key, { target: { value: 'hwapp_v1_test' } });
+  fireEvent.click(section.getByRole('button', { name: 'save' }));
+  expect(await section.findByText('keyStatus.saved')).toBeInTheDocument();
+  expect(key).toHaveValue('');
+  expect(client.put).toHaveBeenCalledWith('/users/me/chat-connections/harborwall', { key: 'hwapp_v1_test' });
+  fireEvent.click(section.getByRole('button', { name: 'test' }));
+  expect(await section.findByRole('status')).toBeInTheDocument();
+  expect(client.post).toHaveBeenCalledWith('/users/me/chat-connections/harborwall/test');
+  const choice = section.getByRole('combobox');
+  fireEvent.change(choice, { target: { value: 'harborwall' } });
+  expect(client.patch).toHaveBeenCalledWith('/users/me/chat-connections/harborwall/preference', { kind: 'harborwall' });
+  await act(async () => {});
+  expect(choice).toHaveValue('harborwall');
+  owner.unmount();
+  client.get.mockResolvedValueOnce([connection]);
+  render(<AccountPage />);
+  await screen.findByLabelText('address');
+  expect(screen.queryByLabelText('harborwall.key')).not.toBeInTheDocument();
+  expect(screen.queryByText(harborwall.address)).not.toBeInTheDocument();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.values(client).forEach((method) => method.mockReset());
   client.get.mockResolvedValue([]);
 });
 

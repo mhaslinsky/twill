@@ -325,6 +325,15 @@
     }
   },
   "chat": {
+    "harborwall": {
+      "key": "Harborwall キー",
+      "newChats": "新しいチャットの接続先",
+      "ownKey": "自分のキー",
+      "download": "設定ファイルをダウンロード",
+      "invalidKey": "hwapp_v1_ で始まるキーを入力してください。",
+      "downloadFailed": "設定ファイルをダウンロードできませんでした",
+      "outdated": "Harborwall の設定が古くなっています。新しいファイルをインポートしてください。"
+    },
     "title": "チャット",
     "address": "アドレス",
     "model": "モデル",
