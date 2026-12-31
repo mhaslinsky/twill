@@ -63,7 +63,9 @@ class OutfitHasWearsError(HTTPException):
         )
 
 
-async def referenced_paths(db: AsyncSession, user_id: UUID) -> set[str]:
+async def referenced_paths(
+    db: AsyncSession, user_id: UUID, *, exclude_item_id: UUID | None = None
+) -> set[str]:
     """Every file one of the user's rows still names, in a column or inside its JSON."""
     found: set[str] = set()
     for column in (
@@ -91,7 +93,8 @@ async def referenced_paths(db: AsyncSession, user_id: UUID) -> set[str]:
         for stored in await db.scalars(select(column).where(column.class_.user_id == user_id)):
             found.update(_strings(stored))
     for item in await db.scalars(select(ClothingItem).where(ClothingItem.user_id == user_id)):
-        found.update(retained_paths(item).values())
+        if item.id != exclude_item_id:
+            found.update(retained_paths(item).values())
     images = await db.execute(
         select(ItemImage.image_path, ItemImage.medium_path, ItemImage.thumbnail_path)
         .join(ClothingItem, ClothingItem.id == ItemImage.item_id)

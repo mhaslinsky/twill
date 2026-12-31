@@ -204,6 +204,82 @@ def live_paths(item) -> dict[str, str]:
     return paths if paths.get("image_path") == item.image_path else {}
 
 
+async def obsolete_photo_paths(db, item, candidates, protected):
+    from app.services.suggestion_service import referenced_paths
+
+    referenced = await referenced_paths(db, item.user_id, exclude_item_id=item.id)
+    return {
+        field: path
+        for field, path in candidates.items()
+        if path and path not in protected and path not in referenced
+    }
+
+
+async def delete_redrawn_photo(db, item):
+    item = await lock_photo(db, item)
+    photo = dict(item.photo_redraw or {})
+    if photo.get("status") == "generating":
+        if not stale_claim(photo):
+            raise HTTPException(409, "Photo redraw in progress")
+        photo["status"] = "failed"
+    if not photo.get("redrawn"):
+        return item
+    original = photo.get("original") or {}
+    service = ImageService()
+    if (
+        not original.get("image_path")
+        or not service.get_image_path(original["image_path"]).is_file()
+    ):
+        raise HTTPException(409, "Original photo unavailable")
+    drawing_active = photo.get("selected") == "redrawn" or photo.get("active_source") == "drawing"
+    old_live = live_paths(item) if photo.get("selected") == "redrawn" else {}
+    retained = [*retained_paths(item).values(), *photo.get("drawing_files", [])]
+    created = {}
+    item_id = item.id
+    try:
+        if drawing_active:
+            item.photo_redraw = photo
+            created = select_photo(item, "original")
+            photo = dict(item.photo_redraw)
+        candidates = {
+            **{f"redrawn_{field}": path for field, path in photo["redrawn"].items()},
+            **{f"live_{field}": path for field, path in old_live.items()},
+        }
+        protected = {
+            *original.values(),
+            *photo.get("photo_files", []),
+            *photo.get("retained", []),
+            *(getattr(item, field) for field in PHOTO_FIELDS),
+            item.original_image_path,
+        }
+        obsolete = await obsolete_photo_paths(db, item, candidates, protected)
+        photo.pop("redrawn", None)
+        photo.pop("drawing_files", None)
+        photo.pop("claim_id", None)
+        photo.pop("started_at", None)
+        photo.pop("status", None)
+        photo["files"] = list(
+            dict.fromkeys(
+                path
+                for path in [*retained, *photo.get("files", [])]
+                if path not in obsolete.values()
+            )
+        )
+        item.photo_redraw = photo
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        current = await lock_photo(db, item_id, missing_ok=True)
+        owned = set(retained_paths(current).values()) if current is not None else set()
+        service.delete_images({field: path for field, path in created.items() if path not in owned})
+        raise
+    try:
+        service.delete_images(obsolete)
+    except Exception:
+        logger.exception("Could not remove deleted redraw files for item %s", item_id)
+    return item
+
+
 def select_photo(item, choice: str) -> dict[str, str]:
     """Select saved photo copies; selecting the active choice does nothing."""
     photo = item.photo_redraw or {}
@@ -570,7 +646,7 @@ class PhotoRedrawService:
         skipped_single = not assess and status == "skipped"
         if item.status != ItemStatus.ready or (
             previous
-            and status != "failed"
+            and status not in (None, "failed")
             and not stale
             and not completed_retry
             and not skipped_single
@@ -713,9 +789,7 @@ class PhotoRedrawService:
                     **previous.get("redrawn", {}),
                     **{f"live_{field}": path for field, path in old_live.items() if new_live},
                 }
-                obsolete = {
-                    field: path for field, path in candidates.items() if path not in protected
-                }
+                obsolete = await obsolete_photo_paths(db, current, candidates, protected)
                 current.photo_redraw = {
                     **current.photo_redraw,
                     "files": [

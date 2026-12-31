@@ -69,6 +69,206 @@ async def photo_item(db_session, test_user, monkeypatch):
     return await _make_item(db_session, test_user)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "display",
+    [
+        "drawing",
+        "photo",
+        "edited",
+        "generating",
+        "stale",
+        "missing",
+        "rotate",
+        "background_removal",
+    ],
+)
+async def test_delete_drawing_and_redraw_again(
+    display, client, auth_headers, photo_item, db_session
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.item import ItemImage, ItemStatus, ProcessingKind
+    from app.services.photo_redraw_service import PHOTO_FIELDS, PhotoRedrawService, select_photo
+
+    service = ImageService()
+    original = service.copy_photo({field: getattr(photo_item, field) for field in PHOTO_FIELDS})
+    drawing = service.store_cutout(garment(), photo_item.user_id)
+    photo_item.photo_redraw = {
+        "status": "generated",
+        "original": original,
+        "redrawn": drawing,
+        "paid": True,
+        "provider_calls": 1,
+    }
+    select_photo(photo_item, "redrawn")
+    if display == "photo":
+        select_photo(photo_item, "original")
+        db_session.add(ItemImage(item_id=photo_item.id, image_path=drawing["image_path"]))
+    elif display == "edited":
+        from app.services.photo_redraw_service import prepare_photo_edit
+
+        prepare_photo_edit(photo_item)
+        edited_paths = {field: getattr(photo_item, field) for field in PHOTO_FIELDS}
+        edited_backup = backup_path_for(photo_item.image_path)
+        service.get_image_path(edited_backup).write_bytes(b"edited drawing backup")
+        photo_item.photo_redraw = {
+            **photo_item.photo_redraw,
+            "files": [*photo_item.photo_redraw["files"], edited_backup],
+        }
+    elif display == "generating":
+        photo_item.photo_redraw = {
+            **photo_item.photo_redraw,
+            "status": "generating",
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+    elif display == "stale":
+        photo_item.photo_redraw = {
+            **photo_item.photo_redraw,
+            "status": "generating",
+            "started_at": (datetime.now(UTC) - timedelta(minutes=16)).isoformat(),
+        }
+    elif display == "missing":
+        photo_item.photo_redraw = {**photo_item.photo_redraw, "original": {}}
+    elif display in ("rotate", "background_removal"):
+        photo_item.status = ItemStatus.processing
+        photo_item.processing_kind = ProcessingKind(display)
+    own_paths = list(original.values())
+    backup = backup_path_for(original["image_path"])
+    service.get_image_path(backup).write_bytes(b"own photo backup")
+    photo_item.photo_redraw = {
+        **photo_item.photo_redraw,
+        "photo_files": [*photo_item.photo_redraw.get("photo_files", []), backup],
+    }
+    await db_session.commit()
+    endpoint = f"/api/v1/items/{photo_item.id}/photo/redrawn"
+    response = await client.delete(endpoint, headers=auth_headers)
+    if display in ("rotate", "background_removal"):
+        assert response.status_code == 409
+        assert all(service.get_image_path(path).exists() for path in drawing.values())
+        photo_item.status = ItemStatus.ready
+        photo_item.processing_kind = None
+        await db_session.commit()
+        response = await client.delete(endpoint, headers=auth_headers)
+    if display == "generating":
+        assert response.status_code == 409
+        assert all(service.get_image_path(path).exists() for path in drawing.values())
+        photo_item.photo_redraw = {**photo_item.photo_redraw, "status": "failed"}
+        await db_session.commit()
+        response = await client.delete(endpoint, headers=auth_headers)
+    if display == "missing":
+        assert response.status_code == 409
+        assert all(service.get_image_path(path).exists() for path in drawing.values())
+        photo_item.photo_redraw = {**photo_item.photo_redraw, "original": original}
+        await db_session.commit()
+        response = await client.delete(endpoint, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["photo_redraw"]["selected"] == "original"
+    assert "status" not in response.json()["photo_redraw"]
+    assert response.json()["photo_redraw"]["paid"] is True
+    assert response.json()["photo_redraw"]["provider_calls"] == 1
+    assert response.json()["photo_redraw"]["original"] == original
+    assert (
+        service.get_image_path(response.json()["image_path"]).read_bytes()
+        == service.get_image_path(original["image_path"]).read_bytes()
+    )
+    assert all(service.get_image_path(path).exists() for path in own_paths)
+    assert service.get_image_path(backup).exists()
+    if display == "edited":
+        assert service.get_image_path(edited_backup).exists()
+        assert edited_backup in response.json()["photo_redraw"]["files"]
+        assert all(service.get_image_path(path).exists() for path in edited_paths.values())
+        assert set(edited_paths.values()) <= set(response.json()["photo_redraw"]["files"])
+    for field, path in drawing.items():
+        assert service.get_image_path(path).exists() is (
+            display == "photo" and field == "image_path"
+        )
+    assert (await client.delete(endpoint, headers=auth_headers)).status_code == 200
+    with patch.object(
+        PhotoRedrawService,
+        "generate",
+        new_callable=AsyncMock,
+        return_value=(garment(), {"status": "generated"}),
+    ):
+        refused = await client.post(
+            f"/api/v1/items/{photo_item.id}/redraw-photo",
+            json={"retry": False},
+            headers=auth_headers,
+        )
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "Confirm a paid retry"
+        single = await client.post(
+            f"/api/v1/items/{photo_item.id}/redraw-photo",
+            json={"retry": True},
+            headers=auth_headers,
+        )
+        assert single.status_code == 200, single.text
+        assert single.json()["photo_redraw"]["status"] == "generated"
+        deleted_again = await client.delete(endpoint, headers=auth_headers)
+        assert deleted_again.status_code == 200, deleted_again.text
+        assert "status" not in deleted_again.json()["photo_redraw"]
+        retry = await client.post(
+            "/api/v1/items/bulk/redraw-photo",
+            json={"item_ids": [str(photo_item.id)], "retry": True},
+            headers=auth_headers,
+        )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["results"][0]["status"] == "generated"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["replaced", "gallery", "rotated", "edited_after_upgrade"])
+async def test_delete_drawing_preserves_older_custom_photos(
+    change, client, auth_headers, photo_item, db_session
+):
+    from app.models.item import ItemImage
+    from app.services.photo_redraw_service import PHOTO_FIELDS
+
+    service = ImageService()
+    original = service.copy_photo({field: getattr(photo_item, field) for field in PHOTO_FIELDS})
+    drawing = service.store_cutout(garment(), photo_item.user_id)
+    custom = service.store_cutout(garment(RED), photo_item.user_id)
+    previous_live = service.copy_photo(drawing)
+    retained = list(custom.values())
+    for field, path in custom.items():
+        setattr(photo_item, field, path)
+    photo = {
+        "status": "generated",
+        "original": original,
+        "redrawn": drawing,
+        "selected": "custom",
+        "live": custom if change == "rotated" else previous_live,
+        "files": [*original.values(), *drawing.values(), *previous_live.values(), *custom.values()],
+    }
+    if change == "edited_after_upgrade":
+        detached = service.copy_photo(original)
+        retained.extend(detached.values())
+        photo["active_source"] = "drawing"
+        photo["drawing_files"] = [*custom.values(), *detached.values()]
+        photo["files"] = [*original.values(), *drawing.values(), *previous_live.values()]
+    if change == "gallery":
+        db_session.add(ItemImage(item_id=photo_item.id, **previous_live))
+    photo_item.photo_redraw = photo
+    await db_session.commit()
+    response = await client.delete(
+        f"/api/v1/items/{photo_item.id}/photo/redrawn", headers=auth_headers
+    )
+    assert response.status_code == 200, response.text
+    assert all(service.get_image_path(path).exists() for path in retained)
+    assert set(retained) <= set(response.json()["photo_redraw"]["files"])
+    shown = response.json()["image_path"]
+    if change == "edited_after_upgrade":
+        assert (
+            service.get_image_path(shown).read_bytes()
+            == service.get_image_path(original["image_path"]).read_bytes()
+        )
+    else:
+        assert shown == custom["image_path"]
+    deleted = await client.delete(f"/api/v1/items/{photo_item.id}", headers=auth_headers)
+    assert deleted.status_code == 204
+    assert all(not service.get_image_path(path).exists() for path in retained)
+
+
 @pytest.mark.parametrize("color,expected", [(GREEN, True), (RED, False), ((3, 50, 8), False)])
 def test_color_drift(color, expected):
     from app.services.photo_redraw_service import color_check
