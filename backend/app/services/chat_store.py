@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
-from app.services.chat_connection import ErrorCode, History, SavedTurn
+from app.services.chat_connection import ErrorCode, History, SavedConversation, SavedTurn
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
 STALE_AFTER = timedelta(seconds=30)
@@ -38,12 +38,20 @@ class ChatSummary(NamedTuple):
 
 
 RemoteStop = tuple[ConnectionKind, SavedTurn]
+RemoteAction = tuple[ConnectionKind, SavedTurn | SavedConversation]
 
 
 def stop_snapshot(chat: Chat, turn: ChatTurn) -> RemoteStop:
     return (
         ConnectionKind(chat.connection_kind),
         SavedTurn(turn.id, chat.user_id, chat.connection_address, turn.connection_state),
+    )
+
+
+def deletion(chat: Chat) -> RemoteAction:
+    return (
+        ConnectionKind(chat.connection_kind),
+        SavedConversation(chat.user_id, chat.connection_address, chat.connection_state),
     )
 
 
@@ -71,9 +79,10 @@ def finish(
 class ChatStore:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.sessions = sessions
-        self.stop_remote: Callable[[RemoteStop], Awaitable[None]] | None = None
+        self.clean_remote: Callable[[RemoteAction], Awaitable[None]] | None = None
         self._locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._stops: dict[UUID, asyncio.Task[None]] = {}
+        self._deletions: set[asyncio.Task[None]] = set()
 
     @asynccontextmanager
     async def _change(self, chat_id: UUID):
@@ -84,21 +93,29 @@ class ChatStore:
             async with lock:
                 stopping = self._stops.get(chat_id)
                 if stopping is None:
-                    stops: list[RemoteStop] = []
+                    stops: list[RemoteAction] = []
                     async with self.sessions.begin() as db:
                         yield db, stops
-                    if stops and self.stop_remote is not None:
-                        self._stops[chat_id] = stopping = asyncio.create_task(
-                            self._stop(chat_id, stops[0]), name="chat-remote-stop"
-                        )
+                    if stops and self.clean_remote is not None:
+                        action = stops[0]
+                        if isinstance(action[1], SavedConversation):
+                            deletion_task = asyncio.create_task(
+                                self.clean_remote(action), name="chat-remote-delete"
+                            )
+                            self._deletions.add(deletion_task)
+                            deletion_task.add_done_callback(self._deletions.discard)
+                        else:
+                            self._stops[chat_id] = stopping = asyncio.create_task(
+                                self._stop(chat_id, action), name="chat-remote-stop"
+                            )
                     break
             await asyncio.shield(stopping)
         if stopping is not None:
             await asyncio.shield(stopping)
 
-    async def _stop(self, chat_id: UUID, snapshot: RemoteStop) -> None:
+    async def _stop(self, chat_id: UUID, action: RemoteAction) -> None:
         try:
-            await self.stop_remote(snapshot)
+            await self.clean_remote(action)
         finally:
             del self._stops[chat_id]
 
@@ -221,7 +238,7 @@ class ChatStore:
         )
 
     async def _settle_stale(
-        self, db: AsyncSession, chat: Chat, stops: list[RemoteStop]
+        self, db: AsyncSession, chat: Chat, stops: list[RemoteAction]
     ) -> ChatTurn | None:
         turn = await self._active(db, chat.id)
         if turn is not None and turn.heartbeat_at < datetime.now(UTC) - STALE_AFTER:
@@ -240,6 +257,8 @@ class ChatStore:
             active = await self._settle_stale(db, chat, stops)
             changed = (chat.connection_kind, chat.connection_address) != (kind, address)
             if changed and active is None:
+                if chat.connection_kind == ConnectionKind.HARBORWALL:
+                    stops[:] = [deletion(chat)]
                 chat.connection_kind, chat.connection_address, chat.connection_state = (
                     kind,
                     address,
@@ -251,9 +270,12 @@ class ChatStore:
     async def delete(self, user_id: UUID, chat_id: UUID) -> None:
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
-            turn = await self._active(db, chat_id)
-            if turn is not None and turn.run_id is not None:
-                stops.append(stop_snapshot(chat, turn))
+            if chat.connection_kind == ConnectionKind.HARBORWALL:
+                stops.append(deletion(chat))
+            else:
+                turn = await self._active(db, chat_id)
+                if turn is not None and turn.run_id is not None:
+                    stops.append(stop_snapshot(chat, turn))
             await db.delete(chat)
 
     async def accept(
@@ -382,7 +404,7 @@ class ChatStore:
             )
 
     async def append(
-        self, ref: TurnRef, run_id: UUID, kind: EventKind, payload: dict, state: dict | None
+        self, ref: TurnRef, run_id: UUID, kind: EventKind | None, payload: dict, state: dict | None
     ) -> bool:
         async with self.sessions.begin() as db:
             chat = await self._chat(db, ref.chat_id)
@@ -391,6 +413,8 @@ class ChatStore:
                 return False
             if state is not None:
                 chat.connection_state = turn.connection_state = state
+            if kind is None:
+                return state is not None
             if state is not None or turn.stop_requested_at is None:
                 record(db, turn, kind, **payload)
                 return True
@@ -433,5 +457,6 @@ class ChatStore:
         )
 
     async def drain_stops(self) -> None:
-        if self._stops:
-            await asyncio.wait(tuple(self._stops.values()))
+        pending = [*self._stops.values(), *self._deletions]
+        if pending:
+            await asyncio.wait(pending)
