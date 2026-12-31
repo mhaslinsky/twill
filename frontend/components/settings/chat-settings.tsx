@@ -94,7 +94,7 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
       {own?.key_status === 'saved' && harborwall.key_status === 'saved' && <SettingsRow label={translate('harborwall.newChats')} htmlFor="chat-connection-choice">
         <select id="chat-connection-choice" className={SELECT_BOX} value={newChatConnection(connections)}
           disabled={choosing || ownSaves.busy || harborwallSaves.busy} onChange={(event) => void choose(event.target.value === 'harborwall' ? 'harborwall' : 'own_key')}>
-          <option value="harborwall">Harborwall</option>
+          <option value="harborwall">{translate('harborwall.name')}</option>
           <option value="own_key">{translate('harborwall.ownKey')}</option>
         </select>
       </SettingsRow>}
@@ -209,7 +209,7 @@ function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
     : harborwall && (result === 'address_not_allowed' || result === 'connection_failed' || result === 'timeout')
       ? chatError('harborwall_unreachable') : result && translate(`results.${result}`);
   return (
-    <SettingsPart title={harborwall ? 'Harborwall' : translate('title')}>
+    <SettingsPart title={translate(harborwall ? 'harborwall.name' : 'title')}>
       {harborwall ? <SettingsRow label={translate('address')}>
         <span className="min-w-0 flex-1 break-all text-sm" data-posthog-secret>{connection?.address}</span>
       </SettingsRow> : <>

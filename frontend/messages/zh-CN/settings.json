@@ -326,6 +326,7 @@
   },
   "chat": {
     "harborwall": {
+      "name": "Harborwall",
       "key": "Harborwall 密钥",
       "newChats": "新聊天使用",
       "ownKey": "自己的密钥",

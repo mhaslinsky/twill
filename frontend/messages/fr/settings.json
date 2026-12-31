@@ -326,6 +326,7 @@
   },
   "chat": {
     "harborwall": {
+      "name": "Harborwall",
       "key": "Clé Harborwall",
       "newChats": "Connexion des nouvelles discussions",
       "ownKey": "Votre propre clé",
