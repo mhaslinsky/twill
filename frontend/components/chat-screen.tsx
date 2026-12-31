@@ -38,7 +38,7 @@ const ACTIVE: Status[] = ['queued', 'running'];
 const POLL_INTERVAL_MS = 1000;
 const HIDDEN_POLL_INTERVAL_MS = 5000;
 const MAX_POLL_RETRY_MS = 30000;
-const SCROLL_END_TOLERANCE = 1;
+const SCROLL_END_TOLERANCE = 48;
 const PHONE_WIDTH_PX = 640;
 
 export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
