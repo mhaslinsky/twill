@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -138,6 +138,7 @@ class TripWeather:
                     "longitude": longitude,
                     "timezone": "auto",
                     "forecast_days": 16,
+                    "past_days": 1,
                     "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,wind_speed_10m,weather_code",
                 },
             )
@@ -285,19 +286,20 @@ class TripService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def listed(
-        self, user_id: UUID, *, from_day: date | None = None, trip_id: UUID | None = None
-    ) -> list[Trip]:
-        query = select(Trip).where(Trip.user_id == user_id)
+    async def listed(self, user_id: UUID) -> list[Trip]:
+        query = select(Trip).where(Trip.user_id == user_id).order_by(Trip.start_date.desc())
+        return list(await self.db.scalars(query))
+
+    async def upcoming(
+        self, user_id: UUID, from_day: date, *, trip_id: UUID | None = None
+    ) -> tuple[list[Trip], int]:
+        query = select(Trip, func.count().over()).where(
+            Trip.user_id == user_id, Trip.end_date >= from_day
+        )
         if trip_id is not None:
             query = query.where(Trip.id == trip_id)
-        if from_day is not None:
-            query = (
-                query.where(Trip.end_date >= from_day).order_by(Trip.start_date, Trip.id).limit(5)
-            )
-        else:
-            query = query.order_by(Trip.start_date.desc())
-        return list(await self.db.scalars(query))
+        rows = (await self.db.execute(query.order_by(Trip.start_date, Trip.id).limit(5))).all()
+        return [trip for trip, _total in rows], rows[0][1] if rows else 0
 
     async def delete(self, user: User, trip_id: UUID) -> bool:
         """Remove this trip's suggestions and unused outfits in one transaction."""

@@ -178,7 +178,9 @@ async def test_chat_lookup_results_omit_private_data(
     day = get_user_today(test_user)
     test_user.body_measurements = {"inseam": 109.876, "note": marker}
     test_user.location_lat, test_user.location_lon = Decimal("45.67891234"), Decimal("12.34567891")
-    jeans, shirt = (await wardrobe(db_session, test_user.id, "jeans", "shirt")).values()
+    jeans, shirt, boots = (
+        await wardrobe(db_session, test_user.id, "jeans", "shirt", "boots")
+    ).values()
     jeans.tags = {"size": f"W32 L30 {marker}"}
     jeans.notes = marker
     jeans.purchase_price = Decimal("54321.89")
@@ -204,6 +206,8 @@ async def test_chat_lookup_results_omit_private_data(
     outfit.never_at = datetime.now(UTC)
     wear = await worn(db_session, outfit, day, [jeans])
     wear.note = wear.modification_notes = marker
+    await worn(db_session, outfit, day - timedelta(days=1), [boots])
+    boots.is_archived = True
     trip = trip_for(test_user, outfit, day, notes=marker, latitude=45.67891234)
     trip.packing = [{"name": marker, "size": marker}]
     db_session.add_all(
@@ -290,23 +294,28 @@ async def test_chat_lookup_results_omit_private_data(
         "untrusted_text": {"name": "jeans", "brand": "Test brand"},
     }
     assert "pattern" not in closet_shirt and "seasons" not in closet_shirt
-    assert data["wears"]["wears"][0]["pieces"] == [basic_piece]
+    jeans_card = basic_piece | {"archived": False}
+    assert data["wears"]["wears"][1]["pieces"][0]["archived"] is True
+    assert all(item["id"] != str(boots.id) for item in data["search"]["pieces"])
+    assert data["wears"]["wears"][0]["pieces"] == [jeans_card]
     assert data["suggestions"]["suggestions"] == [
-        {"id": str(suggestion.id), "is_plan": True, "pieces": [basic_piece]}
+        {"id": str(suggestion.id), "is_plan": True, "pieces": [jeans_card]}
     ]
-    assert data["trips"]["trips"][0]["days"][0]["pieces"] == [basic_piece]
+    assert data["trips"]["trips"][0]["pieces"] == [jeans_card]
+    assert data["trips"]["trips"][0]["days"][0]["piece_ids"] == [str(jeans.id)]
     rules = data["rules"]
-    assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [basic_piece]
+    assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [jeans_card]
     assert rules["favorite_colors"] == [{"color": "navy", "scope": "everywhere"}]
     assert rules["avoided_colors"] == [{"color": "green", "scope": "near_face"}]
     assert rules["pairing_rules"] == [
         {
             "kind": "with",
-            "piece": basic_piece,
+            "piece": jeans_card,
             "target_piece": {
                 "id": str(shirt.id),
                 "type": "shirt",
                 "color": "blue",
+                "archived": False,
                 "untrusted_text": {"name": "shirt"},
             },
         }
@@ -348,6 +357,7 @@ async def test_chat_weather_uses_saved_home_and_hours(
     assert no_home == {"home": {"error": "no_home_place"}}
     (request,) = requested
     assert (request["latitude"], request["longitude"]) == ("48.8566", "2.3522")
+    assert request["past_days"] == "1"
     (day,) = results["home"]["data"]["days"]
     hourly = forecast["hourly"]
     temps = [
@@ -399,7 +409,7 @@ async def test_chat_never_outfits_keep_rules_within_budget(db_session, session_m
     items = list((await wardrobe(db_session, test_user.id, "jeans", "shirt", "boots")).values())
     for item in items:
         item.name = "衣" * 100
-    for _index in range(30):
+    for _index in range(31):
         outfit = await record(db_session, test_user, items)
         outfit.never_at = datetime.now(UTC)
     db_session.add(
@@ -416,9 +426,99 @@ async def test_chat_never_outfits_keep_rules_within_budget(db_session, session_m
     assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
     rules = result["data"]
     assert 0 < rules["left_out"] < 30
-    assert len(rules["never_outfits"]) + rules["left_out"] == 30
+    assert len(rules["never_outfits"]) + rules["left_out"] == 31
     assert rules["untrusted_text"]["standing_rules"] == ["Wear warm layers"]
     assert rules["avoided_colors"] == [{"color": "green", "scope": "everywhere"}]
+
+
+@pytest.mark.parametrize(
+    ("tool", "field", "limit"), [("trips", "trips", 5), ("my_rules", "never_outfits", 30)]
+)
+async def test_chat_counts_rows_over_lookup_limit(
+    db_session, session_maker, test_user, tool, field, limit
+):
+    day = get_user_today(test_user)
+    items = list((await wardrobe(db_session, test_user.id, "jeans")).values())
+    for offset in range(limit + 2):
+        outfit = await record(db_session, test_user, items)
+        if tool == "trips":
+            db_session.add(trip_for(test_user, outfit, day + timedelta(days=offset)))
+        else:
+            outfit.never_at = datetime.now(UTC)
+    await db_session.commit()
+    results, _answer = await run_script(session_maker, test_user, (lookup("lookup", tool),))
+    data = results["lookup"]["data"]
+    assert len(data[field]) == limit
+    assert data["left_out"] == 2
+
+
+async def test_chat_omits_past_day_suggestions(db_session, session_maker, test_user):
+    yesterday = get_user_today(test_user) - timedelta(days=1)
+    pieces = list((await wardrobe(db_session, test_user.id, "jeans")).values())
+    await suggest(db_session, test_user, pieces, yesterday, origin="manual")
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (lookup("past", "suggestions_for_day", day=yesterday.isoformat()),),
+    )
+    assert results["past"]["data"]["suggestions"] == []
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["full-outfits", "oversized"])
+async def test_chat_shows_two_week_trip(db_session, session_maker, test_user, large):
+    today = get_user_today(test_user)
+    items = list(
+        (
+            await wardrobe(
+                db_session,
+                test_user.id,
+                "jeans",
+                "shirt",
+                "socks",
+                "boots",
+                "jacket",
+                "hat",
+                "sweater",
+            )
+        ).values()
+    )
+    for item in items:
+        item.name = "衣" * 100
+    outfit = await record(db_session, test_user, items)
+    trip = trip_for(test_user, outfit, today)
+    trip.end_date = today + timedelta(days=13)
+    pieces_by_day = []
+    days = []
+    for offset in range(14):
+        day = today + timedelta(days=offset)
+        if large:
+            changed = await wardrobe(db_session, test_user.id, "socks", "jacket")
+            for item in changed.values():
+                item.name = "衣" * 100
+            outfit = await record(db_session, test_user, [*items[:-3], *changed.values()])
+        days.append({"date": day.isoformat(), "outfit_id": str(outfit.id)})
+        pieces_by_day.append(
+            {"date": day.isoformat(), "piece_ids": [str(item.id) for item in items]}
+        )
+    trip.days = days
+    db_session.add(trip)
+    await db_session.commit()
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (lookup("trip", "trips", trip_id=str(trip.id)),),
+    )
+    (shown,) = results["trip"]["data"]["trips"]
+    assert shown["untrusted_text"]["destination"] == "Paris"
+    assert (shown["start_date"], shown["end_date"]) == (
+        today.isoformat(),
+        trip.end_date.isoformat(),
+    )
+    if large:
+        assert shown["too_long_to_show"] is True and "days" not in shown
+    else:
+        assert shown["days"] == pieces_by_day
+        assert [piece["id"] for piece in shown["pieces"]] == pieces_by_day[0]["piece_ids"]
 
 
 async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(

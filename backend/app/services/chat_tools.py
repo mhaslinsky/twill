@@ -10,7 +10,7 @@ from typing import Annotated, ClassVar, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.considering import owned_item, owned_outfit
@@ -127,6 +127,10 @@ class Piece(BaseModel):
     untrusted_text: PieceText | None
 
 
+class OutfitPiece(Piece):
+    archived: bool
+
+
 class ClosetPiece(Piece):
     colors: list[str] | None
     pattern: str | None
@@ -180,7 +184,7 @@ class WeatherResult(BaseModel):
 class Wear(BaseModel):
     id: UUID
     date: date
-    pieces: list[Piece]
+    pieces: list[OutfitPiece]
 
 
 class WearsResult(PagedResult):
@@ -191,7 +195,7 @@ class WearsResult(PagedResult):
 class Suggestion(BaseModel):
     id: UUID
     is_plan: bool
-    pieces: list[Piece]
+    pieces: list[OutfitPiece]
 
 
 class SuggestionsResult(TrimmedResult):
@@ -206,20 +210,36 @@ class TripText(BaseModel):
 
 class TripDay(BaseModel):
     date: date
-    pieces: list[Piece]
+    piece_ids: list[UUID]
 
 
-class UpcomingTrip(BaseModel):
+class TripSummary(BaseModel):
     id: UUID
     start_date: date
     end_date: date
-    days: list[TripDay]
     untrusted_text: TripText
 
 
-class TripsResult(TrimmedResult):
-    trimmable_fields = ("trips",)
+class UpcomingTrip(TripSummary):
+    days: list[TripDay]
+    pieces: list[OutfitPiece]
+
+    def summary(self) -> "LongTrip":
+        return LongTrip(
+            id=self.id,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            untrusted_text=self.untrusted_text,
+        )
+
+
+class LongTrip(TripSummary):
+    too_long_to_show: Literal[True] = True
+
+
+class TripsResult(BaseModel):
     trips: list[UpcomingTrip]
+    left_out: int
 
 
 class ColorPreference(BaseModel):
@@ -229,14 +249,14 @@ class ColorPreference(BaseModel):
 
 class PairingRule(BaseModel):
     kind: Literal[WITH, NEVER]
-    piece: Piece
-    target_piece: Piece | None
+    piece: OutfitPiece
+    target_piece: OutfitPiece | None
     target_type: str | None
 
 
 class NeverOutfit(BaseModel):
     id: UUID
-    pieces: list[Piece]
+    pieces: list[OutfitPiece]
 
 
 class RulesText(BaseModel):
@@ -248,7 +268,7 @@ class RulesResult(TrimmedResult):
     favorite_colors: list[ColorPreference]
     avoided_colors: list[ColorPreference]
     pairing_rules: list[PairingRule]
-    excluded_pieces: list[Piece]
+    excluded_pieces: list[OutfitPiece]
     never_outfits: list[NeverOutfit]
     layering_preference: str
     temperature_unit: str
@@ -269,12 +289,13 @@ class NoHomePlace(Exception):
     pass
 
 
-def piece(item: ClothingItem) -> Piece:
-    return Piece(
+def piece(item: ClothingItem) -> OutfitPiece:
+    return OutfitPiece(
         id=item.id,
         type=item.type,
         color=item.primary_color or next(iter(item.colors or []), None),
         untrusted_text=PieceText(name=untrusted(item.name)),
+        archived=item.is_archived,
     )
 
 
@@ -295,7 +316,7 @@ class Lookups:
             raise NotFound
         return user
 
-    async def pieces(self, db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, Piece]:
+    async def pieces(self, db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, OutfitPiece]:
         if not ids:
             return {}
         return {
@@ -309,7 +330,7 @@ class Lookups:
 
     async def outfit_pieces(
         self, db: AsyncSession, ids: Collection[UUID]
-    ) -> dict[UUID, list[Piece]]:
+    ) -> dict[UUID, list[OutfitPiece]]:
         pieces = defaultdict(list)
         if ids:
             rows = await db.execute(
@@ -490,35 +511,38 @@ class Lookups:
     async def trips(self, args: TripsQuery) -> TripsResult:
         async with self.read() as db:
             today = get_user_today(await self.user(db))
-            trips = await TripService(db).listed(self.user_id, from_day=today, trip_id=args.trip_id)
+            trips, total = await TripService(db).upcoming(self.user_id, today, trip_id=args.trip_id)
             if args.trip_id and not trips:
                 raise NotFound
             pieces = await self.outfit_pieces(
                 db,
                 {outfit_id for trip in trips for outfit_id in trip_day_ids(trip.days, "outfit_id")},
             )
-            return TripsResult(
-                trips=[
+            planned = []
+            for trip in trips:
+                days = []
+                trip_pieces = {}
+                for day in trip.days:
+                    day_pieces = [
+                        item
+                        for outfit_id in trip_day_ids([day], "outfit_id")
+                        for item in pieces.get(outfit_id, [])
+                    ]
+                    days.append(
+                        TripDay(date=day["date"], piece_ids=[item.id for item in day_pieces])
+                    )
+                    trip_pieces.update((item.id, item) for item in day_pieces)
+                planned.append(
                     UpcomingTrip(
                         id=trip.id,
                         start_date=trip.start_date,
                         end_date=trip.end_date,
                         untrusted_text=TripText(destination=untrusted(trip.destination)),
-                        days=[
-                            TripDay(
-                                date=day["date"],
-                                pieces=[
-                                    item
-                                    for outfit_id in trip_day_ids([day], "outfit_id")
-                                    for item in pieces.get(outfit_id, [])
-                                ],
-                            )
-                            for day in trip.days
-                        ],
+                        days=days,
+                        pieces=list(trip_pieces.values()),
                     )
-                    for trip in trips
-                ]
-            )
+                )
+            return TripsResult(trips=planned, left_out=total - len(trips))
 
     async def my_rules(self, args: Arguments) -> RulesResult:
         async with self.read() as db:
@@ -535,18 +559,21 @@ class Lookups:
                     *(rule.target_id for rule in rules if rule.target_id is not None),
                 },
             )
-            never_ids = list(
-                await db.scalars(
-                    select(Outfit.id)
+            never_rows = (
+                await db.execute(
+                    select(Outfit.id, func.count().over())
                     .where(
                         Outfit.user_id == self.user_id, Outfit.never_at.is_not(None), owned_outfit()
                     )
                     .order_by(Outfit.never_at.desc(), Outfit.id)
                     .limit(NEVER_LIMIT)
                 )
-            )
+            ).all()
+            never_ids = [outfit_id for outfit_id, _total in never_rows]
+            never_total = never_rows[0][1] if never_rows else 0
             never_pieces = await self.outfit_pieces(db, never_ids)
             return RulesResult(
+                left_out=never_total - len(never_ids),
                 favorite_colors=[
                     ColorPreference(color=color, scope="everywhere")
                     for color in preferences.color_favorites or []
@@ -614,6 +641,15 @@ def fit_result(result: BaseModel) -> dict:
             data["next_offset"] = result.offset + len(rows)
     elif isinstance(result, TrimmedResult):
         trim_lists(payload, result.trimmable_fields)
+    elif isinstance(result, TripsResult) and encoded_size(payload) > MAX_RESULT_BYTES:
+        full_trips = data["trips"]
+        summaries = [trip.summary().model_dump(mode="json") for trip in result.trips]
+        data["trips"] = summaries
+        for index, full_trip in enumerate(full_trips):
+            summary = summaries[index]
+            summaries[index] = full_trip
+            if encoded_size(payload) > MAX_RESULT_BYTES:
+                summaries[index] = summary
     return payload if encoded_size(payload) <= MAX_RESULT_BYTES else failure("result_too_large")
 
 
@@ -683,7 +719,7 @@ REGISTRY = (
     Tool(
         "weather",
         "Check weather for the hours the person is out. Without a place, use home. "
-        "The start date defaults to today. Distant days use climate averages.",
+        "The start date defaults to today. Distant days use whole-day climate average lows and highs.",
         WeatherQuery,
         Lookups.weather,
     ),
