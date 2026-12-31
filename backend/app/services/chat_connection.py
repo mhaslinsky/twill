@@ -115,6 +115,10 @@ class ConnectionNotConfigured(Exception):
     pass
 
 
+class TurnLimitExceeded(Exception):
+    pass
+
+
 class ProviderError(Exception):
     def __init__(self, code: ProviderErrorCode) -> None:
         super().__init__(code)

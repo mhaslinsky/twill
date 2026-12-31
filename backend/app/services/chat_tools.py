@@ -83,7 +83,7 @@ class WeatherQuery(Arguments):
     place: str | None = Field(
         default=None,
         min_length=1,
-        max_length=200,
+        max_length=80,
         description="Defaults to the person's saved home.",
     )
     start_date: date | None = Field(

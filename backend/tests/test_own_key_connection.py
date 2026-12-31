@@ -124,6 +124,21 @@ def assert_closed(body):
 
 
 async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
+    reasoning = "private reasoning from the provider"
+    signature = "opaque provider signature"
+    assistant_message = {
+        "role": "assistant",
+        "content": None,
+        "reasoning_content": reasoning,
+        "tool_calls": [
+            lookup("rules") | {"thought_signature": signature},
+            lookup("closet", "search_closet"),
+            lookup("broken", arguments="[1]"),
+            lookup("missing", "unlisted"),
+            *(lookup(f"over-{index}") for index in range(14)),
+        ],
+    }
+
     def respond(body, number):
         if number == 1:
             assert body["max_tokens"] == 4000
@@ -133,22 +148,15 @@ async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
         assert body["max_completion_tokens"] == 4000
         assert "max_tokens" not in body and body["stream"] is False
         if number == 2:
-            return httpx.Response(
-                200,
-                json=result(
-                    {
-                        "tool_calls": [
-                            lookup("rules"),
-                            lookup("closet", "search_closet"),
-                            lookup("broken", arguments="[1]"),
-                            lookup("missing", "unlisted"),
-                            *(lookup(f"over-{index}") for index in range(14)),
-                        ]
-                    }
-                ),
-            )
+            return httpx.Response(200, json=result(assistant_message))
         assert body["tool_choice"] == "none" and body["tools"]
         assert_closed(body)
+        echoed = next(message for message in body["messages"] if message["role"] == "assistant")
+        if (
+            echoed.get("reasoning_content") != reasoning
+            or echoed["tool_calls"][0].get("thought_signature") != signature
+        ):
+            return httpx.Response(400, json={"error": {"message": "Missing assistant metadata"}})
         results = {
             item["tool_call_id"]: json.loads(item["content"])
             for item in body["messages"]
@@ -173,6 +181,9 @@ async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
     broken = next(event for event in events if event.payload.get("call_id") == "broken")
     assert broken.payload["arguments"] == {}
     assert any(SECRET_REPLY in event.payload.get("text", "") for event in events)
+    assert all(
+        value not in str([event.payload for event in events]) for value in (reasoning, signature)
+    )
     assert [record.http_status for record in records] == [400, 200, 200]
     for record in records:
         fields = {column.name: getattr(record, column.name) for column in AICall.__table__.columns}
@@ -180,7 +191,7 @@ async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
         assert record.answer is None and record.request_bytes > 0 and record.latency_ms >= 0
         assert all(
             value not in str(fields)
-            for value in (SECRET_REPLY, TEST_KEY, ADDRESS, "own-key.example")
+            for value in (SECRET_REPLY, TEST_KEY, ADDRESS, "own-key.example", reasoning, signature)
         )
     assert records[-1].usage == {key: value for key, value in USAGE.items() if key != "cost"}
     assert float(records[-1].reported_cost) == USAGE["cost"]
@@ -195,6 +206,11 @@ async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
         (500, {"error": {"message": SECRET_REPLY}}, "service_down"),
         (200, {"choices": []}, "bad_reply"),
         (200, result({"content": "X" * 135_000}), "bad_reply"),
+        (
+            200,
+            {"choices": [{"message": {"content": "A partial answer"}, "finish_reason": "length"}]},
+            "limit_exceeded",
+        ),
     ],
 )
 async def test_own_key_provider_errors(own_chat, status_code, payload, code):
@@ -203,6 +219,10 @@ async def test_own_key_provider_errors(own_chat, status_code, payload, code):
     )
     assert status == TurnStatus.FAILED
     assert [event.payload for event in events if event.kind == EventKind.ERROR] == [{"code": code}]
+    if code == "limit_exceeded":
+        assert [event.payload for event in events if event.kind == EventKind.TEXT] == [
+            {"text": "A partial answer"}
+        ]
     assert len(requests) == len(records) == 1
     assert records[0].error_kind == code and records[0].answer is None
 

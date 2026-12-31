@@ -1,8 +1,10 @@
 import json
 import re
+from asyncio import CancelledError
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from time import monotonic
+from typing import Literal
 
 import httpx
 from cryptography.fernet import MultiFernet
@@ -21,6 +23,7 @@ from app.services.chat_connection import (
     RunContext,
     SavedTurn,
     Tools,
+    TurnLimitExceeded,
 )
 from app.services.chat_secrets import open_key
 from app.services.pinned_ai import InvalidAIReply, PinnedAIClient, normalize_address
@@ -33,7 +36,7 @@ OUTPUT_TOKENS = 4_000
 HISTORY_BYTES = 24 * 1024
 TURN_BYTES = 400 * 1024
 REPLY_BYTES = 128 * 1024
-TOOL_ENVELOPE_BYTES = 24 * 1024
+TOOL_ENVELOPE_BYTES = REPLY_BYTES + HISTORY_BYTES
 ARGUMENT_BYTES = 8 * 1024
 JSON_NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")
 
@@ -64,32 +67,24 @@ class Lookup:
     name: str
     arguments: dict | None
 
-    def request(self, *, compact: bool = False) -> dict:
-        return {
-            "id": self.call_id,
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "arguments": "{}" if compact else wire(self.arguments or {}).decode(),
-            },
-        }
-
     def result(self, result: dict) -> dict:
         return {"role": "tool", "tool_call_id": self.call_id, "content": wire(result).decode()}
 
 
 @dataclass(frozen=True)
-class Reply:
+class TextReply:
     text: str
+    truncated: bool = False
+
+
+@dataclass(frozen=True)
+class ToolReply:
+    message: dict
     lookups: list[Lookup]
 
-    def tool_messages(self, *, compact: bool = False) -> list[dict]:
+    def tool_messages(self) -> list[dict]:
         return [
-            {
-                "role": "assistant",
-                "content": None if compact else self.text or None,
-                "tool_calls": [lookup.request(compact=compact) for lookup in self.lookups],
-            },
+            self.message,
             *(lookup.result({"error": "limit_exceeded"}) for lookup in self.lookups),
         ]
 
@@ -107,9 +102,10 @@ def arguments_object(value: object) -> dict | None:
     return None
 
 
-def parse_reply(payload: object, final: bool) -> Reply:
+def parse_reply(payload: object, final: bool) -> TextReply | ToolReply:
     try:
-        message = payload["choices"][0]["message"]
+        choice = payload["choices"][0]
+        message = choice["message"]
         text = message.get("content")
         if text is None:
             text = ""
@@ -117,16 +113,19 @@ def parse_reply(payload: object, final: bool) -> Reply:
             raise ValueError
         text.encode()
         text = text.replace("\x00", "")
+        if choice.get("finish_reason") == "length":
+            return TextReply(text if text.strip() else "", truncated=True)
         if final:
             if not text.strip():
                 raise ValueError
-            return Reply(text, [])
+            return TextReply(text)
         calls = message.get("tool_calls", [])
         if calls is None:
             calls = []
         if not isinstance(calls, list):
             raise ValueError
         lookups = []
+        cleaned_calls = []
         ids = set()
         for call in calls:
             call_id, function = call["id"], call["function"]
@@ -140,19 +139,24 @@ def parse_reply(payload: object, final: bool) -> Reply:
                 or "\x00" in call_id
                 or "\x00" in name
                 or call_id in ids
+                or len(wire([call_id, name])) > ARGUMENT_BYTES
             ):
                 raise ValueError
             ids.add(call_id)
-            lookups.append(Lookup(call_id, name, arguments_object(function.get("arguments"))))
-        reply = Reply(text, lookups)
-        if lookups:
-            if len(wire(reply.tool_messages(compact=True))) > TOOL_ENVELOPE_BYTES:
+            arguments = arguments_object(function.get("arguments"))
+            lookups.append(Lookup(call_id, name, arguments))
+            cleaned_calls.append(
+                {**call, "function": {**function, "arguments": wire(arguments or {}).decode()}}
+            )
+        if cleaned_calls:
+            assistant = {"role": "assistant", **message, "tool_calls": cleaned_calls}
+            reply = ToolReply(assistant, lookups)
+            if len(wire(reply.tool_messages())) > TOOL_ENVELOPE_BYTES:
                 raise ValueError
-            if any(len(wire(lookup.request(compact=True))) > ARGUMENT_BYTES for lookup in lookups):
-                raise ValueError
-        elif not text.strip():
+            return reply
+        if not text.strip():
             raise ValueError
-        return reply
+        return TextReply(text)
     except (IndexError, KeyError, TypeError, AttributeError, ValueError, RecursionError):
         raise ProviderError("bad_reply") from None
 
@@ -302,12 +306,16 @@ class OwnKeyConnection:
             if reply is None:
                 token_field = "max_completion_tokens"
                 continue
-            if not reply.lookups:
-                if not context.stop.is_set():
+            if isinstance(reply, TextReply):
+                if context.stop.is_set():
+                    return
+                if reply.text:
                     await context.emit({"kind": EventKind.TEXT, "text": reply.text}, None)
+                if reply.truncated:
+                    raise TurnLimitExceeded
                 return
-            compact_round = reply.tool_messages(compact=True)
-            group = reply.tool_messages()
+            compact_round = reply.tool_messages()
+            group = compact_round.copy()
             for index, lookup in enumerate(reply.lookups, start=1):
                 if context.stop.is_set():
                     return
@@ -315,6 +323,10 @@ class OwnKeyConnection:
                     lookups_left -= 1
                     result = await self._lookup(context, tools, lookup)
                     group[index] = lookup.result(result)
+                    if "error" in result and len(wire(result)) <= len(
+                        wire({"error": "limit_exceeded"})
+                    ):
+                        compact_round[index] = group[index]
             rounds.append(group)
         raise ProviderError("bad_reply")
 
@@ -353,12 +365,12 @@ class OwnKeyConnection:
         final: bool,
         *,
         can_switch_tokens: bool,
-    ) -> Reply | None:
+    ) -> TextReply | ToolReply | None:
         created_at = datetime.now(UTC)
         started = monotonic()
         status = None
         usage = None
-        code: ProviderErrorCode | None = "service_down"
+        code: ProviderErrorCode | Literal["cancelled", "limit_exceeded"] | None = "service_down"
         try:
             response = await client.post(
                 url, headers=headers, content=body, max_reply_bytes=REPLY_BYTES
@@ -378,11 +390,14 @@ class OwnKeyConnection:
                 raise ProviderError(code)
             code = "bad_reply"
             reply = parse_reply(payload, final)
-            code = None
+            code = "limit_exceeded" if isinstance(reply, TextReply) and reply.truncated else None
             return reply
+        except CancelledError:
+            code = "cancelled"
+            raise
         except InvalidAIReply:
             code = "bad_reply"
-            raise ProviderError(code) from None
+            raise ProviderError("bad_reply") from None
         except httpx.HTTPError:
             raise ProviderError("service_down") from None
         finally:

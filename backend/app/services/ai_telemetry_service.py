@@ -262,7 +262,7 @@ def record_own_key_call(
     messages: list[dict],
     latency_ms: float,
     http_status: int | None,
-    error_code: ProviderErrorCode | None,
+    error_code: ProviderErrorCode | Literal["cancelled", "limit_exceeded"] | None,
     usage: object,
 ) -> None:
     counts = {}
