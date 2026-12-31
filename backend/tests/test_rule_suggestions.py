@@ -190,7 +190,7 @@ async def test_a_target_below_the_prompts_cut_is_found_unless_it_was_worn_out(
 ):
     test_user.preferences = None
     boots = {"type": "boots", "formality": "very-formal", "season": ["winter"]}
-    specs = [*OUTFIT, boots, *[SNEAKERS] * 6, *[TEE] * 75]
+    specs = [*OUTFIT, boots, *[{**SNEAKERS, "formality": "business-casual"}] * 6, *[TEE] * 75]
     items = await _save(db_session, test_user, *specs)
     tee, _, _, target, *_ = items
     today = get_user_today(test_user)
