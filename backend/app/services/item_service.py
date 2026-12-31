@@ -222,6 +222,7 @@ class ItemService:
         page_size: int = 20,
         *,
         include_notes: bool = True,
+        offset: int | None = None,
     ) -> tuple[list[ClothingItem], int]:
         query = self._apply_filters(
             select(ClothingItem), user_id, filters, include_notes=include_notes
@@ -257,7 +258,7 @@ class ItemService:
             order.append(case(*ranks, else_=len(GROUPS)))
         direction = sort_col.asc() if filters.sort_order == "asc" else sort_col.desc()
         query = query.order_by(*order, direction.nulls_last(), ClothingItem.id.asc())
-        query = query.offset((page - 1) * page_size).limit(page_size)
+        query = query.offset((page - 1) * page_size if offset is None else offset).limit(page_size)
 
         result = await self.db.execute(query)
         items = list(result.scalars().all())

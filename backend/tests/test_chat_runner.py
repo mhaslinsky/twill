@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ from sqlalchemy import func, select
 from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection as SavedConnection
 from app.models.considering import ItemPurchase
+from app.models.item import ClothingItem, ItemStatus
 from app.models.item_rule import ItemRule
 from app.models.outfit import Outfit
 from app.models.preference import UserPreference
@@ -114,7 +116,7 @@ async def test_chat_searches_own_clean_blue_closet(db_session, session_maker, te
             lookup("clean", "search_closet", words="blue", wash="clean"),
             lookup("wash", "search_closet", words="blue", wash="in_wash"),
             lookup("notes", "search_closet", words="hiddenword"),
-            lookup("page", "search_closet", words="blue", wash="clean", page=2),
+            lookup("end", "search_closet", words="blue", wash="clean", offset=1),
         ),
         message="What is clean and blue?",
         connection_type=ClosetAnswer,
@@ -128,7 +130,7 @@ async def test_chat_searches_own_clean_blue_closet(db_session, session_maker, te
         str(shirt.id),
     }
     assert results["notes"] == {"data": {"pieces": [], "total": 0}}
-    assert results["page"] == {"data": {"pieces": [], "total": 1}}
+    assert results["end"] == {"data": {"pieces": [], "total": 1}}
 
 
 async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):
@@ -176,18 +178,24 @@ async def test_chat_lookup_results_omit_private_data(
     day = get_user_today(test_user)
     test_user.body_measurements = {"inseam": 109.876, "note": marker}
     test_user.location_lat, test_user.location_lon = Decimal("45.67891234"), Decimal("12.34567891")
-    jeans = (await wardrobe(db_session, test_user.id, "jeans"))["jeans"]
+    jeans, shirt = (await wardrobe(db_session, test_user.id, "jeans", "shirt")).values()
     jeans.tags = {"size": f"W32 L30 {marker}"}
     jeans.notes = marker
     jeans.purchase_price = Decimal("54321.89")
     jeans.image_path = f"images/{marker}.jpg"
-    jeans.ai_description = "d" * 301
+    jeans.ai_description = marker
     jeans.brand = "Test brand"
+    jeans.colors = ["blue", "white"]
+    jeans.pattern = "striped"
+    jeans.material = "cotton"
+    jeans.formality = "casual"
+    jeans.season = ["spring"]
+    jeans.indoor_only = True
     jeans.ai_raw_response = {"reasoning": marker}
     db_session.add(
         ItemPurchase(item_id=jeans.id, state="bought", source_url=f"https://{marker}.invalid")
     )
-    suggestion = await suggest(db_session, test_user, [jeans], day)
+    suggestion = await suggest(db_session, test_user, [jeans], day, origin="manual")
     suggestion.reasoning = suggestion.dismiss_comment = marker
     suggestion.ai_raw_response = {"reasoning": marker}
     outfit = await record(db_session, test_user, [jeans])
@@ -212,7 +220,7 @@ async def test_chat_lookup_results_omit_private_data(
                 excluded_item_ids=[jeans.id],
                 ai_endpoints=[{"url": f"https://{marker}.invalid"}],
             ),
-            ItemRule(item_id=jeans.id, kind="with", target_type="shirt"),
+            ItemRule(item_id=jeans.id, kind="with", target_item_id=shirt.id),
             SavedConnection(
                 user_id=test_user.id,
                 kind="own_key",
@@ -265,19 +273,44 @@ async def test_chat_lookup_results_omit_private_data(
         "color": "blue",
         "untrusted_text": {"name": "jeans"},
     }
-    assert data["search"]["pieces"][0]["untrusted_text"] == {
-        "name": "jeans",
-        "brand": "Test brand",
-        "description": "d" * 300,
+    closet_jeans, closet_shirt = (
+        next(item for item in data["search"]["pieces"] if item["id"] == str(piece.id))
+        for piece in (jeans, shirt)
+    )
+    assert closet_jeans == basic_piece | {
+        "colors": ["blue", "white"],
+        "pattern": "striped",
+        "material": "cotton",
+        "formality": "casual",
+        "seasons": ["spring"],
+        "needs_wash": False,
+        "in_wash": False,
+        "indoor_only": True,
+        "excluded": True,
+        "untrusted_text": {"name": "jeans", "brand": "Test brand"},
     }
+    assert "pattern" not in closet_shirt and "seasons" not in closet_shirt
     assert data["wears"]["wears"][0]["pieces"] == [basic_piece]
-    assert data["suggestions"]["suggestions"][0]["pieces"] == [basic_piece]
+    assert data["suggestions"]["suggestions"] == [
+        {"id": str(suggestion.id), "is_plan": True, "pieces": [basic_piece]}
+    ]
     assert data["trips"]["trips"][0]["days"][0]["pieces"] == [basic_piece]
     rules = data["rules"]
     assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [basic_piece]
     assert rules["favorite_colors"] == [{"color": "navy", "scope": "everywhere"}]
     assert rules["avoided_colors"] == [{"color": "green", "scope": "near_face"}]
-    assert rules["pairing_rules"][0]["target_type"] == "shirt"
+    assert rules["pairing_rules"] == [
+        {
+            "kind": "with",
+            "piece": basic_piece,
+            "target_piece": {
+                "id": str(shirt.id),
+                "type": "shirt",
+                "color": "blue",
+                "untrusted_text": {"name": "shirt"},
+            },
+        }
+    ]
     assert rules["untrusted_text"]["standing_rules"] == ["Wear warm layers"]
     (forecast,) = data["weather"]["days"]
     (climate,) = data["climate"]["days"]
@@ -286,6 +319,106 @@ async def test_chat_lookup_results_omit_private_data(
     assert set(climate) == {"source", "date", "low_c", "high_c"}
     await db_session.refresh(suggestion)
     assert suggestion.viewed_at is None
+
+
+async def test_chat_weather_uses_saved_home_and_hours(
+    db_session, session_maker, test_user, monkeypatch
+):
+    other = await another_user(db_session)
+    test_user.location_lat = Decimal("48.8566")
+    test_user.location_lon = Decimal("2.3522")
+    db_session.add(UserPreference(user_id=test_user.id, active_start_hour=12, active_end_hour=15))
+    await db_session.commit()
+    forecast = capture()["forecast"]
+    requested = []
+
+    def weather_reply(request):
+        requested.append(dict(request.url.params))
+        return httpx.Response(200, json=forecast)
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.services.trip_service.httpx.AsyncClient",
+        lambda **options: client_type(transport=httpx.MockTransport(weather_reply)),
+    )
+    calls = (lookup("home", "weather", start_date="2026-10-24"),)
+    results, _answer = await run_script(session_maker, test_user, calls)
+    no_home, _answer = await run_script(session_maker, other, calls)
+
+    assert no_home == {"home": {"error": "no_home_place"}}
+    (request,) = requested
+    assert (request["latitude"], request["longitude"]) == ("48.8566", "2.3522")
+    (day,) = results["home"]["data"]["days"]
+    hourly = forecast["hourly"]
+    temps = [
+        temp
+        for slot, temp in zip(hourly["time"], hourly["temperature_2m"], strict=True)
+        if slot[:10] == "2026-10-24" and 12 <= int(slot[11:13]) <= 15
+    ]
+    assert (day["low_c"], day["high_c"]) == (min(temps), max(temps))
+    assert "48.8566" not in str(results) and "2.3522" not in str(results)
+
+
+async def test_chat_closet_continues_at_the_byte_budget(db_session, session_maker, test_user):
+    items = [
+        ClothingItem(
+            id=uuid4(),
+            user_id=test_user.id,
+            name=f"{index:02d} " + "衣" * 97,
+            brand="衣" * 100,
+            type="shirt",
+            primary_color="navy",
+            image_path="test/shirt.jpg",
+            status=ItemStatus.ready,
+        )
+        for index in range(60)
+    ]
+    db_session.add_all(items)
+    await db_session.commit()
+
+    seen = []
+    offset = 0
+    for _page in range(len(items)):
+        results, _answer = await run_script(
+            session_maker, test_user, (lookup("closet", "search_closet", offset=offset),)
+        )
+        result = results["closet"]
+        assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
+        page = result["data"]
+        assert page["total"] == 60
+        assert 0 < len(page["pieces"]) <= 30
+        seen.extend(piece["id"] for piece in page["pieces"])
+        if "next_offset" not in page:
+            break
+        assert page["next_offset"] == len(seen)
+        offset = page["next_offset"]
+    assert seen == sorted(str(item.id) for item in items)
+
+
+async def test_chat_never_outfits_keep_rules_within_budget(db_session, session_maker, test_user):
+    items = list((await wardrobe(db_session, test_user.id, "jeans", "shirt", "boots")).values())
+    for item in items:
+        item.name = "衣" * 100
+    for _index in range(30):
+        outfit = await record(db_session, test_user, items)
+        outfit.never_at = datetime.now(UTC)
+    db_session.add(
+        UserPreference(
+            user_id=test_user.id,
+            standing_rules=["Wear warm layers"],
+            color_avoid=["green"],
+        )
+    )
+    await db_session.commit()
+
+    results, _answer = await run_script(session_maker, test_user, (lookup("rules", "my_rules"),))
+    result = results["rules"]
+    assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
+    rules = result["data"]
+    assert 0 < rules["left_out"] < 30
+    assert len(rules["never_outfits"]) + rules["left_out"] == 30
+    assert rules["untrusted_text"]["standing_rules"] == ["Wear warm layers"]
+    assert rules["avoided_colors"] == [{"color": "green", "scope": "everywhere"}]
 
 
 async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(

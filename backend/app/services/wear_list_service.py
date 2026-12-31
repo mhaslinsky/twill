@@ -77,6 +77,7 @@ class WearListService:
         page_size: int,
         wear_id: UUID | None = None,
         include_details: bool = True,
+        offset: int | None = None,
     ) -> tuple[list[WearEntry], int]:
         conditions = [OutfitWear.user_id == user_id]
         if wear_id is not None:
@@ -95,7 +96,7 @@ class WearListService:
                 select(OutfitWear)
                 .where(*conditions)
                 .order_by(OutfitWear.local_date.desc(), OutfitWear.id.desc())
-                .offset((page - 1) * page_size)
+                .offset((page - 1) * page_size if offset is None else offset)
                 .limit(page_size)
             )
         )

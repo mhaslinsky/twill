@@ -112,13 +112,23 @@ class TripWeather:
         location = await self.weather.geocode_location_name(destination)
         if location is None:
             raise DestinationNotFound("Destination not found")
+        latitude, longitude, _name = location
+        return await self.for_coordinates(latitude, longitude, dates, active_hours=active_hours)
+
+    async def for_coordinates(
+        self,
+        latitude: float,
+        longitude: float,
+        dates: list[date],
+        *,
+        active_hours: tuple[int, int],
+    ) -> list[tuple[WeatherData, str]]:
         try:
-            return await self._for_location(location, dates, active_hours)
+            return await self._for_location(latitude, longitude, dates, active_hours)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
             raise WeatherServiceError("Invalid trip weather response") from error
 
-    async def _for_location(self, location, dates, active_hours):
-        latitude, longitude, _ = location
+    async def _for_location(self, latitude, longitude, dates, active_hours):
         start_hour, end_hour = active_hours
         async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
             response = await client.get(
