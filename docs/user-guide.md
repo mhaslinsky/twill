@@ -620,6 +620,7 @@ using the chat API. Sign in with a Twill session to access your chats.
 
 Chats use `own_key` by default. Messages on that connection end with
 `not_configured` until Twill can send to the saved model.
+Only the configured Harborwall owner can create a chat using `harborwall`.
 
 ### AI call records
 

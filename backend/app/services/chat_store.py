@@ -1,4 +1,5 @@
 import asyncio
+from asyncio import timeout
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -13,11 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.services.chat_connection import ErrorCode, History, SavedTurn
-from app.utils.rate_limit import rate_limit_by_user
+from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
 STALE_AFTER = timedelta(seconds=30)
 MAX_EVENT_BYTES = 16_384
 MAX_DAILY_MESSAGES = 100
+CHAT_QUOTA_TIMEOUT = 2.0
 DAY_SECONDS = int(timedelta(days=1).total_seconds())
 CHAT_LIST_LIMIT = 50
 CHAT_PREVIEW_LENGTH = 80
@@ -264,9 +266,13 @@ class ChatStore:
                 raise HTTPException(422, "Invalid chat message")
             if await self._settle_stale(db, chat, stops) is not None:
                 raise HTTPException(409, "Chat has an active turn")
-            await rate_limit_by_user(
-                user_id, "chat-messages", MAX_DAILY_MESSAGES, DAY_SECONDS, fail_closed=True
-            )
+            try:
+                async with timeout(CHAT_QUOTA_TIMEOUT):
+                    await rate_limit_by_user(
+                        user_id, "chat-messages", MAX_DAILY_MESSAGES, DAY_SECONDS, fail_closed=True
+                    )
+            except TimeoutError:
+                raise HTTPException(503, RATE_LIMIT_UNAVAILABLE) from None
             turn = ChatTurn(
                 id=uuid4(),
                 chat_id=chat_id,

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import get_settings
 from app.database import DbSession
 from app.models.chat import ChatEvent, ConnectionKind, EventKind, TurnStatus
+from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.utils.auth import SessionUser
@@ -112,7 +113,12 @@ ChatUserID = Annotated[UUID, Depends(chat_user_id)]
 
 @router.post("", status_code=201)
 async def create_chat(body: ChatInput, user_id: ChatUserID, runner: Runner) -> ChatInfo:
-    if body.connection_kind == ConnectionKind.SCRIPTED and not get_settings().chat_scripted_test:
+    settings = get_settings()
+    if body.connection_kind == ConnectionKind.HARBORWALL and not harborwall_owner(
+        settings, user_id
+    ):
+        raise HTTPException(404, "connection_not_found")
+    if body.connection_kind == ConnectionKind.SCRIPTED and not settings.chat_scripted_test:
         raise HTTPException(404, "Connection not found")
     await runner.store.create(user_id, body.connection_kind, client_id=body.id)
     return ChatInfo(client_id=body.id, connection_kind=body.connection_kind)

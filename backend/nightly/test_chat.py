@@ -47,6 +47,7 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             "has_more": False,
         }
         assert chat_request(other, "GET", CHATS) == []
+        chat_request(other, "POST", CHATS, 404, json={**create, "connection_kind": "harborwall"})
 
         for invalid in ("", "   ", "bad\x00message", "é" * 8193):
             chat_request(

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
-from app.services import chat_connection, chat_runner
+from app.services import chat_connection, chat_runner, chat_store
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
@@ -78,17 +78,63 @@ async def test_retry_runs_the_message_once(chat_lane):
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
 
 
-@pytest.mark.parametrize("refusal", ["quota", "redis_unavailable"])
+@pytest.mark.parametrize("refusal", ["quota", "redis_unavailable", "redis_silent"])
 async def test_message_quota_refuses_new_turns(chat_lane, monkeypatch, tmp_path, refusal):
     runner, connection, user_id, chat_id = chat_lane
     settings = get_settings()
     message_id = uuid4()
-    async with Redis.from_url(settings.redis_url) as redis:
-        await redis.set(build_key(f"rate_limit:chat-messages:user:{user_id}"), 99, ex=86400)
+    if refusal == "quota":
+        async with Redis.from_url(settings.redis_url) as redis:
+            await redis.set(build_key(f"rate_limit:chat-messages:user:{user_id}"), 99, ex=86400)
     ref = await runner.send(user_id, chat_id, message_id, "Last message")
     async with asyncio.timeout(HANG_TIMEOUT):
         connection.release.set()
         await runner.wait_idle()
+    if refusal == "redis_silent":
+        deadline = None
+        peer_closed = asyncio.Event()
+
+        def stepped_timeout(delay):
+            nonlocal deadline
+            assert delay == 0.01
+            deadline = asyncio.timeout(None)
+            return deadline
+
+        async def silent_redis(reader, writer):
+            try:
+                if await reader.read(4096) and deadline is not None:
+                    deadline.reschedule(asyncio.get_running_loop().time())
+                    await reader.read()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+                peer_closed.set()
+
+        server = await asyncio.start_server(silent_redis, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with asyncio.timeout(HANG_TIMEOUT):
+            with monkeypatch.context() as outage:
+                outage.setattr(chat_store, "CHAT_QUOTA_TIMEOUT", 0.01)
+                outage.setattr(chat_store, "timeout", stepped_timeout)
+                outage.setattr(settings, "redis_url", f"redis://127.0.0.1:{port}/0")
+                async with server:
+                    assert await runner.send(user_id, chat_id, message_id, "Last message") == ref
+                    assert deadline is None
+                    with pytest.raises(HTTPException) as refused:
+                        await runner.send(user_id, chat_id, uuid4(), "Next message")
+                    assert deadline is not None and deadline.expired()
+                    assert (refused.value.status_code, refused.value.detail) == (
+                        503,
+                        "rate_limit_unavailable",
+                    )
+                    await peer_closed.wait()
+            other_chat = await runner.store.create(user_id, ConnectionKind.SCRIPTED)
+            recovered = await runner.send(user_id, other_chat, uuid4(), "Recovered")
+            await runner.wait_idle()
+        latest, _events = await runner.store.poll(user_id, other_chat)
+        assert (latest.id, latest.status) == (recovered.turn_id, TurnStatus.FINISHED)
+        assert connection.histories == [[("user", "Last message")], [("user", "Recovered")]]
+        return
     if refusal == "redis_unavailable":
         monkeypatch.setattr(settings, "redis_url", f"unix://{tmp_path.as_posix()}/missing.sock")
     assert await runner.send(user_id, chat_id, message_id, "Last message") == ref
