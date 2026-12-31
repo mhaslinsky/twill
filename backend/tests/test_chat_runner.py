@@ -7,13 +7,16 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from redis.asyncio import Redis
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.services import chat_connection, chat_runner
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.utils.rate_limit import build_key
 
 HANG_TIMEOUT = 20
 
@@ -61,6 +64,9 @@ async def test_retry_runs_the_message_once(chat_lane):
             runner.send(user_id, chat_id, message_id, "Hello"),
         )
         assert first == retry
+        with pytest.raises(HTTPException) as reused:
+            await runner.send(user_id, chat_id, message_id, "Different")
+        assert reused.value.status_code == 409
         with pytest.raises(HTTPException) as conflict:
             await runner.send(user_id, chat_id, uuid4(), "Next")
         assert conflict.value.status_code == 409
@@ -70,6 +76,26 @@ async def test_retry_runs_the_message_once(chat_lane):
     assert status == TurnStatus.FINISHED
     assert connection.histories == [[("user", "Hello")]]
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
+
+
+@pytest.mark.parametrize("refusal", ["quota", "redis_unavailable"])
+async def test_message_quota_refuses_new_turns(chat_lane, monkeypatch, tmp_path, refusal):
+    runner, connection, user_id, chat_id = chat_lane
+    settings = get_settings()
+    message_id = uuid4()
+    async with Redis.from_url(settings.redis_url) as redis:
+        await redis.set(build_key(f"rate_limit:chat-messages:user:{user_id}"), 99, ex=86400)
+    ref = await runner.send(user_id, chat_id, message_id, "Last message")
+    async with asyncio.timeout(HANG_TIMEOUT):
+        connection.release.set()
+        await runner.wait_idle()
+    if refusal == "redis_unavailable":
+        monkeypatch.setattr(settings, "redis_url", f"unix://{tmp_path.as_posix()}/missing.sock")
+    assert await runner.send(user_id, chat_id, message_id, "Last message") == ref
+    with pytest.raises(HTTPException) as refused:
+        await runner.send(user_id, chat_id, uuid4(), "Next message")
+    assert refused.value.status_code == (429 if refusal == "quota" else 503)
+    assert connection.histories == [[("user", "Last message")]]
 
 
 @pytest.mark.parametrize("recovery", ["poll", "send", "startup", "shutdown"])
