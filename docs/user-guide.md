@@ -565,6 +565,18 @@ The latest change saves after the current save finishes.
 
 Sources: [color settings](../frontend/components/settings/color-settings.tsx), [season palettes](../backend/app/data/color_seasons.py), [item scoring](../backend/app/services/item_scorer.py), [suggestion preferences](../backend/app/services/recommendation_service.py).
 
+### Chat connections
+
+When chat is enabled, open **Settings > Account > Chat**. Enter the service's
+HTTPS address, including its API path such as `/v1`, the model ID and an
+optional key. Choose **Save**, then **Test** to check the saved settings.
+The key field clears after saving and the saved key is never shown. Changing
+the address clears the saved key unless you enter a replacement.
+
+**Remove key** keeps the address and model. **Remove all** removes the entire
+connection. If the service shares its model list publicly, the test can check
+the address without checking the key. It also reports a missing model.
+
 ### Chat connections through the API
 
 When chat is enabled, sign in to manage your chat connection at
