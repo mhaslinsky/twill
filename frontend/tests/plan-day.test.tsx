@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlanPage from '@/app/dashboard/plan/page'
 import { ChatOutfitCard } from '@/components/chat-outfit-card'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
+import { useBulkDeleteItems, useDeleteItem } from '@/lib/hooks/use-items'
 import { createQueryClient } from '@/lib/query-client'
 import { sessionMock } from './setup'
 
@@ -15,6 +16,7 @@ const state = vi.hoisted(() => ({
   rows: [] as Row[],
   records: [] as Record<string, unknown>[],
   fail: [] as string[],
+  deleted: false,
   perDay: undefined as number | undefined,
   profile: null as Promise<void> | null,
   preferences: null as Promise<void> | null,
@@ -67,7 +69,7 @@ vi.mock('@/lib/api', async (original) => {
           return { default_occasion: 'office', options_per_day: state.perDay }
         }
         if (path === '/items') return { items: [piece('other'), piece('card')], total: 2, has_more: false }
-        if (path === '/items/card-shirt') return piece('card')
+        if (path === '/items/card-shirt' && !state.deleted) return piece('card')
         if (path === '/items/archived-shirt') return { ...piece('archived'), is_archived: true }
         if (path === '/items/unowned-shirt') return piece('unowned')
         if (path === '/considering/unowned-shirt') return { state: 'considering', item: piece('unowned') }
@@ -95,6 +97,7 @@ vi.mock('@/lib/api', async (original) => {
         throw new actual.ApiError('Unknown', 404, {})
       },
       post: (...args: unknown[]) => state.post(...args),
+      delete: async () => { state.deleted = true },
     },
   }
 })
@@ -168,6 +171,7 @@ beforeEach(() => {
   state.rows = [row('Idea', 'on_demand', TOMORROW)]
   state.records = [record('Blue day'), record('Ready look', { ready: true })]
   state.fail = []
+  state.deleted = false
   state.profile = null
   state.preferences = null
   state.hold = null
@@ -223,6 +227,29 @@ it('keeps a chat card planned after reopening and enables it when the plan chang
   expect(screen.queryByText('archived shirt')).not.toBeInTheDocument()
   expect(screen.queryByText('unowned shirt')).not.toBeInTheDocument()
   expect(screen.getByRole('button')).toBeDisabled()
+})
+
+it.each(['single', 'bulk'])('shows a deleted piece as gone after %s deletion', async (method) => {
+  state.rows = []
+  const client = createQueryClient()
+  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const card = { version: 1 as const, kind: 'outfit' as const, day: TOMORROW, name: 'Blue', reason: 'For the day', piece_ids: ['card-shirt'] }
+  const first = render(<ChatOutfitCard id={42} card={card} onClose={() => {}} />, { wrapper })
+  await screen.findByText('card shirt')
+  first.unmount()
+  const mutations = renderHook(() => ({ single: useDeleteItem(), bulk: useBulkDeleteItems() }), { wrapper })
+  state.post.mockImplementation(async () => {
+    state.deleted = true
+    return { deleted: 1, failed: 0, deleted_ids: ['card-shirt'], failed_ids: [], errors: [], archive_only: [], skipped_ids: [] }
+  })
+  await act(async () => {
+    if (method === 'single') await mutations.result.current.single.mutateAsync('card-shirt')
+    else await mutations.result.current.bulk.mutateAsync({ item_ids: ['card-shirt'] })
+  })
+  render(<ChatOutfitCard id={42} card={card} onClose={() => {}} />, { wrapper })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.getByText('pieceGone')).toBeInTheDocument()
+  expect(screen.queryByText('card shirt')).not.toBeInTheDocument()
 })
 
 describe('the day', () => {
