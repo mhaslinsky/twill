@@ -8,8 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import database
+from app.api.chat_connections import CHAT_CONNECTIONS_PATH
 from app.api.router import api_router
 from app.config import Settings, get_settings
 from app.database import engine
@@ -18,11 +21,13 @@ from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
 from app.services.chat_connection import ChatConnection, ScriptedConnection
 from app.services.chat_runner import ChatRunner
+from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
 from app.utils.public_origin import PublicHostMiddleware
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+API_PREFIX = "/api/v1"
 
 
 @asynccontextmanager
@@ -31,6 +36,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     warning = settings.validate_security()
     if warning:
         logger.error("Configuration: %s", warning)
+    if (settings.chat_enabled or settings.chat_secrets_key) and not chat_cipher(
+        settings.chat_secrets_key
+    ):
+        logger.error("CHAT_SECRETS_KEY is missing or invalid")
     logger.info("Auth mode: %s", settings.get_auth_mode())
     runner = None
     if settings.chat_enabled:
@@ -85,7 +94,48 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(PublicHostMiddleware, settings=settings)
 # Include API router
-app.include_router(api_router, prefix="/api/v1")
+app.include_router(api_router, prefix=API_PREFIX)
+
+
+class ChatConnectionMiddleware:
+    def __init__(self, app: ASGIApp, prefix: str):
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if scope["type"] != "http" or (
+            path != self.prefix and not path.startswith(self.prefix + "/")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def send_no_store(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        if not get_settings().chat_enabled:
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(
+                scope, receive, send_no_store
+            )
+            return
+        try:
+            await self.app(scope, receive, send_no_store)
+        except Exception as error:
+            logger.error("Chat connection request failed (%s)", type(error).__name__)
+            if started:
+                raise RuntimeError("Chat connection response failed") from None
+            await JSONResponse({"detail": "connection_request_failed"}, status_code=500)(
+                scope, receive, send_no_store
+            )
+
+
+app.add_middleware(ChatConnectionMiddleware, prefix=API_PREFIX + CHAT_CONNECTIONS_PATH)
 
 
 # Global exception handlers
