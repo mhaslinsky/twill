@@ -101,6 +101,27 @@ async def check(client, auth_headers, shelf):
     return response.json()
 
 
+async def test_chart_counts_as_evidence_without_sending_measurements(
+    client, auth_headers, shelf, provider, db_session, test_user
+):
+    owned = list(await db_session.scalars(select(ClothingItem).where(ClothingItem.id != shelf.id)))
+    await db_session.delete(owned[0])
+    shelf.notes = "Size chart (cm)\nM: chest 90-100, waist 70-80"
+    test_user.body_measurements = {"chest": 93.71, "waist": 73.19, "hips": 107.13}
+    await db_session.commit()
+    result = await check(client, auth_headers, shelf)
+    assert result["status"] == "scored"
+    assert provider[0][0]["state"]["evidence"]["size"]["chart"]["sizes"] == ["M"]
+    assert provider[0][0]["state"]["evidence"]["size"]["chart"]["measurements"] == [
+        "chest",
+        "waist",
+    ]
+    assert all(
+        str(value) not in json.dumps(provider[0]) + str(provider[1])
+        for value in (93.71, 73.19, 107.13)
+    )
+
+
 async def test_fallback_notice_retries_failure_and_throttles_after_success(
     client, auth_headers, shelf, provider
 ):

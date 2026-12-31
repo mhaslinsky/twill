@@ -20,6 +20,7 @@ function OwnedNote({ id, quote }: { id: string; quote: string }) {
 
 export function FitEvidencePanel({ itemId, evidence, failed }: { itemId: string; evidence: ConsideringEvidence | undefined; failed: boolean }) {
   const t = useTranslations('wardrobe.considering.page');
+  const measurements = useTranslations('settings.body.fields');
   const common = useTranslations('common');
   const profile = useTranslations('wardrobe.considering.buyCheck')('profile');
   const [open, setOpen] = useState(false);
@@ -45,9 +46,16 @@ export function FitEvidencePanel({ itemId, evidence, failed }: { itemId: string;
     // An empty skip list is "unresolved" with no rows, and matches nothing.
     const skip = evidence.skip.status === 'match' ? 'onSkipList'
       : evidence.skip.unresolved.length ? 'skipUnchecked' : 'noSkipMatch';
+    const chart = evidence.size.chart;
+    const chartDetails = chart ? Object.entries(chart.by_measurement).map(([field, values]) =>
+      `${measurements(field)}: ${values.join(', ')}`).join('; ') : '';
     return <>
       <p>{evidence.size.status === 'known' && sizes.length ? t('profileSize', { size: sizes.join(', ') })
-        : evidence.size.status === 'conflict' ? t('sizeConflict') : t('sizeUnknown')}</p>
+        : evidence.size.status === 'conflict' ? t('sizeConflict')
+          : chart?.status === 'known' ? t('chartSize', { size: chart.sizes.join(', '), measurements: chartDetails })
+            : chart?.status === 'missing' ? t('chartMissing', { measurements: chart.missing.map((field) => measurements(field)).join(', ') })
+              : t('sizeUnknown')}</p>
+      {evidence.size.source === 'profile' && chart?.status === 'known' && <p>{t('usingBrandSize')}</p>}
       <p>{t(skip)}</p>
       {notes.map((note) => {
         if (!note.quote) return null;
