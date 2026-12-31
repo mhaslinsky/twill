@@ -1,5 +1,10 @@
 {
   "chat": {
+    "addPhoto": "Foto hinzufügen",
+    "invalidPhoto": "Dieses Foto kann nicht verwendet werden. Wähle ein anderes.",
+    "removePhoto": "Foto entfernen",
+    "openPhoto": "Foto öffnen",
+    "photosOwnKey": "Für Fotos brauchst du deinen eigenen Schlüssel.",
     "outfitCannotBeWorn": "Dieses Outfit kann nicht getragen werden.",
     "wearDateInFuture": "Das Tragedatum darf nicht in der Zukunft liegen.",
     "couldNotLogPieces": "Nicht eingetragen: {pieces}",
@@ -43,6 +48,7 @@
     "interrupted": "Antwort unterbrochen.",
     "thinking": "Denkt nach",
     "errors": {
+      "photos_unsupported": "Dieses Modell kann keine Fotos lesen. Wähle ein anderes in den Einstellungen.",
       "harborwall_unreachable": "Harborwall ist nicht erreichbar.",
       "setup_missing": "Importiere die Einrichtungsdatei in Harborwall.",
       "not_configured": "Die Verbindung fehlt oder wurde geändert.",

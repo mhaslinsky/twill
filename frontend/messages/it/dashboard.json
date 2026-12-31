@@ -1,5 +1,10 @@
 {
   "chat": {
+    "addPhoto": "Aggiungi foto",
+    "invalidPhoto": "Impossibile usare questa foto. Scegline un'altra.",
+    "removePhoto": "Rimuovi foto",
+    "openPhoto": "Apri foto",
+    "photosOwnKey": "Le foto richiedono la tua chiave.",
     "outfitCannotBeWorn": "Questo outfit non può essere indossato.",
     "wearDateInFuture": "La data non può essere futura.",
     "couldNotLogPieces": "Impossibile registrare: {pieces}",
@@ -43,6 +48,7 @@
     "interrupted": "Risposta interrotta.",
     "thinking": "Sto pensando",
     "errors": {
+      "photos_unsupported": "Questo modello non legge le foto. Scegline un altro nelle impostazioni.",
       "harborwall_unreachable": "Impossibile raggiungere Harborwall.",
       "setup_missing": "Importa il file di configurazione in Harborwall.",
       "not_configured": "La connessione manca o è cambiata.",

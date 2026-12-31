@@ -1,5 +1,10 @@
 {
   "chat": {
+    "addPhoto": "写真を追加",
+    "invalidPhoto": "この写真は使えません。別の写真を選んでください。",
+    "removePhoto": "写真を削除",
+    "openPhoto": "写真を開く",
+    "photosOwnKey": "写真には自分のキーが必要です。",
     "outfitCannotBeWorn": "この服装は着用できません。",
     "wearDateInFuture": "未来の日付は記録できません。",
     "couldNotLogPieces": "記録できませんでした: {pieces}",
@@ -43,6 +48,7 @@
     "interrupted": "回答が中断されました。",
     "thinking": "考えています",
     "errors": {
+      "photos_unsupported": "このモデルは写真を読み取れません。設定で別のモデルを選んでください。",
       "harborwall_unreachable": "Harborwall に接続できませんでした。",
       "setup_missing": "Harborwall に設定ファイルをインポートしてください。",
       "not_configured": "接続がないか、変更されています。",

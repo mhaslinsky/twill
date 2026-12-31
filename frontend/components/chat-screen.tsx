@@ -12,15 +12,17 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { ChatOutfitCard, isOutfitCard, type OutfitCard } from '@/components/chat-outfit-card';
 import { ChatLogCard, isLogCard, type LogCard } from '@/components/chat-log-card';
+import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
+import { ImagePlus } from 'lucide-react';
 
 type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted';
 const ERROR_CODES = [
   'not_configured', 'timed_out', 'person_wait_expired', 'connection_failed', 'limit_exceeded',
-  'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply', 'setup_missing',
+  'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply', 'setup_missing', 'photos_unsupported',
 ] as const;
 type ErrorCode = typeof ERROR_CODES[number] | 'unknown';
 type Event = { id: number; turn_id: string } & (
-  | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string } }
+  | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string; photo_ids?: string[] } }
   | { kind: 'tool_call'; payload: { name: string; call_id: string } }
   | { kind: 'error'; payload: { code: string } }
   | { kind: 'turn_done'; payload: { status: Status } }
@@ -31,6 +33,7 @@ type Chat = { id: string; first_message: string | null; last_message_at: string 
 type Turn = {
   id: string;
   user: string;
+  photos: string[];
   answer: string;
   question: string;
   tools: string[];
@@ -46,6 +49,45 @@ const SCROLL_END_TOLERANCE = 48;
 const PHONE_WIDTH_PX = 640;
 // The server owns MAX_EVENT_BYTES in app/services/chat_store.py.
 const MAX_MESSAGE_BYTES = 16_384;
+// The server owns MAX_PHOTOS in app/services/chat_photos.py.
+const MAX_PHOTOS = 4;
+
+type PhotoProps =
+  | { kind: 'draft'; file: File; remove?: () => void }
+  | { kind: 'saved'; path: string; open: (url: string) => void };
+
+function Photo(props: PhotoProps) {
+  const translate = useTranslations('dashboard.chat');
+  const [url, setUrl] = useState('');
+  const source = props.kind === 'draft' ? props.file : props.path;
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl = '';
+    const load = async () => {
+      try {
+        const blob = typeof source === 'string' ? await api.blob(source, controller.signal) : source;
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setUrl(objectUrl);
+        }
+      } catch { if (!controller.signal.aborted) setUrl(''); }
+    };
+    void load();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [source]);
+  return <div className="relative" data-posthog-secret>
+    {props.kind === 'saved' ? (
+      <button type="button" onClick={() => props.open(url)} disabled={!url} aria-label={translate('openPhoto')}>
+        {url && <img src={url} alt="" className="h-24 w-24 rounded object-cover" />}
+      </button>
+    ) : url && <img src={url} alt="" className="h-20 w-20 rounded object-cover" />}
+    {props.kind === 'draft' && props.remove && <button type="button" onClick={props.remove} aria-label={translate('removePhoto')}
+      className="absolute right-0 top-0 min-h-11 min-w-11 rounded bg-background/80">×</button>}
+  </div>;
+}
 
 export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const translate = useTranslations('dashboard.chat');
@@ -61,7 +103,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [events, setEvents] = useState<Event[]>([]);
   const [latest, setLatest] = useState<Page['latest_turn']>(null);
   const [drafts, setDrafts] = useState(new Map<string | null, string>());
-  const [sendErrors, setSendErrors] = useState(new Map<string, 'dailyLimit' | 'sendLater' | 'tooLong'>());
+  const [photoDrafts, setPhotoDrafts] = useState(new Map<string | null, File[]>());
+  const [largePhoto, setLargePhoto] = useState<string | null>(null);
+  const [sendErrors, setSendErrors] = useState(new Map<string, 'dailyLimit' | 'sendLater' | 'tooLong' | 'invalidPhoto'>());
   const [error, setError] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -74,6 +118,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const followMessages = useRef(true);
   const wasOpen = useRef(false);
   const draft = drafts.get(chatId) ?? '';
+  const draftPhotos = photoDrafts.get(chatId) ?? [];
   const sendError = chatId ? sendErrors.get(chatId) : undefined;
 
   function setDraftFor(id: string | null, text: string) {
@@ -81,6 +126,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }
 
   function restore(send: ChatSend) {
+    setPhotoDrafts((previous) => new Map(previous).set(send.chatId, [...send.photos, ...(previous.get(send.chatId) ?? [])]));
     setDrafts((previous) => {
       const existing = previous.get(send.chatId) ?? '';
       return new Map(previous).set(send.chatId, existing ? `${send.text}\n${existing}` : send.text);
@@ -99,7 +145,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.filter((connection) => connection.kind !== connectionKind));
       } else {
         const reason = !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
-          : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong' : 'sendLater';
+          : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong'
+          : failure instanceof ApiError && [413, 422].includes(failure.status) && send.photos.length ? 'invalidPhoto' : 'sendLater';
         setSendErrors((previous) => new Map(previous).set(send.chatId, reason));
       }
     },
@@ -183,7 +230,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         if (stopped) return;
         cursor = page.next_after;
         retryDelay = POLL_INTERVAL_MS;
-        received(chatId, new Set(page.events.filter((event) => event.kind === 'user_message').map((event) => event.turn_id)));
+        received(chatId, page.events);
         setEvents((previous) => {
           const seen = new Set(previous.map((event) => event.id));
           return [...previous, ...page.events.filter((event) => !seen.has(event.id))];
@@ -226,17 +273,38 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
   }, [chatId, refresh, open, received, cancelSend]);
 
-  function send(text: string, fromDraft = false) {
-    if (!text.trim() || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
+  function send(text: string, fromDraft = false, retryPhotos: File[] = []) {
+    const photos = fromDraft ? draftPhotos : retryPhotos;
+    if ((!text.trim() && !photos.length) || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
     const id = chatId ?? crypto.randomUUID();
     if (!chatId) {
       setLocalChats((previous) => new Map(previous).set(id, { id, first_message: text, last_message_at: null, connection_kind: connectionKind }));
       selectChat(id, false);
     }
-    if (fromDraft) setDraftFor(chatId, '');
+    if (fromDraft) {
+      setDraftFor(chatId, '');
+      setPhotoDrafts((previous) => new Map(previous).set(chatId, []));
+    }
     setError(false);
     setSendErrors((previous) => { const next = new Map(previous); next.delete(id); return next; });
-    queueSend(id, text, createdChats.current.has(id), connectionKind);
+    queueSend(id, text, photos, createdChats.current.has(id), connectionKind);
+  }
+
+  async function retry(turn: Turn) {
+    if (!turn.photos.length) {
+      send(turn.user);
+      return;
+    }
+    if (!chatId) return;
+    try {
+      const photos = await Promise.all(turn.photos.map(async (photoId) => {
+        const blob = await api.blob(`/chats/${chatId}/photos/${photoId}`);
+        return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
+      }));
+      if (currentChat.current === chatId) send(turn.user, false, photos);
+    } catch {
+      setError(true);
+    }
   }
 
   const turns = useMemo(() => {
@@ -244,10 +312,10 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     for (const event of events) {
       let turn = result.find((item) => item.id === event.turn_id);
       if (!turn) {
-        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], outcome: null, error: null, cards: [] };
+        turn = { id: event.turn_id, user: '', photos: [], answer: '', question: '', tools: [], outcome: null, error: null, cards: [] };
         result.push(turn);
       }
-      if (event.kind === 'user_message') turn.user = event.payload.text;
+      if (event.kind === 'user_message') { turn.user = event.payload.text; turn.photos = event.payload.photo_ids ?? []; }
       if (event.kind === 'text') turn.answer += event.payload.text;
       if (event.kind === 'question') turn.question += event.payload.text;
       if (event.kind === 'tool_call' && turn.tools.at(-1) !== event.payload.name) turn.tools.push(event.payload.name);
@@ -312,6 +380,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         }}
       >
         {turns.map((turn) => <div key={turn.id} className="space-y-2 whitespace-pre-wrap break-words">
+          <div className="flex flex-wrap justify-end gap-2">{turn.photos.map((photoId) => <Photo key={photoId} kind="saved" path={`/chats/${chatId}/photos/${photoId}`} open={setLargePhoto} />)}</div>
           {turn.user && <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2">{turn.user}</p>}
           {turn.answer && <p>{turn.answer}</p>}
           {turn.question && <p>{turn.question}</p>}
@@ -322,7 +391,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {active && latest?.id === turn.id && <p role="status" className="text-sm text-muted-foreground">{translate('thinking')}</p>}
           {turn.outcome && <div>
             <p role="status" className="text-sm text-muted-foreground">{translate(turn.outcome)}</p>
-            {turn.outcome === 'interrupted' && <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>}
+            {turn.outcome === 'interrupted' && <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>}
           </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
@@ -332,11 +401,12 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             {turn.error === 'not_configured' ? (
               <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
             ) : (
-              <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
+              <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>
             )}
           </div>}
         </div>)}
         {pending && !(pending.status === 'accepted' && turns.some((turn) => turn.id === pending.turnId)) && <div>
+          <div className="flex flex-wrap justify-end gap-2">{pending.photos.map((photo, index) => <Photo key={index} kind="draft" file={photo} />)}</div>
           <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2">{pending.text}</p>
           <p role="status" className="text-sm text-muted-foreground">{translate('thinking')}</p>
           {pending.status === 'retrying' && <Button variant="link" onClick={() => cancelSend(pending.chatId, true)}>{common('cancel')}</Button>}
@@ -354,6 +424,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
               createdChats.current.delete(id);
               setLocalChats((previous) => { const next = new Map(previous); next.delete(id); return next; });
               setDrafts((previous) => { const next = new Map(previous); next.delete(id); return next; });
+              setPhotoDrafts((previous) => { const next = new Map(previous); next.delete(id); return next; });
               setSendErrors((previous) => { const next = new Map(previous); next.delete(id); return next; });
               if (currentChat.current === id) selectChat(null);
               setDeleting((current) => current === id ? null : current);
@@ -373,7 +444,24 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           })}
         </p>
       )}
-      {(!connections || configured || draft !== '') && <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft, true); }}>
+      {connectionKind === 'harborwall' && <p className="px-4 text-sm text-muted-foreground">{translate('photosOwnKey')}</p>}
+      {!!draftPhotos.length && <div className="flex flex-wrap gap-2 px-4" data-posthog-secret>
+        {draftPhotos.map((photo, index) => <Photo key={index} kind="draft" file={photo} remove={() => {
+          setPhotoDrafts((previous) => new Map(previous).set(chatId,
+            draftPhotos.filter((_photo, position) => position !== index)));
+        }} />)}
+      </div>}
+      {(!connections || configured || draft !== '' || draftPhotos.length > 0) && <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft, true); }}>
+        {connectionKind === 'own_key' && <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
+          <ImagePlus aria-hidden="true" />
+          <input type="file" accept={`image/*,${ACCEPTED_IMAGE_INPUT}`} multiple className="sr-only"
+            aria-label={translate('addPhoto')} disabled={!!pending || !!active || draftPhotos.length >= MAX_PHOTOS}
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              setPhotoDrafts((previous) => new Map(previous).set(chatId, [...draftPhotos, ...files].slice(0, MAX_PHOTOS)));
+              event.target.value = '';
+            }} />
+        </label>}
         <Textarea
           ref={inputRef}
           rows={1}
@@ -399,8 +487,14 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }
             catch { setError(true); }
           }}>{translate('stop')}</Button>
-        ) : <Button type="submit" disabled={!configured || !!pending || !draft.trim()}>{translate('send')}</Button>}
+        ) : <Button type="submit" disabled={!configured || !!pending || (!draft.trim() && !draftPhotos.length)}>{translate('send')}</Button>}
       </form>}
+      <Dialog open={!!largePhoto} onOpenChange={(value) => { if (!value) setLargePhoto(null); }}>
+        <DialogContent data-posthog-secret aria-describedby={undefined}>
+          <DialogTitle className="sr-only">{translate('openPhoto')}</DialogTitle>
+          {largePhoto && <img src={largePhoto} alt="" className="max-h-[80dvh] w-full object-contain" />}
+        </DialogContent>
+      </Dialog>
     </DialogContent>
   </Dialog>;
 }
