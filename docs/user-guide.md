@@ -654,6 +654,8 @@ The owner can create a chat with `"connection_kind": "harborwall"` when the
 server has a Harborwall connection and key for that account. Twill sends
 messages and relevant look-up results to the configured Harborwall service.
 Deleting the chat in Twill also requests deletion of its Harborwall conversation.
+If Harborwall has lost a conversation, Twill creates a replacement when you send
+your next message. The replacement includes recent exchanges within the service's limits.
 
 Chats use `own_key` by default. Save your AI service address and model
 under **Settings > Account > Chat** before creating a chat. Twill refuses to

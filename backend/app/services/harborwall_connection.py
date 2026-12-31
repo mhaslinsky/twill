@@ -20,6 +20,7 @@ from app.models.user import User
 from app.services.ai_telemetry_service import record_own_key_call
 from app.services.chat_connection import (
     ConnectionNotConfigured,
+    History,
     ProviderError,
     ProviderErrorCode,
     RunContext,
@@ -29,7 +30,7 @@ from app.services.chat_connection import (
 )
 from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_secrets import open_key
-from app.services.own_key_connection import JSON_NUL, wire
+from app.services.own_key_connection import JSON_NUL, history_messages, wire
 from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address, origin
 from app.utils.locale import language_name
 from app.utils.timezone import resolve_timezone
@@ -39,6 +40,48 @@ POLL_INTERVAL = 0.25
 REQUEST_TIMEOUT = 4.0
 RETRIES = 3
 MAX_CONTEXT_NOTE_BYTES = 32_768
+
+
+class ConversationMissing(ProviderError):
+    def __init__(self) -> None:
+        super().__init__("bad_reply")
+
+
+def definition_version(reply: dict) -> int:
+    version = reply.get("definitionVersion")
+    if type(version) is not int or version <= 0:
+        raise ProviderError("bad_reply")
+    return version
+
+
+def active_turn(conversation: dict) -> str | None:
+    if "activeTurnId" in conversation and conversation["activeTurnId"] is None:
+        return None
+    return remote_id(conversation.get("activeTurnId"))
+
+
+def conversation_path(conversation_id: str) -> str:
+    return f"/conversations/{quote(conversation_id, safe='')}"
+
+
+def creation_body(options: dict, history: History, cap: int, body_cap: int) -> bytes:
+    body = wire(options)
+    if len(body) > body_cap:
+        return wire({"expectedDefinitionVersion": options["expectedDefinitionVersion"]})
+    previous = history_messages(history)
+    for offset in range(len(previous) - 2, -1, -2):
+        note = (
+            options.get("contextNote", "")
+            + "\nPrevious conversation (JSON): "
+            + wire(previous[offset:]).decode()
+        )
+        if len(note.encode()) > cap:
+            break
+        candidate = wire({**options, "contextNote": note})
+        if len(candidate) > body_cap:
+            break
+        body = candidate
+    return body
 
 
 def remote_id(value: object) -> str:
@@ -98,8 +141,10 @@ class HarborwallAPI:
         except httpx.RequestError:
             raise ProviderError("service_down") from None
         status = response.status_code
-        if missing_ok and status == 404:
-            return None
+        if status == 404:
+            if missing_ok:
+                return None
+            raise ConversationMissing
         if status == 401:
             raise ProviderError("key_refused")
         if status == 429:
@@ -119,7 +164,12 @@ class HarborwallAPI:
         raise ProviderError(response_code(code))
 
     async def retry(
-        self, method: Literal["GET", "POST"], path: str, body: bytes | None = None
+        self,
+        method: Literal["GET", "POST"],
+        path: str,
+        body: bytes | None = None,
+        *,
+        stop: asyncio.Event | None = None,
     ) -> dict:
         for attempt in range(RETRIES + 1):
             try:
@@ -127,26 +177,38 @@ class HarborwallAPI:
             except ProviderError as error:
                 if error.code != "service_down" or attempt == RETRIES:
                     raise
-                await asyncio.sleep(POLL_INTERVAL)
+                if stop is None:
+                    await asyncio.sleep(POLL_INTERVAL)
+                else:
+                    try:
+                        async with asyncio.timeout(POLL_INTERVAL):
+                            await stop.wait()
+                    except TimeoutError:
+                        continue
+                    raise
         raise AssertionError("Retry loop did not return")
 
-    async def active_turn(self, path: str) -> str | None:
-        conversation = await self.request("GET", path, missing_ok=True)
-        if conversation is None or (
-            "activeTurnId" in conversation and conversation["activeTurnId"] is None
-        ):
-            return None
-        return remote_id(conversation.get("activeTurnId"))
-
-    async def stop_active(self, path: str) -> bool:
-        active = await self.active_turn(path)
-        if active is None:
-            return False
+    async def stop_turn(self, path: str, active: str) -> None:
         escaped = quote(active, safe="")
         response = await self.request("POST", f"{path}/turns/{escaped}/stop", missing_ok=True)
         if response is not None and response.get("stopped") is not True:
             raise ProviderError("bad_reply")
-        return True
+
+    async def prepare(self, path: str) -> tuple[int, int | None]:
+        conversation = await self.retry("GET", path)
+        active = active_turn(conversation)
+        if active is not None:
+            await self.stop_turn(path, active)
+            for attempt in range(RETRIES + 1):
+                conversation = await self.retry("GET", path)
+                if active_turn(conversation) is None:
+                    break
+                if attempt == RETRIES:
+                    raise ProviderError("service_down")
+                await asyncio.sleep(POLL_INTERVAL)
+        events = await self.events(path, None)
+        cursor = max((event_number(object_reply(event)) for event in events), default=None)
+        return definition_version(conversation), cursor
 
     async def events(self, path: str, cursor: int | None) -> list:
         query = "" if cursor is None else f"?afterEventId={cursor}"
@@ -166,6 +228,7 @@ def event_number(envelope: dict) -> int:
 
 class HarborwallConnection:
     time_limit = 180.0
+    delete_timeout = 2 * REQUEST_TIMEOUT + 2
 
     def __init__(
         self,
@@ -230,26 +293,36 @@ class HarborwallConnection:
     async def run(self, context: RunContext, tools: Tools) -> None:
         async with self._connect(context.turn) as api:
             capabilities = await api.retry("GET", "/capabilities")
-            cap = object_reply(capabilities.get("limits")).get("maxContextNoteBytes")
-            version = capabilities.get("definitionVersion")
-            if (
-                type(cap) is not int
-                or not 0 <= cap <= MAX_CONTEXT_NOTE_BYTES
-                or type(version) is not int
-                or version <= 0
-            ):
+            limits = object_reply(capabilities.get("limits"))
+            cap, body_cap = limits.get("maxContextNoteBytes"), limits.get("maxBodyBytes")
+            if type(cap) is not int or not 0 <= cap <= MAX_CONTEXT_NOTE_BYTES:
                 raise ProviderError("bad_reply")
-            options = {"expectedDefinitionVersion": version}
+            if type(body_cap) is not int or body_cap <= 0:
+                raise ProviderError("bad_reply")
+            options = {"expectedDefinitionVersion": definition_version(capabilities)}
             if len(api.context_note.encode()) <= cap:
                 options["contextNote"] = api.context_note
             conversation_id = context.turn.state.get("conversation_id")
-            created = conversation_id is None
+            cursor = None
+            recreate = False
+            if conversation_id is not None:
+                path = conversation_path(remote_id(conversation_id))
+                try:
+                    options["expectedDefinitionVersion"], cursor = await api.prepare(path)
+                except ConversationMissing:
+                    recreate = True
+            if context.stop.is_set():
+                return
+            created = conversation_id is None or recreate
             if created:
+                history = context.history if recreate else []
                 conversation = object_reply(
-                    await api.request("POST", "/conversations", wire(options))
+                    await api.request(
+                        "POST", "/conversations", creation_body(options, history, cap, body_cap)
+                    )
                 )
                 conversation_id = remote_id(conversation.get("conversationId"))
-            path = f"/conversations/{quote(remote_id(conversation_id), safe='')}"
+            path = conversation_path(remote_id(conversation_id))
             state = {
                 "conversation_id": conversation_id,
                 "local_turn_id": str(context.turn.turn_id),
@@ -263,23 +336,18 @@ class HarborwallConnection:
                     with suppress(ProviderError):
                         await api.request("DELETE", path, missing_ok=True, reply=False)
                 raise
-            cursor = None
-            if not created:
-                if await api.stop_active(path):
-                    for _attempt in range(RETRIES + 1):
-                        if await api.active_turn(path) is None:
-                            break
-                        await asyncio.sleep(POLL_INTERVAL)
-                    else:
-                        raise ProviderError("service_down")
-                cursor = max(
-                    (event_number(object_reply(event)) for event in await api.events(path, None)),
-                    default=None,
-                )
             if context.stop.is_set():
                 return
-            turn_id = await self._send(api, path, context, options)
-            await context.emit(status, {**state, "remote_turn_id": turn_id})
+            # Keep the start reply available to stop a turn accepted after Stop.
+            context.starting.set()
+            try:
+                turn_id = await self._send(api, path, context, options)
+                await context.emit(None, {**state, "remote_turn_id": turn_id})
+                if context.stop.is_set():
+                    await api.stop_turn(path, turn_id)
+                    return
+            finally:
+                context.starting.clear()
             await self._read_events(api, path, turn_id, cursor, context, tools)
 
     async def _send(self, api: HarborwallAPI, path: str, context: RunContext, options: dict) -> str:
@@ -293,7 +361,7 @@ class HarborwallConnection:
         created_at, started = datetime.now(UTC), monotonic()
         code: ProviderErrorCode | Literal["cancelled"] | None = None
         try:
-            response = await api.retry("POST", f"{path}/turns", body)
+            response = await api.retry("POST", f"{path}/turns", body, stop=context.stop)
             return remote_id(response.get("turnId"))
         except ProviderError as error:
             code = error.code
@@ -392,11 +460,13 @@ class HarborwallConnection:
     async def stop(self, turn: SavedTurn) -> None:
         if "conversation_id" in turn.state:
             async with self._connect(turn) as api:
-                path = quote(remote_id(turn.state["conversation_id"]), safe="")
-                await api.stop_active(f"/conversations/{path}")
+                path = conversation_path(remote_id(turn.state["conversation_id"]))
+                conversation = await api.request("GET", path, missing_ok=True)
+                if conversation is not None and (active := active_turn(conversation)) is not None:
+                    await api.stop_turn(path, active)
 
     async def delete(self, conversation: SavedConversation) -> None:
         if "conversation_id" in conversation.state:
             async with self._connect(conversation) as api:
-                path = quote(remote_id(conversation.state["conversation_id"]), safe="")
-                await api.request("DELETE", f"/conversations/{path}", missing_ok=True, reply=False)
+                path = conversation_path(remote_id(conversation.state["conversation_id"]))
+                await api.request("DELETE", path, missing_ok=True, reply=False)

@@ -24,7 +24,6 @@ from tests.test_chat_runner import HANG_TIMEOUT, another_user
 EXAMPLES = json.loads((Path(__file__).parent / "fixtures/harborwall/examples.json").read_text())
 KEY = "hwapp_v1_local_test"
 CONVERSATION = EXAMPLES["conversation"][0]["conversationId"]
-PATH = f"/conversations/{CONVERSATION}"
 MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
 
 
@@ -41,6 +40,9 @@ class StandIn:
     results: list = field(default_factory=list)
     stopped: list = field(default_factory=list)
     records: list = field(default_factory=list)
+    conversation_id: str = CONVERSATION
+    version: int = EXAMPLES["capabilities"][0]["definitionVersion"]
+    started: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def serve(self, reader, writer):
         try:
@@ -84,23 +86,27 @@ class StandIn:
         if self.scenario == "revoked":
             return 401, EXAMPLES["httpError"][0]
         if path == "/capabilities":
-            return 200, EXAMPLES["capabilities"][0]
+            return 200, {**EXAMPLES["capabilities"][0], "definitionVersion": self.version}
         if (method, path) == ("POST", "/conversations"):
             assert not self.conversation
             self.conversation = True
-            return 201, EXAMPLES["conversation"][0]
+            return 201, {**EXAMPLES["conversation"][0], "conversationId": self.conversation_id}
+        current = f"/conversations/{self.conversation_id}"
         if not self.conversation:
             return 404, {}
-        if (method, path) == ("GET", PATH):
+        if (method, path) == ("GET", current):
             return 200, {
                 **EXAMPLES["conversation"][int(bool(self.active))],
                 "activeTurnId": self.active,
+                "conversationId": self.conversation_id,
             }
-        if (method, path) == ("DELETE", PATH):
+        if (method, path) == ("DELETE", current):
             self.conversation, self.active = False, None
             return 200, EXAMPLES["deleteConversationResponse"][0]
-        if path == f"{PATH}/turns":
+        if path == f"{current}/turns":
             message = json.loads(body)
+            if message.get("expectedDefinitionVersion", 1) != 1:
+                return 409, {"error": {"code": "definition_mismatch", "message": "Failed"}}
             message_id = message["clientMessageId"]
             if message_id in self.turns:
                 original, turn_id = self.turns[message_id]
@@ -116,6 +122,10 @@ class StandIn:
             assert self.active is None
             self.active = f"remote-{len(self.turns) + 1}"
             self.turns[message_id] = body, self.active
+            self.started.set()
+            if self.scenario == "accepted_then_missing":
+                self.conversation = False
+                return None
             if self.scenario == "question":
                 self.event(2)
             else:
@@ -125,7 +135,7 @@ class StandIn:
             if self.scenario in {"lost", "uncertain"}:
                 return None
             return 201, {**EXAMPLES["createTurnResponse"][0], "turnId": self.active}
-        if path == f"{PATH}/events":
+        if path == f"{current}/events":
             if self.active and self.scenario == "expired" and url.query:
                 return 410, EXAMPLES["httpError"][1]
             if self.active and self.scenario == "read_failed":
@@ -133,13 +143,13 @@ class StandIn:
             after = int(parse_qs(url.query).get("afterEventId", ["0"])[0])
             return 200, {"events": [event for event in self.events if event["eventId"] > after]}
         if path.endswith("/stop"):
-            assert path == f"{PATH}/turns/{self.active}/stop"
+            assert path == f"{current}/turns/{self.active}/stop"
             if self.scenario == "uncertain":
                 return 500, EXAMPLES["httpError"][2]
             self.stopped.append(self.active)
             self.active = None
             return 200, EXAMPLES["stopResponse"][0]
-        assert path == f"{PATH}/tool-results/{EXAMPLES['event'][1]['callId']}"
+        assert path == f"{current}/tool-results/{EXAMPLES['event'][1]['callId']}"
         previous = self.results[-1] if self.results else None
         self.results.append(body)
         if self.scenario == "lost":
@@ -158,7 +168,7 @@ async def harborwall(session_maker, db_session, test_user, monkeypatch):
         async with session_maker() as db:
             state = (await db.get(Chat, chat)).connection_state
         assert state == {
-            "conversation_id": CONVERSATION,
+            "conversation_id": stand_in.conversation_id,
             "local_turn_id": message["clientMessageId"],
             "origin": address + "/",
         }
@@ -196,6 +206,49 @@ async def harborwall(session_maker, db_session, test_user, monkeypatch):
         chat = await store.create(test_user.id, ConnectionKind.HARBORWALL)
 
         yield stand_in, make_runner, chat, settings
+
+
+@pytest.mark.parametrize(
+    "scenario", ["updated_definition", "missing_conversation", "accepted_then_missing"]
+)
+async def test_harborwall_followup(harborwall, test_user, scenario):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    await runner.start()
+    try:
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+            await runner.wait_idle()
+            if scenario == "updated_definition":
+                peer.version += 1
+            elif scenario == "missing_conversation":
+                peer.conversation = False
+                peer.conversation_id = "replacement"
+            else:
+                peer.scenario = scenario
+            await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+            await runner.wait_idle()
+        latest, _events = await runner.store.poll(test_user.id, chat)
+        creates = [
+            body
+            for method, target, body in peer.requests
+            if (method, target) == ("POST", "/api/app/v1/conversations")
+        ]
+        assert len(peer.turns) == 2
+        if scenario == "accepted_then_missing":
+            assert latest.status == TurnStatus.FAILED and len(creates) == 1
+        else:
+            assert latest.status == TurnStatus.FINISHED
+            assert latest.connection_state["conversation_id"] == peer.conversation_id
+            assert len(creates) == (2 if scenario == "missing_conversation" else 1)
+            if scenario == "missing_conversation":
+                note = json.loads(creates[-1])["contextNote"]
+                assert json.loads(note.split("Previous conversation (JSON): ", 1)[1]) == [
+                    {"role": "user", "content": MESSAGE},
+                    {"role": "assistant", "content": EXAMPLES["event"][0]["delta"]},
+                ]
+    finally:
+        await runner.close()
 
 
 @pytest.mark.parametrize(
@@ -277,13 +330,22 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
         await runner.close()
 
 
-@pytest.mark.parametrize("operation", ["stop", "restart", "delete", "change"])
+@pytest.mark.parametrize("operation", ["stop", "stop_during_start", "restart", "delete", "change"])
 async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypatch, operation):
     peer, make_runner, chat, _settings = harborwall
     runner = make_runner()
     entered = asyncio.Event()
     release = asyncio.Event()
     original = chat_tools.Lookups.search_closet
+    if operation == "stop_during_start":
+        checkpoint = peer.before_start
+
+        async def wait_for_start_reply(message):
+            await checkpoint(message)
+            entered.set()
+            await release.wait()
+
+        peer.before_start = wait_for_start_reply
 
     async def wait_for_lookup(lookups, args):
         entered.set()
@@ -312,6 +374,7 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 await runner.start()
             elif operation == "delete":
                 await runner.store.delete(test_user.id, chat)
+                await runner.store.drain_stops()
                 assert not peer.conversation
                 with pytest.raises(HTTPException) as deleted:
                     await runner.store.poll(test_user.id, chat)
@@ -319,6 +382,13 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 return
             else:
                 await runner.store.request_stop(test_user.id, turn)
+                if operation == "stop_during_start":
+                    job = next(iter(runner.running.values()))
+                    await job.stop.wait()
+                    if job.model.cancelling():
+                        await runner.wait_idle()
+                    release.set()
+                    await peer.started.wait()
                 await runner.wait_idle()
             assert peer.active is None and len(peer.stopped) == 1 and not peer.results
             async with session_maker() as db:
@@ -327,6 +397,7 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 assert saved.status == expected
             if operation == "change":
                 await runner.store.set_connection(test_user.id, chat, ConnectionKind.OWN_KEY, None)
+                await runner.store.drain_stops()
                 assert not peer.conversation
             if operation == "restart":
                 release.set()

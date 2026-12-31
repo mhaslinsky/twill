@@ -57,6 +57,7 @@ class Job:
     ref: TurnRef
     run_id: UUID = field(default_factory=uuid4)
     stop: asyncio.Event = field(default_factory=asyncio.Event)
+    starting: asyncio.Event = field(default_factory=asyncio.Event)
     model: asyncio.Task[None] | None = None
     writing: bool = False
     holds_slot: bool = True
@@ -71,9 +72,9 @@ class TurnOutput:
         self.text_count = 0
         self.text_truncated = False
 
-    async def _append(self, kind: EventKind, payload: dict, state: dict | None) -> None:
+    async def _append(self, kind: EventKind | None, payload: dict, state: dict | None) -> None:
         if (
-            self.count >= MAX_EVENTS - 3
+            (kind is not None and self.count >= MAX_EVENTS - 3)
             or event_size(payload) > MAX_EVENT_BYTES
             or (state is not None and event_size(state) > MAX_EVENT_BYTES)
         ):
@@ -85,7 +86,8 @@ class TurnOutput:
             self.job.writing = False
         if not appended:
             raise TurnClosed
-        self.count += 1
+        if kind is not None:
+            self.count += 1
 
     async def _flush(self, state: dict | None = None) -> None:
         await self._append(EventKind.TEXT, {"text": self.pending}, state)
@@ -93,7 +95,10 @@ class TurnOutput:
         self.text_count += 1
         self.next_text = monotonic() + TEXT_INTERVAL * 2 ** (self.text_count // TEXT_INTERVAL_STEP)
 
-    async def emit(self, event: ConnectionEvent, state: dict | None = None) -> None:
+    async def emit(self, event: ConnectionEvent | None, state: dict | None = None) -> None:
+        if event is None:
+            await self._append(None, {}, state)
+            return
         payload = connection_event.validate_python(event)
         kind = payload.pop("kind")
         if "text" in payload:
@@ -244,7 +249,7 @@ class ChatRunner:
                         stopped = await self.store.heartbeat(job.ref, job.run_id)
                         if stopped is not False:
                             job.stop.set()
-                            if not job.writing:
+                            if not job.writing and not job.starting.is_set():
                                 model.cancel()
                 self._start_ready()
             except Exception:
@@ -271,6 +276,7 @@ class ChatRunner:
                 deadline,
                 lambda: self._release_slot(job),
                 lambda: self._acquire_slot(job),
+                job.starting,
             )
             try:
                 async with deadline:
@@ -304,11 +310,12 @@ class ChatRunner:
         connection = self.connections.get(kind)
         if connection is not None:
             try:
-                async with asyncio.timeout(STOP_TIMEOUT):
-                    if isinstance(saved, SavedConversation):
-                        if isinstance(connection, DeletesConversation):
+                if isinstance(saved, SavedConversation):
+                    if isinstance(connection, DeletesConversation):
+                        async with asyncio.timeout(connection.delete_timeout):
                             await connection.delete(saved)
-                    else:
+                else:
+                    async with asyncio.timeout(STOP_TIMEOUT):
                         await connection.stop(saved)
             except Exception:
                 logger.warning("Chat connection cleanup failed")

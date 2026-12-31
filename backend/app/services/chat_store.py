@@ -82,6 +82,7 @@ class ChatStore:
         self.clean_remote: Callable[[RemoteAction], Awaitable[None]] | None = None
         self._locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._stops: dict[UUID, asyncio.Task[None]] = {}
+        self._deletions: set[asyncio.Task[None]] = set()
 
     @asynccontextmanager
     async def _change(self, chat_id: UUID):
@@ -96,9 +97,17 @@ class ChatStore:
                     async with self.sessions.begin() as db:
                         yield db, stops
                     if stops and self.clean_remote is not None:
-                        self._stops[chat_id] = stopping = asyncio.create_task(
-                            self._stop(chat_id, stops[0]), name="chat-remote-stop"
-                        )
+                        action = stops[0]
+                        if isinstance(action[1], SavedConversation):
+                            deletion_task = asyncio.create_task(
+                                self.clean_remote(action), name="chat-remote-delete"
+                            )
+                            self._deletions.add(deletion_task)
+                            deletion_task.add_done_callback(self._deletions.discard)
+                        else:
+                            self._stops[chat_id] = stopping = asyncio.create_task(
+                                self._stop(chat_id, action), name="chat-remote-stop"
+                            )
                     break
             await asyncio.shield(stopping)
         if stopping is not None:
@@ -395,7 +404,7 @@ class ChatStore:
             )
 
     async def append(
-        self, ref: TurnRef, run_id: UUID, kind: EventKind, payload: dict, state: dict | None
+        self, ref: TurnRef, run_id: UUID, kind: EventKind | None, payload: dict, state: dict | None
     ) -> bool:
         async with self.sessions.begin() as db:
             chat = await self._chat(db, ref.chat_id)
@@ -404,6 +413,8 @@ class ChatStore:
                 return False
             if state is not None:
                 chat.connection_state = turn.connection_state = state
+            if kind is None:
+                return state is not None
             if state is not None or turn.stop_requested_at is None:
                 record(db, turn, kind, **payload)
                 return True
@@ -446,5 +457,6 @@ class ChatStore:
         )
 
     async def drain_stops(self) -> None:
-        if self._stops:
-            await asyncio.wait(tuple(self._stops.values()))
+        pending = [*self._stops.values(), *self._deletions]
+        if pending:
+            await asyncio.wait(pending)

@@ -1,6 +1,6 @@
 from asyncio import Event, Timeout, get_running_loop, timeout
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal, Protocol, TypeVar, runtime_checkable
 from uuid import UUID
 
@@ -116,6 +116,8 @@ class SavedConversation:
 
 @runtime_checkable
 class DeletesConversation(Protocol):
+    delete_timeout: float
+
     async def delete(self, conversation: SavedConversation) -> None: ...
 
 
@@ -142,10 +144,11 @@ class RunContext:
     turn: SavedTurn
     history: History
     stop: Event
-    emit: Callable[[ConnectionEvent, dict | None], Awaitable[None]]
+    emit: Callable[[ConnectionEvent | None, dict | None], Awaitable[None]]
     deadline: Timeout
     release_slot: Callable[[], None]
     acquire_slot: Callable[[], Awaitable[None]]
+    starting: Event = field(default_factory=Event)
 
     async def wait_for_person(self, reply: Awaitable[Result]) -> Result:
         loop = get_running_loop()
