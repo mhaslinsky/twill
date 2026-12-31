@@ -76,14 +76,42 @@ async def another_user(db):
     return user
 
 
-@pytest.mark.parametrize("case", ["foreign", "dirty", "never", "two_tops", "avoid"])
-async def test_chat_refuses_ineligible_outfit_offers(db_session, session_maker, test_user, case):
+@pytest.mark.parametrize(
+    ("case", "expected_reason"),
+    [
+        ("foreign", "piece_unavailable"),
+        ("missing", "piece_unavailable"),
+        ("dirty", "piece_unavailable"),
+        ("never", "never_outfit"),
+        ("two_tops", "incomplete_outfit"),
+        ("top_only", "incomplete_outfit"),
+        ("avoid", "avoided_color"),
+        ("clash", "pieces_clash"),
+        ("past", "day_out_of_range"),
+        ("duplicate", "repeated_piece"),
+        ("bad_text", "bad_text"),
+        ("empty_text", "bad_text"),
+        ("long_text", "bad_text"),
+        ("answered", "already_answered"),
+        ("limit", "card_limit"),
+        ("full_body_limit", "card_limit"),
+    ],
+)
+async def test_chat_refuses_ineligible_outfit_offers(
+    db_session, session_maker, test_user, case, expected_reason
+):
     pieces = await wardrobe(db_session, test_user.id, "t-shirt", "jeans", "shirt")
     shirt, jeans, extra = pieces["t-shirt"], pieces["jeans"], pieces["shirt"]
     offered = [shirt, jeans]
+    missing_id = None
+    day = get_user_today(test_user)
+    name = "A look"
     if case == "foreign":
         other = await another_user(db_session)
         offered[1] = (await wardrobe(db_session, other.id, "jeans"))["jeans"]
+    elif case == "missing":
+        offered.pop()
+        missing_id = uuid4()
     elif case == "dirty":
         shirt.needs_wash = True
     elif case == "never":
@@ -92,29 +120,65 @@ async def test_chat_refuses_ineligible_outfit_offers(db_session, session_maker, 
         outfit.never_at = datetime.now(UTC)
     elif case == "two_tops":
         offered.append(extra)
-    else:
+    elif case == "top_only":
+        offered.pop()
+    elif case == "avoid":
+        jeans.primary_color = "black"
         db_session.add(UserPreference(user_id=test_user.id, color_avoid=["blue"], style_profile={}))
+    elif case == "clash":
+        offered.append((await wardrobe(db_session, test_user.id, "boots"))["boots"])
+        db_session.add(ItemRule(item_id=shirt.id, kind="never", target_item_id=jeans.id))
+    elif case == "past":
+        day -= timedelta(days=1)
+    elif case == "duplicate":
+        offered.append(shirt)
+    elif case == "bad_text":
+        name = "Bad\ntext"
+    elif case == "empty_text":
+        name = " "
+    elif case == "long_text":
+        name = "a" * 101
+    elif case == "answered":
+        suggestion = await suggest(db_session, test_user, offered, day)
+        suggestion.status = "not_today"
+    elif case == "full_body_limit":
+        offered = [(await wardrobe(db_session, test_user.id, "dress"))["dress"]]
     await db_session.commit()
     piece_ids = [str(piece.id) for piece in offered]
+    if missing_id is not None:
+        piece_ids.append(str(missing_id))
+    fault_ids = piece_ids
+    if case in ("foreign", "missing"):
+        fault_ids = [piece_ids[-1]]
+    elif case in ("dirty", "avoid"):
+        fault_ids = [str(shirt.id)]
+    elif case == "clash":
+        fault_ids = [str(shirt.id), str(jeans.id)]
+    calls = [
+        {
+            "kind": EventKind.TOOL_CALL,
+            "call_id": f"offer-{index}",
+            "name": "offer_outfit",
+            "arguments": {
+                "day": day.isoformat(),
+                "piece_ids": piece_ids,
+                "name": "" if case == "limit" and index == 4 else name,
+                "reason": "For today",
+            },
+        }
+        for index in range(5 if case in ("limit", "full_body_limit") else 1)
+    ]
     results, _ = await run_script(
         session_maker,
         test_user,
-        (
-            {
-                "kind": EventKind.TOOL_CALL,
-                "call_id": "offer",
-                "name": "offer_outfit",
-                "arguments": {
-                    "day": get_user_today(test_user).isoformat(),
-                    "piece_ids": piece_ids,
-                    "name": "A look",
-                    "reason": "For today",
-                },
-            },
-        ),
+        tuple(calls),
     )
-    assert results["offer"]["error"] == "outfit_refused"
-    assert set(results["offer"]["piece_ids"]) == set(piece_ids)
+    result = results["offer-4" if case in ("limit", "full_body_limit") else "offer-0"]
+    assert result["error"] == "outfit_refused"
+    assert result["reason"] == expected_reason
+    assert set(result["piece_ids"]) == set(fault_ids)
+    if case in ("limit", "full_body_limit"):
+        assert all(results[f"offer-{index}"]["data"]["shown"] for index in range(4))
 
 
 def trip_for(user, outfit, day, **extra_day_data):

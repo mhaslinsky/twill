@@ -177,7 +177,6 @@ afterEach(() => {
 })
 
 it('keeps a chat card planned after reopening and enables it when the plan changes', async () => {
-  vi.useRealTimers()
   state.rows = []
   const pending = later()
   const plannedRow = { ...row('Blue', 'manual', TOMORROW), proposed_items: [{ item_id: 'card-shirt' }] }
@@ -199,11 +198,18 @@ it('keeps a chat card planned after reopening and enables it when the plan chang
   expect(screen.getByRole('link', { name: 'planned' })).toBeInTheDocument()
   first.unmount()
   const secondClient = createQueryClient()
-  render(<QueryClientProvider client={secondClient}><ChatOutfitCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  const reopened = render(<QueryClientProvider client={secondClient}><ChatOutfitCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
   expect(await screen.findByRole('link', { name: 'planned' })).toBeInTheDocument()
   state.rows = []
   await act(async () => { await secondClient.invalidateQueries({ queryKey: queryKeys.daySuggestions.forDate(TOMORROW) }) })
   expect(await screen.findByRole('button')).toBeEnabled()
+  const past = '2026-12-21'
+  state.rows = [row('Other', 'manual', past)]
+  reopened.rerender(<QueryClientProvider client={secondClient}><ChatOutfitCard id={42} card={{ ...card, day: past }} onClose={() => {}} /></QueryClientProvider>)
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith('/suggestions', expect.objectContaining({ date: past })))
+  await waitFor(() => expect(secondClient.isFetching()).toBe(0))
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  expect(screen.queryByText('replacesPlan')).not.toBeInTheDocument()
 })
 
 describe('the day', () => {

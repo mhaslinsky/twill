@@ -80,10 +80,10 @@ export function ChatOutfitCard({ id, card, onClose }: { id: number; card: Outfit
       })}
       {missing && <p>{translate('pieceGone')}</p>}
     </div>
-    {planned ? <Link href={card.day === today ? '/dashboard' : planPath(card.day)} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('planned')}</Link> : <>
+    {planned ? <Link href={card.day === today ? '/dashboard' : planPath(card.day)} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('planned')}</Link> : card.day >= today ? <>
       {current && <p>{translate('replacesPlan')}</p>}
       <Button className="min-h-11 w-full" disabled={!day.data || !pieces.data || !!missing || plan.isPending} onClick={() => void save()}>{translate('planFor', { day: dayName })}</Button>
-    </>}
+    </> : null}
     {pieces.isError && <p role="alert">{common('unexpectedError')}</p>}
     {error && <p role="alert">{error}</p>}
   </article>;

@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from typing import Annotated, ClassVar, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -59,6 +59,42 @@ ToolError = Literal[
     "result_too_large",
     "unavailable",
 ]
+
+OfferReason = Literal[
+    "day_out_of_range",
+    "repeated_piece",
+    "bad_text",
+    "piece_unavailable",
+    "incomplete_outfit",
+    "avoided_color",
+    "pieces_clash",
+    "never_outfit",
+    "already_answered",
+    "card_limit",
+]
+
+
+@dataclass(frozen=True)
+class OfferAccepted:
+    kind: Literal["accepted"] = "accepted"
+
+
+@dataclass(frozen=True)
+class OfferRefused:
+    reason: OfferReason
+    piece_ids: list[UUID]
+    kind: Literal["refused"] = "refused"
+
+
+def offer_refusal(refusal: OfferRefused) -> dict:
+    result = {
+        "error": "outfit_refused",
+        "reason": refusal.reason,
+        "piece_ids": [str(item_id) for item_id in refusal.piece_ids],
+    }
+    if refusal.reason == "card_limit":
+        result["instruction"] = "Stop offering outfits for this turn."
+    return result
 
 
 class Arguments(BaseModel):
@@ -333,16 +369,16 @@ class Lookups:
             raise NotFound
         return user
 
-    async def offer_outfit(self, args: OutfitOffer) -> bool:
+    async def offer_outfit(self, args: OutfitOffer) -> OfferAccepted | OfferRefused:
         async with self.read() as db:
             user = await self.user(db)
             today = get_user_today(user)
             if not today <= args.day <= today + timedelta(days=PLAN_AHEAD_DAYS):
-                return False
+                return OfferRefused("day_out_of_range", args.piece_ids)
             if len(args.piece_ids) != len(set(args.piece_ids)):
-                return False
+                return OfferRefused("repeated_piece", args.piece_ids)
             if any(ord(char) < 32 for value in (args.name, args.reason) for char in value):
-                return False
+                return OfferRefused("bad_text", args.piece_ids)
             items = list(
                 await db.scalars(
                     select(ClothingItem).where(
@@ -352,19 +388,30 @@ class Lookups:
                     )
                 )
             )
-            if len(items) != len(args.piece_ids):
-                return False
+            available_ids = {item.id for item in items}
+            unavailable_ids = [
+                item_id for item_id in args.piece_ids if item_id not in available_ids
+            ]
+            if unavailable_ids:
+                return OfferRefused("piece_unavailable", unavailable_ids)
             composition = count_composition([(item.type, 1) for item in items])
-            if composition.base_tops + composition.full_body != 1:
-                return False
+            if composition.base_tops + composition.full_body != 1 or (
+                composition.full_body == 0 and composition.bottoms < 1
+            ):
+                return OfferRefused("incomplete_outfit", args.piece_ids)
             preferences = await PreferenceService(db).get_preferences(self.user_id)
-            if any(avoid_colors_on(item, preferences) for item in items):
-                return False
-            if await first_clash(db, self.user_id, args.piece_ids):
-                return False
+            avoided_ids = {item.id for item in items if avoid_colors_on(item, preferences)}
+            if avoided_ids:
+                return OfferRefused(
+                    "avoided_color",
+                    [item_id for item_id in args.piece_ids if item_id in avoided_ids],
+                )
+            clash = await first_clash(db, self.user_id, args.piece_ids)
+            if clash:
+                return OfferRefused("pieces_clash", [item.id for item in clash])
             suggestions = SuggestionService(db)
             if await suggestions.never_outfit(self.user_id, args.piece_ids):
-                return False
+                return OfferRefused("never_outfit", args.piece_ids)
             identity = await suggestions.identity_key_for_items(
                 self.user_id, args.piece_ids, args.piece_ids[0]
             )
@@ -373,7 +420,7 @@ class Lookups:
                 await WearService(db)._logged_day(user.id, args.day, outfit, args.piece_ids),
                 AlreadyThis,
             ):
-                return False
+                return OfferRefused("already_answered", args.piece_ids)
             answered = await db.scalars(
                 select(OutfitSuggestion).where(
                     OutfitSuggestion.user_id == self.user_id,
@@ -381,10 +428,12 @@ class Lookups:
                     ~OutfitSuggestion.status.in_((*OPEN_STATUSES, "expired")),
                 )
             )
-            return all(
-                proposed_ids(row) != {str(piece_id) for piece_id in args.piece_ids}
+            if any(
+                proposed_ids(row) == {str(piece_id) for piece_id in args.piece_ids}
                 for row in answered
-            )
+            ):
+                return OfferRefused("already_answered", args.piece_ids)
+            return OfferAccepted()
 
     async def pieces(self, db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, OutfitPiece]:
         if not ids:
@@ -829,20 +878,34 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
 
     async def offer(arguments: dict) -> dict:
         nonlocal offered
+        if offered >= MAX_CARDS_PER_TURN:
+            try:
+                limited_ids = TypeAdapter(list[UUID]).validate_python(arguments["piece_ids"])
+            except (KeyError, TypeError, ValidationError):
+                limited_ids = []
+            return offer_refusal(OfferRefused("card_limit", limited_ids))
         try:
             args = OutfitOffer.model_validate(arguments)
-        except ValidationError:
+        except ValidationError as error:
+            if isinstance(arguments, dict) and all(
+                issue["loc"] and issue["loc"][0] in {"name", "reason"} for issue in error.errors()
+            ):
+                try:
+                    args = OutfitOffer.model_validate({**arguments, "name": "x", "reason": "x"})
+                except ValidationError:
+                    return failure("invalid_arguments")
+                return offer_refusal(OfferRefused("bad_text", args.piece_ids))
             return failure("invalid_arguments")
         try:
             async with asyncio.timeout(TOOL_TIMEOUT):
-                accepted = offered < MAX_CARDS_PER_TURN and await lookups.offer_outfit(args)
+                result = await lookups.offer_outfit(args)
         except TimeoutError:
             return failure("timed_out")
         except Exception:
             logger.warning("Chat offer validation failed")
             return failure("unavailable")
-        if not accepted:
-            return {"error": "outfit_refused", "piece_ids": [str(item) for item in args.piece_ids]}
+        if result.kind == "refused":
+            return offer_refusal(result)
         if emit is None:
             return failure("unavailable")
         await emit(
