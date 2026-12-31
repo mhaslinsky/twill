@@ -46,7 +46,7 @@ async def load_full_outfit(db: AsyncSession, outfit_id: UUID) -> Outfit:
 
 
 async def validate_item_ownership(
-    db: AsyncSession, user_id: UUID, item_ids: list[UUID]
+    db: AsyncSession, user_id: UUID, item_ids: list[UUID], *, allow_owned: bool = False
 ) -> list[ClothingItem]:
     if not item_ids:
         raise ValueError("items required")
@@ -56,7 +56,7 @@ async def validate_item_ownership(
             and_(
                 ClothingItem.id.in_(item_ids),
                 ClothingItem.user_id == user_id,
-                ClothingItem.status == ItemStatus.ready,
+                owned_item() if allow_owned else ClothingItem.status == ItemStatus.ready,
             )
         )
     )
@@ -113,6 +113,7 @@ class StudioService:
         keyed: bool = False,
         name_is_suggestion: bool = False,
         starts_from: UUID | None = None,
+        allow_owned: bool = False,
     ) -> Outfit:
         """Create an outfit; with save it reuses the one with these pieces and marks it saved.
 
@@ -139,7 +140,7 @@ class StudioService:
             await WearService(self.db).lock_day(user.id, scheduled_for)
         elif save or keyed:
             await WearService(self.db).begin(user)
-        items = await validate_item_ownership(self.db, user.id, item_ids)
+        items = await validate_item_ownership(self.db, user.id, item_ids, allow_owned=allow_owned)
         ordered = self._order_items_canonically(items)
 
         suggestions = SuggestionService(self.db)

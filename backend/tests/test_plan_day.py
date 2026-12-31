@@ -15,7 +15,7 @@ from app.database import get_db
 from app.main import app
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.considering import ItemPurchase
-from app.models.item import ClothingItem, ItemHistory, ItemStatus
+from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
@@ -227,6 +227,88 @@ async def test_planning_a_chat_card_twice_keeps_one_plan_and_preserves_saved_pie
     logged = await api.post(path)
     assert logged.status_code == 409
     assert logged.json()["detail"]["error_code"] == "DAY_LOGGED"
+
+
+async def log_card(db, user, kind, piece_ids, day=None):
+    chat = Chat(user_id=user.id, client_id=uuid4(), connection_kind=ConnectionKind.SCRIPTED)
+    db.add(chat)
+    await db.flush()
+    turn = ChatTurn(chat_id=chat.id, client_message_id=uuid4(), status=TurnStatus.FINISHED)
+    db.add(turn)
+    await db.flush()
+    card = {"version": 1, "kind": kind, "piece_ids": [str(item_id) for item_id in piece_ids]}
+    if day is not None:
+        card["day"] = day.isoformat()
+    event = ChatEvent(turn_id=turn.id, kind=EventKind.CARD, payload={"card": card})
+    db.add(event)
+    await db.commit()
+    return event.id
+
+
+async def test_wear_chat_card_logs_once_after_concurrent_taps_and_undo(
+    api, db_session, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    day = get_user_today(test_user) - timedelta(days=1)
+    closet["shirt"].is_archived = True
+    closet["shirt"].status = ItemStatus.archived
+    closet["jeans"].needs_wash = True
+    event_id = await log_card(
+        db_session, test_user, "wear", [closet["shirt"].id, closet["jeans"].id], day
+    )
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    first, second = await asyncio.gather(api.post(path), api.post(path))
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    wear_id = first.json()["wear_id"]
+    undone = await api.post(f"/api/v1/wears/{wear_id}/undo", json={})
+    assert undone.status_code == 200, undone.text
+    reloaded = await api.get(f"/api/v1/chats/cards/{event_id}/result")
+    assert reloaded.json()["undone"] is True
+    retry = await api.post(path)
+    assert retry.status_code == 200
+    assert retry.json()["wear_id"] == wear_id
+    assert (
+        await db_session.scalar(
+            select(func.count()).select_from(OutfitWear).where(OutfitWear.id == UUID(wear_id))
+        )
+        == 0
+    )
+
+
+async def test_wash_chat_card_logs_once_after_concurrent_taps_and_another_wear(
+    api, db_session, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    shirt.needs_wash = True
+    await db_session.commit()
+    event_id = await log_card(db_session, test_user, "wash", [shirt.id])
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    first, second = await asyncio.gather(api.post(path), api.post(path))
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt"])
+    wear = await api.post(
+        f"/api/v1/outfits/{outfit.id}/wore", json={"date": get_user_today(test_user).isoformat()}
+    )
+    assert wear.status_code == 200, wear.text
+    await db_session.refresh(shirt)
+    shirt.needs_wash = True
+    await db_session.commit()
+    retry = await api.post(path)
+    assert retry.status_code == 200
+    assert retry.json() == first.json()
+    reloaded = await api.get(f"/api/v1/chats/cards/{event_id}/result")
+    assert reloaded.json() == first.json()
+    await db_session.refresh(shirt)
+    assert shirt.needs_wash
+    assert (
+        await db_session.scalar(
+            select(func.count()).select_from(WashHistory).where(WashHistory.item_id == shirt.id)
+        )
+        == 1
+    )
 
 
 async def listed(api, day) -> list[dict]:

@@ -249,6 +249,60 @@ async def test_chat_refuses_ineligible_outfit_offers(
         assert all(results[f"offer-{index}"]["data"]["shown"] for index in range(4))
 
 
+@pytest.mark.parametrize(
+    ("tool", "case", "reason"),
+    [
+        ("offer_wear", "foreign", "piece_unavailable"),
+        ("offer_wear", "duplicate", "repeated_piece"),
+        ("offer_wear", "future", "day_out_of_range"),
+        ("offer_wear", "archived", None),
+        ("offer_wash", "foreign", "piece_unavailable"),
+        ("offer_wash", "duplicate", "repeated_piece"),
+        ("offer_wash", "clean", "nothing_to_wash"),
+        ("offer_wash", "dirty", None),
+        ("offer_wash", "limit", "card_limit"),
+    ],
+)
+async def test_chat_refuses_ineligible_log_offers(
+    db_session, session_maker, test_user, tool, case, reason
+):
+    shirt = (await wardrobe(db_session, test_user.id, "t-shirt"))["t-shirt"]
+    if case == "foreign":
+        other = await another_user(db_session)
+        shirt = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
+    if case == "archived":
+        shirt.is_archived = True
+    if case in ("dirty", "limit"):
+        shirt.needs_wash = True
+    await db_session.commit()
+    piece_ids = [str(shirt.id)]
+    if case == "duplicate":
+        piece_ids.append(piece_ids[0])
+    arguments = {"piece_ids": piece_ids}
+    if tool == "offer_wear":
+        day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
+        arguments["day"] = day.isoformat()
+    earlier = tuple(
+        lookup(
+            f"earlier-{index}",
+            "offer_wear",
+            piece_ids=piece_ids,
+            day=get_user_today(test_user).isoformat(),
+        )
+        for index in range(4 if case == "limit" else 0)
+    )
+    results, _ = await run_script(
+        session_maker, test_user, (*earlier, lookup("offer", tool, **arguments))
+    )
+    result = results["offer"]
+    if reason is None:
+        assert result["data"]["shown"]
+    else:
+        assert result["error"] == "outfit_refused"
+        assert result["reason"] == reason
+        assert set(result["piece_ids"]) == set(piece_ids)
+
+
 def trip_for(user, outfit, day, **extra_day_data):
     return Trip(
         user_id=user.id,

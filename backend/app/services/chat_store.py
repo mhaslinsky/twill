@@ -391,6 +391,19 @@ class ChatStore:
                 if kind == EventKind.CARD:
                     card = payload.get("card")
                     if (
+                        isinstance(card, dict)
+                        and card.get("version") == 1
+                        and card.get("kind") in ("wear", "wash")
+                    ):
+                        text = "\nOffered " + str(card) + "\n"
+                        if payload.get("result"):
+                            text += "The person logged this card.\n"
+                        if history[-1][0] == "assistant":
+                            history[-1] = ("assistant", history[-1][1] + text)
+                        else:
+                            history.append(("assistant", text))
+                        continue
+                    if (
                         not isinstance(card, dict)
                         or card.get("kind") != "outfit"
                         or card.get("version") != 1
