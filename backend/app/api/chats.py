@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -28,12 +29,20 @@ class ChatInfo(BaseModel):
     connection_kind: ConnectionKind
 
 
-class TurnInfo(BaseModel):
+class ChatListItem(ChatInfo):
+    first_message: str | None
+    last_message_at: datetime | None
+
+
+class TurnState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    client_message_id: UUID
     status: TurnStatus
+
+
+class TurnInfo(TurnState):
+    client_message_id: UUID
 
 
 class ChatDetail(ChatInfo):
@@ -51,12 +60,13 @@ class MessageAccepted(BaseModel):
 
 class BrowserEvent(BaseModel):
     id: int
+    turn_id: UUID
     kind: EventKind
     payload: dict
 
 
 class EventPage(BaseModel):
-    status: TurnStatus
+    latest_turn: TurnState | None
     events: list[BrowserEvent]
     next_after: int
     has_more: bool
@@ -77,7 +87,7 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
             payload = {"status": event.payload["status"]}
         case EventKind.ERROR:
             payload = {"code": event.payload["code"]}
-    return BrowserEvent(id=event.id, kind=kind, payload=payload)
+    return BrowserEvent(id=event.id, turn_id=event.turn_id, kind=kind, payload=payload)
 
 
 def get_runner(request: Request) -> ChatRunner:
@@ -109,8 +119,16 @@ async def create_chat(body: ChatInput, user_id: ChatUserID, runner: Runner) -> C
 
 
 @router.get("")
-async def list_chats(user_id: ChatUserID, runner: Runner) -> list[ChatInfo]:
-    return [ChatInfo.model_validate(chat) for chat in await runner.store.list_chats(user_id)]
+async def list_chats(user_id: ChatUserID, runner: Runner) -> list[ChatListItem]:
+    return [
+        ChatListItem(
+            client_id=chat.client_id,
+            connection_kind=chat.connection_kind,
+            first_message=first_message,
+            last_message_at=last_message_at,
+        )
+        for chat, first_message, last_message_at in await runner.store.list_chats(user_id)
+    ]
 
 
 @router.get("/{chat_id}")
@@ -138,22 +156,19 @@ async def send_message(
     return MessageAccepted(turn_id=ref.turn_id)
 
 
-@router.get("/{chat_id}/turns/{turn_id}/events")
+@router.get("/{chat_id}/events")
 async def read_events(
     chat_id: UUID,
-    turn_id: UUID,
     user_id: ChatUserID,
     runner: Runner,
     after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_EVENT_PAGE)] = MAX_EVENT_PAGE,
 ) -> EventPage:
     internal_id = await runner.store.resolve(user_id, chat_id)
-    status, rows = await runner.store.poll(
-        user_id, TurnRef(internal_id, turn_id), after, limit=limit + 1
-    )
+    latest_turn, rows = await runner.store.poll(user_id, internal_id, after, limit=limit + 1)
     page = rows[:limit]
     return EventPage(
-        status=status,
+        latest_turn=TurnState.model_validate(latest_turn) if latest_turn is not None else None,
         events=[visible for row in page if (visible := browser_event(row)) is not None],
         next_after=page[-1].id if page else after,
         has_more=len(rows) > limit,

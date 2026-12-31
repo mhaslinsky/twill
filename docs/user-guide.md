@@ -602,16 +602,19 @@ Chat is off by default. Check `chat` in `GET /api/v1/health/features` before
 using the chat API. Sign in with a Twill session to access your chats.
 
 1. Send `POST /api/v1/chats` with a UUID in `id` to create a chat. Reuse the
-   same UUID to retry creation. Use `GET /api/v1/chats` to list your chats or
-   `GET /api/v1/chats/{id}` to open one and see its turns.
+   same UUID to retry creation. `GET /api/v1/chats` lists up to 50 chats, newest
+   message first. It includes the first 80 characters of the first message and
+   the last message time. Both fields are empty before the first send. Use
+   `GET /api/v1/chats/{id}` to open a chat and see its turns.
 2. Send `POST /api/v1/chats/{id}/messages` with `client_message_id` (a UUID)
    and `message` (up to 16,384 UTF-8 bytes). Retry with the same message ID
    and text to get the same turn. Wait for an active turn to finish before
    sending a new message. Each account can send 100 messages per 24-hour window.
-3. Read `GET /api/v1/chats/{id}/turns/{turn_id}/events` starting at `after=0`.
-   Use `next_after` for the next request, even when `events` is empty. While
-   `has_more` is true, more events are ready. Keep polling while the turn is
-   queued or running.
+3. Read `GET /api/v1/chats/{id}/events` starting at `after=0`. The feed covers
+   all turns in the chat, and each event includes its `turn_id`. Use
+   `next_after` for the next request, even when `events` is empty. Stop polling
+   once `has_more` is false and `latest_turn` has ended. `latest_turn` is null
+   until the first send.
 4. Use `POST /api/v1/chats/{id}/turns/{turn_id}/stop` to stop a turn or
    `DELETE /api/v1/chats/{id}` to remove a chat and its turns.
 

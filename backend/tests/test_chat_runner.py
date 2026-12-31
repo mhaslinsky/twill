@@ -72,8 +72,8 @@ async def test_retry_runs_the_message_once(chat_lane):
         assert conflict.value.status_code == 409
         connection.release.set()
         await runner.wait_idle()
-    status, events = await runner.store.poll(user_id, first)
-    assert status == TurnStatus.FINISHED
+    latest, events = await runner.store.poll(user_id, chat_id)
+    assert (latest.id, latest.status) == (first.turn_id, TurnStatus.FINISHED)
     assert connection.histories == [[("user", "Hello")]]
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
 
@@ -109,7 +109,8 @@ async def test_interrupted_turn_allows_next_message(chat_lane, recovery):
         async with asyncio.timeout(HANG_TIMEOUT):
             await connection.started.wait()
         await runner.close()
-        assert (await store.poll(user_id, previous))[0] == TurnStatus.INTERRUPTED
+        latest, _events = await store.poll(user_id, chat_id)
+        assert (latest.id, latest.status) == (previous.turn_id, TurnStatus.INTERRUPTED)
         await runner.start()
     else:
         previous, _created = await store.accept(user_id, chat_id, uuid4(), "Old")
@@ -124,15 +125,24 @@ async def test_interrupted_turn_allows_next_message(chat_lane, recovery):
             dead = await db.get(ChatTurn, previous.turn_id)
             dead.heartbeat_at = datetime.now(UTC) - timedelta(seconds=31)
         if recovery == "poll":
-            assert (await store.poll(user_id, previous))[0] == TurnStatus.INTERRUPTED
+            latest, _events = await store.poll(user_id, chat_id)
+            assert (latest.id, latest.status) == (previous.turn_id, TurnStatus.INTERRUPTED)
     elif recovery == "startup":
         await runner.start()
     connection.release.set()
     current = await runner.send(user_id, chat_id, uuid4(), "New")
     async with asyncio.timeout(HANG_TIMEOUT):
         await runner.wait_idle()
-    assert (await store.poll(user_id, previous))[0] == TurnStatus.INTERRUPTED
-    assert (await store.poll(user_id, current))[0] == TurnStatus.FINISHED
+    latest, events = await store.poll(user_id, chat_id)
+    assert (latest.id, latest.status) == (current.turn_id, TurnStatus.FINISHED)
+    assert [
+        (event.turn_id, event.payload["status"])
+        for event in events
+        if event.kind == EventKind.TURN_DONE
+    ] == [
+        (previous.turn_id, TurnStatus.INTERRUPTED),
+        (current.turn_id, TurnStatus.FINISHED),
+    ]
     earlier_history = [[("user", "Old")]] if recovery == "shutdown" else []
     assert connection.histories == [*earlier_history, [("user", "New")]]
     assert connection.stopped == [{"remote": "test"}]
@@ -151,9 +161,9 @@ async def test_stop_and_finish_write_one_final_event(chat_lane, stop_wins):
         await runner.wait_idle()
         if not stop_wins:
             await runner.store.request_stop(user_id, ref)
-    status, events = await runner.store.poll(user_id, ref)
+    latest, events = await runner.store.poll(user_id, chat_id)
     expected = TurnStatus.STOPPED if stop_wins else TurnStatus.FINISHED
-    assert status == expected
+    assert (latest.id, latest.status) == (ref.turn_id, expected)
     assert [event.payload for event in events if event.kind == EventKind.TURN_DONE] == [
         {"status": expected}
     ]
@@ -204,13 +214,15 @@ async def test_waiting_turn_releases_and_reacquires_its_place(chat_lane, monkeyp
         await second_started.wait()
         answer.set()
         await answered.wait()
-        status, events = await runner.store.poll(user_id, first)
-        assert status == TurnStatus.RUNNING
+        latest, events = await runner.store.poll(user_id, chat_id)
+        assert (latest.id, latest.status) == (first.turn_id, TurnStatus.RUNNING)
         assert [event.kind for event in events] == [EventKind.USER_MESSAGE]
         second_release.set()
         await runner.wait_idle()
-    assert (await runner.store.poll(user_id, first))[0] == TurnStatus.FINISHED
-    assert (await runner.store.poll(user_id, second))[0] == TurnStatus.FINISHED
+    first_latest, _first_events = await runner.store.poll(user_id, chat_id)
+    second_latest, _second_events = await runner.store.poll(user_id, other)
+    assert (first_latest.id, first_latest.status) == (first.turn_id, TurnStatus.FINISHED)
+    assert (second_latest.id, second_latest.status) == (second.turn_id, TurnStatus.FINISHED)
 
 
 @pytest.mark.parametrize("error", ["person_wait_expired", "timed_out", "connection_failed"])
@@ -232,8 +244,8 @@ async def test_failed_turn_stops_remote(chat_lane, monkeypatch, error):
     ref = await runner.send(user_id, chat_id, uuid4(), "Hello")
     async with asyncio.timeout(HANG_TIMEOUT):
         await runner.wait_idle()
-    status, events = await runner.store.poll(user_id, ref)
-    assert status == TurnStatus.FAILED
+    latest, events = await runner.store.poll(user_id, chat_id)
+    assert (latest.id, latest.status) == (ref.turn_id, TurnStatus.FAILED)
     assert events[-1].payload == {"code": error}
     assert connection.stopped == [{"remote": "test"}]
 
@@ -259,8 +271,8 @@ async def test_large_output_finishes_the_turn(chat_lane, monkeypatch, output):
     ref = await runner.send(user_id, chat_id, uuid4(), "Hello")
     async with asyncio.timeout(HANG_TIMEOUT):
         await runner.wait_idle()
-    status, events = await runner.store.poll(user_id, ref)
-    assert status == TurnStatus.FINISHED
+    latest, events = await runner.store.poll(user_id, chat_id)
+    assert (latest.id, latest.status) == (ref.turn_id, TurnStatus.FINISHED)
     kinds = Counter(event.kind for event in events)
     if output == "text":
         assert kinds[EventKind.TEXT] < 100

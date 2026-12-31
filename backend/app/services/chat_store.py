@@ -19,11 +19,19 @@ STALE_AFTER = timedelta(seconds=30)
 MAX_EVENT_BYTES = 16_384
 MAX_DAILY_MESSAGES = 100
 DAY_SECONDS = int(timedelta(days=1).total_seconds())
+CHAT_LIST_LIMIT = 50
+CHAT_PREVIEW_LENGTH = 80
 
 
 class TurnRef(NamedTuple):
     chat_id: UUID
     turn_id: UUID
+
+
+class ChatSummary(NamedTuple):
+    chat: Chat
+    first_message: str | None
+    last_message_at: datetime | None
 
 
 RemoteStop = tuple[ConnectionKind, SavedTurn]
@@ -133,13 +141,28 @@ class ChatStore:
         async with self.sessions() as db:
             return (await self._find(db, user_id, client_id)).id
 
-    async def list_chats(self, user_id: UUID) -> list[Chat]:
+    async def list_chats(self, user_id: UUID) -> list[ChatSummary]:
+        first_message = (
+            select(func.left(ChatEvent.payload["text"].as_string(), CHAT_PREVIEW_LENGTH))
+            .join(ChatTurn)
+            .where(ChatTurn.chat_id == Chat.id, ChatEvent.kind == EventKind.USER_MESSAGE)
+            .order_by(ChatEvent.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        last_message_at = (
+            select(func.max(ChatTurn.created_at))
+            .where(ChatTurn.chat_id == Chat.id)
+            .scalar_subquery()
+        ).label("last_message_at")
         async with self.sessions() as db:
-            return list(
-                await db.scalars(
-                    select(Chat).where(Chat.user_id == user_id).order_by(Chat.client_id)
-                )
+            rows = await db.execute(
+                select(Chat, first_message, last_message_at)
+                .where(Chat.user_id == user_id)
+                .order_by(last_message_at.desc().nulls_last(), Chat.client_id)
+                .limit(CHAT_LIST_LIMIT)
             )
+            return [ChatSummary(*row) for row in rows]
 
     async def chat_detail(self, user_id: UUID, client_id: UUID) -> tuple[Chat, list[ChatTurn]]:
         async with self.sessions() as db:
@@ -257,21 +280,25 @@ class ChatStore:
         return TurnRef(chat_id, turn.id), True
 
     async def poll(
-        self, user_id: UUID, ref: TurnRef, after: int = 0, *, limit: int | None = None
-    ) -> tuple[TurnStatus, list[ChatEvent]]:
-        async with self._change(ref.chat_id) as (db, stops):
-            chat = await self._chat(db, ref.chat_id, user_id)
+        self, user_id: UUID, chat_id: UUID, after: int = 0, *, limit: int | None = None
+    ) -> tuple[ChatTurn | None, list[ChatEvent]]:
+        async with self._change(chat_id) as (db, stops):
+            chat = await self._chat(db, chat_id, user_id)
             await self._settle_stale(db, chat, stops)
-            turn = await self._turn(db, ref)
-            if turn is None:
-                raise HTTPException(404, "Turn not found")
+            latest_turn = await db.scalar(
+                select(ChatTurn)
+                .where(ChatTurn.chat_id == chat_id)
+                .order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc())
+                .limit(1)
+            )
             events = await db.scalars(
                 select(ChatEvent)
-                .where(ChatEvent.turn_id == turn.id, ChatEvent.id > after)
+                .join(ChatTurn)
+                .where(ChatTurn.chat_id == chat_id, ChatEvent.id > after)
                 .order_by(ChatEvent.id)
                 .limit(limit)
             )
-            return TurnStatus(turn.status), list(events)
+            return latest_turn, list(events)
 
     async def request_stop(self, user_id: UUID, ref: TurnRef) -> None:
         async with self.sessions.begin() as db:
