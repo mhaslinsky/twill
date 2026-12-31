@@ -235,6 +235,30 @@ class AIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/own-key/chat/completions":
+            messages = json.loads(body)["messages"]
+            if messages[-1]["role"] == "user":
+                reply = {
+                    "tool_calls": [
+                        {
+                            "id": name,
+                            "type": "function",
+                            "function": {"name": name, "arguments": "{}"},
+                        }
+                        for name in ("search_closet", "my_rules")
+                    ]
+                }
+            else:
+                results = {
+                    message["tool_call_id"]: json.loads(message["content"])
+                    for message in messages
+                    if message["role"] == "tool"
+                }
+                pieces = results["search_closet"]["data"]["pieces"]
+                assert "data" in results["my_rules"]
+                reply = {"content": "Wear your " + pieces[0]["untrusted_text"]["name"] + "."}
+            self.respond({"choices": [{"message": reply}]})
+            return
         if self.path == "/face":
             self.server.face_enabled = json.loads(body)["enabled"]
             self.respond({"ok": True})

@@ -1,0 +1,251 @@
+import asyncio
+import json
+from datetime import datetime
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import select
+
+from app.models.ai_call import AICall
+from app.models.chat import ConnectionKind, EventKind, TurnStatus
+from app.models.chat_connection import ChatConnection
+from app.services import ai_telemetry_service
+from app.services.chat_runner import ChatRunner
+from app.services.chat_secrets import chat_cipher, key_scope, seal_key
+from app.services.chat_store import ChatStore
+from app.services.own_key_connection import OwnKeyConnection
+from app.services.pinned_ai import PinnedAIClient
+from tests.test_chat_runner import HANG_TIMEOUT
+
+ADDRESS = "https://own-key.example/v1"
+TEST_KEY = "test-own-key"
+SECRET_REPLY = "private-reply"
+USAGE = {"prompt_tokens": 53, "completion_tokens": 11, "total_tokens": 64, "cost": 0.002}
+
+
+def result(message, **extra):
+    return {"choices": [{"message": message}], **extra}
+
+
+def lookup(call_id, name="my_rules", arguments="{}"):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+@pytest.fixture
+def own_chat(db_session, session_maker, test_user, monkeypatch):
+    async def run(respond, *, history=()):
+        cipher = chat_cipher(Fernet.generate_key().decode())
+        db_session.add(
+            ChatConnection(
+                user_id=test_user.id,
+                kind="own_key",
+                address=ADDRESS,
+                model="test-model",
+                revision=uuid4(),
+                encrypted_key=seal_key(
+                    cipher, key_scope(test_user.id, "own_key", ADDRESS), TEST_KEY
+                ),
+            )
+        )
+        test_user.timezone = "Pacific/Kiritimati"
+        await db_session.commit()
+        monkeypatch.setattr(ai_telemetry_service, "_enqueue", ORIGINAL_ENQUEUE)
+        monkeypatch.setattr(ai_telemetry_service, "async_session_maker", session_maker)
+
+        requests = []
+        sizes = []
+
+        def handle(request):
+            assert str(request.url) == "https://8.8.8.8/v1/chat/completions"
+            assert request.headers["Host"] == "own-key.example"
+            assert request.headers["Authorization"] == f"Bearer {TEST_KEY}"
+            sizes.append(len(request.content))
+            body = json.loads(request.content)
+            requests.append(body)
+            response = respond(body, len(requests))
+            return httpx.Response(response.status_code, stream=httpx.ByteStream(response.content))
+
+        async def connect(cls, url, *, private, timeout):
+            assert str(url) == ADDRESS and private is False
+            client = cls(url, ["8.8.8.8"], timeout=timeout, verify=True)
+            await client._client.aclose()
+            client._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            return client
+
+        monkeypatch.setattr(PinnedAIClient, "connect", classmethod(connect))
+        store = ChatStore(session_maker)
+        runner = ChatRunner(
+            store, {ConnectionKind.OWN_KEY: OwnKeyConnection(session_maker, cipher)}
+        )
+        await runner.start()
+        try:
+            chat = await store.create(test_user.id, ConnectionKind.OWN_KEY)
+            for message in (*history, "What should I wear tomorrow?"):
+                turn = await runner.send(test_user.id, chat, uuid4(), message)
+                async with asyncio.timeout(HANG_TIMEOUT):
+                    await runner.wait_idle()
+            await ai_telemetry_service.drain_recordings()
+            latest, events = await store.poll(test_user.id, chat)
+            records = (
+                await db_session.scalars(
+                    select(AICall)
+                    .where(AICall.resource_id == turn.turn_id)
+                    .order_by(AICall.created_at)
+                )
+            ).all()
+            return latest.status, events, records, requests, sizes
+        finally:
+            await runner.close()
+
+    return run
+
+
+ORIGINAL_ENQUEUE = ai_telemetry_service._enqueue
+
+
+def assert_closed(body):
+    open_ids = []
+    for message in body["messages"]:
+        if message["role"] == "assistant" and message.get("tool_calls"):
+            assert not open_ids
+            open_ids = [call["id"] for call in message["tool_calls"]]
+        elif message["role"] == "tool":
+            assert message["tool_call_id"] == open_ids.pop(0)
+        else:
+            assert not open_ids
+    assert not open_ids
+
+
+async def test_own_key_lookups_token_fallback_and_private_record(own_chat):
+    def respond(body, number):
+        if number == 1:
+            assert body["max_tokens"] == 4000
+            return httpx.Response(
+                400, json={"error": {"param": "max_tokens", "message": SECRET_REPLY}}
+            )
+        assert body["max_completion_tokens"] == 4000
+        assert "max_tokens" not in body and body["stream"] is False
+        if number == 2:
+            return httpx.Response(
+                200,
+                json=result(
+                    {
+                        "tool_calls": [
+                            lookup("rules"),
+                            lookup("closet", "search_closet"),
+                            lookup("broken", arguments="[1]"),
+                            lookup("missing", "unlisted"),
+                            *(lookup(f"over-{index}") for index in range(14)),
+                        ]
+                    }
+                ),
+            )
+        assert body["tool_choice"] == "none" and body["tools"]
+        assert_closed(body)
+        results = {
+            item["tool_call_id"]: json.loads(item["content"])
+            for item in body["messages"]
+            if item["role"] == "tool"
+        }
+        assert "data" in results["rules"] and "data" in results["closet"]
+        assert results["broken"] == {"error": "invalid_arguments"}
+        assert results["missing"] == {"error": "unknown_tool"}
+        assert results["over-13"] == {"error": "limit_exceeded"}
+        return httpx.Response(
+            200, json=result({"content": json.dumps({"answer": SECRET_REPLY})}, usage=USAGE)
+        )
+
+    status, events, records, requests, _ = await own_chat(respond)
+    assert status == TurnStatus.FINISHED
+    assert len(requests) == 3
+    today = datetime.now(ZoneInfo("Pacific/Kiritimati")).date()
+    assert (
+        requests[0]["messages"][0]["content"].splitlines()[-1] == f"Today is {today:%A}, {today}."
+    )
+    assert sum(event.kind == EventKind.TOOL_RESULT for event in events) == 16
+    broken = next(event for event in events if event.payload.get("call_id") == "broken")
+    assert broken.payload["arguments"] == {}
+    assert any(SECRET_REPLY in event.payload.get("text", "") for event in events)
+    assert [record.http_status for record in records] == [400, 200, 200]
+    for record in records:
+        fields = {column.name: getattr(record, column.name) for column in AICall.__table__.columns}
+        assert record.provider == "own_key" and record.requested_model == "test-model"
+        assert record.answer is None and record.request_bytes > 0 and record.latency_ms >= 0
+        assert all(
+            value not in str(fields)
+            for value in (SECRET_REPLY, TEST_KEY, ADDRESS, "own-key.example")
+        )
+    assert records[-1].usage == {key: value for key, value in USAGE.items() if key != "cost"}
+    assert float(records[-1].reported_cost) == USAGE["cost"]
+
+
+@pytest.mark.parametrize(
+    ("status_code", "payload", "code"),
+    [
+        (401, {"error": {"message": SECRET_REPLY}}, "key_refused"),
+        (429, {"error": {"message": SECRET_REPLY}}, "quota_reached"),
+        (404, {"error": {"message": SECRET_REPLY}}, "model_unavailable"),
+        (500, {"error": {"message": SECRET_REPLY}}, "service_down"),
+        (200, {"choices": []}, "bad_reply"),
+        (200, result({"content": "X" * 135_000}), "bad_reply"),
+    ],
+)
+async def test_own_key_provider_errors(own_chat, status_code, payload, code):
+    status, events, records, requests, _ = await own_chat(
+        lambda body, number: httpx.Response(status_code, json=payload)
+    )
+    assert status == TurnStatus.FAILED
+    assert [event.payload for event in events if event.kind == EventKind.ERROR] == [{"code": code}]
+    assert len(requests) == len(records) == 1
+    assert records[0].error_kind == code and records[0].answer is None
+
+
+@pytest.mark.parametrize("argument_size", [0, 7000])
+async def test_own_key_final_call_at_request_limits(own_chat, argument_size):
+    def respond(body, number):
+        assert_closed(body)
+        if body["tool_choice"] == "none":
+            assert body["tools"]
+            return httpx.Response(200, json=result({"content": "Done"}))
+        args = json.dumps({"invalid": "x" * argument_size}) if argument_size else "{}"
+        calls = 12 if argument_size and number == 1 else 1
+        return httpx.Response(
+            200,
+            json=result(
+                {
+                    "tool_calls": [
+                        lookup(f"call-{number}-{index}", arguments=args if number == 1 else "{}")
+                        for index in range(calls)
+                    ]
+                }
+            ),
+        )
+
+    status, _, records, requests, sizes = await own_chat(respond)
+    assert status == TurnStatus.FINISHED
+    assert len(records) == len(requests)
+    assert len(requests) == 8 if not argument_size else 1 < len(requests) < 8
+    assert sum(sizes) <= 400 * 1024
+    assert [request["tool_choice"] for request in requests] == ["auto"] * (len(requests) - 1) + [
+        "none"
+    ]
+
+
+async def test_own_key_keeps_whole_newest_exchanges(own_chat):
+    def respond(body, number):
+        return httpx.Response(200, json=result({"content": f"answer-{number} " + "a" * 8000}))
+
+    old = "old question " + "a" * 8000
+    newest = "newer question " + "b" * 8000
+    status, _, _, requests, _ = await own_chat(respond, history=(old, newest))
+    assert status == TurnStatus.FINISHED
+    messages = requests[-1]["messages"][1:]
+    assert [message["role"] for message in messages] == ["user", "assistant", "user"]
+    assert messages[0]["content"] == newest and messages[1]["content"].startswith("answer-2")

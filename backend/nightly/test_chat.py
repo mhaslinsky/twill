@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from chat_app import SILENT_MESSAGE
 from conftest import HANG_CEILING
-from test_journeys import new_account
+from test_journeys import add_piece, new_account
 
 CHATS = "/api/v1/chats"
 
@@ -159,23 +159,54 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
                 if event["kind"] == "turn_done" and event["turn_id"] == silent_id
             ] == [{"status": final}]
 
+        own_id = str(uuid4())
+        assert chat_request(owner, "POST", CHATS, 409, json={"id": own_id}) == {
+            "detail": "not_configured"
+        }
+        piece = add_piece(owner, "shirt")
+        settings_path = "/api/v1/users/me/chat-connections/own_key"
         chat_request(
             owner,
             "PUT",
-            "/api/v1/users/me/chat-connections/own_key",
+            settings_path,
             json={
-                "address": "https://models.example/v1",
+                "address": "https://models.example/own-key",
                 "model": "example",
                 "key": "nightly-test-key",
             },
         )
-        own_id = str(uuid4())
         chat_request(owner, "POST", CHATS, 201, json={"id": own_id})
-        _, _, own_turn = send("Hello", f"{CHATS}/{own_id}")
+        _, _, own_turn = send("what do I wear tomorrow?", f"{CHATS}/{own_id}")
+        own_events_path = f"{CHATS}/{own_id}/events"
+        page = wait_for_page(
+            owner,
+            own_events_path,
+            lambda page: (
+                page["latest_turn"]["id"] == own_turn["turn_id"]
+                and page["latest_turn"]["status"] not in ("queued", "running")
+            ),
+        )
+        assert finished(page, own_turn["turn_id"])
+        assert [event["kind"] for event in page["events"]] == [
+            "user_message",
+            "tool_call",
+            "tool_call",
+            "text",
+            "turn_done",
+        ]
+        assert piece["name"] in page["events"][-2]["payload"]["text"]
+        chat_request(
+            owner,
+            "PUT",
+            settings_path,
+            json={"address": "https://other.example/v1", "model": "example", "key": "test-key"},
+        )
+        chat_request(owner, "POST", CHATS, 201, json={"id": own_id})
+        _, _, changed_turn = send("Hello again", f"{CHATS}/{own_id}")
         failed = wait_for_page(
             owner,
-            f"{CHATS}/{own_id}/events",
-            lambda page: page["latest_turn"] == {"id": own_turn["turn_id"], "status": "failed"},
+            own_events_path,
+            lambda page: page["latest_turn"] == {"id": changed_turn["turn_id"], "status": "failed"},
         )
         assert failed["events"][-1]["payload"] == {"code": "not_configured"}
         assert [row["id"] for row in chat_request(owner, "GET", CHATS)] == [own_id, chat_id]
