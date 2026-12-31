@@ -31,6 +31,7 @@ data:
   # Use any OpenAI-compatible API (OpenAI, Ollama, LocalAI, etc.)
   AI_BASE_URL: "https://api.openai.com/v1"
   AI_ALLOWED_ADDRESSES: ""
+  NOTIFICATION_ALLOWED_ADDRESSES: ""
   AI_VISION_MODEL: "gpt-4o"
   AI_TEXT_MODEL: "gpt-4o"
   # AI_TIMEOUT defaults to 120 seconds; slow local models often need 300-600.

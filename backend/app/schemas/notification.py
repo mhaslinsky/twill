@@ -24,8 +24,6 @@ class NtfyConfig(BaseModel):
     @field_validator("server")
     @classmethod
     def validate_server(cls, v: str) -> str:
-        if not v.startswith("http://") and not v.startswith("https://"):
-            raise ValueError("Server URL must start with http:// or https://")
         if len(v) > 500:
             raise ValueError("Server URL must be 500 characters or fewer")
         return v.rstrip("/")
@@ -46,8 +44,6 @@ class MattermostConfig(BaseModel):
     @field_validator("webhook_url")
     @classmethod
     def validate_webhook(cls, v: str) -> str:
-        if not v.startswith("https://"):
-            raise ValueError("Webhook URL must use HTTPS")
         if "/hooks/" not in v:
             raise ValueError("Invalid Mattermost webhook URL format")
         return v

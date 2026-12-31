@@ -11,7 +11,7 @@ from app.config import Settings
 from app.models.chat_connection import ChatConnectionKind
 from app.services.chat_secrets import KeyUnavailable
 from app.services.pinned_ai import MAX_ADDRESS_LENGTH as MAX_ADDRESS_LENGTH
-from app.services.pinned_ai import InvalidAIReply, PinnedAIClient, models_url
+from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, models_url
 from app.services.pinned_ai import normalize_address as normalize_address
 
 AUTH_REQUIRED = {401, 403}
@@ -64,7 +64,7 @@ async def probe_connection(
             if private and settings.chat_harborwall_ca_file:
                 verify = ssl.create_default_context(cafile=settings.chat_harborwall_ca_file)
             target = models_url(url)
-            async with await PinnedAIClient.connect(
+            async with await PinnedClient.connect(
                 url, private=private, timeout=8, verify=verify
             ) as client:
                 response, address_ip = await client.probe_models(target)
@@ -92,7 +92,7 @@ async def probe_connection(
                 return ProbeResult(success, model not in models)
     except ValueError:
         return ProbeResult("address_not_allowed")
-    except InvalidAIReply:
+    except InvalidPinnedReply:
         return ProbeResult("invalid_models")
     except (TimeoutError, httpx.TimeoutException):
         return ProbeResult("timeout")

@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from datetime import UTC, date, datetime, time
 from email import message_from_bytes
 from email import policy as email_policy
@@ -13,7 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import JSON, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models.item import ClothingItem
 from app.models.notification import Notification, NotificationSettings, NotificationStatus
 from app.models.outfit import Outfit
@@ -21,6 +22,7 @@ from app.models.outfit_record import OutfitSuggestion
 from app.models.schedule import Schedule
 from app.schemas.notification import (
     EmailConfig,
+    ExpoPushConfig,
     MattermostConfig,
     NtfyConfig,
 )
@@ -28,6 +30,7 @@ from app.services import notification_providers
 from app.services.notification_providers import (
     EmailMessage,
     EmailProvider,
+    ExpoPushProvider,
     MattermostProvider,
     NotificationMessage,
     NtfyNotification,
@@ -38,6 +41,7 @@ from app.services.notification_providers import (
 )
 from app.services.notification_service import NotificationDispatcher, OutfitCard
 from app.workers.notifications import wash_reminder_message
+from tests.notification_helpers import mock_notification_posts
 
 BAD_EMAIL_ERROR = "Value error, An email address cannot have two periods in a row."
 
@@ -45,26 +49,136 @@ BAD_EMAIL_ERROR = "Value error, An email address cannot have two periods in a ro
 class TestNotificationSettings:
     """Tests for notification settings management."""
 
-    @pytest.mark.asyncio
-    async def test_create_ntfy_setting(self, client: AsyncClient, test_user, auth_headers):
-        """Test creating an ntfy notification setting."""
-        response = await client.post(
-            "/api/v1/notifications/settings",
-            json={
-                "channel": "ntfy",
-                "config": {
-                    "server": "https://ntfy.sh",
-                    "topic": "my-wardrobe-notifications",
-                },
-                "enabled": True,
-                "priority": 1,
-            },
-            headers=auth_headers,
+    @pytest.mark.parametrize("channel", ["ntfy", "mattermost"])
+    @pytest.mark.parametrize(
+        ("origin", "addresses", "outcome"),
+        [
+            ("https://192.168.1.20", ["192.168.1.20"], "refused"),
+            ("https://notify.example", ["192.168.1.20"], "refused"),
+            ("https://notify.example", ["93.184.215.14"], "redirect"),
+            ("https://notify.example", ["93.184.215.14"], "http error"),
+            ("http://notify.example:8080", ["192.168.1.20"], "sent"),
+            ("http://notify.example:8081", ["192.168.1.20"], "refused"),
+        ],
+    )
+    async def test_notification_address_policy(
+        self,
+        client,
+        test_user,
+        auth_headers,
+        db_session,
+        monkeypatch,
+        caplog,
+        channel,
+        origin,
+        addresses,
+        outcome,
+    ):
+        monkeypatch.setitem(
+            get_settings().__dict__, "notification_allowed_addresses", "http://notify.example:8080"
         )
-        assert response.status_code == 201
-        data = response.json()
-        assert data["channel"] == "ntfy"
-        assert data["enabled"] is True
+        base = httpx.URL(origin)
+        loop = asyncio.get_running_loop()
+        original_lookup = loop.getaddrinfo
+        calls = []
+
+        async def lookup(host, port, **kwargs):
+            if host == base.host:
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in addresses]
+            return await original_lookup(host, port, **kwargs)
+
+        async def peer(_transport, request):
+            calls.append((request.url.host, request.headers["host"]))
+            if outcome == "redirect" and len(calls) == 1:
+                return httpx.Response(
+                    307,
+                    headers={"Location": "https://192.168.1.20/redirect-marker"},
+                    text="private reply marker",
+                )
+            if outcome in {"redirect", "http error"}:
+                return httpx.Response(502, text="private reply marker")
+            return httpx.Response(
+                200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"")
+            )
+
+        monkeypatch.setattr(loop, "getaddrinfo", lookup)
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", peer)
+        config = (
+            {"server": origin, "topic": "test-topic", "token": "ntfy-token-marker"}
+            if channel == "ntfy"
+            else {"webhook_url": f"{origin}/hooks/webhook-marker"}
+        )
+        path = "/api/v1/notifications/settings"
+        saved = await client.post(
+            path, json={"channel": channel, "config": config}, headers=auth_headers
+        )
+        if outcome == "refused":
+            assert saved.status_code == 422
+            assert saved.json()["detail"]["error_code"] == "address_not_allowed"
+            setting = NotificationSettings(user_id=test_user.id, channel=channel, config=config)
+            db_session.add(setting)
+            await db_session.commit()
+            setting_id = setting.id
+            patched = await client.patch(
+                f"{path}/{setting_id}", json={"config": config}, headers=auth_headers
+            )
+            assert patched.status_code == 422
+        else:
+            assert saved.status_code == 201
+            setting_id = saved.json()["id"]
+        assert calls == []
+
+        tested = await client.post(f"{path}/{setting_id}/test", headers=auth_headers)
+        if outcome == "refused":
+            assert f"AddressNotAllowed address_not_allowed for {base.host}" in caplog.text
+        assert tested.status_code == (200 if outcome == "sent" else 400)
+        assert calls == ([] if outcome == "refused" else [(addresses[0], base.netloc.decode())])
+        if outcome in {"redirect", "http error"}:
+            assert str(307 if outcome == "redirect" else 502) in caplog.text
+            assert base.host in caplog.text
+        for secret in (
+            "private reply marker",
+            "redirect-marker",
+            "ntfy-token-marker",
+            "webhook-marker",
+        ):
+            assert secret not in tested.text + caplog.text
+        assert addresses[0] not in tested.text
+
+
+@pytest.mark.parametrize("outcome", ["redirect", "unregistered token"])
+async def test_expo_failure_keeps_only_the_known_ticket_code(monkeypatch, caplog, outcome):
+    requests = []
+    token = "ExponentPushToken[test-only]"
+
+    async def peer(_transport, request):
+        requests.append(request.url)
+        if outcome == "redirect":
+            return httpx.Response(
+                307, headers={"Location": "https://private.example/redirect-marker"}, text=token
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "status": "error",
+                    "message": token,
+                    "details": {"error": "DeviceNotRegistered"},
+                }
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", peer)
+    provider = ExpoPushProvider(ExpoPushConfig(push_token=token))
+    result = await provider.deliver(NotificationMessage(title="Test", body="Test"))
+    assert result["success"] is False
+    assert token not in str(result) + caplog.text
+    assert ("DeviceNotRegistered" in caplog.text) == (outcome == "unregistered token")
+    assert "redirect-marker" not in caplog.text
+    assert len(requests) == 1
+    assert result.get("error_code") == (
+        "DeviceNotRegistered" if outcome == "unregistered token" else None
+    )
 
 
 class TestSchedules:
@@ -551,7 +665,7 @@ class TestMattermostEscaping:
             MattermostConfig(webhook_url="https://chat.example.com/hooks/abc")
         )
 
-        with patch.object(httpx.AsyncClient, "post", post):
+        with mock_notification_posts(post):
             await provider.deliver(build())
 
         payload = post.call_args.kwargs["json"]
@@ -578,8 +692,8 @@ class TestNtfyHeaders:
         monkeypatch.setattr(
             notification_providers,
             "get_settings",
-            lambda: SimpleNamespace(
-                ntfy_server="https://ntfy.example.com/", ntfy_token="operator-token"
+            lambda: Settings(
+                _env_file=None, ntfy_server="https://ntfy.example.com/", ntfy_token="operator-token"
             ),
         )
         post = AsyncMock(
@@ -589,7 +703,7 @@ class TestNtfyHeaders:
         )
         provider = NtfyProvider(NtfyConfig(server=server, topic="topic-1", token=channel_token))
 
-        with patch.object(httpx.AsyncClient, "post", post):
+        with mock_notification_posts(post):
             await provider.send(NtfyNotification(topic="t", title="T", message="m"))
 
         assert post.call_args.kwargs["headers"].get("Authorization") == expected
@@ -783,7 +897,7 @@ class TestDispatcherDelivery:
         email_send = AsyncMock(return_value={"success": True})
 
         with (
-            patch.object(httpx.AsyncClient, "post", post),
+            mock_notification_posts(post),
             patch.object(EmailProvider, "send", email_send),
         ):
             await NotificationDispatcher(db_session).send_suggestion_notification(
@@ -826,7 +940,7 @@ class TestDispatcherDelivery:
         email_send = AsyncMock(return_value={"success": True})
 
         with (
-            patch.object(httpx.AsyncClient, "post", post),
+            mock_notification_posts(post),
             patch.object(EmailProvider, "send", email_send),
         ):
             results = await NotificationDispatcher(db_session).send_suggestion_notification(
@@ -839,7 +953,7 @@ class TestDispatcherDelivery:
                 NotificationStatus.failed,
                 BAD_EMAIL_ERROR,
             ),
-            ("mattermost", NotificationStatus.failed, "HTTP 500: down"),
+            ("mattermost", NotificationStatus.failed, "HTTP 500"),
             ("ntfy", NotificationStatus.sent, None),
         ]
         assert [c.args[0] for c in post.call_args_list] == [
@@ -868,7 +982,7 @@ class TestDispatcherDelivery:
                 BAD_EMAIL_ERROR,
                 False,
             ),
-            ("mattermost", NotificationStatus.failed, "HTTP 500: down", False),
+            ("mattermost", NotificationStatus.failed, "HTTP 500", False),
             ("ntfy", NotificationStatus.sent, None, True),
         }
 
@@ -879,16 +993,16 @@ class TestDispatcherDelivery:
             (
                 ["mattermost", "ntfy"],
                 {
-                    ("mattermost", NotificationStatus.retrying, "HTTP 500: down", 1),
-                    ("ntfy", NotificationStatus.failed, "HTTP 500: down", 0),
+                    ("mattermost", NotificationStatus.retrying, "HTTP 500", 1),
+                    ("ntfy", NotificationStatus.failed, "HTTP 500", 0),
                 },
             ),
             (
                 ["email", "mattermost", "ntfy"],
                 {
                     ("email", NotificationStatus.failed, BAD_EMAIL_ERROR, 0),
-                    ("mattermost", NotificationStatus.retrying, "HTTP 500: down", 1),
-                    ("ntfy", NotificationStatus.failed, "HTTP 500: down", 0),
+                    ("mattermost", NotificationStatus.retrying, "HTTP 500", 1),
+                    ("ntfy", NotificationStatus.failed, "HTTP 500", 0),
                 },
             ),
             (["email"], {("email", NotificationStatus.failed, BAD_EMAIL_ERROR, 0)}),
@@ -915,7 +1029,7 @@ class TestDispatcherDelivery:
         )
         await db_session.commit()
 
-        with patch.object(httpx.AsyncClient, "post", self._post(failing={webhook, ntfy_url})):
+        with mock_notification_posts(self._post(failing={webhook, ntfy_url})):
             await NotificationDispatcher(db_session).send_suggestion_notification(
                 test_user.id, suggestion.id
             )
@@ -994,7 +1108,7 @@ class TestDispatcherDelivery:
         notification = await self._retrying_mattermost(db_session, test_user, suggestion)
         post = self._post(failing=set())
 
-        with patch.object(httpx.AsyncClient, "post", post):
+        with mock_notification_posts(post):
             result = await NotificationDispatcher(db_session).retry_notification(notification)
 
         assert result.status == NotificationStatus.sent
@@ -1044,9 +1158,7 @@ class TestDispatcherDelivery:
             return await deliver(url, **kwargs)
 
         with (
-            patch.object(
-                httpx.AsyncClient, "post", AsyncMock(side_effect=post_while_the_user_decides)
-            ),
+            mock_notification_posts(AsyncMock(side_effect=post_while_the_user_decides)),
             patch("app.services.notification_service.datetime") as clock,
         ):
             clock.now.return_value = DELIVERED_AT

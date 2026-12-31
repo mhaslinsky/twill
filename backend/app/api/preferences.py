@@ -35,12 +35,12 @@ from app.services.outfit_regroup_service import (
     apply_regroup,
 )
 from app.services.pinned_ai import (
-    AIAddressNotAllowed,
-    InvalidAIAddress,
-    InvalidAIReply,
-    PinnedAIClient,
+    AddressNotAllowed,
+    InvalidAddress,
+    InvalidPinnedReply,
+    PinnedClient,
+    checked_address,
     models_url,
-    personal_ai_address,
     tags_url,
 )
 from app.services.preference_service import PreferenceService
@@ -144,8 +144,8 @@ async def update_preferences(
     allowed_addresses = get_settings().ai_allowed_addresses
     for endpoint in data.ai_endpoints or ():
         try:
-            personal_ai_address(endpoint.url, allowed_addresses)
-        except (InvalidAIAddress, AIAddressNotAllowed) as error:
+            checked_address(endpoint.url, allowed_addresses)
+        except (InvalidAddress, AddressNotAllowed) as error:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"error_code": error.code}
             ) from None
@@ -268,9 +268,9 @@ async def test_ai_endpoint(
     if not isinstance(address, str):
         return {"status": "error", "error": "invalid_address"}
     try:
-        url, private = personal_ai_address(address, get_settings().ai_allowed_addresses)
+        url, private = checked_address(address, get_settings().ai_allowed_addresses)
         async with asyncio.timeout(10):
-            async with await PinnedAIClient.connect(url, private=private, timeout=5) as client:
+            async with await PinnedClient.connect(url, private=private, timeout=5) as client:
                 response = await client.get(models_url(url), read_error_body=False)
                 collection, field = "data", "id"
                 tags = tags_url(url)
@@ -285,11 +285,11 @@ async def test_ai_endpoint(
                     for model in models
                 ):
                     return {"status": "error", "error": "invalid_models"}
-    except (InvalidAIAddress, AIAddressNotAllowed) as error:
+    except (InvalidAddress, AddressNotAllowed) as error:
         return {"status": "error", "error": error.code}
     except (TimeoutError, httpx.TimeoutException):
         return {"status": "error", "error": "timeout"}
-    except (InvalidAIReply, ValueError, KeyError, TypeError, RecursionError):
+    except (InvalidPinnedReply, ValueError, KeyError, TypeError, RecursionError):
         return {"status": "error", "error": "invalid_models"}
     except (httpx.HTTPError, OSError):
         return {"status": "error", "error": "connection_failed"}

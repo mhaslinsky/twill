@@ -3,6 +3,7 @@ from datetime import time
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, select
@@ -26,8 +27,15 @@ from app.schemas.notification import (
     TestNotificationResponse,
 )
 from app.services.learning_service import LearningService
-from app.services.notification_providers import channel_config_error
+from app.services.notification_providers import (
+    EXPO_DEVICE_NOT_REGISTERED,
+    EXPO_DEVICE_NOT_REGISTERED_MESSAGE,
+    NOTIFICATION_ADDRESS_REFUSED,
+    channel_config_error,
+    validate_notification_address,
+)
 from app.services.notification_service import NotificationService
+from app.services.pinned_ai import AddressNotAllowed, InvalidAddress
 from app.services.suggestion_cache import clear_suggestions
 from app.services.wear_service import wear_http
 from app.utils.auth import get_current_user
@@ -46,6 +54,17 @@ def _setting_response(setting: NotificationSettings) -> NotificationSettingsResp
 def _parse_local_time(time_str: str) -> time:
     hours, minutes = map(int, time_str.split(":"))
     return time(hours, minutes)
+
+
+async def _validate_channel_config(channel: str, config: dict) -> None:
+    if error := channel_config_error(channel, config):
+        raise HTTPException(status_code=400, detail=error)
+    try:
+        await validate_notification_address(channel, config)
+    except (InvalidAddress, AddressNotAllowed) as error:
+        raise HTTPException(status_code=422, detail={"error_code": error.code}) from None
+    except httpx.RequestError:
+        raise HTTPException(status_code=422, detail={"error_code": "connection_failed"}) from None
 
 
 @router.get("/defaults/ntfy")
@@ -79,8 +98,7 @@ async def create_notification_setting(
     current_user: Annotated[User, Depends(get_current_user)],
     db: DbSession,
 ):
-    if error := channel_config_error(data.channel, data.config):
-        raise HTTPException(status_code=400, detail=error)
+    await _validate_channel_config(data.channel, data.config)
 
     service = NotificationService(db)
     try:
@@ -125,8 +143,7 @@ async def update_notification_setting(
         if not existing:
             raise HTTPException(status_code=404, detail="Setting not found")
 
-        if error := channel_config_error(existing.channel, data.config):
-            raise HTTPException(status_code=400, detail=error)
+        await _validate_channel_config(existing.channel, data.config)
 
     setting = await service.update_setting(
         setting_id=setting_id,
@@ -169,6 +186,18 @@ async def test_notification_setting(
         raise HTTPException(status_code=400, detail=error)
     success, message = await service.test_setting(setting)
     if not success:
+        if setting.channel != NotificationChannel.email and message == NOTIFICATION_ADDRESS_REFUSED:
+            raise HTTPException(
+                status_code=400, detail={"error_code": AddressNotAllowed.code, "message": message}
+            )
+        if (
+            setting.channel == NotificationChannel.expo_push
+            and message == EXPO_DEVICE_NOT_REGISTERED_MESSAGE
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": EXPO_DEVICE_NOT_REGISTERED, "message": message},
+            )
         raise HTTPException(status_code=400, detail=message)
     return TestNotificationResponse(success=True, message=message)
 
