@@ -573,9 +573,11 @@ optional key. Choose **Save**, then **Test** to check the saved settings.
 The key field clears after saving and the saved key is never shown. Changing
 the address clears the saved key unless you enter a replacement.
 
-**Remove key** keeps the address and model. **Remove all** removes the entire
-connection. If the service shares its model list publicly, the test can check
-the address without checking the key. It also reports a missing model.
+When a key is saved, **Remove key** keeps the address and model. **Remove all**
+removes the entire connection. If a save fails, the fields stay filled so you
+can correct the reported problem and try again. If the service shares its model
+list publicly, the test can check the address without checking the key. It also
+reports a missing model.
 
 ### Chat connections through the API
 

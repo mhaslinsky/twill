@@ -328,7 +328,6 @@
     "removeAll": "Tout supprimer",
     "loading": "Chargement",
     "retry": "Réessayer",
-    "failed": "Échec de l’action",
     "keyStatus": {
       "saved": "Clé enregistrée",
       "no_key": "Aucune clé enregistrée",
@@ -345,6 +344,17 @@
       "no_key": "Aucune clé enregistrée",
       "enter_key_again": "Saisissez à nouveau votre clé"
     },
-    "modelMissing": "Modèle introuvable"
+    "modelMissing": "Modèle introuvable",
+    "errors": {
+      "load": "Échec de l’action",
+      "save": "Enregistrement impossible",
+      "test": "Test impossible",
+      "remove": "Suppression impossible",
+      "invalid_address": "Utilisez une adresse HTTPS",
+      "invalid_model": "Saisissez un modèle valide",
+      "invalid_key": "Saisissez une clé valide",
+      "key_storage_unavailable": "Ce serveur ne peut pas encore enregistrer de clés",
+      "connection_changed": "Modifié ailleurs. Rechargez."
+    }
   }
 }

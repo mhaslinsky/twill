@@ -328,7 +328,6 @@
     "removeAll": "全部移除",
     "loading": "載入中",
     "retry": "重試",
-    "failed": "操作失敗",
     "keyStatus": {
       "saved": "金鑰已儲存",
       "no_key": "未儲存金鑰",
@@ -345,6 +344,17 @@
       "no_key": "未儲存金鑰",
       "enter_key_again": "請重新輸入金鑰"
     },
-    "modelMissing": "找不到模型"
+    "modelMissing": "找不到模型",
+    "errors": {
+      "load": "操作失敗",
+      "save": "無法儲存",
+      "test": "無法測試",
+      "remove": "無法移除",
+      "invalid_address": "請使用 HTTPS 位址",
+      "invalid_model": "請輸入有效的模型",
+      "invalid_key": "請輸入有效的金鑰",
+      "key_storage_unavailable": "此伺服器目前無法儲存金鑰",
+      "connection_changed": "已在其他位置變更。請重新載入。"
+    }
   }
 }

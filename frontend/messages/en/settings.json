@@ -328,7 +328,6 @@
     "removeAll": "Remove all",
     "loading": "Loading",
     "retry": "Retry",
-    "failed": "Action failed",
     "keyStatus": {
       "saved": "Key saved",
       "no_key": "No key saved",
@@ -345,6 +344,17 @@
       "no_key": "No key saved",
       "enter_key_again": "Enter your key again"
     },
-    "modelMissing": "Model not found"
+    "modelMissing": "Model not found",
+    "errors": {
+      "load": "Action failed",
+      "save": "Couldn't save",
+      "test": "Couldn't test",
+      "remove": "Couldn't remove",
+      "invalid_address": "Use an https address",
+      "invalid_model": "Enter a valid model",
+      "invalid_key": "Enter a valid key",
+      "key_storage_unavailable": "Keys can't be saved on this server yet",
+      "connection_changed": "Changed elsewhere. Reload."
+    }
   }
 }

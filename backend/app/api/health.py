@@ -63,11 +63,12 @@ async def readiness_check(db: DbSession) -> dict[str, Any]:
 
 @router.get("/health/features")
 async def feature_check() -> dict[str, Any]:
+    settings = get_settings()
     features: dict[str, Any] = {
-        "chat": get_settings().chat_enabled,
         "photo_redraw": photo_redraw_enabled(),
-        "max_upload_size_mb": get_settings().max_upload_size_mb,
-        "max_bulk_upload_count": get_settings().max_bulk_upload_count,
+        "chat": settings.chat_enabled,
+        "max_upload_size_mb": settings.max_upload_size_mb,
+        "max_bulk_upload_count": settings.max_bulk_upload_count,
     }
     try:
         get_provider()

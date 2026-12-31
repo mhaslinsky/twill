@@ -328,7 +328,6 @@
     "removeAll": "모두 제거",
     "loading": "불러오는 중",
     "retry": "다시 시도",
-    "failed": "작업에 실패했습니다",
     "keyStatus": {
       "saved": "키가 저장됨",
       "no_key": "저장된 키 없음",
@@ -345,6 +344,17 @@
       "no_key": "저장된 키 없음",
       "enter_key_again": "키를 다시 입력하세요"
     },
-    "modelMissing": "모델을 찾을 수 없습니다"
+    "modelMissing": "모델을 찾을 수 없습니다",
+    "errors": {
+      "load": "작업에 실패했습니다",
+      "save": "저장하지 못했습니다",
+      "test": "테스트하지 못했습니다",
+      "remove": "제거하지 못했습니다",
+      "invalid_address": "HTTPS 주소를 사용하세요",
+      "invalid_model": "올바른 모델을 입력하세요",
+      "invalid_key": "올바른 키를 입력하세요",
+      "key_storage_unavailable": "이 서버에는 아직 키를 저장할 수 없습니다",
+      "connection_changed": "다른 곳에서 변경되었습니다. 다시 불러오세요."
+    }
   }
 }

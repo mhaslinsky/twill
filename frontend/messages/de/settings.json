@@ -328,7 +328,6 @@
     "removeAll": "Alles entfernen",
     "loading": "Wird geladen",
     "retry": "Erneut versuchen",
-    "failed": "Aktion fehlgeschlagen",
     "keyStatus": {
       "saved": "Schlüssel gespeichert",
       "no_key": "Kein Schlüssel gespeichert",
@@ -345,6 +344,17 @@
       "no_key": "Kein Schlüssel gespeichert",
       "enter_key_again": "Schlüssel erneut eingeben"
     },
-    "modelMissing": "Modell nicht gefunden"
+    "modelMissing": "Modell nicht gefunden",
+    "errors": {
+      "load": "Aktion fehlgeschlagen",
+      "save": "Speichern fehlgeschlagen",
+      "test": "Test fehlgeschlagen",
+      "remove": "Entfernen fehlgeschlagen",
+      "invalid_address": "HTTPS-Adresse verwenden",
+      "invalid_model": "Gültiges Modell eingeben",
+      "invalid_key": "Gültigen Schlüssel eingeben",
+      "key_storage_unavailable": "Schlüssel können auf diesem Server noch nicht gespeichert werden",
+      "connection_changed": "Anderswo geändert. Neu laden."
+    }
   }
 }

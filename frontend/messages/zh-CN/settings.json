@@ -328,7 +328,6 @@
     "removeAll": "全部移除",
     "loading": "加载中",
     "retry": "重试",
-    "failed": "操作失败",
     "keyStatus": {
       "saved": "密钥已保存",
       "no_key": "未保存密钥",
@@ -345,6 +344,17 @@
       "no_key": "未保存密钥",
       "enter_key_again": "请重新输入密钥"
     },
-    "modelMissing": "未找到模型"
+    "modelMissing": "未找到模型",
+    "errors": {
+      "load": "操作失败",
+      "save": "无法保存",
+      "test": "无法测试",
+      "remove": "无法移除",
+      "invalid_address": "请使用 HTTPS 地址",
+      "invalid_model": "请输入有效的模型",
+      "invalid_key": "请输入有效的密钥",
+      "key_storage_unavailable": "此服务器暂时无法保存密钥",
+      "connection_changed": "已在其他位置更改。请重新加载。"
+    }
   }
 }

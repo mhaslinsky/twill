@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ChatSettings } from '@/components/settings/chat-settings';
+import { ApiError } from '@/lib/api';
 
 const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
-vi.mock('@/lib/api', () => ({ api: client }));
+vi.mock('@/lib/api', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: client }));
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 
 const connection = { kind: 'own_key', address: 'https://example.com/v1', model: 'model', key_status: 'saved', test_status: null, model_missing: null };
@@ -36,9 +37,9 @@ it('clears the key after saving and never fills it from the saved connection', a
 });
 
 it('keeps the entered values after a failed save', async () => {
-  client.put.mockRejectedValue(new Error('failed'));
+  client.put.mockRejectedValue(new ApiError('invalid_address', 422, { detail: 'invalid_address' }));
   await enterConnection();
-  await screen.findByRole('alert');
+  expect(await screen.findByRole('alert')).toHaveTextContent('errors.invalid_address');
   expect(screen.getByLabelText('address')).toHaveValue(connection.address);
   expect(screen.getByLabelText('model')).toHaveValue(connection.model);
   expect(screen.getByLabelText('key')).toHaveValue('private-key');
