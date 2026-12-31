@@ -1,9 +1,21 @@
 import logging
 from collections.abc import Iterator, Mapping
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Text, event, func, inspect, select, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Text,
+    event,
+    func,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
@@ -38,6 +50,21 @@ class OutfitPreview(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     usage: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class PreviewRequest(Base):
+    __tablename__ = "preview_requests"
+    __table_args__ = (CheckConstraint("status IN ('running', 'ready', 'failed', 'refused')"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    outfit_id: Mapped[UUID] = mapped_column(ForeignKey("outfits.id", ondelete="CASCADE"))
+    original_outfit_id: Mapped[UUID | None] = mapped_column()
+    status: Mapped[Literal["running", "ready", "failed", "refused"]] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PreviewFeedback(Base):

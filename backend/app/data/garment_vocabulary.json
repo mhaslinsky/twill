@@ -59,6 +59,14 @@
   "fits": ["slim", "regular", "relaxed", "oversized", "tailored", "cropped"],
   "leg_lengths": ["short", "cropped", "full"],
   "sock_heights": ["no-show", "ankle", "crew", "long"],
+  "exercise": {
+    "occasions": ["gym", "running", "sport", "sporty"],
+    "alternatives": [
+      {"unsuitable": ["jeans", "chinos", "trousers", "skirt", "dress", "overalls", "suit"], "suitable": ["leggings", "joggers", "sweatpants", "shorts"]},
+      {"unsuitable": ["boots", "heels", "flats", "shoes", "sandals"], "suitable": ["sneakers"]}
+    ],
+    "optional_unsuitable": ["belt", "bag"]
+  },
   "occasions": [
     {"value": "casual", "formality": ["very-casual", "casual", "smart-casual"]},
     {"value": "office", "formality": ["smart-casual", "business-casual", "formal"]},

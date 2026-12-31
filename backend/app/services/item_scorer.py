@@ -8,13 +8,18 @@ from app.models.item import ClothingItem
 from app.models.preference import UserPreference
 from app.services.color_preferences import avoid_colors_on, is_liked, item_colors
 from app.services.weather_service import WeatherData
-from app.utils.clothing import ITEM_ROLE
+from app.utils.clothing import ITEM_ROLE, OVER_LAYER_SUBTYPES
 from app.utils.garment_vocabulary import (
+    EXERCISE_ALTERNATIVES,
+    EXERCISE_OCCASIONS,
+    EXERCISE_OPTIONAL_UNSUITABLE,
     FORMALITY,
     NEAR_FACE_TYPES,
+    NEEDS_BASE_TOP_TYPES,
     OCCASION_FORMALITY,
     is_suggestion_type,
 )
+from app.utils.piece_rules import WITH, PieceRule
 from app.utils.preference_defaults import DEFAULT_PREFER_UNDERUSED_ITEMS
 from app.utils.scales import (
     DEFAULT_AVOID_REPEAT_DAYS,
@@ -435,8 +440,12 @@ def _ensure_role_diversity(
     tail = scored[top_n:]
 
     promoted: list[ScoredItem] = []
+    # Making room for one role must not push out the few pieces of another.
+    keep_ids = {s.item.id for s in head if s.item.id in mandatory}
     for role in ESSENTIAL_ROLES:
-        missing = min_per_role - sum(1 for s in head if _role_of(s) == role)
+        in_head = [s.item.id for s in head if _role_of(s) == role][:min_per_role]
+        keep_ids.update(in_head)
+        missing = min_per_role - len(in_head)
         if missing > 0:
             promoted.extend([s for s in tail if _role_of(s) == role][:missing])
 
@@ -444,13 +453,13 @@ def _ensure_role_diversity(
         return scored
 
     promoted_ids = {s.item.id for s in promoted}
-    keep = [s for s in head if s.item.id in mandatory]
-    keep_ids = {s.item.id for s in keep}
     # head is already score-ordered, so taking the front of it drops the weakest entries.
-    room = max(top_n - len(keep) - len(promoted), 0)
+    room = max(top_n - len(keep_ids) - len(promoted), 0)
     filler = [s for s in head if s.item.id not in keep_ids and s.item.id not in promoted_ids][:room]
 
-    new_head = keep + filler + promoted
+    kept_ids = keep_ids | {s.item.id for s in filler}
+    # Equal scores keep their order, because the model prefers pieces near the top.
+    new_head = [s for s in head if s.item.id in kept_ids] + promoted
     new_head.sort(key=lambda s: (s.item.id in mandatory, s.score), reverse=True)
     new_head_ids = {s.item.id for s in new_head}
     return new_head + [s for s in scored if s.item.id not in new_head_ids]
@@ -471,6 +480,46 @@ def _pair_bonus(
     top_ids = {i.id for i in top_items}
     count = sum(1 for p in partners if p in top_ids)
     return min(0.15, count * 0.05)
+
+
+def exercise_candidates(
+    items: list[ClothingItem],
+    occasion: str,
+    mandatory_item_ids: set[UUID],
+    rules: list[PieceRule],
+) -> list[ClothingItem]:
+    if occasion.strip().lower() not in EXERCISE_OCCASIONS:
+        return items
+
+    types = {(item.type or "").strip().lower() for item in items}
+    unsuitable = set(EXERCISE_OPTIONAL_UNSUITABLE)
+    for excluded, suitable in EXERCISE_ALTERNATIVES:
+        if types & suitable:
+            unsuitable.update(excluded)
+
+    protected = set(mandatory_item_ids)
+    if not any(
+        ITEM_ROLE.get((item.type or "").strip().lower()) == "base_top"
+        and (item.type or "").strip().lower() not in NEEDS_BASE_TOP_TYPES
+        and (item.subtype or "").strip().lower() not in OVER_LAYER_SUBTYPES
+        for item in items
+    ):
+        protected.update(
+            item.id
+            for item in items
+            if ITEM_ROLE.get((item.type or "").strip().lower()) == "full_body"
+        )
+    item_ids = {item.id for item in items}
+    for rule in rules:
+        if rule.kind == WITH and rule.asked_by in item_ids:
+            protected.add(rule.asked_by)
+            protected.update(item.id for item in items if rule.covers(item.id, item.type))
+
+    return [
+        item
+        for item in items
+        if item.id in protected or (item.type or "").strip().lower() not in unsuitable
+    ]
 
 
 def score_items(

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Plus } from 'lucide-react';
+import { Plus, Shirt } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { DayPicture } from '@/components/look/month/day-picture';
 import { picturePieces } from '@/components/look/month/month-data';
@@ -10,7 +10,6 @@ import type { Outfit } from '@/lib/hooks/use-outfits';
 import type { WearEntry } from '@/lib/hooks/use-wears';
 import { selectedOutfitPicture } from '@/lib/selected-outfit-picture';
 import { cn } from '@/lib/utils';
-import silhouettes from './silhouettes.json';
 
 // A narrow phone drops the oldest days, so that every day stays 44 px wide.
 const ROOM: Record<number, string> = { [-6]: 'max-[395px]:hidden', [-5]: 'max-[351px]:hidden' };
@@ -19,15 +18,6 @@ export function shiftDay(date: string, offset: number) {
   const parsed = new Date(`${date}T12:00:00Z`);
   parsed.setUTCDate(parsed.getUTCDate() + offset);
   return parsed.toISOString().slice(0, 10);
-}
-
-function Silhouette({ className }: { className: string }) {
-  const [shape] = silhouettes.masculine;
-  return (
-    <svg viewBox={`0 0 ${shape.box[0]} ${shape.box[1]}`} aria-hidden="true" className={cn('h-full w-full fill-current', className)}>
-      <path d={shape.path} />
-    </svg>
-  );
 }
 
 /** The outfit's picture, else its main pieces; null when there is nothing to draw. */
@@ -73,7 +63,7 @@ export function WeekStrip({ today, wears, ahead }: {
                   <Plus aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
                 ) : (
                   <>
-                    <Silhouette className={offset === 0 ? 'text-foreground' : 'text-muted-foreground opacity-60'} />
+                    <Shirt aria-hidden="true" className={cn('h-full w-full', offset === 0 ? 'text-foreground' : 'text-muted-foreground opacity-60')} />
                     {offset > 0 && <Plus aria-hidden="true" className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-background text-foreground" />}
                   </>
                 ))}

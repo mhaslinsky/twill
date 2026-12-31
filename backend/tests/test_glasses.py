@@ -195,7 +195,9 @@ def test_large_mixed_wardrobe_reserves_accessory_minimum_for_belts():
         scoring_item(type="glasses", wear_count=0)
         for _index in range(MIN_CANDIDATES_PER_ESSENTIAL_ROLE)
     ]
-    wardrobe = tops + belts + glasses
+    # The only jeans are the last piece above the cut.
+    jeans = scoring_item(type="jeans", wear_count=0)
+    wardrobe = [*tops[: TOP_N - 1], jeans, *tops[TOP_N - 1 :], *belts, *glasses]
     assert len({item.id for item in wardrobe}) == len(wardrobe) > TOP_N
     preferences = UserPreference(color_avoid=["orange"], prefer_underused_items=False)
     scored = score_items(
@@ -204,7 +206,7 @@ def test_large_mixed_wardrobe_reserves_accessory_minimum_for_belts():
     selected = {entry.item.id for entry in scored}
     assert len(selected) == TOP_N
     assert selected.isdisjoint(item.id for item in glasses)
-    assert {item.id for item in belts} <= selected
+    assert {jeans.id, *(item.id for item in belts)} <= selected
     assert sum(ITEM_ROLE[entry.item.type] == "accessory" for entry in scored) == len(belts)
     assert all(
         entry.preference_score < 1
