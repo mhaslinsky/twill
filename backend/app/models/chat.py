@@ -54,9 +54,13 @@ def allowed(column: str, values: type[StrEnum]) -> CheckConstraint:
 
 class Chat(Base):
     __tablename__ = "chats"
-    __table_args__ = (allowed("connection_kind", ConnectionKind),)
+    __table_args__ = (
+        allowed("connection_kind", ConnectionKind),
+        UniqueConstraint("user_id", "client_id", name="uq_chats_user_client_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    client_id: Mapped[UUID]
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     connection_kind: Mapped[str] = mapped_column(Text)
     connection_address: Mapped[str | None] = mapped_column(Text)

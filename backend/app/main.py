@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import database
 from app.api.chat_connections import CHAT_CONNECTIONS_PATH
+from app.api.chats import CHATS_PATH
 from app.api.router import api_router
 from app.config import Settings, get_settings
 from app.database import engine
@@ -98,14 +99,14 @@ app.include_router(api_router, prefix=API_PREFIX)
 
 
 class ChatConnectionMiddleware:
-    def __init__(self, app: ASGIApp, prefix: str):
+    def __init__(self, app: ASGIApp, prefixes: tuple[str, ...]):
         self.app = app
-        self.prefix = prefix
+        self.prefixes = prefixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or (
-            path != self.prefix and not path.startswith(self.prefix + "/")
+        if scope["type"] != "http" or not any(
+            path == prefix or path.startswith(prefix + "/") for prefix in self.prefixes
         ):
             await self.app(scope, receive, send)
             return
@@ -127,15 +128,21 @@ class ChatConnectionMiddleware:
         try:
             await self.app(scope, receive, send_no_store)
         except Exception as error:
-            logger.error("Chat connection request failed (%s)", type(error).__name__)
+            logger.error("Chat request failed (%s)", type(error).__name__)
             if started:
-                raise RuntimeError("Chat connection response failed") from None
-            await JSONResponse({"detail": "connection_request_failed"}, status_code=500)(
-                scope, receive, send_no_store
+                raise RuntimeError("Chat response failed") from None
+            detail = (
+                "chat_request_failed"
+                if path.startswith(API_PREFIX + CHATS_PATH)
+                else "connection_request_failed"
             )
+            await JSONResponse({"detail": detail}, status_code=500)(scope, receive, send_no_store)
 
 
-app.add_middleware(ChatConnectionMiddleware, prefix=API_PREFIX + CHAT_CONNECTIONS_PATH)
+app.add_middleware(
+    ChatConnectionMiddleware,
+    prefixes=(API_PREFIX + CHAT_CONNECTIONS_PATH, API_PREFIX + CHATS_PATH),
+)
 
 
 # Global exception handlers
