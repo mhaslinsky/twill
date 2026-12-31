@@ -36,8 +36,8 @@ from app.services.suggestion_service import (
 from app.services.trip_service import DestinationNotFound, TripService, TripWeather
 from app.services.wear_list_service import WearListService
 from app.services.wear_service import AlreadyThis, WearService
-from app.utils.clothing import repair_top_layers, worn_parts
-from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS
+from app.utils.clothing import deduplicate_by_body_slot, repair_top_layers, worn_parts
+from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, is_suggestion_type
 from app.utils.item_search import GROUPS
 from app.utils.piece_rules import NEVER, WITH
 from app.utils.timezone import get_user_today
@@ -398,6 +398,10 @@ class Lookups:
                 return OfferRefused("piece_unavailable", unavailable_ids)
             item_types = {item.id: (item.type or "").strip().lower() for item in items}
             item_subtypes = {item.id: (item.subtype or "").lower() for item in items}
+            if any(not is_suggestion_type(item.type) for item in items) or len(
+                deduplicate_by_body_slot(args.piece_ids, item_types)
+            ) != len(args.piece_ids):
+                return OfferRefused("incomplete_outfit", args.piece_ids)
             upper_ids = {
                 item_id
                 for item_id in args.piece_ids

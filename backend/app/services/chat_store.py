@@ -373,7 +373,15 @@ class ChatStore:
                 .join(ChatTurn)
                 .where(
                     ChatTurn.chat_id == ref.chat_id,
-                    (ChatTurn.status == TurnStatus.FINISHED) | (ChatTurn.id == ref.turn_id),
+                    (ChatTurn.status == TurnStatus.FINISHED)
+                    | (ChatTurn.id == ref.turn_id)
+                    | (
+                        (ChatTurn.status == TurnStatus.STOPPED)
+                        & ChatEvent.kind.in_((EventKind.USER_MESSAGE, EventKind.CARD))
+                        & ChatTurn.id.in_(
+                            select(ChatEvent.turn_id).where(ChatEvent.kind == EventKind.CARD)
+                        )
+                    ),
                     ChatEvent.kind.in_((EventKind.TEXT, EventKind.USER_MESSAGE, EventKind.CARD)),
                 )
                 .order_by(ChatEvent.id)

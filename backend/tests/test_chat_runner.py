@@ -94,6 +94,14 @@ async def another_user(db):
         ("sweater_over_shirt", None),
         ("overshirt_over_tee", None),
         ("shirt_with_suit", None),
+        ("suit_and_jeans", "incomplete_outfit"),
+        ("dress_and_jeans", "incomplete_outfit"),
+        ("jeans_and_shorts", "incomplete_outfit"),
+        ("sneakers_and_boots", "incomplete_outfit"),
+        ("underwear", "incomplete_outfit"),
+        ("glasses", "incomplete_outfit"),
+        ("robe", "incomplete_outfit"),
+        ("dress_and_tights", None),
         ("top_only", "incomplete_outfit"),
         ("avoid", "avoided_color"),
         ("indoor", "indoor_only"),
@@ -152,6 +160,30 @@ async def test_chat_refuses_ineligible_outfit_offers(
     elif case == "shirt_with_suit":
         suit = (await wardrobe(db_session, test_user.id, "suit"))["suit"]
         offered = [extra, suit]
+    elif case in {
+        "suit_and_jeans",
+        "dress_and_jeans",
+        "jeans_and_shorts",
+        "sneakers_and_boots",
+        "underwear",
+        "glasses",
+        "robe",
+        "dress_and_tights",
+    }:
+        kinds = {
+            "suit_and_jeans": ("shirt", "suit", "jeans"),
+            "dress_and_jeans": ("dress", "jeans"),
+            "jeans_and_shorts": ("t-shirt", "jeans", "shorts"),
+            "sneakers_and_boots": ("t-shirt", "jeans", "sneakers", "boots"),
+            "underwear": ("t-shirt", "jeans", "underwear"),
+            "glasses": ("t-shirt", "jeans", "glasses"),
+            "robe": ("t-shirt", "jeans", "robe"),
+            "dress_and_tights": ("dress", "tights"),
+        }[case]
+        existing = {piece.type: piece for piece in (shirt, jeans, extra)}
+        missing = [kind for kind in kinds if kind not in existing]
+        existing.update(await wardrobe(db_session, test_user.id, *missing))
+        offered = [existing[kind] for kind in kinds]
     elif case == "top_only":
         offered.pop()
     elif case == "avoid":
@@ -750,7 +782,10 @@ async def test_retry_runs_the_message_once(chat_lane):
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
 
 
-async def test_chat_remembers_offered_card_on_the_next_turn(chat_lane, db_session, test_user):
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_chat_remembers_offered_card_on_the_next_turn(
+    chat_lane, db_session, test_user, monkeypatch, stopped
+):
     runner, connection, user_id, chat_id = chat_lane
     pieces = await wardrobe(db_session, user_id, "t-shirt", "jeans")
     ids = [str(item.id) for item in pieces.values()]
@@ -758,13 +793,27 @@ async def test_chat_remembers_offered_card_on_the_next_turn(chat_lane, db_sessio
     connection.events = (
         lookup("offer", "offer_outfit", day=day, piece_ids=ids, name="A look", reason="Today"),
     )
+    if stopped:
+        run = connection.run
+
+        async def stop_after_card(context, tools):
+            await run(context, tools)
+            if context.history[-1][1] == "Suggest an outfit":
+                await runner.store.request_stop(
+                    user_id, chat_store.TurnRef(chat_id, context.turn.turn_id)
+                )
+
+        monkeypatch.setattr(connection, "run", stop_after_card)
     connection.release.set()
     await runner.send(user_id, chat_id, uuid4(), "Suggest an outfit")
     await runner.wait_idle()
+    latest, _events = await runner.store.poll(user_id, chat_id)
+    assert latest.status == (TurnStatus.STOPPED if stopped else TurnStatus.FINISHED)
     connection.events = ()
     await runner.send(user_id, chat_id, uuid4(), "Swap the shoes")
     await runner.wait_idle()
     history = connection.histories[-1]
+    assert [role for role, _ in history] == ["user", "assistant", "user"]
     answers = [text for role, text in history if role == "assistant"]
     assert len(answers) == 1
     assert all(value in answers[0] for value in (day, "A look", *ids))

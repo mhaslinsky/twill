@@ -47,6 +47,7 @@ class StandIn:
     started: asyncio.Event = field(default_factory=asyncio.Event)
     tool_name: str = "search_closet"
     tool_args: dict = field(default_factory=dict)
+    tool_count: int = 1
 
     async def serve(self, reader, writer):
         try:
@@ -135,7 +136,13 @@ class StandIn:
             else:
                 self.event()
                 if self.scenario != "expired":
-                    self.event(1, name=self.tool_name, args=self.tool_args)
+                    for index in range(self.tool_count):
+                        call_id = (
+                            EXAMPLES["event"][1]["callId"]
+                            if self.tool_count == 1
+                            else f"offer-{index}"
+                        )
+                        self.event(1, name=self.tool_name, args=self.tool_args, callId=call_id)
             if self.scenario in {"lost", "uncertain"}:
                 return None
             return 201, {**EXAMPLES["createTurnResponse"][0], "turnId": self.active}
@@ -153,7 +160,12 @@ class StandIn:
             self.stopped.append(self.active)
             self.active = None
             return 200, EXAMPLES["stopResponse"][0]
-        assert path == f"{current}/tool-results/{EXAMPLES['event'][1]['callId']}"
+        call_ids = (
+            [EXAMPLES["event"][1]["callId"]]
+            if self.tool_count == 1
+            else [f"offer-{index}" for index in range(self.tool_count)]
+        )
+        assert path in {f"{current}/tool-results/{call_id}" for call_id in call_ids}
         previous = self.results[-1] if self.results else None
         self.results.append(body)
         if self.scenario == "lost":
@@ -234,8 +246,8 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
             elif scenario in {"missing_conversation", "card"}:
                 peer.conversation = False
                 peer.conversation_id = "replacement"
-                peer.tool_name = "search_closet"
-                peer.tool_args = {}
+                if scenario == "card":
+                    peer.tool_count = 5
             else:
                 peer.scenario = scenario
             await runner.send(test_user.id, chat, uuid4(), MESSAGE)
@@ -263,6 +275,15 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
                 card = next(event for event in events if event.kind == EventKind.CARD)
                 assert card.payload["card"]["piece_ids"] == ids
                 assert json.loads(peer.results[0])["result"]["data"]["shown"] is True
+                assert json.loads(peer.results[5]) == {
+                    "ok": True,
+                    "result": {
+                        "error": "outfit_refused",
+                        "reason": "card_limit",
+                        "piece_ids": ids,
+                        "instruction": "Stop offering outfits for this turn.",
+                    },
+                }
                 note = json.loads(creates[-1])["contextNote"]
                 previous = json.loads(note.split("Previous conversation (JSON): ", 1)[1])
                 assert all(value in previous[1]["content"] for value in (day, "A look", *ids))
