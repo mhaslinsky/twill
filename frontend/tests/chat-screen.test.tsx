@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { api, ApiError } from '@/lib/api';
@@ -13,6 +14,11 @@ vi.mock('next-intl', () => ({
 }));
 
 const saved = [{ kind: 'own_key', key_status: 'saved' }];
+
+function render(element: React.ReactElement) {
+  const client = new QueryClient();
+  return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+}
 const earlier = [
   { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
   { id: 'old-chat', first_message: 'Old connection', last_message_at: '2026-01-01T00:00:00Z' },
@@ -91,7 +97,14 @@ it('joins paged answer pieces once and restores them when reopening the chat', a
   expect(screen.getAllByRole('button', { name: 'new' })).toHaveLength(2);
 });
 
-it('reuses the message ID when a proxy error is retried', async () => {
+it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message ID', async (kind) => {
+  if (kind === 'harborwall') {
+    const get = vi.mocked(api.get);
+    const read = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => path === '/users/me/chat-connections'
+      ? Promise.resolve([...saved, { kind: 'harborwall', key_status: 'saved', preferred: true }]) as never
+      : read(path, options));
+  }
   const originalTimeout = globalThis.setTimeout;
   let retrySend: (() => void) | undefined;
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: TimerHandler, delay?: number) => {
@@ -116,7 +129,7 @@ it('reuses the message ID when a proxy error is retried', async () => {
   expect(retrySend).toBeDefined();
   await act(async () => { retrySend?.(); });
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
-  expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: 'own_key' });
+  expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: kind });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
   expect(bodies[1]).toEqual(bodies[0]);
 });

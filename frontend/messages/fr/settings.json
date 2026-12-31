@@ -325,6 +325,16 @@
     }
   },
   "chat": {
+    "harborwall": {
+      "name": "Harborwall",
+      "key": "Clé Harborwall",
+      "newChats": "Connexion des nouvelles discussions",
+      "ownKey": "Votre propre clé",
+      "download": "Télécharger le fichier de configuration",
+      "invalidKey": "Saisissez une clé qui commence par hwapp_v1_.",
+      "downloadFailed": "Impossible de télécharger le fichier de configuration",
+      "outdated": "La configuration de Harborwall est ancienne. Importez le nouveau fichier."
+    },
     "title": "Chat",
     "address": "Adresse",
     "model": "Modèle",

@@ -12,10 +12,10 @@ from app.database import DbSession
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.item import ClothingItem
 from app.schemas.suggestion import SuggestionRead
-from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer
+from app.services.harborwall_connection import harborwall_owner
 from app.services.studio_service import StudioService
 from app.services.wear_service import wear_http
 from app.utils.auth import SessionUser

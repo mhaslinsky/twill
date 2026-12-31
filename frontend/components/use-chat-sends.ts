@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
+import type { ChatConnectionKind } from '@/lib/chat-connections';
 import { wasRefused } from '@/lib/was-refused';
 
 type SendState = { status: 'sending' | 'retrying' } | { status: 'accepted'; turnId: string };
 type Message = { chatId: string; messageId: string; text: string };
 export type ChatSend = Message & SendState;
-type Job = Message & { state: SendState; created: boolean; canceled: boolean; delay: number; timer?: ReturnType<typeof setTimeout>; inFlight?: Promise<void> };
+type Job = Message & { connection: ChatConnectionKind; state: SendState; created: boolean; canceled: boolean; delay: number; timer?: ReturnType<typeof setTimeout>; inFlight?: Promise<void> };
 type Callbacks = {
   created: (chatId: string) => void;
   changed: (chatId: string) => void;
   accepted: () => void;
-  refused: (send: ChatSend, error: unknown, creating: boolean) => void;
+  refused: (send: ChatSend, error: unknown, creating: boolean, connection: ChatConnectionKind) => void;
   restore: (send: ChatSend) => void;
 };
 const RETRY_MS = 1000;
@@ -35,7 +36,7 @@ export function useChatSends(callbacks: Callbacks) {
       let creating = !job.created;
       try {
         if (creating) {
-          await api.post('/chats', { id: job.chatId, connection_kind: 'own_key' });
+          await api.post('/chats', { id: job.chatId, connection_kind: job.connection });
           if (job.canceled) return;
           job.created = true;
           callbacksRef.current.created(job.chatId);
@@ -57,7 +58,7 @@ export function useChatSends(callbacks: Callbacks) {
         if (refused) {
           jobs.current.delete(job.chatId);
           publish();
-          callbacksRef.current.refused({ chatId: job.chatId, messageId: job.messageId, text: job.text, ...job.state }, error, creating);
+          callbacksRef.current.refused({ chatId: job.chatId, messageId: job.messageId, text: job.text, ...job.state }, error, creating, job.connection);
           return;
         }
         job.state = { status: 'retrying' };
@@ -70,11 +71,11 @@ export function useChatSends(callbacks: Callbacks) {
     job.inFlight = request();
   }
 
-  function send(chatId: string, text: string, created: boolean) {
+  function send(chatId: string, text: string, created: boolean, connection: ChatConnectionKind) {
     if (jobs.current.has(chatId)) return;
     const previous = canceled.current.get(chatId);
     const job: Job = {
-      chatId, text, created, canceled: false, state: { status: 'sending' }, delay: RETRY_MS,
+      chatId, text, created, connection, canceled: false, state: { status: 'sending' }, delay: RETRY_MS,
       messageId: previous?.text === text ? previous.messageId : crypto.randomUUID(),
     };
     canceled.current.delete(chatId);
