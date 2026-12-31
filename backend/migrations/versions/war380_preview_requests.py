@@ -12,7 +12,7 @@ def upgrade():
         "preview_requests",
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column(
-            "user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+            "user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
         ),
         sa.Column(
             "outfit_id", sa.Uuid(), sa.ForeignKey("outfits.id", ondelete="CASCADE"), nullable=False

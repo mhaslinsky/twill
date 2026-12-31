@@ -693,7 +693,9 @@ async def test_a_request_id_cannot_draw_twice_after_the_claim_limit(
         await client.post(preview_setup["url"], headers=auth_headers, json=body)
     ).status_code == 200
     calls = provider.await_count
-    saved_request = await db_session.get(PreviewRequest, request_id, populate_existing=True)
+    saved_request = await db_session.get(
+        PreviewRequest, (request_id, preview_setup["user"]), populate_existing=True
+    )
     saved_request.started_at = datetime.now(UTC) - CLAIM_LIFETIME - timedelta(minutes=1)
     await db_session.commit()
     again = await client.post(
@@ -720,7 +722,9 @@ async def test_an_expired_running_picture_is_reported_as_failed(
     assert unknown.status_code == 404 and unknown.json()["detail"] == "PREVIEW_REQUEST_NOT_FOUND"
     url = preview_setup["url"] + f"/requests/{request_id}"
     assert (await client.get(url, headers=auth_headers)).json()["status"] == "failed"
-    saved_request = await db_session.get(PreviewRequest, request_id, populate_existing=True)
+    saved_request = await db_session.get(
+        PreviewRequest, (request_id, preview_setup["user"]), populate_existing=True
+    )
     assert saved_request.status == "failed"
     duplicate = await client.post(
         preview_setup["url"], headers=auth_headers, json={"request_id": str(request_id)}
@@ -754,7 +758,7 @@ async def test_picture_request_is_recorded_before_slow_preparation(
         )
         assert waiting in finished, "Drawing ended before preparation began"
         async with session_maker() as separate:
-            saved_request = await separate.get(PreviewRequest, request_id)
+            saved_request = await separate.get(PreviewRequest, (request_id, preview_setup["user"]))
             assert saved_request is not None and saved_request.status == "running"
             with pytest.raises(HTTPException) as duplicate:
                 await create_outfit_preview(
@@ -942,13 +946,18 @@ async def test_other_users_outfit_is_hidden(
     )
     await db_session.commit()
     assert (await client.get(url, headers=auth_headers)).status_code == 404
-    assert (
-        await client.get(url + f"/requests/{request_id}", headers=auth_headers)
-    ).status_code == 404
+    foreign = await client.get(url + f"/requests/{request_id}", headers=auth_headers)
+    unknown = await client.get(url + f"/requests/{uuid4()}", headers=auth_headers)
+    assert foreign.status_code == unknown.status_code == 404
+    assert foreign.json() == unknown.json() == {"detail": "PREVIEW_REQUEST_NOT_FOUND"}
     assert (await client.post(url, headers=auth_headers)).status_code == 404
     assert provider.await_count == 0
     await upload(client, auth_headers)
-    assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
+    assert (
+        await client.post(
+            preview_setup["url"], headers=auth_headers, json={"request_id": str(request_id)}
+        )
+    ).status_code == 200
     assert provider.await_count == 1
 
 
