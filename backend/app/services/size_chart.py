@@ -3,6 +3,7 @@ from typing import Literal, TypedDict
 
 from app.utils.garment_vocabulary import ITEM_ROLE, LEG_LENGTH_TYPES
 from app.utils.numbers import is_finite_number
+from app.utils.piece_rules import CM_PER_INCH
 
 _FIELDS = {
     "bust": "chest",
@@ -92,6 +93,16 @@ def chart_size(notes: str | None, item_type: str, measurements: dict | None) -> 
     }.get(role, ())
     if not notes or len(notes) > _MAX_NOTES or not relevant:
         return empty
+    if re.search(
+        r"\b(?:garment|product|finished|flat)\s+(?:measurements?|sizes?|chart)\b"
+        r"|\b(?:measured|laid)\s+flat\b",
+        notes,
+        re.I,
+    ):
+        return empty
+    regions = {region.lower() for region in re.findall(r"\b(?:us|uk|eu)\b", notes, re.I)}
+    if len(regions) > 1 or re.search(r"\b(?:us|uk|eu)\s+size\b", notes, re.I):
+        return empty
     lines = [
         expanded
         for line in notes[:_MAX_NOTES].splitlines()
@@ -105,6 +116,8 @@ def chart_size(notes: str | None, item_type: str, measurements: dict | None) -> 
             general_unit = _unit(line)
         columns = _columns(line)
         if len(columns) > 1 and re.search(r"\bsize\b", columns[0], re.I):
+            if any(re.search(r"\bsize\b", column, re.I) for column in columns[1:]):
+                return empty
             headers = []
             for column in columns[1:]:
                 match = re.search(rf"\b({_FIELD_PATTERN})\b", column, re.I)
@@ -121,6 +134,8 @@ def chart_size(notes: str | None, item_type: str, measurements: dict | None) -> 
         values: dict[str, tuple[float, float, str]] = {}
         if row:
             label = row.group(1).strip()
+            if re.search(r"\b(?:size|chart|fit)\b", label, re.I):
+                continue
             for match in _VALUE.finditer(row.group(2)):
                 field = _FIELDS[match.group(1).lower()]
                 unit = _unit(match.group(4) or "") or general_unit
@@ -175,7 +190,7 @@ def chart_size(notes: str | None, item_type: str, measurements: dict | None) -> 
         matches = []
         for index, (_, values) in enumerate(rows):
             lower, upper, unit = values[field]
-            value = saved[field] / 2.54 if unit == "in" else saved[field]
+            value = round(saved[field] / CM_PER_INCH, 1) if unit == "in" else saved[field]
             if lower - 1e-9 <= value <= upper + 1e-9:
                 matches.append(index)
         if not matches:
@@ -190,6 +205,8 @@ def chart_size(notes: str | None, item_type: str, measurements: dict | None) -> 
         selected = sorted({next(iter(choice)) for choice in choices})
         selected = [selected[0], selected[-1]]
     else:
+        return empty
+    if len(selected) == 2 and selected[1] - selected[0] != 1:
         return empty
     return {
         "status": "known",

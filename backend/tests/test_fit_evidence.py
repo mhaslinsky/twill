@@ -67,7 +67,7 @@ async def evidence(client, headers, anchor):
         (
             "dress",
             "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
-            {"chest": 91.44, "waist": 71.12, "hips": 96.52},
+            {"chest": 91.4, "waist": 71.1, "hips": 96.5},
             {
                 "status": "known",
                 "sizes": ["M"],
@@ -78,7 +78,7 @@ async def evidence(client, headers, anchor):
         (
             "dress",
             "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
-            {"chest": 91.44, "waist": 76.2, "hips": 96.52},
+            {"chest": 91.4, "waist": 76.2, "hips": 96.5},
             {
                 "status": "known",
                 "sizes": ["M", "L"],
@@ -107,7 +107,7 @@ async def evidence(client, headers, anchor):
         (
             "dress",
             "Size chart (in) Size Bust Waist Hips M 36-37 28-29 38-39 L 38-39 30-31 40-41",
-            {"chest": 91.44, "waist": 71.12, "hips": 96.52},
+            {"chest": 91.4, "waist": 71.1, "hips": 96.5},
             {
                 "status": "known",
                 "sizes": ["M"],
@@ -118,7 +118,7 @@ async def evidence(client, headers, anchor):
         (
             "shirt",
             "Brand Size | Neck (in) | Chest (in) | Waist (in)\nMedium | 15 - 15.5 | 38 - 40 | 32.5 - 34.5\nMedium Tall | 15 - 15.5 | 38 - 40 | 32.5 - 34.5",
-            {"chest": 99.06, "waist": 85.09},
+            {"chest": 99.1, "waist": 85.1},
             {
                 "status": "known",
                 "sizes": ["Medium", "Medium Tall"],
@@ -131,6 +131,61 @@ async def evidence(client, headers, anchor):
             "Size chart (cm)\nM: bust 90-94, waist 70-74, hips 96-100",
             {"chest": 120, "waist": 72, "hips": 98},
             {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+        ),
+        *[
+            pytest.param(
+                "shirt",
+                "Size chart (in)\nS: chest 34-36\nM: chest 36-38\nL: chest 38-40",
+                {"chest": chest},
+                {"status": "known", "sizes": sizes, "measurements": ["chest"], "missing": []},
+                id=f"rounded-{chest}",
+            )
+            for chest, sizes in [(91.4, ["S", "M"]), (96.5, ["M", "L"])]
+        ],
+        *[
+            pytest.param(
+                "shirt",
+                f"Size chart (in) - {description} measurements\nM: chest 34-38",
+                {"chest": 91.4},
+                {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+                id=f"not-body-{description}",
+            )
+            for description in ("garment", "product", "finished", "flat")
+        ],
+        pytest.param(
+            "dress",
+            "Size chart (in)\nUK Size | US Size | Bust\n8 | 4 | 34-38",
+            {"chest": 91.4},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="two-size-columns",
+        ),
+        pytest.param(
+            "dress",
+            "US size chart (in)\nS: bust 34-38\nUK size chart (in)\n10: bust 34-38",
+            {"chest": 91.4},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="two-regional-charts",
+        ),
+        pytest.param(
+            "shirt",
+            "Size chart (in)\nXX-Small: chest 31-32, waist 25-27\nX-Small: chest 33-34, waist 27.5-28.5\nSmall: chest 35-37, waist 29.5-31.5",
+            {"chest": 91.4, "waist": 66.0},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="nonadjacent-sizes",
+        ),
+        pytest.param(
+            "shirt",
+            "Fit: relaxed through the waist\nSize chart (cm)\nM: chest 90-94, waist 70-74",
+            {"chest": 92, "waist": 72},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest", "waist"], "missing": []},
+            id="fit-text-before-chart",
+        ),
+        pytest.param(
+            "shirt",
+            "Body measurements (in)\nSize | Chest\nM | 34-38",
+            {"chest": 91.4},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest"], "missing": []},
+            id="caption-unit",
         ),
     ],
 )
