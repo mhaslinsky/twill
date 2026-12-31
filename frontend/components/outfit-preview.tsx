@@ -19,7 +19,10 @@ export function OutfitPreview(props: { outfitId: string; children?: ReactNode; d
 
 function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, cardImageIsPreview, hasRealPhoto }: { outfitId: string; children?: ReactNode; detail?: boolean; autoDraw?: boolean; cardImageUrl?: string | null; cardImageIsPreview: boolean; hasRealPhoto?: boolean }) {
   const t = useTranslations('outfits.preview');
-  const { preview, drawing, pending, error, comparisonPending, comparisonError, conflict, missingPhoto, refused, draw, remove, compare } = useOutfitPreview(outfitId);
+  const [expanded, setExpanded] = useState(false);
+  const collapsed = !detail && Boolean(cardImageUrl) && !expanded;
+  const selectedPreview = Boolean(cardImageUrl && cardImageIsPreview);
+  const { preview, drawing, pending, error, comparisonPending, comparisonError, conflict, missingPhoto, refused, draw, remove, compare } = useOutfitPreview(outfitId, undefined, undefined, !collapsed || selectedPreview);
   const started = useRef(false);
   const { open: openBox, box, shown: boxShown } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
   useEffect(() => {
@@ -28,10 +31,6 @@ function PreviewContent({ outfitId, children, detail, autoDraw, cardImageUrl, ca
     if (!preview && !error) openBox();
   }, [autoDraw, preview, pending, error, openBox]);
   const [compareConfirm, setCompareConfirm] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  // The outfit page shows its controls and the other picture without a tap.
-  const collapsed = !detail && Boolean(cardImageUrl) && !expanded;
-  const selectedPreview = Boolean(cardImageUrl && cardImageIsPreview);
   return <div className={children && preview && detail && !cardImageUrl ? "grid min-w-0 items-start gap-4 sm:grid-cols-2" : "min-w-0 space-y-3"}>
     {children}
     {!detail && cardImageUrl && <Button variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{t(expanded ? 'hide' : preview ? 'show' : 'title')}</Button>}

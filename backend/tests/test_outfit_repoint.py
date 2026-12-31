@@ -19,7 +19,7 @@ from app.models.outfit_record import (
     OutfitSuggestion,
     OutfitWear,
 )
-from app.models.preview import OutfitPreview, PreviewFeedback
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
 from app.models.selfie_confirm import SelfieConfirm
 from app.models.trip import Trip
 from app.services import outfit_repoint
@@ -78,6 +78,7 @@ async def test_every_reference_follows_its_outfit(db_session):
         InspirationImport(**owner, payload={}),
         PreviewFeedback(**owner, kind="like", note=""),
         OutfitPreview(**owner, paths={}),
+        PreviewRequest(**owner, id=uuid4(), status="running"),
         OutfitPerformance(**owner, occasion="casual"),
         FamilyOutfitRating(outfit_id=merged.id, user_id=member.id, rating=4),
     )
