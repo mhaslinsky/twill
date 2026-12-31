@@ -256,24 +256,33 @@ class AIHandler(BaseHTTPRequestHandler):
                 }
                 pieces = results["search_closet"]["data"]["pieces"]
                 assert "data" in results["my_rules"]
-                if "offer_outfit" in results:
-                    assert results["offer_outfit"]["data"]["shown"]
+                offered = next(
+                    (name for name in ("offer_outfit", "offer_wear") if name in results), None
+                )
+                if offered:
+                    assert results[offered]["data"]["shown"]
                     reply = {"content": "Here is an outfit."}
                 else:
-                    day = re.search(r"\d{4}-\d{2}-\d{2}", messages[1]["content"]).group()
+                    request = next(
+                        message["content"]
+                        for message in reversed(messages)
+                        if message["role"] == "user"
+                    )
+                    day = re.search(r"\d{4}-\d{2}-\d{2}", request).group()
+                    offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
                     arguments = {
                         "day": day,
                         "piece_ids": [piece["id"] for piece in pieces],
-                        "name": "A daily outfit",
-                        "reason": "For the day",
                     }
+                    if offer == "offer_outfit":
+                        arguments.update(name="A daily outfit", reason="For the day")
                     reply = {
                         "tool_calls": [
                             {
-                                "id": "offer_outfit",
+                                "id": offer,
                                 "type": "function",
                                 "function": {
-                                    "name": "offer_outfit",
+                                    "name": offer,
                                     "arguments": json.dumps(arguments),
                                 },
                             }

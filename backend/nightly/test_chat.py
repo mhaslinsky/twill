@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from chat_app import SILENT_MESSAGE
 from conftest import HANG_CEILING
-from test_journeys import add_piece, new_account
+from test_journeys import add_piece, new_account, request
 
 CHATS = "/api/v1/chats"
 
@@ -202,6 +202,22 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         plan = chat_request(owner, "POST", f"{CHATS}/cards/{card['id']}/plan", 201)
         listed = chat_request(owner, "GET", "/api/v1/suggestions", params={"date": day})
         assert any(row["id"] == plan["id"] and row["origin"] == "manual" for row in listed)
+        worn_day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+        _, _, wear_turn = send(f"I wore these on {worn_day}", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, wear_turn["turn_id"])
+        )
+        wear_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == wear_turn["turn_id"] and event["kind"] == "card"
+        )
+        assert wear_card["payload"]["card"]["kind"] == "wear"
+        wear = chat_request(owner, "POST", f"{CHATS}/cards/{wear_card['id']}/log")
+        listed = request(
+            owner, "GET", "/wears", params={"date_from": worn_day, "date_to": worn_day}
+        )
+        assert any(row["wear_id"] == wear["wear_id"] for row in listed["wears"])
         chat_request(
             owner,
             "PUT",

@@ -1,5 +1,15 @@
 {
   "chat": {
+    "couldNotLogPieces": "无法记录：{pieces}",
+    "offerWear": "记录这次穿着？",
+    "offerWash": "记录这次洗涤？",
+    "logWear": "记录穿着",
+    "logWash": "记录洗涤",
+    "wearLogged": "已穿。查看日期",
+    "washLogged": "已洗。查看洗衣",
+    "wearUndone": "已撤销穿着记录。",
+    "dayAlreadyLogged": "这一天已有穿着记录。",
+    "nothingToWash": "没有需要洗涤的衣物：{pieces}",
     "planFor": "计划在{day}穿",
     "planned": "已计划。查看当天",
     "replacesPlan": "这会替换当天的计划。",

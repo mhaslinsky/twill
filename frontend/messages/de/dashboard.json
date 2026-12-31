@@ -1,5 +1,15 @@
 {
   "chat": {
+    "couldNotLogPieces": "Nicht eingetragen: {pieces}",
+    "offerWear": "Tragen eintragen?",
+    "offerWash": "Wäsche eintragen?",
+    "logWear": "Tragen eintragen",
+    "logWash": "Wäsche eintragen",
+    "wearLogged": "Getragen. Tag ansehen",
+    "washLogged": "Gewaschen. Wäsche ansehen",
+    "wearUndone": "Tragen rückgängig gemacht.",
+    "dayAlreadyLogged": "Für diesen Tag ist bereits ein Outfit eingetragen.",
+    "nothingToWash": "Nichts zu waschen: {pieces}",
     "planFor": "Für {day} planen",
     "planned": "Geplant. Tag ansehen",
     "replacesPlan": "Dies ersetzt den Plan für diesen Tag.",

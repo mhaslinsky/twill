@@ -1,5 +1,15 @@
 {
   "chat": {
+    "couldNotLogPieces": "Enregistrement impossible : {pieces}",
+    "offerWear": "Enregistrer cette tenue portée ?",
+    "offerWash": "Enregistrer ce lavage ?",
+    "logWear": "Enregistrer la tenue",
+    "logWash": "Enregistrer le lavage",
+    "wearLogged": "Portée. Voir le jour",
+    "washLogged": "Lavé. Voir le linge",
+    "wearUndone": "Tenue portée annulée.",
+    "dayAlreadyLogged": "Une tenue est déjà enregistrée pour ce jour.",
+    "nothingToWash": "Rien à laver : {pieces}",
     "planFor": "Prévoir pour {day}",
     "planned": "Prévu. Voir le jour",
     "replacesPlan": "Cela remplace la tenue prévue ce jour-là.",
