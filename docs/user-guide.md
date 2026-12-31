@@ -618,7 +618,7 @@ When chat is enabled, select the round chat button on any dashboard screen. Drag
 
 On a phone, chat fills the screen. On a computer, it opens beside the page. Write a message and select **Send**. While an answer is in progress, select **Stop**. If an answer fails, select **Try again**. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
-Set up a connection under **Settings > Account > Chat** before sending a message. If a chat's connection is no longer available, start a new chat.
+Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat.
 
 ### Chats through the API
 

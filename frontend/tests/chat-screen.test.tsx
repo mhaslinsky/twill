@@ -3,8 +3,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { api, NetworkError } from '@/lib/api';
 
+vi.mock('next-intl', () => ({
+  useLocale: () => 'en',
+  useTranslations: () => {
+    const translate = (key: string) => key;
+    translate.rich = (_key: string, values: { settings: (label: string) => React.ReactNode }) => values.settings('settings');
+    return translate;
+  },
+}));
+
 const saved = [{ kind: 'own_key', key_status: 'saved' }];
-const earlier = [{ id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' }];
+const earlier = [
+  { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
+  { id: 'old-chat', first_message: 'Old connection', last_message_at: '2026-01-01T00:00:00Z' },
+];
 const firstPage = {
   latest_turn: { id: 'turn-1', status: 'finished' },
   events: [
@@ -28,6 +40,15 @@ beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation(async (path, options) => {
     if (path === '/users/me/chat-connections') return saved as never;
     if (path === '/chats') return earlier as never;
+    if (path === '/chats/old-chat/events') return {
+      latest_turn: { id: 'old-turn', status: 'failed' },
+      events: [
+        { id: 5, turn_id: 'old-turn', kind: 'user_message', payload: { text: 'Old connection' } },
+        { id: 6, turn_id: 'old-turn', kind: 'error', payload: { code: 'not_configured' } },
+      ],
+      next_after: 6,
+      has_more: false,
+    } as never;
     if (path.endsWith('/events')) return (options?.params?.after === '0' ? firstPage : lastPage) as never;
     throw new Error(`Unexpected path ${path}`);
   });
@@ -51,6 +72,11 @@ it('joins paged answer pieces once and restores them when reopening the chat', a
   fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
   expect(await screen.findByText('Scripted reply')).toBeInTheDocument();
   expect(screen.getAllByText('Scripted reply')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Old connection/ }));
+  await screen.findByRole('alert');
+  expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/dashboard/settings/account');
+  expect(screen.getAllByRole('button', { name: 'new' })).toHaveLength(2);
 });
 
 it('reuses the message ID when a dropped connection is retried', async () => {
@@ -77,6 +103,7 @@ it('reuses the message ID when a dropped connection is retried', async () => {
   await waitFor(() => expect(retrySend).toBeDefined());
   await act(async () => { retrySend?.(); });
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
+  expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: 'own_key' });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
   expect(bodies[1]).toEqual(bodies[0]);
 });

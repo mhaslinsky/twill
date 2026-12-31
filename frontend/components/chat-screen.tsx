@@ -19,8 +19,7 @@ type Event = { id: number; turn_id: string } & (
 );
 type Page = { events: Event[]; next_after: number; has_more: boolean; latest_turn: { id: string; status: Status } | null };
 type Chat = { id: string; first_message: string | null; last_message_at: string | null };
-type Connection = { kind: 'own_key' | 'harborwall'; key_status: 'saved' | 'no_key' | 'enter_key_again' };
-type Pending = { chatId: string; messageId: string; text: string; created: boolean; kind: Connection['kind'] };
+type Pending = { chatId: string; messageId: string; text: string; created: boolean };
 const ACTIVE: Status[] = ['queued', 'running'];
 
 export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -29,7 +28,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const locale = useLocale();
   const [mobile, setMobile] = useState(true);
   const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
-  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [connections, setConnections] = useState<unknown[] | null>(null);
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
@@ -68,7 +67,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   async function loadLists() {
     try {
       const [saved, earlier] = await Promise.all([
-        api.get<Connection[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
+        api.get<unknown[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
       ]);
       setConnections(saved);
       setChats(earlier);
@@ -131,7 +130,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     let timer: ReturnType<typeof setTimeout>;
     const send = async () => {
       try {
-        if (!pending.created) await api.post('/chats', { id: pending.chatId, connection_kind: pending.kind });
+        if (!pending.created) await api.post('/chats', { id: pending.chatId, connection_kind: 'own_key' });
         await api.post(`/chats/${pending.chatId}/messages`, { client_message_id: pending.messageId, message: pending.text });
         if (stopped) return;
         setPending(null);
@@ -150,13 +149,11 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [pending, retry]);
 
   function send(text: string) {
-    const connection = connections?.find((item) => item.kind === 'own_key')
-      ?? connections?.find((item) => item.kind === 'harborwall');
-    if (!text.trim() || !connection || pending || (latest && ACTIVE.includes(latest.status))) return;
+    if (!text.trim() || !connections?.length || pending || (latest && ACTIVE.includes(latest.status))) return;
     const id = chatId ?? crypto.randomUUID();
     if (!chatId) selectChat(id);
     setDraft('');
-    setPending({ chatId: id, messageId: crypto.randomUUID(), text, created: chatId !== null, kind: connection.kind });
+    setPending({ chatId: id, messageId: crypto.randomUUID(), text, created: chatId !== null });
   }
 
   const turns = useMemo(() => {
@@ -180,9 +177,15 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const configured = connections && connections.length > 0;
   const errorCode = (code: ErrorCode) => translate(`errors.${code}`);
   const toolStatus = (name: string) => {
-    if (name.includes('weather')) return translate('weather');
-    if (/closet|wardrobe|item/.test(name)) return translate('closet');
-    return translate('looking');
+    switch (name) {
+      case 'search_closet': return translate('closet');
+      case 'weather': return translate('weather');
+      case 'recent_wears': return translate('recentWears');
+      case 'suggestions_for_day': return translate('suggestions');
+      case 'trips': return translate('trips');
+      case 'my_rules': return translate('rules');
+      default: return translate('looking');
+    }
   };
 
   return <Dialog open={open} onOpenChange={onOpenChange} modal={mobile}>
@@ -221,7 +224,12 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
             {turn.error === 'not_configured' ? (
-              <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
+              <>
+                <p>{translate.rich('configure', {
+                  settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
+                })}</p>
+                <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
+              </>
             ) : (
               <Button variant="link" disabled={!!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
             )}
