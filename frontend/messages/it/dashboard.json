@@ -1,5 +1,7 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "Questo outfit non può essere indossato.",
+    "wearDateInFuture": "La data non può essere futura.",
     "couldNotLogPieces": "Impossibile registrare: {pieces}",
     "offerWear": "Registrare questo outfit indossato?",
     "offerWash": "Registrare questo lavaggio?",

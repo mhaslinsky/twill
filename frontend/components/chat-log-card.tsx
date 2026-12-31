@@ -63,10 +63,13 @@ export function ChatLogCard({ id, card, onClose }: { id: number; card: LogCard; 
       client.setQueryData(key, saved);
       void client.invalidateQueries();
     } catch (failure) {
-      const detail = failure instanceof ApiError ? (failure.data as { detail?: { error_code?: string; pieces?: string[] } })?.detail : undefined;
-      setError(detail?.error_code === 'NOTHING_TO_WASH'
-        ? translate('nothingToWash', { pieces: detail.pieces?.join(', ') || Array.from(pieces.found.values()).map((piece) => piece.name || piece.type).join(', ') })
-        : `${problem(failure)} ${translate('couldNotLogPieces', { pieces: Array.from(pieces.found.values()).map((piece) => piece.name || piece.type).join(', ') })}`);
+      const detail = failure instanceof ApiError ? (failure.data as { detail?: string | { error_code?: string; pieces?: string[] } })?.detail : undefined;
+      const names = Array.from(pieces.found.values()).map((piece) => piece.name || piece.type).join(', ');
+      const reason = detail === 'Outfit cannot be worn' ? translate('outfitCannotBeWorn')
+        : detail === 'Wear date cannot be in the future' ? translate('wearDateInFuture') : problem(failure);
+      setError(typeof detail === 'object' && detail?.error_code === 'NOTHING_TO_WASH'
+        ? translate('nothingToWash', { pieces: detail.pieces?.join(', ') || names })
+        : `${reason} ${translate('couldNotLogPieces', { pieces: names })}`);
     } finally {
       sending.current = false;
       setPending(false);

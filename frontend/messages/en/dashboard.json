@@ -1,5 +1,7 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "This outfit cannot be worn.",
+    "wearDateInFuture": "Wear date cannot be in the future.",
     "couldNotLogPieces": "Could not log: {pieces}",
     "offerWear": "Log this wear?",
     "offerWash": "Log this wash?",

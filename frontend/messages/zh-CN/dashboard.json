@@ -1,5 +1,7 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "无法穿着这套搭配。",
+    "wearDateInFuture": "穿着日期不能是未来。",
     "couldNotLogPieces": "无法记录：{pieces}",
     "offerWear": "记录这次穿着？",
     "offerWash": "记录这次洗涤？",
