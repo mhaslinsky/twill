@@ -20,7 +20,13 @@ from app.models.considering import owned_item
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit, OutfitItem
 from app.models.preference import UserPreference
-from app.models.preview import OutfitPreview, PreviewFeedback, PreviewPhoto, delete_preview_files
+from app.models.preview import (
+    OutfitPreview,
+    PreviewFeedback,
+    PreviewPhoto,
+    PreviewRequest,
+    delete_preview_files,
+)
 from app.models.user import User
 from app.services.ai_call_query_service import linked_call_id
 from app.services.ai_telemetry_service import CallContext
@@ -763,6 +769,7 @@ class PreviewService:
         comparison_call_id=None,
         item_ids=None,
         pose=None,
+        request_id=None,
     ):
         note = note.strip() if note else None
         paths, pending_store, claim_id = {}, None, None
@@ -815,6 +822,16 @@ class PreviewService:
             )
             if record and record.paths and record.cache_key == key and not regenerate:
                 result = await self.response(record, key, clothes_key, person_key, preferences_key)
+                if request_id:
+                    await self.db.execute(
+                        update(PreviewRequest)
+                        .where(
+                            PreviewRequest.id == request_id,
+                            PreviewRequest.user_id == user_id,
+                            PreviewRequest.status == "running",
+                        )
+                        .values(status="ready", finished_at=datetime.now(UTC))
+                    )
                 await self.db.commit()
                 return result
             if not photo_redraw_enabled():
@@ -1067,6 +1084,16 @@ class PreviewService:
                 current_person_key,
                 preferences_hash(await self.preview_preferences(user_id)),
             )
+            if request_id:
+                await self.db.execute(
+                    update(PreviewRequest)
+                    .where(
+                        PreviewRequest.id == request_id,
+                        PreviewRequest.user_id == user_id,
+                        PreviewRequest.status == "running",
+                    )
+                    .values(status="ready", finished_at=datetime.now(UTC))
+                )
             await self.db.commit()
         except BaseException as error:
             if pending_store is not None:

@@ -31,6 +31,7 @@ def _values(table: str, merged, stranger, strangers_item) -> dict:
         "outfit_performances": {**theirs, "occasion": "casual"},
         "outfit_photos": {**theirs, "paths": {}},
         "outfit_previews": theirs,
+        "preview_requests": {**theirs, "id": uuid4(), "status": "running"},
         "outfit_suggestions": {**theirs, "suggested_for": DAY, "origin": "on_demand"},
         "outfit_wears": {**theirs, "local_date": DAY},
         "outfits": {"user_id": stranger, "occasion": "casual", "replaces_outfit_id": merged},

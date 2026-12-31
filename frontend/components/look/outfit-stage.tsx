@@ -54,7 +54,7 @@ function Picture({ outfit, front, onImage, redrawSlot, disabled }: {
   const preview = useTranslations('outfits.preview');
   const title = useOutfitTitle()(outfit);
   const typeLabel = useTypeLabel();
-  const { preview: saved, drawing, drawingFailed, pending, error, conflict, missingPhoto, refused, draw } = useOutfitPreview(outfit.id);
+  const { preview: saved, drawing, drawingFailed, pending, error, conflict, missingPhoto, refused, draw } = useOutfitPreview(outfit.id, undefined, undefined, front && (!outfit.card_image_url || !!outfit.card_image_drawn) && (!outfit.other_day_photo_url || outfit.card_image_choice === 'preview'));
   const { open: openBox, box, failed } = useDrawBox({ draw, pending, error, conflict, missingPhoto, refused });
   // The person's photo from another day comes before a drawn picture they did not choose.
   const passedOver = !!(outfit.card_image_drawn && outfit.card_image_choice !== 'preview' && outfit.other_day_photo_url);
