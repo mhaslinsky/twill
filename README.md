@@ -56,6 +56,10 @@ Twill began as a fork of [Wardrowbe](https://github.com/Anyesh/wardrowbe).
 - **Works with any AI** - OpenAI, Ollama, LocalAI, or any OpenAI-compatible API
 - **8 languages** - English, Chinese (Simplified & Traditional), Korean, Japanese, French, German, Italian. Pick one under More or let it follow your browser; to add or improve a translation, see [Internationalization](CONTRIBUTING.md#internationalization)
 
+### Chat
+
+Use the floating button to ask what to wear. Move or close it anytime. Chat suggests outfits from your own clean clothes as cards. Tap to save an outfit, log a wear, or mark a wash. Answers finish even if your phone locks. Use your own AI key or a Harborwall agent.
+
 ## Screenshots
 
 ### Wardrobe & Item Details
