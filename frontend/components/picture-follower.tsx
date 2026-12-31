@@ -29,6 +29,8 @@ interface Follower {
 const Context = createContext<Follower | null>(null);
 // The server owns CLAIM_LIFETIME in preview_service.py.
 const CLAIM_LIFETIME = 15 * 60 * 1000;
+// The server retains finished requests for 24 hours in api/outfits.py.
+const REQUEST_LIFETIME = 24 * 60 * 60 * 1000;
 const NOT_STARTED_AFTER = 60 * 1000;
 const storageKey = (accountId: string) => `picture_requests_v1:${accountId}`;
 const UPDATE_EVENT = 'picture-request-update';
@@ -102,14 +104,15 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
           .then(async ({ status, outfit_id: outfitId }) => {
             if (!mounted || appHidden() || checking.current.get(request.id) !== check || !current.current.some((entry) => entry.id === request.id)) return;
             if (typeof outfitId === 'string' && outfitId && (status === 'ready' || status === 'failed' || status === 'refused')) await finish(request, status, outfitId);
+            else if (status !== 'running' || typeof outfitId !== 'string' || !outfitId) throw new Error('Invalid picture status');
             else if (Date.now() - request.startedAt >= CLAIM_LIFETIME) stopFollowing(request);
           }).catch(async (error: unknown) => {
             if (!mounted || appHidden() || checking.current.get(request.id) !== check || !current.current.some((entry) => entry.id === request.id)) return;
             const detail = error instanceof ApiError && error.data && typeof error.data === 'object' ? (error.data as { detail?: unknown }).detail : undefined;
             if (error instanceof ApiError && error.status === 404 && detail === 'PREVIEW_REQUEST_NOT_FOUND' && Date.now() - request.startedAt >= NOT_STARTED_AFTER) {
               save(current.current.filter((entry) => entry.id !== request.id), request.id);
-            } else if (Date.now() - request.startedAt >= CLAIM_LIFETIME) {
-              stopFollowing(request);
+            } else if (Date.now() - request.startedAt >= REQUEST_LIFETIME) {
+              save(current.current.filter((entry) => entry.id !== request.id), request.id);
             }
           })
           .finally(() => { if (checking.current.get(request.id) === check) checking.current.delete(request.id); });

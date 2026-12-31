@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "画像が完成しました", "open": "開く", "failed": "画像を作れませんでした", "tryAgain": "再試行", "followFailed": "画像の状態を確認できません", "notStarted": "画像の作成が始まりませんでした" },
+  "pictureReady": { "ready": "画像が完成しました", "open": "開く", "failed": "画像を作れませんでした", "tryAgain": "再試行", "followFailed": "画像の状態を確認できません" },
   "bulkActions": {
     "deleteError": "コーデの削除に失敗しました",
     "deletePartialFailed": "{count, plural, one {# 件のコーデ} other {# 件のコーデ}}の削除に失敗しました",

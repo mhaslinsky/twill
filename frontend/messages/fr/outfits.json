@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "Image prête", "open": "Ouvrir", "failed": "Échec de l’image", "tryAgain": "Réessayer", "followFailed": "Suivi de l’image impossible", "notStarted": "L’image n’a pas démarré" },
+  "pictureReady": { "ready": "Image prête", "open": "Ouvrir", "failed": "Échec de l’image", "tryAgain": "Réessayer", "followFailed": "Suivi de l’image impossible" },
   "bulkActions": {
     "deleteError": "Échec de la suppression des tenues",
     "deletePartialFailed": "{count, plural, one {Échec de la suppression de # tenue} other {Échec de la suppression de # tenues}}",

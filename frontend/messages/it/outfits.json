@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "Immagine pronta", "open": "Apri", "failed": "Immagine non riuscita", "tryAgain": "Riprova", "followFailed": "Impossibile seguire l’immagine", "notStarted": "L’immagine non è partita" },
+  "pictureReady": { "ready": "Immagine pronta", "open": "Apri", "failed": "Immagine non riuscita", "tryAgain": "Riprova", "followFailed": "Impossibile seguire l’immagine" },
   "bulkActions": {
     "deleteError": "Eliminazione outfit fallita",
     "deletePartialFailed": "Impossibile eliminare {count, plural, one {# outfit} other {# outfit}}",

@@ -125,13 +125,17 @@ it('reports a failed drawing after leaving the screen', async () => {
 });
 
 it.each([
-  ['the server has not seen the request', () => response({ detail: 'PREVIEW_REQUEST_NOT_FOUND' }, 404), false],
-  ['the network is unavailable', () => { throw new TypeError('offline'); }, true],
-  ['the server response is malformed', () => response({ status: 'unknown' }), true],
-])('handles %s after a minute without sending another drawing', async (_name, statusResponse, reportsLater) => {
+  ['the server has not seen the request', () => response({ detail: 'PREVIEW_REQUEST_NOT_FOUND' }, 404), false, false],
+  ['the network is unavailable', () => { throw new TypeError('offline'); }, true, false],
+  ['the session needs to refresh', () => response({}, 401), true, false],
+  ['the server is unavailable', () => response({}, 502), true, false],
+  ['the server response is malformed', () => response({ status: 'unknown' }), true, false],
+  ['the network is unavailable for a day', () => { throw new TypeError('offline'); }, true, true],
+])('handles %s after a minute without sending another drawing', async (_name, statusResponse, follows, expires) => {
+  let recovered = false;
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
-    if (String(url).includes('/preview/requests/')) return statusResponse();
+    if (String(url).includes('/preview/requests/')) return recovered ? response({ status: 'ready', outfit_id: 'one' }) : statusResponse();
     return none(false);
   });
   function Drawing() {
@@ -150,7 +154,16 @@ it.each([
   expect(toast.error).not.toHaveBeenCalled();
   vi.setSystemTime(Date.now() + 14 * 60 * 1000);
   await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
-  expect(toast.error).toHaveBeenCalledTimes(reportsLater ? 1 : 0);
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem('picture_requests_v1:first') ?? '[]')).toHaveLength(follows ? 1 : 0);
+  if (follows) {
+    if (expires) vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+    else recovered = true;
+    await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledTimes(expires ? 0 : 1);
+    expect(JSON.parse(localStorage.getItem('picture_requests_v1:first') ?? '[]')).toHaveLength(0);
+  }
   expect(posts()).toBe(1);
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
 });
