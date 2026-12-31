@@ -10,7 +10,7 @@ from app.models.learning import OutfitPerformance
 from app.models.notification import Notification
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import InspirationImport, OutfitPhoto, OutfitSuggestion, OutfitWear
-from app.models.preview import OutfitPreview, PreviewFeedback
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
 from app.models.selfie_confirm import SelfieConfirm
 
 OUTFIT_REFERENCES = (
@@ -28,6 +28,7 @@ OUTFIT_REFERENCES = (
 )
 # Suggestions and feedback are judged by each caller; the rest belong to the outfit itself.
 OUTFIT_EXEMPT = (
+    PreviewRequest.outfit_id,
     OutfitSuggestion.outfit_id,
     UserFeedback.outfit_id,
     OutfitItem.outfit_id,
