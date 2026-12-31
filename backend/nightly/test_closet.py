@@ -203,9 +203,11 @@ def test_bulk_photo_edits_and_restore(account, local_ai):
     )
     progress = wait_for_progress(
         account,
-        lambda value: any(entry["item_id"] == analyzing["id"] for entry in value["current"]),
+        lambda value: (
+            value["analyzing"] == 1
+            and any(entry["item_id"] == analyzing["id"] for entry in value["current"])
+        ),
     )
-    assert progress["analyzing"] == 1
     assert progress["batch_total"] == 1 and progress["batch_failed"] == 0
     assert progress["current"][0]["item_id"] == analyzing["id"]
     httpx.post(
