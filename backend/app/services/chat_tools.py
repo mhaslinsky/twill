@@ -102,7 +102,7 @@ def offer_refusal(refusal: OfferRefused) -> dict:
         "piece_ids": [str(item_id) for item_id in refusal.piece_ids],
     }
     if refusal.reason == "card_limit":
-        result["instruction"] = "Stop offering cards for this turn."
+        result["instruction"] = "Stop offering outfits for this turn."
     return result
 
 
@@ -1019,7 +1019,10 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     piece_ids = TypeAdapter(list[UUID]).validate_python(arguments["piece_ids"])
                 except (KeyError, TypeError, ValidationError):
                     piece_ids = []
-                return offer_refusal(OfferRefused("card_limit", piece_ids))
+                return {
+                    **offer_refusal(OfferRefused("card_limit", piece_ids)),
+                    "instruction": "Stop offering cards for this turn.",
+                }
             try:
                 args = (WearOffer if kind == "wear" else WashOffer).model_validate(arguments)
             except ValidationError:
