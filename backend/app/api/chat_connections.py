@@ -3,7 +3,8 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field, SecretStr
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import case, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
@@ -14,7 +15,6 @@ from app.models.chat_connection import ChatConnectionKind
 from app.services.chat_connection_probe import (
     MAX_ADDRESS_LENGTH,
     ProbeStatus,
-    harborwall_owner,
     normalize_address,
     probe_connection,
 )
@@ -27,6 +27,9 @@ from app.services.chat_secrets import (
     seal_key,
     valid_key,
 )
+from app.services.harborwall_connection import KEY_PREFIX, harborwall_origin, harborwall_owner
+from app.services.harborwall_definition import DEFINITION_PATH, MODEL
+from app.services.pinned_ai import origin
 from app.utils.auth import SessionUser
 from app.utils.rate_limit import rate_limit_by_user
 
@@ -40,13 +43,24 @@ class ConnectionInput(BaseModel):
     key: SecretStr | None = Field(default=None, max_length=MAX_KEY_LENGTH, repr=False)
 
 
+class HarborwallInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: SecretStr = Field(repr=False)
+
+
+class PreferenceInput(BaseModel):
+    kind: ChatConnectionKind
+
+
 class ConnectionInfo(BaseModel):
     kind: ChatConnectionKind
     address: str
     model: str
     key_status: Literal["saved", "no_key", "enter_key_again"]
-    test_status: ProbeStatus | None
-    model_missing: bool | None
+    test_status: ProbeStatus | None = None
+    model_missing: bool | None = None
+    preferred: bool = False
 
 
 def connection_info(
@@ -59,6 +73,7 @@ def connection_info(
         key_status=unavailable or "saved",
         test_status=connection.test_status,
         model_missing=connection.model_missing,
+        preferred=connection.preferred,
     )
 
 
@@ -76,13 +91,46 @@ def connection_scope(user_id: UUID, kind: ChatConnectionKind):
     return ChatConnection.user_id == user_id, ChatConnection.kind == kind
 
 
+def harborwall_user(user: ConnectionUser) -> User:
+    connection_scope(user.id, "harborwall")
+    return user
+
+
+HarborwallUser = Annotated[User, Depends(harborwall_user)]
+
+
 @router.get("")
 async def list_connections(user: ConnectionUser, db: DbSession) -> list[ConnectionInfo]:
+    settings = get_settings()
     query = select(ChatConnection).where(ChatConnection.user_id == user.id)
-    if not harborwall_owner(get_settings(), user.id):
-        query = query.where(ChatConnection.kind == "own_key")
-    cipher = chat_cipher(get_settings().chat_secrets_key)
-    return [connection_info(row, open_key(row, cipher)[1]) for row in await db.scalars(query)]
+    cipher = chat_cipher(settings.chat_secrets_key)
+    rows = {row.kind: row for row in await db.scalars(query)}
+    own = rows.get("own_key")
+    connections = [connection_info(own, open_key(own, cipher)[1])] if own else []
+    if harborwall_owner(settings, user.id):
+        try:
+            base = harborwall_origin(settings)
+        except (ValueError, httpx.InvalidURL):
+            return connections
+        row = rows.get("harborwall")
+        info = ConnectionInfo(
+            kind="harborwall", address=str(base), model=MODEL, key_status="no_key"
+        )
+        if row is not None:
+            info.preferred = row.preferred
+            try:
+                same_origin = origin(normalize_address(row.address, allow_http=True)) == origin(
+                    base
+                )
+            except (ValueError, httpx.InvalidURL):
+                same_origin = False
+            if same_origin:
+                info = connection_info(row, open_key(row, cipher)[1])
+                info.address = str(base)
+            elif row.encrypted_key is not None:
+                info.key_status = "enter_key_again"
+        connections.append(info)
+    return connections
 
 
 @router.put("/own_key")
@@ -97,13 +145,58 @@ async def save_connection(
     if not model or "\x00" in model:
         raise HTTPException(422, "invalid_model")
     key = data.key.get_secret_value().strip() if data.key is not None else None
+    return await store_connection(db, user.id, "own_key", address, model, key)
+
+
+@router.put("/harborwall")
+async def save_harborwall(
+    data: HarborwallInput, user: HarborwallUser, db: DbSession
+) -> ConnectionInfo:
+    try:
+        address = str(harborwall_origin(get_settings()))
+    except (ValueError, httpx.InvalidURL):
+        raise HTTPException(422, "invalid_address") from None
+    key = data.key.get_secret_value().strip()
+    if not key.startswith(KEY_PREFIX) or key == KEY_PREFIX:
+        raise HTTPException(422, "invalid_key")
+    return await store_connection(db, user.id, "harborwall", address, MODEL, key)
+
+
+@router.get("/harborwall/setup")
+async def download_setup(user: HarborwallUser) -> FileResponse:
+    return FileResponse(
+        DEFINITION_PATH, filename=DEFINITION_PATH.name, media_type="application/json"
+    )
+
+
+@router.patch("/harborwall/preference", status_code=204)
+async def set_preference(data: PreferenceInput, user: HarborwallUser, db: DbSession) -> Response:
+    saved = await db.scalar(
+        update(ChatConnection)
+        .where(*connection_scope(user.id, "harborwall"))
+        .values(preferred=data.kind == "harborwall")
+        .returning(ChatConnection.kind)
+    )
+    if saved is None:
+        raise HTTPException(404, "connection_not_found")
+    return Response(status_code=204)
+
+
+async def store_connection(
+    db: DbSession,
+    user_id: UUID,
+    kind: ChatConnectionKind,
+    address: str,
+    model: str,
+    key: str | None,
+) -> ConnectionInfo:
     if key is not None and not valid_key(key):
         raise HTTPException(422, "invalid_key")
     cipher = chat_cipher(get_settings().chat_secrets_key)
     if cipher is None:
         raise HTTPException(503, "key_storage_unavailable")
     encrypted_key = (
-        None if key is None else seal_key(cipher, key_scope(user.id, "own_key", address), key)
+        None if key is None else seal_key(cipher, key_scope(user_id, kind, address), key)
     )
     values = {
         "address": address,
@@ -111,7 +204,7 @@ async def save_connection(
         "revision": uuid4(),
         "encrypted_key": encrypted_key,
     }
-    statement = insert(ChatConnection).values(user_id=user.id, kind="own_key", **values)
+    statement = insert(ChatConnection).values(user_id=user_id, kind=kind, **values)
     if encrypted_key is None:
         values["encrypted_key"] = case(
             (ChatConnection.address == address, ChatConnection.encrypted_key),
@@ -148,8 +241,8 @@ async def test_connection(
     kind: ChatConnectionKind, user: ConnectionUser, db: DbSession
 ) -> ConnectionInfo:
     user_id = user.id
-    await rate_limit_by_user(user_id, "chat-connection-test", 6, 60, fail_closed=True)
     scope = connection_scope(user_id, kind)
+    await rate_limit_by_user(user_id, "chat-connection-test", 6, 60, fail_closed=True)
     connection = await db.scalar(select(ChatConnection).where(*scope))
     if connection is None:
         raise HTTPException(404, "connection_not_found")

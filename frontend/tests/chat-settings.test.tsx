@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render as renderComponent, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import AccountPage from '@/app/dashboard/settings/account/page';
+import { ChatScreen } from '@/components/chat-screen';
 import { ApiError } from '@/lib/api';
 
-const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
+const client = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: client }));
-vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
+vi.mock('next-intl', () => ({ useLocale: () => 'en', useTranslations: () => (key: string) => key }));
 vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: true } }) }));
 vi.mock('@/lib/hooks/use-preference-fields', () => ({ usePreferenceFields: () => ({ busy: false, failed: false }) }));
 vi.mock('@/lib/hooks/use-profile-fields', () => ({ useProfileFields: () => ({ busy: false, failed: false, errors: {} }) }));
@@ -17,9 +19,63 @@ vi.mock('@/components/settings/reset-settings', () => ({ ResetSettings: () => nu
 
 const connection = { kind: 'own_key', address: 'https://example.com/v1', model: 'model', key_status: 'saved', test_status: null, model_missing: null };
 
+function render(element: React.ReactElement) {
+  const client = new QueryClient();
+  return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+}
+
+it('lets the Harborwall owner save and test a key', async () => {
+  const harborwall = { ...connection, kind: 'harborwall', address: 'https://harborwall.example', key_status: 'no_key' };
+  const saved = { ...harborwall, key_status: 'saved' };
+  client.get.mockResolvedValueOnce([connection, harborwall]);
+  client.put.mockResolvedValueOnce(saved);
+  client.post.mockResolvedValueOnce({ ...saved, test_status: 'setup_outdated' });
+  const owner = render(<AccountPage />);
+  await screen.findByLabelText('address');
+  const key = screen.getByLabelText('harborwall.key');
+  const section = within(key.closest('section')!);
+  expect(section.getByText(harborwall.address)).toBeInTheDocument();
+  fireEvent.change(key, { target: { value: 'hwapp_v1_test' } });
+  fireEvent.click(section.getByRole('button', { name: 'save' }));
+  expect(await section.findByText('keyStatus.saved')).toBeInTheDocument();
+  expect(key).toHaveValue('');
+  expect(client.put).toHaveBeenCalledWith('/users/me/chat-connections/harborwall', { key: 'hwapp_v1_test' });
+  fireEvent.click(section.getByRole('button', { name: 'test' }));
+  expect(await section.findByRole('status')).toBeInTheDocument();
+  expect(client.post).toHaveBeenCalledWith('/users/me/chat-connections/harborwall/test');
+  const choice = section.getByRole('combobox');
+  fireEvent.change(choice, { target: { value: 'harborwall' } });
+  expect(client.patch).toHaveBeenCalledWith('/users/me/chat-connections/harborwall/preference', { kind: 'harborwall' });
+  await act(async () => {});
+  expect(choice).toHaveValue('harborwall');
+  owner.unmount();
+  client.get.mockResolvedValueOnce([connection]);
+  render(<AccountPage />);
+  await screen.findByLabelText('address');
+  expect(screen.queryByLabelText('harborwall.key')).not.toBeInTheDocument();
+  expect(screen.queryByText(harborwall.address)).not.toBeInTheDocument();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.values(client).forEach((method) => method.mockReset());
   client.get.mockResolvedValue([]);
+});
+
+it('uses the new connection when Settings changes it beside an open chat', async () => {
+  const harborwall = { ...connection, kind: 'harborwall', address: 'https://harborwall.example', preferred: false };
+  client.get.mockImplementation(async (path: string) => path === '/users/me/chat-connections'
+    ? [connection, { ...harborwall }] : path.endsWith('/events') ? { events: [], has_more: false } : []);
+  client.patch.mockImplementation(async () => { harborwall.preferred = true; });
+  client.post.mockResolvedValue({ turn_id: 'new-turn' });
+  render(<><AccountPage /><ChatScreen open onOpenChange={vi.fn()} /></>);
+  const choice = await screen.findByRole('combobox');
+  const message = await screen.findByRole('textbox', { name: 'message' });
+  await act(async () => { fireEvent.change(choice, { target: { value: 'harborwall' } }); });
+  expect(choice).toHaveValue('harborwall');
+  fireEvent.change(message, { target: { value: 'Hello' } });
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  expect(client.post).toHaveBeenCalledWith('/chats', expect.objectContaining({ connection_kind: 'harborwall' }));
 });
 
 async function enterConnection() {
@@ -89,8 +145,11 @@ it('keeps the entered values after a failed save', async () => {
   expect(screen.getByLabelText('key')).toHaveValue('private-key');
   const changed = { ...connection, address: 'https://changed.example/v1', model: 'updated-model', test_status: 'key_works' };
   client.get.mockResolvedValue([changed]);
+  client.get.mockRejectedValueOnce(new Error('Reload failed'));
   client.put.mockRejectedValueOnce(new ApiError('connection_changed', 409, { detail: 'connection_changed' }));
   fireEvent.click(screen.getByRole('button', { name: 'save' }));
+  await screen.findByText('errors.load');
+  fireEvent.click(screen.getByRole('button', { name: 'retry' }));
   expect(await screen.findByDisplayValue(changed.address)).toBeInTheDocument();
   expect(screen.getByLabelText('model')).toHaveValue(changed.model);
   expect(screen.getByLabelText('key')).toHaveValue('private-key');

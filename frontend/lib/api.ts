@@ -112,6 +112,20 @@ export const api = {
   delete: <T>(endpoint: string, options?: FetchOptions) =>
     fetchApi<T>(endpoint, { ...options, method: 'DELETE' }),
 
+  download: async (endpoint: string) => {
+    const response = await send(endpoint, { method: 'GET' });
+    const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1];
+    if (!filename) throw new Error('Missing download filename');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
   postForText: async (endpoint: string, data?: unknown, options?: FetchOptions) => {
     const response = await send(endpoint, {
       ...options,

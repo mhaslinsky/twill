@@ -618,6 +618,24 @@ owner's Twill user ID and `CHAT_HARBORWALL_ORIGIN` to the exact scheme, host, an
 port. For a private HTTPS certificate authority, mount its certificate in the
 backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
 
+#### Set up Harborwall
+
+1. In **Settings > Account**, find **Harborwall** below **Chat**. Twill shows the
+   server's Harborwall address.
+2. Select **Download setup file** and import the JSON file in Harborwall. Grant
+   the Twill app read access to the `twill-notes` section with your clothing notes.
+   Keep body measurements out of that section.
+3. Enter the Twill app key from Harborwall, starting with `hwapp_v1_`. Select
+   **Save**, then **Test**. If Twill reports an older setup, download and import
+   the current file. You can still chat with the older setup.
+4. If both keys are saved, choose **New chats use**. The setting follows your
+   account and applies to chats you start afterward, even if a chat is already
+   open. Select **Remove key** to clear the Harborwall key.
+
+Harborwall receives your chat messages and relevant look-up results from Twill
+and can read the clothing notes in `twill-notes`. Twill uses only your saved
+Harborwall key for this connection and never sends another person's key.
+
 ### Chat
 
 When chat is enabled, select the round chat button on any dashboard screen. Drag it with a mouse or finger to move it, or focus it and use the arrow keys. Select the small close button to hide it until you reload the app.
@@ -653,13 +671,15 @@ using the chat API. Sign in with a Twill session to access your chats.
    `DELETE /api/v1/chats/{id}` to remove a chat and its turns.
 
 The owner can create a chat with `"connection_kind": "harborwall"` when the
-server has a Harborwall connection and key for that account. Twill sends
-messages and relevant look-up results to the configured Harborwall service.
+server has a Harborwall connection and key for that account. To save it through
+the API, send only `key` with `PUT /harborwall` under the chat-connections path.
+`POST /harborwall/test` checks the key and setup without starting a chat.
 Deleting the chat in Twill also requests deletion of its Harborwall conversation.
 If Harborwall has lost a conversation, Twill creates a replacement when you send
 your next message. The replacement includes recent exchanges within the service's limits.
 
-Chats use `own_key` by default. Save your AI service address and model
+The chat creation API defaults to `own_key` when you omit `connection_kind`.
+Save your AI service address and model
 under **Settings > Account > Chat** before creating a chat. Twill refuses to
 create a chat without a saved connection. Save a key before sending a message.
 Twill sends your message, recent exchanges and relevant look-up results to

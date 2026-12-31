@@ -10,7 +10,12 @@ from typing_extensions import TypedDict
 from app.models.chat import EventKind
 
 ProviderErrorCode = Literal[
-    "key_refused", "quota_reached", "model_unavailable", "service_down", "bad_reply"
+    "key_refused",
+    "quota_reached",
+    "model_unavailable",
+    "service_down",
+    "bad_reply",
+    "setup_missing",
 ]
 ErrorCode = (
     ProviderErrorCode
