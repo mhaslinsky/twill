@@ -2554,6 +2554,20 @@ async def redraw_item_photo(
     return ItemResponse.model_validate(item)
 
 
+@router.delete("/{item_id}/photo/redrawn", response_model=ItemResponse)
+async def delete_item_redrawn_photo(
+    item_id: UUID,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ItemResponse:
+    item = await ItemService(db).get_by_id(item_id, current_user.id)
+    if item is None:
+        raise HTTPException(404, "Item not found")
+    item = await photos.delete_redrawn_photo(db, item)
+    await db.refresh(item, attribute_names=["updated_at"])
+    return ItemResponse.model_validate(item)
+
+
 @router.post("/{item_id}/photo/{choice}", response_model=ItemResponse)
 async def choose_item_photo(
     item_id: UUID,
