@@ -260,7 +260,7 @@ async def delete_redrawn_photo(db, item):
         photo.pop("drawing_files", None)
         photo.pop("claim_id", None)
         photo.pop("started_at", None)
-        photo["status"] = "failed"
+        photo.pop("status", None)
         photo["files"] = [path for path in photo.get("files", []) if path not in obsolete.values()]
         item.photo_redraw = photo
         await db.commit()
@@ -643,7 +643,7 @@ class PhotoRedrawService:
         skipped_single = not assess and status == "skipped"
         if item.status != ItemStatus.ready or (
             previous
-            and status != "failed"
+            and status not in (None, "failed")
             and not stale
             and not completed_retry
             and not skipped_single

@@ -41,7 +41,7 @@ it('deletes a drawing from the menu after confirmation and shows the photo', asy
     photo_redraw: { status: 'generated', selected: 'redrawn' },
     photo_choices: { original: '/original.png', redrawn: '/drawing.png' } } as Item;
   const original = { ...drawn, image_url: '/original.png', photo_choices: { original: '/original.png' },
-    photo_redraw: { status: 'failed', selected: 'original' } } as Item;
+    photo_redraw: { selected: 'original', paid: true } } as Item;
   mocks.remove.mockResolvedValue(original);
   const queryClient = new QueryClient();
   const view = render(<QueryClientProvider client={queryClient}>
@@ -56,6 +56,11 @@ it('deletes a drawing from the menu after confirmation and shows the photo', asy
     <ItemDetailDialog item={original} open onOpenChange={vi.fn()} />
   </QueryClientProvider>);
   expect(screen.getByLabelText('open').querySelector('img')).toHaveAttribute('src', '/original.png');
+  expect(screen.queryByText('failed')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'redraw' }));
+  expect(screen.getByText('paidRetry')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  await waitFor(() => expect(mocks.redraw).toHaveBeenCalledWith({ id: 'one', retry: true }));
 });
 describe('photo redraw controls', () => {
   it.each([false, undefined])('hides paid actions when availability is %s', (enabled) => {

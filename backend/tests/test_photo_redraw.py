@@ -137,7 +137,10 @@ async def test_delete_drawing_and_redraw_again(
         response = await client.delete(endpoint, headers=auth_headers)
     assert response.status_code == 200, response.text
     assert response.json()["photo_redraw"]["selected"] == "original"
+    assert "status" not in response.json()["photo_redraw"]
     assert response.json()["photo_redraw"]["paid"] is True
+    assert response.json()["photo_redraw"]["provider_calls"] == 1
+    assert response.json()["photo_redraw"]["original"] == original
     assert (
         service.get_image_path(response.json()["image_path"]).read_bytes()
         == service.get_image_path(original["image_path"]).read_bytes()
@@ -155,6 +158,23 @@ async def test_delete_drawing_and_redraw_again(
         new_callable=AsyncMock,
         return_value=(garment(), {"status": "generated"}),
     ):
+        refused = await client.post(
+            f"/api/v1/items/{photo_item.id}/redraw-photo",
+            json={"retry": False},
+            headers=auth_headers,
+        )
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "Confirm a paid retry"
+        single = await client.post(
+            f"/api/v1/items/{photo_item.id}/redraw-photo",
+            json={"retry": True},
+            headers=auth_headers,
+        )
+        assert single.status_code == 200, single.text
+        assert single.json()["photo_redraw"]["status"] == "generated"
+        deleted_again = await client.delete(endpoint, headers=auth_headers)
+        assert deleted_again.status_code == 200, deleted_again.text
+        assert "status" not in deleted_again.json()["photo_redraw"]
         retry = await client.post(
             "/api/v1/items/bulk/redraw-photo",
             json={"item_ids": [str(photo_item.id)], "retry": True},
