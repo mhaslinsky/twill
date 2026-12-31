@@ -497,6 +497,7 @@
   },
   "photoRedraw": {
     "redraw": "写真を再描画",
+    "redrawAgain": "もう一度描き直す",
     "retry": "再描画を再試行",
     "useOriginal": "元の写真を使う",
     "useRedrawn": "再描画した写真を使う",

@@ -422,17 +422,17 @@ class PhotoRedrawService:
         if name == "photo_redraw_footwear" and self.uses_blue_background():
             name = "photo_redraw_footwear_light"
         recorded = self.recorded_colors
-        has_color = bool(recorded.get("primary_color") or recorded.get("colors"))
         instruction = (
-            "Use the recorded colours to set the main body colour under neutral light. "
+            "Use the recorded primary color for the main body under neutral light. "
             "Correct any lighting tint in the photo."
-            if has_color
-            else "No recorded colour is available. Preserve the garment's actual colour from the photo."
+            if recorded.get("primary_color")
+            else "No primary color is recorded. Preserve the garment's main color from the photo."
         )
         return (
             load_prompt(name)
             + "\n\n"
             + instruction
+            + " Use recorded accent colors only for accents, never for the main body."
             + "\nAccents (bands, logos, trim, toe and heel panels) must keep the intensity "
             "they have in the photo. Do not brighten or saturate accents to match the recorded "
             "colour list or spread an accent colour onto the main body."
@@ -505,7 +505,10 @@ class PhotoRedrawService:
         previous = item.photo_redraw or {}
         status = previous.get("status")
         stale = status == "generating" and stale_claim(previous)
-        completed_retry = retry and status in ("generated", "color_drift")
+        completed_retry = retry and (
+            status in ("generated", "color_drift")
+            or (not assess and status == "source_changed" and bool(previous.get("redrawn")))
+        )
         skipped_single = not assess and status == "skipped"
         if item.status != ItemStatus.ready or (
             previous
@@ -523,7 +526,9 @@ class PhotoRedrawService:
         self.assess = assess
         self.recorded_colors = {
             "primary_color": item.primary_color,
-            "colors": item.colors,
+            "accent_colors": [
+                color for color in (item.colors or []) if color != item.primary_color
+            ],
             "material_detail": (item.tags or {}).get("material_detail")
             or (item.tags or {}).get("material"),
         }

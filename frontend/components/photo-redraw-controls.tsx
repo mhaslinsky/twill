@@ -53,9 +53,10 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
   const photo = item.photo_redraw;
   const status = photo?.status === 'generating' && photo.claim_stale === true ? 'failed' : photo?.status;
   const busy = redraw.isPending || choose.isPending || status === 'generating';
-  const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed' || status === 'skipped');
-  const paidRetry = !!(photo?.paid || (photo?.provider_calls ?? 0) > 0);
   const choices = item.photo_choices;
+  const completed = status === 'generated' || status === 'color_drift' || (status === 'source_changed' && !!choices?.redrawn);
+  const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed' || status === 'skipped' || completed);
+  const paidRetry = !!(photo?.paid || (photo?.provider_calls ?? 0) > 0);
   useEffect(() => { setConfirm(false); setMessage(null); }, [item.id]);
 
   async function act(action: () => Promise<unknown>) {
@@ -71,7 +72,7 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       {canRedraw && <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirm(true)}>
-        <Sparkles className="mr-2 h-4 w-4" />{translate(status === 'failed' ? 'retry' : 'redraw')}
+        <Sparkles className="mr-2 h-4 w-4" />{translate(status === 'failed' ? 'retry' : completed ? 'redrawAgain' : 'redraw')}
       </Button>}
       {photo?.selected === 'redrawn' && choices?.original && <Button variant="secondary" size="sm" disabled={busy}
         onClick={() => void act(() => choose.mutateAsync({ id: item.id, choice: 'original' }))}>{translate('redrawn')}</Button>}
@@ -84,6 +85,6 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
     {statusKey && <p role="status" className="text-sm text-muted-foreground">{translate(statusKey)}</p>}
     {message && <p role="alert" className="text-sm text-destructive">{translate(message)}</p>}
     <RedrawConfirmation open={confirm} onOpenChange={setConfirm} paidRetry={paidRetry}
-      onConfirm={() => { setConfirm(false); void act(() => redraw.mutateAsync({ id: item.id, retry: paidRetry })); }} />
+      onConfirm={() => { setConfirm(false); void act(() => redraw.mutateAsync({ id: item.id, retry: paidRetry || completed })); }} />
   </div>;
 }

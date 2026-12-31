@@ -497,6 +497,7 @@
   },
   "photoRedraw": {
     "redraw": "Redessiner la photo",
+    "redrawAgain": "Redessiner à nouveau",
     "retry": "Réessayer",
     "useOriginal": "Utiliser l’original",
     "useRedrawn": "Utiliser la nouvelle photo",
