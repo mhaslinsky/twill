@@ -440,8 +440,7 @@ curl http://localhost:11434/api/tags
 # 2. Check you have the vision model
 ollama list | grep gemma
 
-# 3. Verify .env has correct configuration
-cat .env | grep AI_
+# 3. Check the AI settings in .env without sharing secrets
 
 # 4. Check worker logs for AI errors
 docker compose logs worker --tail=50
