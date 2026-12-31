@@ -410,16 +410,10 @@ async def test_unconfigured_requests_match_base_recording(
         ),
         *fal_http.gemini_wire[1:],
     ]
-    color_instructions = (
-        b"The primary_color covers most of each garment; its other colors are accents.\\n",
-        b"The primary_color covers most of the garment; its other colors are accents.\\n",
-    )
-    for instruction in color_instructions:
-        wires = [wire.replace(instruction, b"") for wire in wires]
     assert [hashlib.sha256(wire).hexdigest() for wire in wires] == [
-        "db494e4eb8d125100a3d576b75137d39f64bd8bcd7fd27caedeb33d57123a0a2",
-        "f107a70fcac6fddf322847d3bcd39d420db742a868592979bc61c31a2b4670b1",
-        "a066bb6190aa25cfbcc83c996b8449b5eba69b16458fdefcf48a809b4d6f6afd",
+        "55e8496109cf5a1ad0f59680bd91c92a5243fcbba0fb7f1276dc8e670e0bcbee",
+        "6f323a9e47db22fdab4b89ad3ba2e5f36e4eedeb6bcbd628753b6b6e00025c6e",
+        "0486853dc76910034168194ae30b2549da40325063a2a9c6ef2c0f047282e13a",
     ]
 
 
