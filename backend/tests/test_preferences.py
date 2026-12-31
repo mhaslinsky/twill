@@ -1,10 +1,14 @@
+import asyncio
+import socket
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.preferences import _build_preference_response
+from app.config import get_settings
 from app.models import User, UserPreference
 from app.utils.garment_vocabulary import DEFAULT_WASH_INTERVALS
 
@@ -102,6 +106,69 @@ class TestPreferencesEndpoints:
 
         assert response.status_code == 200
         assert response.json()["default_occasion"] == read
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("mixed DNS", {"status": "error", "error": "address_not_allowed"}),
+        ("redirect", {"status": "error", "error": "connection_failed"}),
+        ("listed origin", {"status": "connected", "available_models": ["nightly"]}),
+        ("wrong port", {"status": "error", "error": "address_not_allowed"}),
+    ],
+)
+async def test_ai_endpoint_connection_policy(client, auth_headers, monkeypatch, scenario, expected):
+    server = "ai.example"
+    listed = scenario in {"listed origin", "wrong port"}
+    port = 8443 if scenario == "wrong port" else 9443
+    monkeypatch.setitem(get_settings().__dict__, "ai_allowed_addresses", f"http://{server}:9443")
+    loop = asyncio.get_running_loop()
+    resolve = loop.getaddrinfo
+    ips = ["127.0.0.1"] if listed else ["93.184.215.14"]
+    if scenario == "mixed DNS":
+        ips.append("127.0.0.1")
+
+    async def dns(host, port, **kwargs):
+        if host == server:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in ips]
+        return await resolve(host, port, **kwargs)
+
+    received = []
+
+    async def peer(_transport, request):
+        received.append((request.url.host, request.url.path, request.headers["host"]))
+        if scenario == "redirect" and len(received) == 1:
+            return httpx.Response(302, headers={"Location": "/other"})
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(b'{"data":[{"id":"nightly"}],"models":[{"name":"nightly"}]}'),
+        )
+
+    monkeypatch.setattr(loop, "getaddrinfo", dns)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", peer)
+    scheme = "http" if listed else "https"
+    result = await client.post(
+        "/api/v1/users/me/preferences/test-ai-endpoint",
+        headers=auth_headers,
+        json={"url": f"{scheme}://{server}:{port}/sites/v1/internal/v1"},
+    )
+    assert result.status_code == 200
+    assert {key: result.json()[key] for key in expected} == expected
+    if scenario in {"redirect", "listed origin"}:
+        assert received == [(ips[0], "/sites/v1/internal/v1/models", f"{server}:{port}")]
+    else:
+        assert received == []
+
+
+@pytest.mark.parametrize("value", ["", "https://user@ai.example/v1", "http://ai.example/v1"])
+async def test_invalid_ai_address_does_not_save(client, auth_headers, value):
+    path = "/api/v1/users/me/preferences"
+    response = await client.patch(
+        path, headers=auth_headers, json={"ai_endpoints": [{"name": "Custom", "url": value}]}
+    )
+    assert response.status_code == 422
+    saved = await client.get(path, headers=auth_headers)
+    assert saved.json()["ai_endpoints"] == []
 
 
 class TestPreferenceDefaults:

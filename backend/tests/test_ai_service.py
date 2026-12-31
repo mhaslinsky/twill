@@ -337,16 +337,22 @@ class TestEmptyCompletion:
     async def test_cutoff_is_retryable_unless_every_endpoint_cut_off(
         self, first_endpoint, retryable
     ):
-        service = AIService(endpoints=[{"url": "http://custom:11434/v1", "name": "custom"}])
-        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+        address = "http://127.0.0.1:9443"
+        service = AIService(endpoints=[{"url": f"{address}/v1", "name": "custom"}])
+        service.settings = service.settings.model_copy(
+            update={"ai_max_retries": 1, "ai_allowed_addresses": address}
+        )
         first = (
             httpx.ConnectError("custom down")
             if first_endpoint == "unreachable"
-            else _mock_response(self._empty_vision_response())
+            else httpx.Response(
+                200,
+                stream=httpx.ByteStream(_mock_response(self._empty_vision_response()).content),
+            )
         )
 
         with patch(
-            "httpx.AsyncClient.post",
+            "httpx.AsyncHTTPTransport.handle_async_request",
             side_effect=[first, _mock_response(self._empty_vision_response())],
         ):
             _, error, _ = await service._call_with_fallback(
@@ -360,27 +366,26 @@ class TestEmptyCompletion:
     @pytest.mark.parametrize("path", ["vision", "text", "health"])
     async def test_a_custom_endpoint_never_gets_the_server_key(self, path, monkeypatch):
         settings = get_settings().__dict__
+        address = "http://127.0.0.1:9443"
         monkeypatch.setitem(settings, "ai_api_key", "server-key")
-        monkeypatch.setitem(settings, "ai_base_url", "https://server.example/v1")
+        monkeypatch.setitem(settings, "ai_base_url", f"{address}/v1")
+        monkeypatch.setitem(settings, "ai_allowed_addresses", address)
         monkeypatch.setitem(settings, "ai_max_retries", 1)
-        service = AIService(endpoints=[{"url": "https://custom.example/v1", "name": "custom"}])
-        sent = {}
+        service = AIService(endpoints=[{"url": f"{address}/v1", "name": "custom"}])
+        sent = []
 
-        async def refuse(_client, url, **request):
-            sent[url.split("/v1")[0]] = (request.get("headers") or {}).get("Authorization")
+        async def refuse(_transport, request):
+            sent.append(request.headers.get("authorization"))
             raise httpx.ConnectError("down")
 
-        with patch("httpx.AsyncClient.post", refuse), patch("httpx.AsyncClient.get", refuse):
+        with patch("httpx.AsyncHTTPTransport.handle_async_request", refuse):
             if path == "health":
                 await service.check_health()
             else:
                 with pytest.raises(Exception, match="down"):
                     await _complete(service, path)
 
-        assert sent == {
-            "https://custom.example": None,
-            "https://server.example": "Bearer server-key",
-        }
+        assert sent == [None, "Bearer server-key"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["vision", "text"])
