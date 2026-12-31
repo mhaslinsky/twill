@@ -2,7 +2,7 @@ import asyncio
 import ssl
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
 import httpx
@@ -15,11 +15,11 @@ CONNECT_TIMEOUT = 3
 
 
 class InvalidAIAddress(ValueError):
-    pass
+    code: Literal["invalid_address"] = "invalid_address"
 
 
 class AIAddressNotAllowed(ValueError):
-    pass
+    code: Literal["address_not_allowed"] = "address_not_allowed"
 
 
 class InvalidAIReply(httpx.RequestError):
@@ -126,9 +126,27 @@ class PinnedAIClient:
         await self._client.__aexit__(*exc)
 
     async def get(
-        self, url: httpx.URL | str, *, headers: Mapping[str, str] | None = None
+        self,
+        url: httpx.URL | str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        read_error_body: bool = True,
     ) -> httpx.Response:
-        return await self.request("GET", url, headers=headers)
+        response, _ = await self._request(
+            "GET", url, headers=headers, read_error_body=read_error_body
+        )
+        return response
+
+    async def probe_models(
+        self,
+        url: httpx.URL,
+        *,
+        headers: Mapping[str, str] | None = None,
+        address_ip: str | None = None,
+    ) -> tuple[httpx.Response, str]:
+        return await self._request(
+            "GET", url, headers=headers, address_ip=address_ip, read_error_body=False
+        )
 
     async def post(
         self,
@@ -138,9 +156,10 @@ class PinnedAIClient:
         json: dict[str, Any] | None = None,
         content: bytes | None = None,
     ) -> httpx.Response:
-        return await self.request("POST", url, headers=headers, json=json, content=content)
+        response, _ = await self._request("POST", url, headers=headers, json=json, content=content)
+        return response
 
-    async def request(
+    async def _request(
         self,
         method: str,
         url: httpx.URL | str,
@@ -150,7 +169,7 @@ class PinnedAIClient:
         content: bytes | None = None,
         address_ip: str | None = None,
         read_error_body: bool = True,
-    ) -> httpx.Response:
+    ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
             raise AIAddressNotAllowed("address_not_allowed")
@@ -190,16 +209,18 @@ class PinnedAIClient:
                                 if len(body) + len(chunk) > MAX_REPLY_BYTES:
                                     raise InvalidAIReply("AI reply is too large")
                                 body.extend(chunk)
-                        return httpx.Response(
+                        response.request.url = url
+                        reply = httpx.Response(
                             response.status_code,
                             headers=[
                                 (name, value)
-                                for name, value in response.headers.multi_items()
-                                if name not in {"content-encoding", "content-length"}
+                                for name, value in response.headers.raw
+                                if name.lower() not in {b"content-encoding", b"content-length"}
                             ],
                             content=bytes(body),
                             request=response.request,
                         )
+                        return reply, ip
         except TimeoutError as error:
             raise httpx.ReadTimeout("AI request timed out") from error
         raise last_error

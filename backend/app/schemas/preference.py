@@ -1,20 +1,12 @@
 from typing import Annotated, Literal
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    BeforeValidator,
-    Field,
-    field_validator,
-    model_validator,
-)
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 
 from app.config import get_settings
 from app.data.color_seasons import ColorSeason
 from app.schemas.color import AvoidScope, AvoidScopes, ColorList
 from app.schemas.outfit import Occasion
 from app.services.outfit_identity import minimum_counting_types
-from app.services.pinned_ai import personal_ai_address
 from app.utils.garment_vocabulary import DEFAULT_WASH_INTERVALS, TYPES
 from app.utils.preference_defaults import (
     DEFAULT_LAYERING_PREFERENCE,
@@ -313,13 +305,6 @@ class PreferenceUpdate(ActiveHours):
     suggest_underwear: bool = Field(default=False, strict=True)
     variety_level: str | None = Field(default=None, pattern="^(low|moderate|high)$")
     ai_endpoints: list[AIEndpoint] | None = None
-
-    @field_validator("ai_endpoints")
-    @classmethod
-    def validate_ai_addresses(cls, endpoints: list[AIEndpoint] | None) -> list[AIEndpoint] | None:
-        for endpoint in endpoints or ():
-            personal_ai_address(endpoint.url, get_settings().ai_allowed_addresses)
-        return endpoints
 
 
 class ColorSeasonPalette(BaseModel):

@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import FitPage from '@/app/dashboard/fit-profile/page';
 import AccountPage from '@/app/dashboard/settings/account/page';
 import SuggestionsPage from '@/app/dashboard/settings/suggestions/page';
+import { ApiError } from '@/lib/api';
 import { forgetAutosaves } from '@/lib/hooks/use-autosave-fields';
 import type { UserProfile } from '@/lib/hooks/use-user';
 import type { Preferences } from '@/lib/types';
@@ -13,6 +15,7 @@ const state = vi.hoisted(() => ({
   preferences: {} as Partial<Preferences>,
   persisted: {} as Partial<Preferences>,
   save: vi.fn(),
+  testEndpoint: vi.fn(),
   reset: vi.fn(),
   profile: undefined as Partial<UserProfile> | undefined,
   profileSave: vi.fn(),
@@ -21,7 +24,7 @@ vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: state.preferences, isLoading: false }),
   useUpdatePreferences: () => ({ mutateAsync: state.save }),
   useResetPreferences: () => ({ mutateAsync: state.reset }),
-  useTestAIEndpoint: () => ({ mutateAsync: vi.fn() }),
+  useTestAIEndpoint: () => ({ mutateAsync: state.testEndpoint }),
 }));
 vi.mock('@/lib/hooks/use-user', () => ({
   useUserProfile: () => ({ data: state.profile, isLoading: false }),
@@ -81,6 +84,28 @@ it('marks the AI endpoint URL as a secret', () => {
   }];
   render(<AccountPage />);
   expect(screen.getByDisplayValue('https://user:password@example.test/v1').matches(secretSelector)).toBe(true);
+});
+
+it('restores a saved AI address without showing the refused address test result', async () => {
+  const saved = 'https://ai.example.test/v1';
+  const refused = 'http://refused.example.test/v1';
+  state.preferences.ai_endpoints = [{
+    name: 'My endpoint', url: saved, vision_model: 'vision', text_model: 'text', enabled: true,
+  }];
+  state.save.mockRejectedValueOnce(new ApiError('Validation error', 422, {
+    detail: { error_code: 'address_not_allowed' },
+  }));
+  state.testEndpoint.mockResolvedValueOnce({ status: 'error', error: 'address_not_allowed' });
+  render(<AccountPage />);
+  const row = within(screen.getByRole('group', { name: 'My endpoint' }));
+  const url = row.getByRole('textbox', { name: 'aiEndpoints.fields.url' });
+  fireEvent.change(url, { target: { value: refused } });
+  fireEvent.blur(url);
+  fireEvent.click(row.getByRole('button', { name: 'aiEndpoints.testConnection' }));
+  await waitFor(() => expect(url).toHaveValue(saved));
+  expect(state.testEndpoint).toHaveBeenCalledWith(refused);
+  expect(row.queryByRole('alert')).not.toBeInTheDocument();
+  expect(toast.error).toHaveBeenCalledWith('aiEndpoints.testErrors.address_not_allowed');
 });
 
 it('autosaves both active hours and restores them on reload', async () => {

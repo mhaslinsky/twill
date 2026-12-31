@@ -141,6 +141,14 @@ async def update_preferences(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> PreferenceResponse:
+    allowed_addresses = get_settings().ai_allowed_addresses
+    for endpoint in data.ai_endpoints or ():
+        try:
+            personal_ai_address(endpoint.url, allowed_addresses)
+        except (InvalidAIAddress, AIAddressNotAllowed) as error:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"error_code": error.code}
+            ) from None
     service = PreferenceService(db)
     preferences = await service.update_preferences(current_user.id, data)
     return _build_preference_response(
@@ -263,11 +271,11 @@ async def test_ai_endpoint(
         url, private = personal_ai_address(address, get_settings().ai_allowed_addresses)
         async with asyncio.timeout(10):
             async with await PinnedAIClient.connect(url, private=private, timeout=5) as client:
-                response = await client.request("GET", models_url(url), read_error_body=False)
+                response = await client.get(models_url(url), read_error_body=False)
                 collection, field = "data", "id"
                 tags = tags_url(url)
                 if tags is not None and not response.is_success and not response.is_redirect:
-                    response = await client.request("GET", tags, read_error_body=False)
+                    response = await client.get(tags, read_error_body=False)
                     collection, field = "models", "name"
                 if not response.is_success:
                     return {"status": "error", "error": "connection_failed"}
@@ -277,10 +285,8 @@ async def test_ai_endpoint(
                     for model in models
                 ):
                     return {"status": "error", "error": "invalid_models"}
-    except InvalidAIAddress:
-        return {"status": "error", "error": "invalid_address"}
-    except AIAddressNotAllowed:
-        return {"status": "error", "error": "address_not_allowed"}
+    except (InvalidAIAddress, AIAddressNotAllowed) as error:
+        return {"status": "error", "error": error.code}
     except (TimeoutError, httpx.TimeoutException):
         return {"status": "error", "error": "timeout"}
     except (InvalidAIReply, ValueError, KeyError, TypeError, RecursionError):

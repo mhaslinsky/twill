@@ -167,6 +167,9 @@ async def test_invalid_ai_address_does_not_save(client, auth_headers, value):
         path, headers=auth_headers, json={"ai_endpoints": [{"name": "Custom", "url": value}]}
     )
     assert response.status_code == 422
+    assert response.json()["detail"]["error_code"] == (
+        "address_not_allowed" if value.startswith("http://") else "invalid_address"
+    )
     saved = await client.get(path, headers=auth_headers)
     assert saved.json()["ai_endpoints"] == []
 

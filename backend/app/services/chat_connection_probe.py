@@ -67,19 +67,17 @@ async def probe_connection(
             async with await PinnedAIClient.connect(
                 url, private=private, timeout=8, verify=verify
             ) as client:
-                response = await client.request("GET", target, read_error_body=False)
+                response, address_ip = await client.probe_models(target)
                 if 400 <= response.status_code < 500:
                     if key is None:
                         if response.status_code in AUTH_REQUIRED:
                             return ProbeResult(unavailable or "no_key")
                         return ProbeResult("connection_failed")
                     await check_revision()
-                    response = await client.request(
-                        "GET",
+                    response, _ = await client.probe_models(
                         target,
                         headers={"Authorization": f"Bearer {key}"},
-                        address_ip=response.request.url.host,
-                        read_error_body=False,
+                        address_ip=address_ip,
                     )
                     if response.status_code in AUTH_REQUIRED:
                         return ProbeResult("key_rejected")

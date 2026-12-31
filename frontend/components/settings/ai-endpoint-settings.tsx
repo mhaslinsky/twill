@@ -19,7 +19,7 @@ const EXAMPLE_VISION_MODEL = 'moondream';
 const EXAMPLE_TEXT_MODEL = 'phi3:mini';
 const EXAMPLE_URL = 'https://ai.example.com/v1';
 
-type EndpointTestResult = AITestResult | { status: 'testing' };
+type EndpointTestResult = { url: string } & (AITestResult | { status: 'testing' });
 
 const SHOWN_MODELS = 3;
 
@@ -44,7 +44,7 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
   const [endpointTests, setEndpointTests] = useState<Partial<Record<number, EndpointTestResult>>>({});
 
   const handleTestEndpoint = async (index: number, url: string) => {
-    const testing = { status: 'testing' } as const;
+    const testing = { status: 'testing', url } as const;
     setEndpointTests((prev) => ({ ...prev, [index]: testing }));
     let result: AITestResult;
     try {
@@ -52,7 +52,7 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
     } catch (error) {
       result = { status: 'error', error: error instanceof ApiError && error.status === 429 ? 'rate_limited' : 'connection_failed' };
     }
-    setEndpointTests((prev) => prev[index] === testing ? { ...prev, [index]: result } : prev);
+    setEndpointTests((prev) => prev[index] === testing ? { ...prev, [index]: { ...result, url } } : prev);
   };
 
   const change = (index: number, patch: Partial<AIEndpoint>, save = true) => {
@@ -75,7 +75,8 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
   return (
     <SettingsPart title={t('aiEndpoints.title')} hint={endpoints.length ? t('aiEndpoints.order') : t('aiEndpoints.noEndpoints')}>
       {endpoints.map((endpoint, index) => {
-        const test = endpointTests[index];
+        const result = endpointTests[index];
+        const test = result?.url === endpoint.url ? result : undefined;
         const name = endpoint.name || `Endpoint ${index + 1}`;
         return (
           <div key={index} role="group" aria-label={name} className="pb-6">

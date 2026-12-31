@@ -267,6 +267,16 @@ class AIEndpointConfig:
         self.name = name
         self.source = source
 
+    def check_response(self, response: httpx.Response) -> None:
+        if self.source == "server":
+            response.raise_for_status()
+        elif not response.is_success:
+            raise httpx.HTTPStatusError(
+                f"HTTP {response.status_code} from {response.request.url.host}",
+                request=response.request,
+                response=response,
+            )
+
 
 class AIService:
     """Service for AI-powered image analysis and text generation."""
@@ -511,7 +521,7 @@ class AIService:
                             context=self.telemetry,
                             feature="item_description" if task_name == "description" else None,
                         )
-                        response.raise_for_status()
+                        endpoint.check_response(response)
 
                         data = response.json()
                         provider_error = _provider_error_message(data)
@@ -571,6 +581,8 @@ class AIService:
                         last_error = e
                         logger.warning(f"Provider error from {endpoint.name}: {e}")
                     except httpx.HTTPStatusError as e:
+                        if endpoint.source == "personal":
+                            logger.warning("%s", e)
                         # Some providers (e.g. Gemini's OpenAI-compat endpoint, or Gemini
                         # native without the paid tier) reject the logprobs param outright.
                         # Retry the same attempt without it instead of burning the retry
@@ -578,21 +590,24 @@ class AIService:
                         # ai_max_retries since it's a capability mismatch, not a transient
                         # failure.
                         if use_logprobs and _response_rejects_logprobs(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected logprobs for {task_name}, "
-                                f"retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected logprobs for {task_name}, "
+                                    f"retrying without it: {e}"
+                                )
                             use_logprobs = False
                             continue
                         if use_reasoning_effort and _response_rejects_reasoning_effort(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected reasoning_effort for {task_name}, "
-                                f"retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected reasoning_effort for {task_name}, "
+                                    f"retrying without it: {e}"
+                                )
                             use_reasoning_effort = False
                             continue
                         last_error = e
-                        logger.warning(f"HTTP error from {endpoint.name}: {e}")
+                        if endpoint.source == "server":
+                            logger.warning(f"HTTP error from {endpoint.name}: {e}")
                     except httpx.RequestError as e:
                         last_error = e
                         logger.warning(f"Request error from {endpoint.name}: {e}")
@@ -860,7 +875,7 @@ class AIService:
                             model=request_body["model"],
                             context=self.telemetry,
                         )
-                        response.raise_for_status()
+                        endpoint.check_response(response)
 
                         data = response.json()
                         provider_error = _provider_error_message(data)
@@ -923,14 +938,18 @@ class AIService:
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.HTTPStatusError as e:
+                        if endpoint.source == "personal":
+                            logger.warning("%s", e)
                         if use_reasoning_effort and _response_rejects_reasoning_effort(e.response):
-                            logger.warning(
-                                f"{endpoint.name} rejected reasoning_effort, retrying without it: {e}"
-                            )
+                            if endpoint.source == "server":
+                                logger.warning(
+                                    f"{endpoint.name} rejected reasoning_effort, retrying without it: {e}"
+                                )
                             use_reasoning_effort = False
                             continue
                         last_error = e
-                        logger.warning(f"HTTP error from {endpoint.name}: {e}")
+                        if endpoint.source == "server":
+                            logger.warning(f"HTTP error from {endpoint.name}: {e}")
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.RequestError as e:

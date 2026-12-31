@@ -1,4 +1,5 @@
 import base64
+import socket
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
@@ -387,6 +388,36 @@ class TestEmptyCompletion:
                     await _complete(service, path)
 
         assert sent == [None, "Bearer server-key"]
+
+    @pytest.mark.parametrize("header", [b"ascii", b"caf\xe9"], ids=["ascii", "non-ascii"])
+    async def test_personal_redirect_logs_only_status_and_host(self, header, monkeypatch, caplog):
+        host, pinned_ip = "personal.example", "93.184.215.14"
+        location = "https://redirect.example/private"
+        monkeypatch.setattr(get_settings(), "ai_base_url", "https://server.example/v1")
+        service = AIService(endpoints=[{"url": f"https://{host}/v1"}])
+        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+
+        async def dns(_loop, _host, port, **_options):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (pinned_ip, port))]
+
+        async def peer(_transport, request):
+            if request.url.host == pinned_ip:
+                return httpx.Response(
+                    302, headers=[(b"location", location.encode()), (b"x-description", header)]
+                )
+            return _mock_response({"choices": [{"message": {"content": "fallback"}}]})
+
+        with (
+            patch("asyncio.BaseEventLoop.getaddrinfo", dns),
+            patch("httpx.AsyncHTTPTransport.handle_async_request", peer),
+        ):
+            assert await service.generate_text("suggest an outfit") == "fallback"
+
+        warning = next(
+            record.getMessage() for record in caplog.records if record.name.endswith(".ai_service")
+        )
+        assert warning == f"HTTP 302 from {host}"
+        assert pinned_ip not in warning and location not in warning
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["vision", "text"])
