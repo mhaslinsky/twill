@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import URL, ASGITransport, AsyncClient
 
+from app.api.chats import CHATS_PATH
 from app.config import get_settings
 from app.main import app
 from app.models import ChatConnection
@@ -43,12 +44,18 @@ async def session_client(auth_headers):
 
 
 async def test_feature_and_session_gate(session_client, settings, monkeypatch):
+    chats = "/api/v1" + CHATS_PATH
+    features = "/api/v1/health/features"
     monkeypatch.setattr(settings, "chat_enabled", False)
-    disabled = await session_client.get(PATH)
-    assert (disabled.status_code, disabled.headers["Cache-Control"]) == (404, "no-store")
+    for path in (PATH, chats, f"{chats}/invalid-id/messages"):
+        disabled = await session_client.get(path)
+        assert (disabled.status_code, disabled.headers["Cache-Control"]) == (404, "no-store")
+    assert (await session_client.get(features)).json()["chat"] is False
     monkeypatch.setattr(settings, "chat_enabled", True)
-    signed_out = await session_client.get(PATH, headers={"Authorization": ""})
-    assert (signed_out.status_code, signed_out.headers["Cache-Control"]) == (401, "no-store")
+    assert (await session_client.get(features)).json()["chat"] is True
+    for path in (PATH, chats):
+        signed_out = await session_client.get(path, headers={"Authorization": ""})
+        assert (signed_out.status_code, signed_out.headers["Cache-Control"]) == (401, "no-store")
     minted = await session_client.post("/api/v1/users/me/access-tokens", json={"name": "test"})
     authorization = f"Bearer {minted.json()['token']}"
     denied = await session_client.get(PATH, headers={"Authorization": authorization})

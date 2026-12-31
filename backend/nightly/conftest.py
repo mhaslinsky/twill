@@ -23,6 +23,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 from PIL import Image, ImageDraw
 from redis import Redis
 
@@ -740,7 +741,7 @@ def wait_until_ready(address, processes, log_file):
 
 
 @pytest.fixture(scope="session")
-def server():
+def server_process():
     global stub_address
     supplied = os.environ.get("NIGHTLY_SERVER_URL")
     if supplied:
@@ -763,7 +764,7 @@ def server():
             raise RuntimeError("Could not verify supplied server authentication mode") from None
         if not isinstance(config, dict) or config.get("dev_mode") is not True:
             raise RuntimeError("Supplied server must run in development authentication mode")
-        yield supplied.rstrip("/")
+        yield supplied.rstrip("/"), None
         return
 
     database_url = os.environ["TEST_DATABASE_URL"]
@@ -830,6 +831,9 @@ def server():
             "DATABASE_URL": run_database_url,
             "REDIS_URL": redis_url,
             "DEBUG": "true",
+            "CHAT_ENABLED": "true",
+            "CHAT_SCRIPTED_TEST": "true",
+            "CHAT_SECRETS_KEY": Fernet.generate_key().decode(),
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
@@ -887,20 +891,32 @@ def server():
                     stderr=subprocess.STDOUT,
                     check=True,
                 )
+                api_command = [
+                    sys.executable,
+                    "-m",
+                    "guarded",
+                    "uvicorn",
+                    "nightly.chat_app:create_app",
+                    "--factory",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--loop",
+                    "asyncio",
+                ]
+
+                def start(command):
+                    return subprocess.Popen(
+                        command,
+                        cwd=directory,
+                        env=environment,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                    )
+
                 for command in (
-                    [
-                        sys.executable,
-                        "-m",
-                        "guarded",
-                        "uvicorn",
-                        "app.main:app",
-                        "--host",
-                        "127.0.0.1",
-                        "--port",
-                        str(port),
-                        "--loop",
-                        "asyncio",
-                    ],
+                    api_command,
                     [sys.executable, "-m", "guarded", "arq", "app.workers.worker.WorkerSettings"],
                     [
                         sys.executable,
@@ -910,17 +926,16 @@ def server():
                         "app.workers.image_worker.ImageWorkerSettings",
                     ],
                 ):
-                    processes.append(
-                        subprocess.Popen(
-                            command,
-                            cwd=directory,
-                            env=environment,
-                            stdout=log,
-                            stderr=subprocess.STDOUT,
-                        )
-                    )
+                    processes.append(start(command))
+
+                def restart():
+                    processes[0].kill()
+                    processes[0].wait(timeout=HANG_CEILING)
+                    processes[0] = start(api_command)
+                    wait_until_ready(address, processes, log_file)
+
                 wait_until_ready(address, processes, log_file)
-                yield address
+                yield address, restart
                 if any(process.poll() is not None for process in processes):
                     pytest.fail(f"A nightly process exited:\n{log_file.read_text()}")
         finally:
@@ -944,6 +959,16 @@ def server():
                 )
             if denied.exists():
                 pytest.fail(denied.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="session")
+def server(server_process):
+    return server_process[0]
+
+
+@pytest.fixture
+def restart_server(server_process):
+    return server_process[1]
 
 
 @pytest.fixture
