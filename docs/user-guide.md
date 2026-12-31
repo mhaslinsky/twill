@@ -510,7 +510,7 @@ Feel and quality reasons use Fabric detail and Warmth notes. Pluses cite liked o
 
 ### Preferences and fit information
 
-On **Colors**, **Fit**, **Washing**, **Suggestions** and **Account**, choices and color picks save immediately, sliders save when released, and text and number fields save when you leave the field. Beside the title, **Saved** confirms a save. If a save fails, **Could not save** appears. The field returns to its last saved value unless you edited it again; the error message gives the reason. Leaving a page saves valid text drafts. Invalid standing rules trigger a warning on navigation links. Invalid rules, coordinates and measurements are still there when you return, with the reason. Saves continue in the same queue when you go to another page. Reloading or closing the tab warns while edits remain; confirming can discard unsaved edits. Preview preferences and the fit profile have their own save buttons. **Saved** disappears while the fit profile has unsaved edits.
+On **Colors**, **Fit**, **Washing**, **Suggestions** and **Account**, choices and color picks save immediately, sliders save when released, and text and number fields save when you leave the field. Beside the title, **Saved** confirms a save. If a save fails, **Could not save** appears. The field returns to its last saved value unless you edited it again; the error message gives the reason. Leaving a page saves valid drafts from automatically saved fields. Invalid standing rules trigger a warning on navigation links. Invalid rules, coordinates and measurements are still there when you return, with the reason. Saves continue in the same queue when you go to another page. Reloading or closing the tab warns while edits remain; confirming can discard unsaved edits. Preview preferences and the fit profile have their own save buttons. Chat connection fields save only when you select **Save**. **Saved** disappears while the fit profile or chat connection has unsaved edits.
 
 **Reset preferences**, on **Settings > Account**, asks first. It restores the defaults for your color picks, **Washing**, **Suggestions**, preview preferences and **AI Endpoints**, and clears your excluded items and combinations. If it fails, **Could not save** stays on **Account** when you return. Your color season, the **Outfit** switches, the preview **Pose**, location, measurements, fit profile, photos and look stay.
 
@@ -564,6 +564,20 @@ Changing style sliders keeps your saved color season. Only changing **Color seas
 The latest change saves after the current save finishes.
 
 Sources: [color settings](../frontend/components/settings/color-settings.tsx), [season palettes](../backend/app/data/color_seasons.py), [item scoring](../backend/app/services/item_scorer.py), [suggestion preferences](../backend/app/services/recommendation_service.py).
+
+### Chat connections
+
+When chat is enabled, open **Settings > Account > Chat**. Enter the service's
+HTTPS address, including its API path such as `/v1`, the model ID and an
+optional key. Choose **Save**, then **Test** to check the saved settings.
+The key field clears after saving and the saved key is never shown. Changing
+the address clears the saved key unless you enter a replacement.
+
+When a key is saved, **Remove key** keeps the address and model. **Remove all**
+removes the entire connection. If a save fails, the fields stay filled so you
+can correct the reported problem and try again. If the service shares its model
+list publicly, the test can check the address without checking the key. It also
+reports a missing model.
 
 ### Chat connections through the API
 
@@ -678,4 +692,4 @@ The replay recorder loads with the app's analytics code instead of a separate re
 
 On allowed hosts, replay embeds photos as WebP images so the player can display them without signing in to the photo server.
 
-Your server operator can enable PostHog for session replay and client error reporting. On a host the operator allows, replay records what you type and shows images. Session replay always excludes access tokens, notification tokens and topics, Mattermost webhook URLs, and family invite codes. On any other host, replay masks what you type, blocks images, and masks the body measurements and fit profile sections. Users are identified by their Twill ID. Signing out resets that identity. Accounts listed by the server operator are never recorded. Replay starts only on a fresh page load and stops for the rest of that page when the session refreshes, the account changes, or you sign out.
+Your server operator can enable PostHog for session replay and client error reporting. On a host the operator allows, replay records what you type and shows images. Session replay always excludes chat addresses and keys, access tokens, notification tokens and topics, Mattermost webhook URLs, and family invite codes. On any other host, replay masks what you type, blocks images, and masks the body measurements and fit profile sections. Users are identified by their Twill ID. Signing out resets that identity. Accounts listed by the server operator are never recorded. Replay starts only on a fresh page load and stops for the rest of that page when the session refreshes, the account changes, or you sign out.

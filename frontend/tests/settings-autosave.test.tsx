@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   profile: undefined as Partial<UserProfile> | undefined,
   profileSave: vi.fn(),
 }));
+vi.mock('@/lib/hooks/use-features', () => ({ useFeatures: () => ({ data: { chat: false } }) }));
 vi.mock('@/lib/hooks/use-preferences', () => ({
   usePreferences: () => ({ data: state.preferences, isLoading: false }),
   useUpdatePreferences: () => ({ mutateAsync: state.save }),
