@@ -440,8 +440,12 @@ def _ensure_role_diversity(
     tail = scored[top_n:]
 
     promoted: list[ScoredItem] = []
+    # Making room for one role must not push out the few pieces of another.
+    keep_ids = {s.item.id for s in head if s.item.id in mandatory}
     for role in ESSENTIAL_ROLES:
-        missing = min_per_role - sum(1 for s in head if _role_of(s) == role)
+        in_head = [s.item.id for s in head if _role_of(s) == role][:min_per_role]
+        keep_ids.update(in_head)
+        missing = min_per_role - len(in_head)
         if missing > 0:
             promoted.extend([s for s in tail if _role_of(s) == role][:missing])
 
@@ -449,13 +453,13 @@ def _ensure_role_diversity(
         return scored
 
     promoted_ids = {s.item.id for s in promoted}
-    keep = [s for s in head if s.item.id in mandatory]
-    keep_ids = {s.item.id for s in keep}
     # head is already score-ordered, so taking the front of it drops the weakest entries.
-    room = max(top_n - len(keep) - len(promoted), 0)
+    room = max(top_n - len(keep_ids) - len(promoted), 0)
     filler = [s for s in head if s.item.id not in keep_ids and s.item.id not in promoted_ids][:room]
 
-    new_head = keep + filler + promoted
+    kept_ids = keep_ids | {s.item.id for s in filler}
+    # Equal scores keep their order, because the model prefers pieces near the top.
+    new_head = [s for s in head if s.item.id in kept_ids] + promoted
     new_head.sort(key=lambda s: (s.item.id in mandatory, s.score), reverse=True)
     new_head_ids = {s.item.id for s in new_head}
     return new_head + [s for s in scored if s.item.id not in new_head_ids]
