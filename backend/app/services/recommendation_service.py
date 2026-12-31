@@ -7,6 +7,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -271,6 +272,53 @@ def _without_text(outfit_data: dict, about: Callable[[str], bool]) -> dict:
     if isinstance(cleaned.get("highlights"), list):
         cleaned["highlights"] = [text for text in cleaned["highlights"] if not is_stale(text)]
     return cleaned
+
+
+def _piece_names(piece: Any) -> set[str]:
+    kind = " ".join((piece.type or "").lower().replace("-", " ").split())
+    subtype = " ".join((piece.subtype or "").lower().replace("-", " ").split())
+    name = " ".join((piece.name or "").lower().replace("-", " ").split())
+    names = {kind, subtype}
+    if " " in name:
+        names.add(name)
+    if kind == "t shirt":
+        names.add("tee")
+    if place(piece.type) == "footwear":
+        names.add(kind.removesuffix("s"))
+    return names - {""}
+
+
+def _mentions_removed_piece(text: str, gone: Sequence[Any], kept: Sequence[Any]) -> bool:
+    def matches(term: str, value: str) -> bool:
+        return bool(re.search(rf"(?<!\w){re.escape(term)}s?(?!\w)", value))
+
+    text = " ".join(text.lower().replace("-", " ").split())
+    kept_names = [(piece, _piece_names(piece)) for piece in kept]
+    general_places = {
+        "top": "base_top",
+        "shirt": "base_top",
+        "pants": "bottom",
+        "shoe": "footwear",
+        "shoes": "footwear",
+    }
+    for piece in gone:
+        for name in _piece_names(piece):
+            if not matches(name, text):
+                continue
+            if any(
+                (name in general_places and place(other.type) == general_places[name])
+                or any(
+                    word in names and place(piece.type) == where
+                    for word, where in general_places.items()
+                )
+                or any(
+                    matches(name, other_name) or matches(other_name, name) for other_name in names
+                )
+                for other, names in kept_names
+            ):
+                continue
+            return True
+    return False
 
 
 def own_rules_line(
@@ -1453,6 +1501,7 @@ class RecommendationService:
                 seen.add(item_id)
                 unique_ids.append(item_id)
         valid_ids = unique_ids
+        picked_ids = set(valid_ids)
         if considering_anchor_id is not None and not valid_ids:
             raise EmptyOutfitError("AI did not select any valid items")
 
@@ -1577,6 +1626,12 @@ class RecommendationService:
                 [row.name for row in items_result if row.id in set(valid_ids) - set(with_socks)],
             )
             valid_ids = with_socks
+        gone = [pieces[item_id] for item_id in picked_ids - set(valid_ids) if item_id in pieces]
+        if gone:
+            kept = [pieces[item_id] for item_id in valid_ids if item_id in pieces]
+            outfit_data = _without_text(
+                outfit_data, lambda text: _mentions_removed_piece(text, gone, kept)
+            )
         # The AI was told what is open that day, but a repair can end on one of those.
         if (
             repaired is not None

@@ -41,12 +41,17 @@ describe('saved public product pages', () => {
   it('captures Amazon text details without using related-product prices', () => {
     const layout = visibleLayout();
     document.body.innerHTML = readFileSync(`${fixtures}amazon.html`, 'utf8');
+    const table = document.querySelector('#fit-sizechartv2-0 table')!;
+    const caption = document.createElement('caption');
+    caption.textContent = 'Body measurements (in)';
+    table.prepend(caption);
     const result = captureProduct();
     expect(result.name).toBe("Amazon Essentials Men's Slim-Fit Short-Sleeve Crewneck Pocket T-Shirt, Pack of 2");
     expect(result.material_detail).toContain('60% Cotton, 40% Polyester');
     expect(result.care).toContain('Machine Wash');
     expect(result.fit).toContain('Fits close to the body');
-    expect(result.size_chart).toContain('X-Large17 - 17.546 - 4840.5 - 42.5');
+    expect(result.size_chart).toMatch(/^Body measurements \(in\)\n/);
+    expect(result.size_chart).toContain('X-Large | 17 - 17.5 | 46 - 48 | 40.5 - 42.5');
     expect(result.price).toBeUndefined();
     expect(result.currency).toBeUndefined();
     layout.mockRestore();

@@ -26,6 +26,9 @@ BASE_UNDER_LAYER_TYPES = frozenset(
     for entry in _DATA["types"]
     if entry["role"] == "base_top" and entry.get("base_under_layer")
 )
+BASE_FALLBACK_LAST_TYPES = frozenset(
+    entry["value"] for entry in _DATA["types"] if entry.get("base_fallback_last")
+)
 THIN_BASE_TOP_TYPES = frozenset(
     entry["value"]
     for entry in _DATA["types"]

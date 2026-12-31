@@ -62,6 +62,161 @@ async def evidence(client, headers, anchor):
 
 
 @pytest.mark.parametrize(
+    ("kind", "notes", "measurements", "expected"),
+    [
+        (
+            "dress",
+            "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
+            {"chest": 91.4, "waist": 71.1, "hips": 96.5},
+            {
+                "status": "known",
+                "sizes": ["M"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
+            {"chest": 91.4, "waist": 76.2, "hips": 96.5},
+            {
+                "status": "known",
+                "sizes": ["M", "L"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (cm)\nSize | Bust | Waist | Hips\nM | 90-94 | 70-74 | 96-100",
+            {"chest": 92, "waist": 72},
+            {"status": "missing", "sizes": [], "measurements": [], "missing": ["hips"]},
+        ),
+        (
+            "shirt",
+            "Size chart (cm)\nSize | Chest | Waist | Hips\nM | 90-94 | 70-74 | 96-100",
+            {"chest": 92, "waist": 72},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest", "waist"], "missing": []},
+        ),
+        (
+            "dress",
+            "Size chart\nM: bust 36-37, waist 28-29, hips 38-39",
+            {"chest": 92, "waist": 72, "hips": 98},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+        ),
+        (
+            "dress",
+            "Size chart (in) Size Bust Waist Hips M 36-37 28-29 38-39 L 38-39 30-31 40-41",
+            {"chest": 91.4, "waist": 71.1, "hips": 96.5},
+            {
+                "status": "known",
+                "sizes": ["M"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "shirt",
+            "Brand Size | Neck (in) | Chest (in) | Waist (in)\nMedium | 15 - 15.5 | 38 - 40 | 32.5 - 34.5\nMedium Tall | 15 - 15.5 | 38 - 40 | 32.5 - 34.5",
+            {"chest": 99.1, "waist": 85.1},
+            {
+                "status": "known",
+                "sizes": ["Medium", "Medium Tall"],
+                "measurements": ["chest", "waist"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (cm)\nM: bust 90-94, waist 70-74, hips 96-100",
+            {"chest": 120, "waist": 72, "hips": 98},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+        ),
+        *[
+            pytest.param(
+                "shirt",
+                "Size chart (in)\nS: chest 34-36\nM: chest 36-38\nL: chest 38-40",
+                {"chest": chest},
+                {"status": "known", "sizes": sizes, "measurements": ["chest"], "missing": []},
+                id=f"rounded-{chest}",
+            )
+            for chest, sizes in [(91.4, ["S", "M"]), (96.5, ["M", "L"])]
+        ],
+        *[
+            pytest.param(
+                "shirt",
+                f"Size chart (in) - {description} measurements\nM: chest 34-38",
+                {"chest": 91.4},
+                {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+                id=f"not-body-{description}",
+            )
+            for description in ("garment", "product", "finished", "flat")
+        ],
+        pytest.param(
+            "dress",
+            "Size chart (in)\nUK Size | US Size | Bust\n8 | 4 | 34-38",
+            {"chest": 91.4},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="two-size-columns",
+        ),
+        pytest.param(
+            "dress",
+            "US size chart (in)\nS: bust 34-38\nUK size chart (in)\n10: bust 34-38",
+            {"chest": 91.4},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="two-regional-charts",
+        ),
+        pytest.param(
+            "shirt",
+            "Size chart (in)\nXX-Small: chest 31-32, waist 25-27\nX-Small: chest 33-34, waist 27.5-28.5\nSmall: chest 35-37, waist 29.5-31.5",
+            {"chest": 91.4, "waist": 66.0},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+            id="nonadjacent-sizes",
+        ),
+        pytest.param(
+            "shirt",
+            "Fit: relaxed through the waist\nSize chart (cm)\nM: chest 90-94, waist 70-74",
+            {"chest": 92, "waist": 72},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest", "waist"], "missing": []},
+            id="fit-text-before-chart",
+        ),
+        pytest.param(
+            "shirt",
+            "Body measurements (in)\nSize | Chest\nM | 34-38",
+            {"chest": 91.4},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest"], "missing": []},
+            id="caption-unit",
+        ),
+    ],
+)
+async def test_chart_size_evidence(
+    client, auth_headers, db_session, test_user, kind, notes, measurements, expected
+):
+    anchor = await seed(db_session, test_user, owned=False, profile=False)
+    anchor.type = kind
+    anchor.notes = notes
+    test_user.body_measurements = measurements
+    await db_session.commit()
+    result = await evidence(client, auth_headers, anchor)
+    chart = result["size"]["chart"]
+    assert {key: chart[key] for key in expected} == expected
+    if expected["status"] == "known":
+        assert set(chart["by_measurement"]) == set(expected["measurements"])
+    assert result["size"]["source"] == ("chart" if expected["status"] == "known" else None)
+
+
+async def test_brand_size_takes_precedence_over_chart(client, auth_headers, db_session, test_user):
+    anchor = await seed(db_session, test_user, owned=False)
+    anchor.notes = "Line: Everyday\nSize chart (cm)\nL: chest 90-100"
+    test_user.body_measurements = {"chest": 95}
+    await db_session.commit()
+    result = await evidence(client, auth_headers, anchor)
+    assert result["size"]["source"] == "profile"
+    assert result["size"]["chart"]["sizes"] == ["L"]
+    assert result["size"]["status"] == "known"
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "empty",
@@ -260,7 +415,7 @@ async def test_matching_precedence(brand, notes, required, expected):
         (["sweater", "pants", "shoes"], False),
         (["sweater", "shirt", "pants", "shoes"], True),
         (["sweater", "polo", "pants", "shoes"], False),
-        (["sweater", "tank-top", "pants", "shoes"], False),
+        (["sweater", "tank-top", "pants", "shoes"], True),
         (["overshirt", "t-shirt", "pants", "shoes"], True),
         (["overshirt", "shirt", "pants", "shoes"], False),
         (["overshirt", "dress", "shoes"], False),

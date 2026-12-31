@@ -77,6 +77,13 @@ export function captureProduct(): ProductCapture {
     if (!element) return undefined;
     const copy = element.cloneNode(true) as Element;
     for (const child of Array.from(copy.querySelectorAll('script, style, noscript, template, [hidden], [aria-hidden="true"]'))) child.remove();
+    if (copy.matches('table')) {
+      const caption = copy.querySelector(':scope > caption')?.textContent?.replace(/\s+/g, ' ').trim();
+      const rows = Array.from(copy.querySelectorAll('tr')).map(row =>
+        Array.from(row.querySelectorAll('th, td')).map(cell => cell.textContent?.replace(/\s+/g, ' ').trim() || '').join(' | '),
+      );
+      return [caption, ...rows].filter(Boolean).join('\n');
+    }
     return copy.textContent?.replace(/\s+/g, ' ').trim();
   };
   const read = (selector: string, max = 100) => {

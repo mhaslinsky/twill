@@ -10,6 +10,7 @@ from app.utils.clothing import (
     BODY_SLOTS,
     covered_body_slots,
     keep_one_underwear,
+    rank_layer_bases,
     repair_top_layers,
     worn_parts,
 )
@@ -220,6 +221,10 @@ class _RuleRepair:
                 # Half of a set gives way only to another piece that completes it.
                 spares = [one for one in spares if partners & self._partners(one, rest)]
             role = ITEM_ROLE.get(self.types[gone])
+            if role == "base_top" and any(
+                self.types[item_id] in NEEDS_BASE_TOP_TYPES for item_id in rest
+            ):
+                spares = rank_layer_bases(spares, self.types)
             for spare in spares:
                 if place(self.types[spare]) == place(self.types[gone]):
                     yield (
@@ -248,10 +253,11 @@ class _RuleRepair:
         lacking = sorted(BODY_SLOTS - covered_body_slots(item_ids, self.types))
         layered = any(self.types[item_id] in NEEDS_BASE_TOP_TYPES for item_id in item_ids)
         out = self.clashing_with(item_ids) | set(item_ids)
+        ranked_bases = rank_layer_bases(self.ranked, self.types) if layered else self.ranked
         choices = [
             [
                 item_id
-                for item_id in self.ranked
+                for item_id in (ranked_bases if slot == "base_top" else self.ranked)
                 if ITEM_ROLE.get(self.types[item_id]) == slot
                 and self.types[item_id] not in NEEDS_BASE_TOP_TYPES
                 and (
