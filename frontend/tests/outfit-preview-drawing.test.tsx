@@ -219,6 +219,17 @@ it('sends one drawing when the screen closes during the saved-picture read', asy
   expect(posts()).toBe(1);
 });
 
+it('does not send another paid request when the client retries failed mutations', async () => {
+  client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: 1 } });
+  vi.mocked(fetch).mockImplementation(async (_url, options) => options?.method === 'POST' ? response({}, 500) : none(false));
+  const { result } = screenOf();
+  await wait();
+  let outcome!: Promise<boolean | null>;
+  await act(async () => { outcome = result.current.draw(true); await vi.advanceTimersByTimeAsync(4000); });
+  expect(await outcome).toBe(false);
+  expect(posts()).toBe(1);
+});
+
 it('goes on showing the drawing on the other screen, and on a return, after its own screen closed', async () => {
   const first = screenOf();
   const second = screenOf();

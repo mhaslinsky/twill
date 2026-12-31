@@ -203,6 +203,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   const drawKey = queryKeys.drawOutfitPreview(outfitId);
   const mutation = useMutation({
     mutationKey: drawKey,
+    retry: false,
     meta: { toastsOwnErrors: true },
     mutationFn: async ({ regenerate, signal, account, note, comparisonCallId, pose }: { regenerate: boolean; signal: AbortSignal; account: string | undefined; note?: string; comparisonCallId?: string; pose?: PreviewPose }): Promise<PreviewState> => {
       const landed = (preview: OutfitPreview): PreviewState => ({ preview: checkedPhoto(preview), drawing: false });
@@ -244,7 +245,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
     },
     onSuccess: async (state, { signal, note }) => {
       if (note?.trim()) refreshPreferences();
-      if (state.drawing) return;
+      if (state.drawing || signal.aborted) return;
       // A read from before the picture landed must not take its place.
       await client.cancelQueries({ queryKey: key });
       if (!signal.aborted) { client.setQueryData<PreviewState>(key, state); invalidateOutfitCaches(client, outfitId); }
