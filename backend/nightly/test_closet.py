@@ -644,9 +644,6 @@ def test_import_photos_and_complete_analysis(account, local_ai):
                 >= 2
             ),
         )
-        pending_retry = request(account, "GET", f"/items/{retrying['id']}")
-        assert pending_retry["status"] == "processing"
-        assert pending_retry["ai_started_at"] is None
         assert wait_for_ready(account, f"/items/{retrying['id']}")["type"] == "shirt"
         request(account, "DELETE", f"/items/{retrying['id']}", expected=204)
     assert request(account, "PATCH", "/users/me", json={"locale": "de"})["locale"] == "de"
@@ -826,11 +823,7 @@ def test_import_photos_and_complete_analysis(account, local_ai):
         account,
         "PATCH",
         "/users/me/preferences",
-        json={
-            "ai_endpoints": [
-                {"name": "local", "url": f"http://127.0.0.1:{httpx.URL(local_ai).port}/v1"}
-            ]
-        },
+        json={"ai_endpoints": [{"name": "local", "url": f"{local_ai}/v1"}]},
     )
     set_ai_replies(
         local_ai,

@@ -1,4 +1,5 @@
 import base64
+import socket
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
@@ -335,18 +336,25 @@ class TestEmptyCompletion:
         [("unreachable", True), ("cut-off", False)],
     )
     async def test_cutoff_is_retryable_unless_every_endpoint_cut_off(
-        self, first_endpoint, retryable
+        self, first_endpoint, retryable, monkeypatch
     ):
-        service = AIService(endpoints=[{"url": "http://custom:11434/v1", "name": "custom"}])
-        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+        address = "http://127.0.0.1:9443"
+        monkeypatch.setattr(get_settings(), "ai_base_url", "http://server.test/v1")
+        service = AIService(endpoints=[{"url": f"{address}/v1", "name": "custom"}])
+        service.settings = service.settings.model_copy(
+            update={"ai_max_retries": 1, "ai_allowed_addresses": address}
+        )
         first = (
             httpx.ConnectError("custom down")
             if first_endpoint == "unreachable"
-            else _mock_response(self._empty_vision_response())
+            else httpx.Response(
+                200,
+                stream=httpx.ByteStream(_mock_response(self._empty_vision_response()).content),
+            )
         )
 
         with patch(
-            "httpx.AsyncClient.post",
+            "httpx.AsyncHTTPTransport.handle_async_request",
             side_effect=[first, _mock_response(self._empty_vision_response())],
         ):
             _, error, _ = await service._call_with_fallback(
@@ -360,27 +368,56 @@ class TestEmptyCompletion:
     @pytest.mark.parametrize("path", ["vision", "text", "health"])
     async def test_a_custom_endpoint_never_gets_the_server_key(self, path, monkeypatch):
         settings = get_settings().__dict__
+        address = "http://127.0.0.1:9443"
         monkeypatch.setitem(settings, "ai_api_key", "server-key")
-        monkeypatch.setitem(settings, "ai_base_url", "https://server.example/v1")
+        monkeypatch.setitem(settings, "ai_base_url", f"{address}/v1")
+        monkeypatch.setitem(settings, "ai_allowed_addresses", address)
         monkeypatch.setitem(settings, "ai_max_retries", 1)
-        service = AIService(endpoints=[{"url": "https://custom.example/v1", "name": "custom"}])
-        sent = {}
+        service = AIService(endpoints=[{"url": f"{address}/v1", "name": "custom"}])
+        sent = []
 
-        async def refuse(_client, url, **request):
-            sent[url.split("/v1")[0]] = (request.get("headers") or {}).get("Authorization")
+        async def refuse(_transport, request):
+            sent.append(request.headers.get("authorization"))
             raise httpx.ConnectError("down")
 
-        with patch("httpx.AsyncClient.post", refuse), patch("httpx.AsyncClient.get", refuse):
+        with patch("httpx.AsyncHTTPTransport.handle_async_request", refuse):
             if path == "health":
                 await service.check_health()
             else:
                 with pytest.raises(Exception, match="down"):
                     await _complete(service, path)
 
-        assert sent == {
-            "https://custom.example": None,
-            "https://server.example": "Bearer server-key",
-        }
+        assert sent == [None, "Bearer server-key"]
+
+    @pytest.mark.parametrize("header", [b"ascii", b"caf\xe9"], ids=["ascii", "non-ascii"])
+    async def test_personal_redirect_logs_only_status_and_host(self, header, monkeypatch, caplog):
+        host, pinned_ip = "personal.example", "93.184.215.14"
+        location = "https://redirect.example/private"
+        monkeypatch.setattr(get_settings(), "ai_base_url", "https://server.example/v1")
+        service = AIService(endpoints=[{"url": f"https://{host}/v1"}])
+        service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+
+        async def dns(_loop, _host, port, **_options):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (pinned_ip, port))]
+
+        async def peer(_transport, request):
+            if request.url.host == pinned_ip:
+                return httpx.Response(
+                    302, headers=[(b"location", location.encode()), (b"x-description", header)]
+                )
+            return _mock_response({"choices": [{"message": {"content": "fallback"}}]})
+
+        with (
+            patch("asyncio.BaseEventLoop.getaddrinfo", dns),
+            patch("httpx.AsyncHTTPTransport.handle_async_request", peer),
+        ):
+            assert await service.generate_text("suggest an outfit") == "fallback"
+
+        warning = next(
+            record.getMessage() for record in caplog.records if record.name.endswith(".ai_service")
+        )
+        assert warning == f"HTTP 302 from {host}"
+        assert pinned_ip not in warning and location not in warning
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["vision", "text"])

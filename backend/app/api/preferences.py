@@ -1,11 +1,13 @@
+import asyncio
 import logging
-from typing import Annotated
-from urllib.parse import urlparse
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
+from typing_extensions import TypedDict
 
+from app.config import get_settings
 from app.data.color_seasons import COLOR_SEASONS, ColorSeason, stored_color_season
 from app.database import DbSession
 from app.models.user import User
@@ -32,6 +34,15 @@ from app.services.outfit_regroup_service import (
     RegroupPlanChanged,
     apply_regroup,
 )
+from app.services.pinned_ai import (
+    AIAddressNotAllowed,
+    InvalidAIAddress,
+    InvalidAIReply,
+    PinnedAIClient,
+    models_url,
+    personal_ai_address,
+    tags_url,
+)
 from app.services.preference_service import PreferenceService
 from app.services.preview_learning_service import learning_status
 from app.utils.auth import get_current_user
@@ -42,6 +53,7 @@ from app.utils.preference_defaults import (
     DEFAULT_TEMPERATURE_UNIT,
     DEFAULT_VARIETY_LEVEL,
 )
+from app.utils.rate_limit import rate_limit_by_user
 from app.utils.scales import (
     DEFAULT_AVOID_REPEAT_DAYS,
     DEFAULT_COLD_THRESHOLD,
@@ -129,6 +141,14 @@ async def update_preferences(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> PreferenceResponse:
+    allowed_addresses = get_settings().ai_allowed_addresses
+    for endpoint in data.ai_endpoints or ():
+        try:
+            personal_ai_address(endpoint.url, allowed_addresses)
+        except (InvalidAIAddress, AIAddressNotAllowed) as error:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"error_code": error.code}
+            ) from None
     service = PreferenceService(db)
     preferences = await service.update_preferences(current_user.id, data)
     return _build_preference_response(
@@ -219,70 +239,74 @@ async def remove_excluded_item(
     return {"excluded_item_ids": [str(i) for i in preferences.excluded_item_ids]}
 
 
-@router.post("/test-ai-endpoint", response_model=dict)
+class AIEndpointTestError(TypedDict):
+    status: Literal["error"]
+    error: Literal[
+        "invalid_address", "address_not_allowed", "timeout", "invalid_models", "connection_failed"
+    ]
+
+
+class AIEndpointTestSuccess(TypedDict):
+    status: Literal["connected"]
+    available_models: list[str]
+    vision_models: list[str]
+    text_models: list[str]
+
+
+@router.post("/test-ai-endpoint")
 async def test_ai_endpoint(
     data: dict,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> dict:
-    url = data.get("url", "").rstrip("/")
-    if not url:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="URL is required",
-        )
-
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only HTTP and HTTPS URLs are allowed",
-        )
-
+) -> AIEndpointTestSuccess | AIEndpointTestError:
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            # Try Ollama-style health check
-            health_url = url.replace("/v1", "/api/tags")
-            response = await client.get(health_url)
+        await rate_limit_by_user(current_user.id, "ai-endpoint-test", 6, 60, fail_closed=True)
+    except HTTPException as error:
+        if error.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            raise HTTPException(error.status_code, "rate_limited") from None
+        raise
+    address = data.get("url")
+    if not isinstance(address, str):
+        return {"status": "error", "error": "invalid_address"}
+    try:
+        url, private = personal_ai_address(address, get_settings().ai_allowed_addresses)
+        async with asyncio.timeout(10):
+            async with await PinnedAIClient.connect(url, private=private, timeout=5) as client:
+                response = await client.get(models_url(url), read_error_body=False)
+                collection, field = "data", "id"
+                tags = tags_url(url)
+                if tags is not None and not response.is_success and not response.is_redirect:
+                    response = await client.get(tags, read_error_body=False)
+                    collection, field = "models", "name"
+                if not response.is_success:
+                    return {"status": "error", "error": "connection_failed"}
+                models = response.json()[collection]
+                if not isinstance(models, list) or not all(
+                    isinstance(model, dict) and isinstance(model.get(field), str)
+                    for model in models
+                ):
+                    return {"status": "error", "error": "invalid_models"}
+    except (InvalidAIAddress, AIAddressNotAllowed) as error:
+        return {"status": "error", "error": error.code}
+    except (TimeoutError, httpx.TimeoutException):
+        return {"status": "error", "error": "timeout"}
+    except (InvalidAIReply, ValueError, KeyError, TypeError, RecursionError):
+        return {"status": "error", "error": "invalid_models"}
+    except (httpx.HTTPError, OSError):
+        return {"status": "error", "error": "connection_failed"}
 
-            if response.status_code == 200:
-                data = response.json()
-                models = data.get("models", [])
-                model_names = [m.get("name", "") for m in models]
-
-                # Categorize models
-                vision_models = [
-                    m
-                    for m in model_names
-                    if any(v in m.lower() for v in ["moondream", "llava", "bakllava", "vision"])
-                ]
-                text_models = [m for m in model_names if m not in vision_models]
-
-                return {
-                    "status": "connected",
-                    "available_models": model_names,
-                    "vision_models": vision_models,
-                    "text_models": text_models,
-                }
-            else:
-                return {
-                    "status": "error",
-                    "error": f"HTTP {response.status_code}",
-                }
-    except httpx.ConnectError:
-        return {
-            "status": "error",
-            "error": "Connection refused - is the server running?",
-        }
-    except httpx.TimeoutException:
-        return {
-            "status": "error",
-            "error": "Connection timed out",
-        }
-    except Exception as e:
-        return {
-            "status": "error",
-            "error": str(e),
-        }
+    names = [model[field] for model in models]
+    vision = [
+        name
+        for name in names
+        if any(hint in name.lower() for hint in ("moondream", "llava", "bakllava", "vision"))
+    ]
+    vision_names = set(vision)
+    return {
+        "status": "connected",
+        "available_models": names,
+        "vision_models": vision,
+        "text_models": [name for name in names if name not in vision_names],
+    }
 
 
 @router.get("/fit-profile", response_model=FitProfile)

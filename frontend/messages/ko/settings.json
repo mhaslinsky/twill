@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, other {모델 {count}개 사용 가능}}",
     "noEndpoints": "설정된 사용자 엔드포인트가 없어요. 기본 서버 설정을 사용해요.",
     "placeholders": {
-      "name": "예: 로컬 Ollama"
+      "name": "예: 내 AI 서버"
     },
     "testConnection": "연결 테스트",
-    "testFailed": "엔드포인트 테스트 실패",
+    "testErrors": {
+      "invalid_address": "올바른 AI URL을 입력하세요",
+      "address_not_allowed": "차단된 주소입니다",
+      "connection_failed": "연결할 수 없습니다",
+      "timeout": "연결 시간이 초과되었습니다",
+      "invalid_models": "모델 목록을 읽을 수 없습니다",
+      "rate_limited": "테스트가 너무 많습니다. 잠시 후 다시 시도하세요."
+    },
     "textModels": "텍스트: {models}",
     "title": "AI 엔드포인트",
     "visionModels": "비전: {models}",

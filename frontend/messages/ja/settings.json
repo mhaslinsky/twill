@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} 個のモデルが利用可能} other {{count} 個のモデルが利用可能}}",
     "noEndpoints": "カスタムエンドポイントは未設定です。デフォルトのサーバー設定を使用します。",
     "placeholders": {
-      "name": "例：Local Ollama"
+      "name": "例：自分のAIサーバー"
     },
     "testConnection": "接続テスト",
-    "testFailed": "エンドポイントのテストに失敗しました",
+    "testErrors": {
+      "invalid_address": "有効なAIのURLを入力してください",
+      "address_not_allowed": "このアドレスはブロックされています",
+      "connection_failed": "接続できませんでした",
+      "timeout": "接続がタイムアウトしました",
+      "invalid_models": "モデル一覧を読み込めませんでした",
+      "rate_limited": "テスト回数が多すぎます。少し待ってから再試行してください。"
+    },
     "textModels": "テキスト：{models}",
     "title": "AIエンドポイント",
     "visionModels": "ビジョン：{models}",
