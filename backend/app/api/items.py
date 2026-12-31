@@ -2563,6 +2563,8 @@ async def delete_item_redrawn_photo(
     item = await ItemService(db).get_by_id(item_id, current_user.id)
     if item is None:
         raise HTTPException(404, "Item not found")
+    item = await photos.lock_photo(db, item)
+    _refuse_during_image_job(item)
     item = await photos.delete_redrawn_photo(db, item)
     await db.refresh(item, attribute_names=["updated_at"])
     return ItemResponse.model_validate(item)

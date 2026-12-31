@@ -231,8 +231,9 @@ async def delete_redrawn_photo(db, item):
         or not service.get_image_path(original["image_path"]).is_file()
     ):
         raise HTTPException(409, "Original photo unavailable")
-    drawing_active = active_photo_source(photo) == "drawing"
-    old_live = live_paths(item) if drawing_active else {}
+    drawing_active = photo.get("selected") == "redrawn" or photo.get("active_source") == "drawing"
+    old_live = live_paths(item) if photo.get("selected") == "redrawn" else {}
+    retained = [*retained_paths(item).values(), *photo.get("drawing_files", [])]
     created = {}
     item_id = item.id
     try:
@@ -241,10 +242,6 @@ async def delete_redrawn_photo(db, item):
             created = select_photo(item, "original")
             photo = dict(item.photo_redraw)
         candidates = {
-            **{
-                f"drawing_{index}": path
-                for index, path in enumerate(photo.get("drawing_files", []))
-            },
             **{f"redrawn_{field}": path for field, path in photo["redrawn"].items()},
             **{f"live_{field}": path for field, path in old_live.items()},
         }
@@ -261,7 +258,13 @@ async def delete_redrawn_photo(db, item):
         photo.pop("claim_id", None)
         photo.pop("started_at", None)
         photo.pop("status", None)
-        photo["files"] = [path for path in photo.get("files", []) if path not in obsolete.values()]
+        photo["files"] = list(
+            dict.fromkeys(
+                path
+                for path in [*retained, *photo.get("files", [])]
+                if path not in obsolete.values()
+            )
+        )
         item.photo_redraw = photo
         await db.commit()
     except BaseException:
