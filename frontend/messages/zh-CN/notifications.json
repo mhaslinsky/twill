@@ -1,6 +1,8 @@
 {
   "channels": {
+    "deviceNotRegistered": "设备未注册",
     "addChannel": "添加渠道",
+    "invalidAddress": "请输入有效的网址",
     "addFailed": "添加渠道失败",
     "channelAdded": "渠道已添加",
     "channelDeleted": "渠道已删除",

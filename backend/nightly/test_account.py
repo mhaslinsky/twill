@@ -682,17 +682,17 @@ def test_manage_notification_schedule(server, notification_stub):
         )
         assert request(client, "POST", f"{settings_path}/{email['id']}/test")["success"] is True
         request(client, "DELETE", f"{settings_path}/{email['id']}")
-        for channel, config in (
-            ("expo_push", {"push_token": "nope"}),
-            ("mattermost", {"webhook_url": "https://example.invalid/api/abc"}),
-            ("mattermost", {"webhook_url": "http://example.invalid/hooks/abc"}),
-            ("ntfy", {"server": "ftp://example.invalid", "topic": "nightly"}),
+        for channel, config, expected in (
+            ("expo_push", {"push_token": "nope"}, 400),
+            ("mattermost", {"webhook_url": "https://example.invalid/api/abc"}, 400),
+            ("mattermost", {"webhook_url": "http://example.invalid/hooks/abc"}, 422),
+            ("ntfy", {"server": "ftp://example.invalid", "topic": "nightly"}, 422),
         ):
             request(
                 client,
                 "POST",
                 settings_path,
-                expected=400,
+                expected=expected,
                 json={"channel": channel, "config": config},
             )
         setting = request(
@@ -826,7 +826,7 @@ def test_scheduled_notification_on_a_planned_day(server, notification_stub):
         channels = (
             (email_client, "email", {"address": "nightly-scheduled@example.com"}),
             (expo_client, "expo_push", {"push_token": "ExponentPushToken[nightly]"}),
-            (chat_client, "mattermost", {"webhook_url": "https://nightly.invalid/hooks/nightly"}),
+            (chat_client, "mattermost", {"webhook_url": f"{notification_stub}/hooks/nightly"}),
         )
         channel_settings = []
         for other, channel, config in channels:

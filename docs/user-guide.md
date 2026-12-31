@@ -395,7 +395,13 @@ Under **Notification Channels** in **Settings > Notifications**, choose **Add Ch
 - **Mattermost**: supply an incoming webhook created in Mattermost.
 - **Email**: enter the delivery address. The operator must configure SMTP before the app can send email.
 
+Use a public HTTPS address for ntfy or Mattermost. Twill checks the address when you save it and each time it sends a notification. Use the final address because Twill stops at redirects.
+
+For a private or HTTP address, ask the operator to add the exact origin to `NOTIFICATION_ALLOWED_ADDRESSES`. The setting accepts comma-separated origins with their scheme, host and port, without paths. The origin of the operator's `NTFY_SERVER` is already allowed for ntfy.
+
 Use **Test** to check delivery when you are ready to receive a notification. A saved channel alone does not prove delivery works. You can enable, disable, or delete channels. A channel marked **Invalid settings** must be deleted and added again.
+
+If a mobile push test shows **Device not registered**, the push service no longer recognizes that device.
 
 **View Outfit** in an outfit notification opens the suggested outfit. Integrations can use `POST /api/v1/outfits/{id}/undo-wear` and `POST /api/v1/outfits/{id}/feedback` with a `wear_id` or `date`. When an outfit has several wears, undo without one of them returns the wear dates to choose from, and so do comfort, style and change notes. A comment without one joins the outfit's notes. Integrations can also undo the wear logged from a notification's suggestion with `POST /api/v1/notifications/{id}/undo-wear`. After swapping to another suggested outfit, undo from either suggestion's notification reopens both suggestions. If they are for today or tomorrow, they return to **Your day**.
 

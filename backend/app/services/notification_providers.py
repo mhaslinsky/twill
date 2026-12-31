@@ -26,8 +26,63 @@ from app.schemas.notification import (
     NtfyConfig,
 )
 from app.schemas.text import flatten_control_characters
+from app.services.pinned_ai import (
+    AddressNotAllowed,
+    InvalidAddress,
+    PinnedClient,
+    checked_address,
+    normalize_address,
+    resolve_checked_addresses,
+)
 
 logger = logging.getLogger(__name__)
+HTTP_NOTIFICATION_FAILED = "Could not send notification"
+NOTIFICATION_ADDRESS_REFUSED = "Address not allowed"
+HTTP_NOTIFICATION_TIMEOUT = 30.0
+
+
+def _notification_address(value: str, *, ntfy: bool) -> tuple[httpx.URL, bool]:
+    settings = get_settings()
+    allowed = settings.notification_allowed_addresses
+    if ntfy and settings.ntfy_server:
+        try:
+            operator = normalize_address(settings.ntfy_server, allow_http=True)
+        except InvalidAddress:
+            pass
+        else:
+            allowed = f"{allowed},{operator.copy_with(raw_path=b'/')}"
+    return checked_address(value, allowed, preserve_path=True)
+
+
+async def validate_notification_address(channel: str, config: object) -> None:
+    parsed = parse_channel_config(channel, config)
+    if isinstance(parsed, NtfyConfig):
+        url, private = _notification_address(parsed.server, ntfy=True)
+    elif isinstance(parsed, MattermostConfig):
+        url, private = _notification_address(parsed.webhook_url, ntfy=False)
+    else:
+        return
+    await resolve_checked_addresses(url, private=private, timeout=HTTP_NOTIFICATION_TIMEOUT)
+
+
+def _http_failure(host: str, status: int) -> dict:
+    logger.warning("Notification request to %s returned HTTP %d", host, status)
+    return {"success": False, "error": f"HTTP {status}"}
+
+
+def _http_exception(error: Exception, host: str | None = None) -> dict:
+    name = type(error).__name__
+    if isinstance(error, AddressNotAllowed):
+        logger.warning("%s %s for %s", name, error.code, error.host or host)
+        return {"success": False, "error": NOTIFICATION_ADDRESS_REFUSED, "retryable": False}
+    if isinstance(error, InvalidAddress):
+        logger.warning("%s %s", name, error.code)
+        return {"success": False, "error": NOTIFICATION_ADDRESS_REFUSED, "retryable": False}
+    if host and isinstance(error, httpx.HTTPError):
+        logger.warning("%s sending notification to %s", name, host)
+    else:
+        logger.warning("Notification failed: %s", name)
+    return {"success": False, "error": HTTP_NOTIFICATION_FAILED}
 
 
 @dataclass
@@ -130,23 +185,25 @@ class NtfyProvider:
                 actions.append(f"{action['type']}, {action['label']}, {action['url']}")
             headers["Actions"] = "; ".join(actions)
 
+        url = None
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            url, private = _notification_address(self.server, ntfy=True)
+            topic = notification.topic or self.topic
+            target = f"{str(url).rstrip('/')}/{topic}"
+            async with await PinnedClient.connect(
+                url, private=private, timeout=HTTP_NOTIFICATION_TIMEOUT
+            ) as client:
                 response = await client.post(
-                    f"{self.server}/{notification.topic or self.topic}",
+                    target,
                     headers=headers,
                     content=notification.message,
+                    read_body=False,
                 )
-
-                if response.status_code == 200:
-                    return {"success": True, "response": response.json()}
-                else:
-                    error = f"HTTP {response.status_code}: {response.text}"
-                    logger.warning("ntfy request failed: %s", error)
-                    return {"success": False, "error": error}
-        except Exception as e:
-            logger.exception("ntfy send failed")
-            return {"success": False, "error": str(e)}
+            if response.status_code == 200:
+                return {"success": True}
+            return _http_failure(url.host, response.status_code)
+        except Exception as error:
+            return _http_exception(error, url.host if url else None)
 
     async def deliver(self, message: NotificationMessage) -> dict:
         return await self.send(
@@ -173,8 +230,8 @@ class NtfyProvider:
             if result.get("success"):
                 return True, "Test notification sent successfully"
             return False, result.get("error", "Unknown error")
-        except Exception as e:
-            return False, str(e)
+        except Exception as error:
+            return False, _http_exception(error)["error"]
 
 
 # Mattermost Provider
@@ -269,19 +326,18 @@ class MattermostProvider:
                 for a in message.attachments
             ]
 
+        url = None
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-                response = await client.post(self.webhook_url, json=payload)
-
-                if response.status_code == 200:
-                    return {"success": True}
-                else:
-                    error = f"HTTP {response.status_code}: {response.text}"
-                    logger.warning("Mattermost request failed: %s", error)
-                    return {"success": False, "error": error}
-        except Exception as e:
-            logger.exception("Mattermost send failed")
-            return {"success": False, "error": str(e)}
+            url, private = _notification_address(self.webhook_url, ntfy=False)
+            async with await PinnedClient.connect(
+                url, private=private, timeout=HTTP_NOTIFICATION_TIMEOUT
+            ) as client:
+                response = await client.post(str(url), json=payload, read_body=False)
+            if response.status_code == 200:
+                return {"success": True}
+            return _http_failure(url.host, response.status_code)
+        except Exception as error:
+            return _http_exception(error, url.host if url else None)
 
     async def deliver(self, message: NotificationMessage) -> dict:
         return await self.send(
@@ -303,8 +359,8 @@ class MattermostProvider:
             if result.get("success"):
                 return True, "Test notification sent successfully"
             return False, result.get("error", "Unknown error")
-        except Exception as e:
-            return False, str(e)
+        except Exception as error:
+            return False, _http_exception(error)["error"]
 
 
 class InvalidSenderError(ValueError):
@@ -462,6 +518,15 @@ class EmailProvider:
 
 # Expo Push Provider
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_DEVICE_NOT_REGISTERED = "DeviceNotRegistered"
+EXPO_DEVICE_NOT_REGISTERED_MESSAGE = "Device not registered"
+EXPO_TICKET_ERROR_CODES = {
+    EXPO_DEVICE_NOT_REGISTERED,
+    "MessageTooBig",
+    "MessageRateExceeded",
+    "MismatchSenderId",
+    "InvalidCredentials",
+}
 
 
 @dataclass
@@ -492,32 +557,37 @@ class ExpoPushProvider:
         if message.badge is not None:
             payload["badge"] = message.badge
 
+        host = httpx.URL(EXPO_PUSH_URL).host
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(
+                timeout=HTTP_NOTIFICATION_TIMEOUT, follow_redirects=False
+            ) as client:
                 response = await client.post(
                     EXPO_PUSH_URL,
                     json=payload,
                     headers={"Content-Type": "application/json"},
                 )
 
-                if response.status_code == 200:
-                    result = response.json()
-                    ticket = result.get("data", {})
-                    if ticket.get("status") == "ok":
-                        return {"success": True, "ticket_id": ticket.get("id")}
-                    else:
-                        return {
-                            "success": False,
-                            "error": ticket.get("message", "Push send failed"),
-                        }
-                else:
-                    return {
-                        "success": False,
-                        "error": f"HTTP {response.status_code}: {response.text}",
-                    }
-        except Exception as e:
-            logger.exception("Expo push send failed")
-            return {"success": False, "error": str(e)}
+            if response.status_code != 200:
+                return _http_failure(host, response.status_code)
+            result = response.json()
+            ticket = result.get("data") if isinstance(result, dict) else None
+            if isinstance(ticket, dict) and ticket.get("status") == "ok":
+                return {"success": True, "ticket_id": ticket.get("id")}
+            details = ticket.get("details") if isinstance(ticket, dict) else None
+            code = details.get("error") if isinstance(details, dict) else None
+            if not isinstance(code, str) or code not in EXPO_TICKET_ERROR_CODES:
+                code = "unknown"
+            logger.warning("Expo rejected a push to %s: %s", host, code)
+            if code == EXPO_DEVICE_NOT_REGISTERED:
+                return {
+                    "success": False,
+                    "error": EXPO_DEVICE_NOT_REGISTERED_MESSAGE,
+                    "error_code": code,
+                }
+            return {"success": False, "error": HTTP_NOTIFICATION_FAILED}
+        except Exception as error:
+            return _http_exception(error, host)
 
     async def deliver(self, message: NotificationMessage) -> dict:
         return await self.send(
@@ -541,8 +611,8 @@ class ExpoPushProvider:
             if result.get("success"):
                 return True, "Test push notification sent successfully"
             return False, result.get("error", "Unknown error")
-        except Exception as e:
-            return False, str(e)
+        except Exception as error:
+            return False, _http_exception(error)["error"]
 
 
 class NotificationProvider(Protocol):
@@ -616,6 +686,12 @@ async def send_via_channel(
     try:
         result = await build_provider(setting.channel, setting.config).deliver(message)
     except Exception as e:
+        if setting.channel != NotificationChannel.email:
+            return NotificationResult(
+                channel=setting.channel,
+                status=NotificationStatus.failed,
+                error=_http_exception(e)["error"],
+            )
         logger.exception("Failed to send via %s", setting.channel)
         return NotificationResult(
             channel=setting.channel, status=NotificationStatus.failed, error=str(e)

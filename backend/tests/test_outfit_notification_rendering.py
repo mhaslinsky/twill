@@ -22,6 +22,7 @@ import pytest
 from app.config import Settings
 from app.services.notification_providers import EXPO_PUSH_URL, EmailProvider, send_via_channel
 from app.services.notification_service import NotificationDispatcher, OutfitCard
+from tests.notification_helpers import mock_notification_posts
 
 EXPECTED = json.loads(
     (Path(__file__).parent / "fixtures" / "outfit_notifications_expected.json").read_text()
@@ -71,7 +72,7 @@ async def _render(channel: str, day: str) -> dict:
     outfit = OutfitCard(**OUTFIT, day=OUTFIT_DATES[day])
     message = NotificationDispatcher(None)._build_outfit_message(outfit, USER)
     with (
-        patch.object(httpx.AsyncClient, "post", post_mock),
+        mock_notification_posts(post_mock),
         patch.object(EmailProvider, "send", send_mock),
     ):
         await send_via_channel(SimpleNamespace(channel=channel, config=CHANNELS[channel]), message)

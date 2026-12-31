@@ -18,7 +18,7 @@ import httpx
 
 from app.database import async_session_maker
 from app.models.ai_call import AICall
-from app.services.pinned_ai import PinnedAIClient
+from app.services.pinned_ai import PinnedClient
 
 logger = logging.getLogger(__name__)
 MAX_PENDING = 128
@@ -252,7 +252,7 @@ def _enqueue(record: dict[str, Any]) -> None:
 
 
 async def record_ai_call(
-    client: httpx.AsyncClient | PinnedAIClient,
+    client: httpx.AsyncClient | PinnedClient,
     url: str,
     *,
     context: CallContext | None,
