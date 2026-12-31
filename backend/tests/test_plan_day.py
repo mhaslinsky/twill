@@ -168,7 +168,9 @@ async def test_planning_a_chat_card_twice_keeps_one_plan_and_preserves_saved_pie
     closet["shirt"].name = "Blue shirt"
     await db_session.commit()
     day = get_user_today(test_user) + timedelta(days=1)
-    existing = await make_outfit(db_session, test_user, closet, ["shirt", "jeans", "socks"])
+    existing = await make_outfit(
+        db_session, test_user, closet, ["shirt", "jeans", "socks"], status=OutfitStatus.rejected
+    )
     chat = Chat(user_id=test_user.id, client_id=uuid4(), connection_kind=ConnectionKind.SCRIPTED)
     db_session.add(chat)
     await db_session.flush()
@@ -192,10 +194,16 @@ async def test_planning_a_chat_card_twice_keeps_one_plan_and_preserves_saved_pie
     db_session.add(event)
     await db_session.commit()
     path = f"/api/v1/chats/cards/{event.id}/plan"
+    token = await api.post("/api/v1/users/me/access-tokens", json={"name": "Test"})
+    assert token.status_code == 201
+    refused = await api.post(path, headers={"Authorization": f"Bearer {token.json()['token']}"})
+    assert refused.status_code == 403
     first, second = await asyncio.gather(api.post(path), api.post(path))
     retry = await api.post(path)
     assert first.status_code == second.status_code == retry.status_code == 201
     assert first.json()["id"] == second.json()["id"] == retry.json()["id"]
+    await db_session.refresh(existing)
+    assert existing.status == OutfitStatus.pending
     rows = await rows_for(db_session, test_user.id, day)
     assert len(rows) == 1
     assert {entry["item_id"] for entry in next(iter(rows.values())).proposed_items} == {

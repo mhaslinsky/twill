@@ -24,7 +24,7 @@ from app.schemas.item import ItemFilter
 from app.services.chat_connection import BoundTool, Tools
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
 from app.services.item_rule_service import first_clash, rules_in_force
-from app.services.item_service import ItemService, available_for_suggestion
+from app.services.item_service import ItemService, available_for_suggestion, suggestion_restriction
 from app.services.outfit_references import trip_day_ids
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import (
@@ -36,8 +36,8 @@ from app.services.suggestion_service import (
 from app.services.trip_service import DestinationNotFound, TripService, TripWeather
 from app.services.wear_list_service import WearListService
 from app.services.wear_service import AlreadyThis, WearService
-from app.utils.clothing import count_composition
-from app.utils.garment_vocabulary import SEASONS
+from app.utils.clothing import repair_top_layers, worn_parts
+from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS
 from app.utils.item_search import GROUPS
 from app.utils.piece_rules import NEVER, WITH
 from app.utils.timezone import get_user_today
@@ -65,6 +65,8 @@ OfferReason = Literal[
     "repeated_piece",
     "bad_text",
     "piece_unavailable",
+    "indoor_only",
+    "excluded_piece",
     "incomplete_outfit",
     "avoided_color",
     "pieces_clash",
@@ -394,12 +396,34 @@ class Lookups:
             ]
             if unavailable_ids:
                 return OfferRefused("piece_unavailable", unavailable_ids)
-            composition = count_composition([(item.type, 1) for item in items])
-            if composition.base_tops + composition.full_body != 1 or (
-                composition.full_body == 0 and composition.bottoms < 1
+            item_types = {item.id: (item.type or "").strip().lower() for item in items}
+            item_subtypes = {item.id: (item.subtype or "").lower() for item in items}
+            upper_ids = {
+                item_id
+                for item_id in args.piece_ids
+                if ITEM_ROLE.get(item_types[item_id])
+                in {"base_top", "mid_layer", "outer_layer", "full_body"}
+            }
+            repaired = repair_top_layers(args.piece_ids, args.piece_ids, item_types, item_subtypes)
+            if not upper_ids.issubset(repaired) or not {"base_top", "bottom", "base"}.issubset(
+                worn_parts(args.piece_ids, item_types, item_subtypes)
             ):
                 return OfferRefused("incomplete_outfit", args.piece_ids)
             preferences = await PreferenceService(db).get_preferences(self.user_id)
+            restrictions = {
+                item.id: suggestion_restriction(item, preferences, None) for item in items
+            }
+            for item_id in args.piece_ids:
+                restriction = restrictions[item_id]
+                if restriction != "allowed":
+                    return OfferRefused(
+                        restriction,
+                        [
+                            piece_id
+                            for piece_id in args.piece_ids
+                            if restrictions[piece_id] == restriction
+                        ],
+                    )
             avoided_ids = {item.id for item in items if avoid_colors_on(item, preferences)}
             if avoided_ids:
                 return OfferRefused(

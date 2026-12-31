@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -11,7 +11,6 @@ from app.config import get_settings
 from app.database import DbSession
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.item import ClothingItem
-from app.models.user import User
 from app.schemas.suggestion import SuggestionRead
 from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_runner import ChatRunner
@@ -19,7 +18,7 @@ from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer
 from app.services.studio_service import StudioService
 from app.services.wear_service import wear_http
-from app.utils.auth import SessionUser, get_current_user
+from app.utils.auth import SessionUser
 
 CHATS_PATH = "/chats"
 MAX_EVENT_PAGE = 100
@@ -172,9 +171,7 @@ async def send_message(
 
 @router.post("/cards/{event_id}/plan", response_model=SuggestionRead, status_code=201)
 @wear_http()
-async def plan_card(
-    event_id: int, db: DbSession, user: Annotated[User, Depends(get_current_user)]
-) -> SuggestionRead:
+async def plan_card(event_id: int, db: DbSession, user: SessionUser) -> SuggestionRead:
     event = await db.scalar(
         select(ChatEvent)
         .join(ChatTurn, ChatTurn.id == ChatEvent.turn_id)
@@ -211,8 +208,7 @@ async def plan_card(
     outfit = await StudioService(db).create_from_scratch(
         user, offer.piece_ids, "casual", offer.name, None, False, None, keyed=True
     )
-    if outfit.saved_at is None:
-        outfit.saved_at = datetime.now(UTC)
+    StudioService._mark_saved(outfit, {})
     items = [
         {"item_id": str(item_id), "layer_type": None, "position": position}
         for position, item_id in enumerate(offer.piece_ids)

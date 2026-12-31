@@ -1276,7 +1276,7 @@ class TestOvershirtNeedsATopUnderIt:
 
 
 class TestIndoorOnlyCandidates:
-    async def _candidate_names(self, db_session, user, occasion):
+    async def _candidate_names(self, db_session, user, occasion, exclude_jeans):
         items = [
             ClothingItem(
                 user_id=user.id,
@@ -1298,27 +1298,30 @@ class TestIndoorOnlyCandidates:
             user=user,
             weather=_weather(),
             occasion=occasion,
-            preferences=None,
+            preferences=UserPreference(excluded_item_ids=[items[1].id]) if exclude_jeans else None,
             exclude_items=[],
         )
         return {item.name for item in candidates}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("occasion", "expected"),
+        ("occasion", "exclude_jeans", "expected"),
         [
-            ("casual", {"jeans", "tee"}),
-            ("work", {"jeans", "tee"}),
-            ("formal", {"jeans", "tee"}),
-            ("weekend", {"jeans", "tee"}),
-            ("lounge", {"sweatpants", "jeans", "tee"}),
-            ("Lounge", {"sweatpants", "jeans", "tee"}),
+            ("casual", False, {"jeans", "tee"}),
+            ("work", False, {"jeans", "tee"}),
+            ("formal", False, {"jeans", "tee"}),
+            ("weekend", False, {"jeans", "tee"}),
+            ("lounge", False, {"sweatpants", "jeans", "tee"}),
+            ("Lounge", False, {"sweatpants", "jeans", "tee"}),
+            ("lounge", True, {"sweatpants", "tee"}),
         ],
     )
     async def test_indoor_only_item_is_available_for_lounge(
-        self, db_session, test_user, occasion, expected
+        self, db_session, test_user, occasion, exclude_jeans, expected
     ):
-        assert await self._candidate_names(db_session, test_user, occasion) == expected
+        assert (
+            await self._candidate_names(db_session, test_user, occasion, exclude_jeans) == expected
+        )
 
 
 @pytest.mark.asyncio

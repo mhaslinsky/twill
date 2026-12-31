@@ -1,6 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -41,6 +42,7 @@ from app.utils.washing import (
 from app.workers.queues import IMAGE_PROCESSING_KINDS
 
 FOOTWEAR_TYPES = frozenset(types_for_role("footwear"))
+INDOOR_OCCASIONS = frozenset({"lounge"})
 
 
 def in_wash():
@@ -54,6 +56,16 @@ def available_for_suggestion():
         ClothingItem.needs_wash.is_(False),
         owned_item(),
     )
+
+
+def suggestion_restriction(
+    item: ClothingItem, preferences: UserPreference | None, occasion: str | None
+) -> Literal["allowed", "indoor_only", "excluded_piece"]:
+    if item.indoor_only and (occasion is None or occasion.lower() not in INDOOR_OCCASIONS):
+        return "indoor_only"
+    if preferences and item.id in (preferences.excluded_item_ids or ()):
+        return "excluded_piece"
+    return "allowed"
 
 
 @dataclass

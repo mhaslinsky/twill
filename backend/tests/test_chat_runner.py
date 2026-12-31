@@ -29,6 +29,7 @@ from app.services import chat_connection, chat_runner, chat_store, chat_tools
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.services.own_key_connection import HISTORY_BYTES, history_messages, wire
 from app.services.weather_service import WeatherService
 from app.utils.piece_rules import leg_length
 from app.utils.rate_limit import build_key
@@ -40,8 +41,13 @@ from tests.test_wear_undo_feedback import record, worn
 HANG_TIMEOUT = 20
 
 
-def lookup(call_id, name, **arguments):
-    return {"kind": EventKind.TOOL_CALL, "call_id": call_id, "name": name, "arguments": arguments}
+def lookup(call_id, tool_name, **arguments):
+    return {
+        "kind": EventKind.TOOL_CALL,
+        "call_id": call_id,
+        "name": tool_name,
+        "arguments": arguments,
+    }
 
 
 async def run_script(
@@ -90,6 +96,8 @@ async def another_user(db):
         ("shirt_with_suit", None),
         ("top_only", "incomplete_outfit"),
         ("avoid", "avoided_color"),
+        ("indoor", "indoor_only"),
+        ("excluded", "excluded_piece"),
         ("clash", "pieces_clash"),
         ("past", "day_out_of_range"),
         ("duplicate", "repeated_piece"),
@@ -149,6 +157,10 @@ async def test_chat_refuses_ineligible_outfit_offers(
     elif case == "avoid":
         jeans.primary_color = "black"
         db_session.add(UserPreference(user_id=test_user.id, color_avoid=["blue"], style_profile={}))
+    elif case == "indoor":
+        shirt.indoor_only = True
+    elif case == "excluded":
+        db_session.add(UserPreference(user_id=test_user.id, excluded_item_ids=[shirt.id]))
     elif case == "clash":
         offered.append((await wardrobe(db_session, test_user.id, "boots"))["boots"])
         db_session.add(ItemRule(item_id=shirt.id, kind="never", target_item_id=jeans.id))
@@ -174,22 +186,19 @@ async def test_chat_refuses_ineligible_outfit_offers(
     fault_ids = piece_ids
     if case in ("foreign", "missing"):
         fault_ids = [piece_ids[-1]]
-    elif case in ("dirty", "avoid"):
+    elif case in ("dirty", "avoid", "indoor", "excluded"):
         fault_ids = [str(shirt.id)]
     elif case == "clash":
         fault_ids = [str(shirt.id), str(jeans.id)]
     calls = [
-        {
-            "kind": EventKind.TOOL_CALL,
-            "call_id": f"offer-{index}",
-            "name": "offer_outfit",
-            "arguments": {
-                "day": day.isoformat(),
-                "piece_ids": piece_ids,
-                "name": "" if case == "limit" and index == 4 else name,
-                "reason": "For today",
-            },
-        }
+        lookup(
+            f"offer-{index}",
+            "offer_outfit",
+            day=day.isoformat(),
+            piece_ids=piece_ids,
+            name="" if case == "limit" and index == 4 else name,
+            reason="For today",
+        )
         for index in range(5 if case in ("limit", "full_body_limit") else 1)
     ]
     results, _ = await run_script(
@@ -739,6 +748,34 @@ async def test_retry_runs_the_message_once(chat_lane):
     assert (latest.id, latest.status) == (first.turn_id, TurnStatus.FINISHED)
     assert connection.histories == [[("user", "Hello")]]
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
+
+
+async def test_chat_remembers_offered_card_on_the_next_turn(chat_lane, db_session, test_user):
+    runner, connection, user_id, chat_id = chat_lane
+    pieces = await wardrobe(db_session, user_id, "t-shirt", "jeans")
+    ids = [str(item.id) for item in pieces.values()]
+    day = get_user_today(test_user).isoformat()
+    connection.events = (
+        lookup("offer", "offer_outfit", day=day, piece_ids=ids, name="A look", reason="Today"),
+    )
+    connection.release.set()
+    await runner.send(user_id, chat_id, uuid4(), "Suggest an outfit")
+    await runner.wait_idle()
+    connection.events = ()
+    await runner.send(user_id, chat_id, uuid4(), "Swap the shoes")
+    await runner.wait_idle()
+    history = connection.histories[-1]
+    answers = [text for role, text in history if role == "assistant"]
+    assert len(answers) == 1
+    assert all(value in answers[0] for value in (day, "A look", *ids))
+    long_history = [
+        (role, text)
+        for _turn in range(250)
+        for role, text in (("user", "Suggest an outfit"), ("assistant", answers[0]))
+    ] + [("user", "Swap the shoes")]
+    bounded = history_messages(long_history)
+    assert len(bounded) < 500
+    assert len(wire(bounded)) <= HISTORY_BYTES
 
 
 @pytest.mark.parametrize("refusal", ["quota", "redis_unavailable", "redis_silent"])

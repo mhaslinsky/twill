@@ -66,7 +66,11 @@ vi.mock('@/lib/api', async (original) => {
           await state.preferences
           return { default_occasion: 'office', options_per_day: state.perDay }
         }
-        if (path === '/items') return { items: [piece('card')], total: 1, has_more: false }
+        if (path === '/items') return { items: [piece('other'), piece('card')], total: 2, has_more: false }
+        if (path === '/items/card-shirt') return piece('card')
+        if (path === '/items/archived-shirt') return { ...piece('archived'), is_archived: true }
+        if (path === '/items/unowned-shirt') return piece('unowned')
+        if (path === '/considering/unowned-shirt') return { state: 'considering', item: piece('unowned') }
         if (state.fail.includes(path)) throw new actual.ApiError('Down', 400, {})
         // The day alone names a planned outfit once, plans first; a range has every row, the oldest first.
         if (path === '/suggestions' && state.hold) {
@@ -188,6 +192,8 @@ it('keeps a chat card planned after reopening and enables it when the plan chang
   const card = { version: 1 as const, kind: 'outfit' as const, day: TOMORROW, name: 'Blue', reason: 'For the day', piece_ids: ['card-shirt'] }
   const firstClient = createQueryClient()
   const first = render(<QueryClientProvider client={firstClient}><ChatOutfitCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await screen.findByText('card shirt')
+  expect(screen.queryByText('other shirt')).not.toBeInTheDocument()
   const button = await screen.findByRole('button')
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)
@@ -210,6 +216,13 @@ it('keeps a chat card planned after reopening and enables it when the plan chang
   await waitFor(() => expect(secondClient.isFetching()).toBe(0))
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
   expect(screen.queryByText('replacesPlan')).not.toBeInTheDocument()
+  reopened.rerender(<QueryClientProvider client={secondClient}><ChatOutfitCard id={42} card={{ ...card, piece_ids: ['card-shirt', 'archived-shirt', 'unowned-shirt', 'missing-shirt'] }} onClose={() => {}} /></QueryClientProvider>)
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith('/items/missing-shirt', undefined))
+  await waitFor(() => expect(secondClient.isFetching()).toBe(0))
+  expect(screen.getByText('pieceGone')).toBeInTheDocument()
+  expect(screen.queryByText('archived shirt')).not.toBeInTheDocument()
+  expect(screen.queryByText('unowned shirt')).not.toBeInTheDocument()
+  expect(screen.getByRole('button')).toBeDisabled()
 })
 
 describe('the day', () => {
