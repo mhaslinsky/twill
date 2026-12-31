@@ -109,13 +109,13 @@ async def list_suggestions(
         return await _range(db, user, today, date_from, date_to, with_outfits)
     day = date or today
     response.headers["Cache-Control"] = "no-store"
-    if day < today:
-        return []
     if day > today + timedelta(days=PLAN_AHEAD_DAYS):
         raise HTTPException(422, "Choose a day within a year")
 
     service = SuggestionService(db)
     suggestions = await service.listed_for_day(user, day)
+    if not suggestions:
+        return []
     await service.mark_viewed(user.id, [suggestion.id for suggestion in suggestions])
     await db.commit()
     reads = [SuggestionRead.model_validate(suggestion) for suggestion in suggestions]

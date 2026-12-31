@@ -14,10 +14,10 @@ from app.services.chat_connection import (
     ErrorCode,
     PersonWaitExpired,
     RunContext,
-    Tools,
     connection_event,
 )
 from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteStop, TurnRef
+from app.services.chat_tools import bind_tools
 
 logger = logging.getLogger(__name__)
 MAX_RUNNING = 4
@@ -130,11 +130,9 @@ class ChatRunner:
         self,
         store: ChatStore,
         connections: dict[ConnectionKind, ChatConnection],
-        tools: Tools | None = None,
     ) -> None:
         self.store, self.connections = store, connections
         self.store.stop_remote = self._stop_remote
-        self.tools = {} if tools is None else tools
         self.pending: dict[TurnRef, None] = {}
         self.running: dict[asyncio.Task, Job] = {}
         self.resuming: dict[UUID, tuple[Job, asyncio.Future[None]]] = {}
@@ -275,7 +273,8 @@ class ChatRunner:
             )
             try:
                 async with deadline:
-                    job.model = asyncio.create_task(connection.run(context, self.tools))
+                    tools = bind_tools(self.store.sessions, saved.user_id)
+                    job.model = asyncio.create_task(connection.run(context, tools))
                     await job.model
             except asyncio.CancelledError:
                 if asyncio.current_task().cancelling():
