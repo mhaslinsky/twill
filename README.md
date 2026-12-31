@@ -24,77 +24,66 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-<p align="center">
-  <a href="https://buymeacoffee.com/anyesh">
-    <img src="https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me A Coffee">
-  </a>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Google%20Play-Coming%20Soon-34A853?style=for-the-badge&logo=googleplay&logoColor=white" alt="Google Play - Coming Soon">
-  &nbsp;
-  <a href="https://apps.apple.com/us/app/wardrowbe/id6759947671">
-    <img src="https://img.shields.io/badge/App%20Store-0D96F6?style=for-the-badge&logo=appstore&logoColor=white" alt="App Store">
-  </a>
-</p>
-
 Self-hosted wardrobe management with AI-powered outfit recommendations. Take photos of your clothes, let AI tag them, and get daily outfit suggestions based on weather and occasion.
 
-Twill began as a fork of [Wardrowbe](https://github.com/Anyesh/wardrowbe).
+Twill began as a fork of [Wardrowbe](https://github.com/Anyesh/wardrowbe), created by Anyesh.
 
 [Using Twill](docs/user-guide.md)
 
 ## Features
 
-- **Photo-based wardrobe** - Upload photos, AI extracts clothing details automatically
-- **Smart recommendations** - Outfits matched to weather, occasion, and your preferences
-- **Scheduled notifications** - Daily outfit suggestions via ntfy/Mattermost/email
-- **Family support** - Manage wardrobes for household members
-- **Wear tracking** - History, ratings, and outfit feedback
-- **Analytics** - See what you wear, what you don't, color distribution
-- **Fully self-hosted** - Your data stays on your hardware
-- **Works with any AI** - OpenAI, Ollama, LocalAI, or any OpenAI-compatible API
-- **8 languages** - English, Chinese (Simplified & Traditional), Korean, Japanese, French, German, Italian. Pick one under More or let it follow your browser; to add or improve a translation, see [Internationalization](CONTRIBUTING.md#internationalization)
+Add photos of your clothes, get outfit suggestions for the weather and occasion, and track what you wear. Ratings and notes help improve suggestions. Track laundry by wear count and choose light or dark mode. Schedule suggestions through ntfy, Mattermost or email. Twill works with OpenAI-compatible AI services and supports eight languages.
+
+Twill adds these features to the original Wardrowbe:
+
+- **Plan and wear** - See Today and the week strip, plan days and trips, and swipe through pieces to build an outfit.
+- **See it on me** - Draw an outfit on your photo with an optional pose and note. Notes can improve later previews.
+- **Care for your closet** - Mark pieces for laundry yourself and find pieces to clear out.
+- **Try before buying** - Keep a wishlist, check a piece against your wardrobe and fit profile, and ask what you would wear with it.
+- **Make it yours** - Match an inspiration photo to your clothes, set a color season and fit profile, and choose accent colors.
+
+See [Using Twill](docs/user-guide.md) for the full guide and [Internationalization](CONTRIBUTING.md#internationalization) to contribute a translation.
+
+### Chat
+
+Use the floating button to ask what to wear. Move or close it anytime. Chat suggests outfits from your own clean clothes as cards. Tap to save an outfit, log a wear, or mark a wash. Answers finish even if your phone locks. Use your own AI key or a Harborwall agent.
 
 ## Screenshots
 
-### Wardrobe & Item Details
-| Grid View | Item Details & AI Analysis |
-|-----------|---------------------------|
-| ![Wardrobe](screenshots/last.png) | ![Item Details](screenshots/wardrobe.png) |
+<p>
+  <img src="screenshots/today.png" alt="Today" width="180">
+  <img src="screenshots/closet.png" alt="Closet" width="180">
+  <img src="screenshots/outfit.png" alt="An outfit" width="180">
+  <img src="screenshots/build.png" alt="Build an outfit" width="180">
+  <img src="screenshots/history.png" alt="History month" width="180">
+  <img src="screenshots/laundry.png" alt="Laundry in dark mode" width="180">
+</p>
 
-### Wash Tracking & Outfit Suggestions
-| Wash Tracking | Suggestions |
-|---------------|-------------|
-| ![Wash Tracking](screenshots/needs-washing.png) | ![Suggest](screenshots/suggest.png) |
-
-### History & Analytics
-| History Calendar | Analytics |
-|------------------|-----------|
-| ![History](screenshots/history.png) | ![Analytics](screenshots/analytics.png) |
+<img src="screenshots/desktop.png" alt="Closet on a computer" width="600">
 
 ## Quick Start
 
-You need Docker with Docker Compose, about 4GB of RAM (with local Ollama models), and an AI service: [Ollama](#using-ollama-recommended-for-self-hosting) for free local AI, or an OpenAI API key. The published images are multi-arch (`linux/amd64` and `linux/arm64`), so it runs on a Raspberry Pi 5 too.
+You need Docker with Docker Compose. Build Twill from source, then configure an AI service for suggestions and photo analysis. You can start without AI by setting `AI_INTERNAL_ENABLED=false` in `.env`.
 
 ```bash
-git clone https://github.com/Anyesh/wardrowbe.git
-cd wardrowbe
-cp .env.example .env    # then set the AI_* values, see AI Configuration below
+git clone https://github.com/mhaslinsky/twill.git
+cd twill
+cp .env.example .env
+# Set DEBUG=true and configure the AI_* values in .env.
 
-docker compose pull
-docker compose up -d
-docker compose exec backend alembic upgrade head
+docker compose -f docker-compose.yml -f docker-compose.source.yml build backend frontend
+docker compose -f docker-compose.yml -f docker-compose.source.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.source.yml exec backend alembic upgrade head
 
 curl http://localhost:8000/api/v1/health    # {"status":"healthy"}
 ```
 
-Open http://localhost:3000 and click "Login". The default development login needs no password. Before exposing the app beyond your own machine, set `SECRET_KEY` and `NEXTAUTH_SECRET` in `.env` (`openssl rand -hex 32`) and set up [authentication](#authentication).
+Open http://localhost:3000 and sign in. Development login needs no password. Before exposing the app beyond your own machine, set `SECRET_KEY` and `NEXTAUTH_SECRET` in `.env` (`openssl rand -hex 32`) and set up [authentication](#authentication).
 
 To build the images from source with hot reload, use the development stack instead (see [CONTRIBUTING.md](CONTRIBUTING.md#local-development)):
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.source.yml -f docker-compose.dev.yml up -d --build
 ```
 
 ## AI Configuration
@@ -206,19 +195,11 @@ existing deployments are unaffected.
 
 ### Docker Compose (Production)
 
-See [docker-compose.prod.yml](docker-compose.prod.yml) for production configuration. Like the default stack, it pulls pre-built images from GHCR rather than building on the host.
-
-```bash
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d
-docker compose -f docker-compose.prod.yml exec backend alembic upgrade head
-```
-
-Images are tagged `backend-latest` / `frontend-latest`, and each release also publishes `backend-<version>` / `frontend-<version>`. To pin a release, replace the `-latest` tags in the compose file, e.g. `ghcr.io/anyesh/wardrowbe:backend-1.3.0`.
+See [docker-compose.prod.yml](docker-compose.prod.yml) for production configuration. Its image references point to the original Wardrowbe, so replace them with images you build from this repository before deploying. Set strong secrets and configure authentication before exposing the app.
 
 ### Kubernetes
 
-See [k8s/](k8s/) for manifests (PostgreSQL and Redis with persistent storage, backend API and worker, frontend, ingress with TLS, network policies). The [k8s README](k8s/README.md#upgrading) has the upgrade steps for a cluster.
+See [k8s/](k8s/) for manifests (PostgreSQL and Redis with persistent storage, backend API and worker, frontend, ingress with TLS, network policies). Build the backend and frontend images from this repository, push them to your registry, and replace the placeholder image names in the manifests. The [k8s README](k8s/README.md#upgrading) has the upgrade steps for a cluster.
 
 ### Client IPs behind a reverse proxy
 
@@ -245,6 +226,8 @@ An entry may carry a port (`203.0.113.7:4711`, `[2001:db8::1]:4711`), and an IPv
 
 ### Upgrading
 
+Upgrades from original Wardrowbe or Twill from before Dec 22, 2026 with outfits are not supported yet, so keep the old version or start fresh. The migration stops with `outfits is not ready` and rolls back without data loss, and the command in that error does not work.
+
 Replace the code first, then migrate inside the new container, so that old code never runs against the migrated database. Until the migration runs, the new backend answers errors without writing anything.
 
 1. Back up the database, and keep the file: a downgrade loses data, and the [identity repair SQL](docs/sign-in-identities.md#repairing-accounts-if-the-migration-ran-while-the-old-backend-was-still-serving) needs the UTC time in its name.
@@ -254,9 +237,9 @@ Replace the code first, then migrate inside the new container, so that old code 
      > backup-$(date -u +%Y%m%dT%H%M%SZ).sql
    ```
 
-2. `docker compose pull`
-3. `docker compose up -d`, which replaces the backend, the worker and the image worker.
-4. `docker compose exec backend alembic upgrade head`
+2. Build the updated images with `docker compose -f docker-compose.yml -f docker-compose.source.yml build backend frontend`.
+3. Start the updated services with `docker compose -f docker-compose.yml -f docker-compose.source.yml up -d`.
+4. Run `docker compose -f docker-compose.yml -f docker-compose.source.yml exec backend alembic upgrade head`.
 
 `docker-compose.prod.yml` is a standalone file, so with the production stack every one of these commands takes `-f docker-compose.prod.yml`. Sign-in tokens issued before the upgrade keep working until they expire (7 days).
 
@@ -349,7 +332,7 @@ See [.env.example](.env.example) for all options.
 
 ### Authentication
 
-- **Development Mode** (default): Simple email/name login, no setup required
+- **Development Mode**: Set `DEBUG=true` for simple email/name login without a password
 - **OIDC Mode**: Any OIDC provider (PocketID, Authentik, Keycloak, Auth0, etc.)
 - **Forward-auth Mode**: An authenticating reverse proxy such as TinyAuth or Authelia signs people in. Setup, proxy snippets and the security notes are in [docs/forward-auth.md](docs/forward-auth.md)
 
@@ -459,8 +442,7 @@ curl http://localhost:11434/api/tags
 # 2. Check you have the vision model
 ollama list | grep gemma
 
-# 3. Verify .env has correct configuration
-cat .env | grep AI_
+# 3. Check the AI settings in .env without sharing secrets
 
 # 4. Check worker logs for AI errors
 docker compose logs worker --tail=50
@@ -501,8 +483,8 @@ docker compose exec backend alembic current
 docker compose exec backend alembic history
 
 # If migrations are corrupted, reset (WARNING: Deletes all data!)
-docker compose down -v
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.source.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.source.yml up -d
 sleep 10
 docker compose exec backend alembic upgrade head
 ```
@@ -531,22 +513,11 @@ docker stats
 
 </details>
 
-Still stuck? Check the [issues](https://github.com/Anyesh/wardrowbe/issues) and [discussions](https://github.com/Anyesh/wardrowbe/discussions), or open a new issue with the output of `docker compose ps`, the relevant logs, your `.env` with secrets redacted, and the steps to reproduce.
+When asking for help, include the output of `docker compose ps`, relevant logs and steps to reproduce. Do not share secrets or private photos.
 
 ## Contributing
 
 Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines, the development setup and how to run the tests. The API docs are served at http://localhost:8000/docs and http://localhost:8000/redoc in dev mode (`DEBUG=true` with neither OIDC nor forward-auth configured).
-
-## Support
-
-If you find wardrowbe useful, consider supporting its development:
-
-<a href="https://buymeacoffee.com/anyesh"><img src="https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me A Coffee"></a>
-
-Thanks to our supporters:
-
-- [@aaratisharma-star](https://github.com/aaratisharma-star)
-- [@zkhcohen](https://github.com/zkhcohen)
 
 ## License
 

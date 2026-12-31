@@ -11,6 +11,8 @@ This guide uses the English interface names. Open your Twill address in your pho
 3. Set your location for weather-aware suggestions. Choose favorite colors, colors to avoid, and how strongly you prefer different styles.
 4. Add a first item, then choose **Go to Dashboard** to reach **Today**. You can change your preferences later under **Settings** in **More**.
 
+If browser location is unavailable, the server operator may enable an approximate location from your IP address. This sends your IP address to a third-party provider.
+
 If the browser signs in as another account, for example in a second tab, an open tab starts over and shows only that account's wardrobe.
 
 Sources: [sign-in page](../frontend/app/login/page.tsx), [onboarding page](../frontend/app/onboarding/page.tsx).

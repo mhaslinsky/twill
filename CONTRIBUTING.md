@@ -1,30 +1,12 @@
-# Contributing to Wardrowbe
+# Contributing to Twill
 
-Thank you for your interest in contributing to Wardrowbe! This document provides guidelines and information for contributors.
+Thank you for your interest in contributing to Twill! This document provides guidelines and information for contributors.
 
 ## Code of Conduct
 
 Please be respectful and constructive in all interactions. We welcome contributors of all experience levels.
 
 ## How to Contribute
-
-### Reporting Issues
-
-Before creating a new issue:
-1. Search existing issues to avoid duplicates
-2. Use the issue templates when available
-3. Include relevant details:
-   - Steps to reproduce
-   - Expected vs actual behavior
-   - Environment details (OS, Docker version, etc.)
-   - Screenshots if applicable
-
-### Reopening a Closed Issue
-
-If an issue was closed but the problem isn't actually fixed for you, comment `/reopen` on it. If
-you're the original reporter, or if the issue was closed with a resolution (not marked
-wontfix/duplicate), it reopens automatically. Otherwise it gets flagged for a maintainer to take a
-look.
 
 ### Pull Requests
 
@@ -47,15 +29,15 @@ look.
 
 ```bash
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/wardrowbe.git
-cd wardrowbe
+git clone https://github.com/YOUR_USERNAME/twill.git
+cd twill
 
 # Create environment file
 cp .env.example .env
 # Edit .env with your settings
 
 # Start with hot reload
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.source.yml -f docker-compose.dev.yml up -d --build
 
 # Run migrations
 docker compose exec backend alembic upgrade head
@@ -331,9 +313,4 @@ Use conventional commit format:
 
 ## Questions?
 
-If you have questions about contributing, feel free to:
-- Open a discussion
-- Ask in an existing related issue
-- Reach out to maintainers
-
-Thank you for contributing!
+Reach out to the maintainers with questions about contributing.
