@@ -316,10 +316,11 @@ class AIService:
         self.vision_model = self._endpoints[0].vision_model
         self.text_model = self._endpoints[0].text_model
 
-    def _get_headers(self) -> dict:
-        """Get headers for AI API requests, including auth if configured."""
+    def _get_headers(self, url: str) -> dict:
+        """Headers for a request to an endpoint; only the server's own address gets its key."""
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
+        # Anyone with an account can enter an endpoint, so any other address could collect the key.
+        if self.api_key and url == self.settings.ai_base_url:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
@@ -477,7 +478,7 @@ class AIService:
                         response = await record_ai_call(
                             client,
                             f"{endpoint.url}/chat/completions",
-                            headers=self._get_headers(),
+                            headers=self._get_headers(endpoint.url),
                             body=request_body,
                             model=request_body["model"],
                             context=self.telemetry,
@@ -704,7 +705,7 @@ class AIService:
                 async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
                     # Try OpenAI-compatible /v1/models endpoint first
                     response = await client.get(
-                        f"{endpoint.url}/models", headers=self._get_headers()
+                        f"{endpoint.url}/models", headers=self._get_headers(endpoint.url)
                     )
                     if response.status_code == 200:
                         data = response.json()
@@ -808,7 +809,7 @@ class AIService:
                         response = await record_ai_call(
                             client,
                             f"{endpoint.url}/chat/completions",
-                            headers=self._get_headers(),
+                            headers=self._get_headers(endpoint.url),
                             body=request_body,
                             model=request_body["model"],
                             context=self.telemetry,
