@@ -30,6 +30,7 @@ export function useCreateStudioOutfit() {
       api.post<Outfit & WearReply>('/outfits/studio', payload),
     onSuccess: (_, payload) => {
       invalidateOutfitViews(qc);
+      qc.invalidateQueries({ queryKey: queryKeys.trips.all });
       qc.invalidateQueries({ queryKey: queryKeys.analytics.all });
       qc.invalidateQueries({ queryKey: queryKeys.learning.all });
       if (payload.mark_worn) invalidateEveryItemWearCache(qc);
