@@ -7,6 +7,9 @@ services:
     image: wardrowbe-local-frontend
     build:
       context: ./frontend
+      args:
+        NEXT_PUBLIC_ENABLE_IP_LOCATION_FALLBACK: ${NEXT_PUBLIC_ENABLE_IP_LOCATION_FALLBACK:-}
+        NEXT_PUBLIC_NETWORK_LOCATION_URL: ${NEXT_PUBLIC_NETWORK_LOCATION_URL:-}
   worker:
     image: wardrowbe-local-backend
   image-worker:

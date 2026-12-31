@@ -32,15 +32,15 @@ Twill began as a fork of [Wardrowbe](https://github.com/Anyesh/wardrowbe), creat
 
 ## Features
 
-Add photos of your clothes, get outfit suggestions for the weather and occasion, and track what you wear. Schedule suggestions through ntfy, Mattermost or email. Twill works with OpenAI-compatible AI services and supports eight languages.
+Add photos of your clothes, get outfit suggestions for the weather and occasion, and track what you wear. Ratings and notes help improve suggestions. Track laundry by wear count and choose light or dark mode. Schedule suggestions through ntfy, Mattermost or email. Twill works with OpenAI-compatible AI services and supports eight languages.
 
 Twill adds these features to the original Wardrowbe:
 
 - **Plan and wear** - See Today and the week strip, plan days and trips, and swipe through pieces to build an outfit.
-- **See it on me** - Draw an outfit on your photo with an optional pose and note. Ratings and notes help improve later suggestions and previews.
-- **Care for your closet** - Track laundry by wear count or mark pieces yourself, and find pieces to clear out.
+- **See it on me** - Draw an outfit on your photo with an optional pose and note. Notes can improve later previews.
+- **Care for your closet** - Mark pieces for laundry yourself and find pieces to clear out.
 - **Try before buying** - Keep a wishlist, check a piece against your wardrobe and fit profile, and ask what you would wear with it.
-- **Make it yours** - Match an inspiration photo to your clothes, set a color season and fit profile, and choose accent colors and dark mode.
+- **Make it yours** - Match an inspiration photo to your clothes, set a color season and fit profile, and choose accent colors.
 
 See [Using Twill](docs/user-guide.md) for the full guide and [Internationalization](CONTRIBUTING.md#internationalization) to contribute a translation.
 
@@ -226,6 +226,8 @@ An entry may carry a port (`203.0.113.7:4711`, `[2001:db8::1]:4711`), and an IPv
 
 ### Upgrading
 
+Upgrades from original Wardrowbe or Twill from before Dec 22, 2026 with outfits are not supported yet, so keep the old version or start fresh. The migration stops with `outfits is not ready` and rolls back without data loss, and the command in that error does not work.
+
 Replace the code first, then migrate inside the new container, so that old code never runs against the migrated database. Until the migration runs, the new backend answers errors without writing anything.
 
 1. Back up the database, and keep the file: a downgrade loses data, and the [identity repair SQL](docs/sign-in-identities.md#repairing-accounts-if-the-migration-ran-while-the-old-backend-was-still-serving) needs the UTC time in its name.
@@ -235,9 +237,9 @@ Replace the code first, then migrate inside the new container, so that old code 
      > backup-$(date -u +%Y%m%dT%H%M%SZ).sql
    ```
 
-2. Build the updated backend and frontend images.
-3. Start the updated backend, workers and frontend.
-4. Run `docker compose exec backend alembic upgrade head` with the Compose files for your deployment.
+2. Build the updated images with `docker compose -f docker-compose.yml -f docker-compose.source.yml build backend frontend`.
+3. Start the updated services with `docker compose -f docker-compose.yml -f docker-compose.source.yml up -d`.
+4. Run `docker compose -f docker-compose.yml -f docker-compose.source.yml exec backend alembic upgrade head`.
 
 `docker-compose.prod.yml` is a standalone file, so with the production stack every one of these commands takes `-f docker-compose.prod.yml`. Sign-in tokens issued before the upgrade keep working until they expire (7 days).
 
