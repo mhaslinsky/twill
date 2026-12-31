@@ -1044,24 +1044,78 @@ class TestOvershirtNeedsATopUnderIt:
         assert outfits == [{items[index].id for index in [0, 1, 3, 4]}]
 
     @pytest.mark.parametrize(
-        ("kinds", "text"),
+        ("kinds", "selected", "removed", "text", "expected"),
         [
-            ([("sweater", None), ("polo", None), ("t-shirt", None)], "Wear the polo."),
-            ([("cardigan", None), ("sweater", None), ("t-shirt", None)], "Wear the sweater."),
+            (
+                [("sweater", None), ("polo", None), ("t-shirt", None)],
+                [1, 2, 4, 5],
+                1,
+                "Wear the polo.",
+                None,
+            ),
+            (
+                [("cardigan", None), ("sweater", None), ("t-shirt", None)],
+                [1, 2, 4, 5],
+                1,
+                "Wear the sweater.",
+                None,
+            ),
+            (
+                [("sweater", None), ("polo", None), ("t-shirt", None)],
+                [1, 2, 4, 5],
+                1,
+                "Cozy Sweater Weekend",
+                "Cozy Sweater Weekend",
+            ),
+            (
+                [("t-shirt", None), ("jeans", None), ("trousers", None)],
+                [1, 2, 3, 5],
+                2,
+                "Wear the jeans.",
+                "Wear the jeans.",
+            ),
+            (
+                [("overshirt", None), ("blouse", None), ("t-shirt", None)],
+                [1, 2, 4, 5],
+                1,
+                "Layer the white blouse.",
+                None,
+            ),
+            (
+                [("t-shirt", None), ("sneakers", None), ("boots", None)],
+                [1, 2, 3, 4],
+                2,
+                "Wear the sneakers.",
+                "Wear the sneakers.",
+            ),
+            (
+                [("t-shirt", None), ("sneakers", None), ("shoes", None)],
+                [1, 2, 3, 4],
+                2,
+                "Wear the shoes.",
+                "Wear the shoes.",
+            ),
+            (
+                [("t-shirt", None), ("sneakers", None), ("sneakers", None)],
+                [1, 2, 3, 4],
+                2,
+                "Wear the sneakers.",
+                "Wear the sneakers.",
+            ),
         ],
     )
     async def test_removed_piece_does_not_remain_in_suggestion_text(
-        self, db_session, test_user, kinds, text
+        self, db_session, test_user, kinds, selected, removed, text, expected
     ):
         items, outfits = await self._outfits(
             db_session,
             test_user,
-            {"outfits": [{"items": [1, 2, 4, 5], "headline": text, "styling_tip": text}]},
+            {"outfits": [{"items": selected, "headline": text, "styling_tip": text}]},
             kinds=[*kinds, ("pants", None), ("shoes", None)],
         )
-        assert items[1].id not in outfits[0]
-        assert self.generated[0].reasoning is None
-        assert self.generated[0].style_notes is None
+        assert items[removed].id not in outfits[0]
+        assert self.generated[0].reasoning == expected
+        assert self.generated[0].style_notes == expected
 
     @pytest.mark.parametrize("pinned", [(1,), (2,), (1, 2)])
     async def test_layer_repair_preserves_pinned_items(self, db_session, test_user, pinned, caplog):
