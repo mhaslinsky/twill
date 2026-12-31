@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { api, ApiError } from '@/lib/api';
@@ -13,6 +14,11 @@ vi.mock('next-intl', () => ({
 }));
 
 const saved = [{ kind: 'own_key', key_status: 'saved' }];
+
+function render(element: React.ReactElement) {
+  const client = new QueryClient();
+  return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+}
 const earlier = [
   { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
   { id: 'old-chat', first_message: 'Old connection', last_message_at: '2026-01-01T00:00:00Z' },

@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { api, ApiError } from '@/lib/api';
-import { CHAT_CONNECTIONS, newChatConnection, type ChatConnectionChoice, type ChatConnectionKind } from '@/lib/chat-connections';
+import { chatConnectionsQuery, newChatConnection, type ChatConnectionKind } from '@/lib/chat-connections';
 import { useChatSends, type ChatSend } from '@/components/use-chat-sends';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -51,7 +52,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const locale = useLocale();
   const [mobile, setMobile] = useState(true);
   const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
-  const [connections, setConnections] = useState<ChatConnectionChoice[] | null>(null);
+  const { data: connections, isError: connectionsFailed, refetch: reloadConnections } = useQuery({ ...chatConnectionsQuery, enabled: open });
+  const queryClient = useQueryClient();
   const [chats, setChats] = useState<Chat[]>([]);
   const [localChats, setLocalChats] = useState(new Map<string, Chat>());
   const [chatId, setChatId] = useState<string | null>(null);
@@ -64,7 +66,6 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [deleting, setDeleting] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const currentChat = useRef<string | null>(null);
-  const connectionRevision = useRef(0);
   const createdChats = useRef(new Set<string>());
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -93,8 +94,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     refused: (send, failure, creating, connectionKind) => {
       restore(send);
       if (creating && failure instanceof ApiError && failure.status === 409 && failure.message === 'not_configured') {
-        connectionRevision.current += 1;
-        setConnections((previous) => previous?.filter((connection) => connection.kind !== connectionKind) ?? previous);
+        void queryClient.cancelQueries(chatConnectionsQuery);
+        queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.filter((connection) => connection.kind !== connectionKind));
       } else {
         const reason = !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
           : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong' : 'sendLater';
@@ -126,13 +127,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, []);
 
   async function loadLists() {
-    const revision = connectionRevision.current;
     try {
-      const [saved, earlier] = await Promise.all([
-        api.get<ChatConnectionChoice[]>(CHAT_CONNECTIONS), api.get<Chat[]>('/chats'),
-      ]);
-      if (revision === connectionRevision.current) setConnections(saved);
-      setChats(earlier);
+      setChats(await api.get<Chat[]>('/chats'));
       setError(false);
     } catch { setError(true); }
   }
@@ -267,7 +263,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const pinnedConnection = chatId && (localChats.get(chatId) ?? chats.find(({ id }) => id === chatId))?.connection_kind;
   const connectionKind = pinnedConnection || newChatConnection(connections ?? []);
   const configured = connections?.some(({ kind, key_status }) => kind === connectionKind && (kind === 'own_key' || key_status === 'saved')) ?? false;
-  const errorCode = (code: ErrorCode) => translate(`errors.${pinnedConnection === 'harborwall' && ['service_down', 'connection_failed', 'timed_out'].includes(code) ? 'harborwall_unreachable' : code}`);
+  const errorCode = (code: ErrorCode) => translate(`errors.${pinnedConnection === 'harborwall' && code === 'service_down' ? 'harborwall_unreachable' : code}`);
   const toolStatus = (name: string) => {
     switch (name) {
       case 'search_closet': return translate('closet');
@@ -366,9 +362,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           <Button variant="ghost" onClick={() => setDeleting(null)}>{common('cancel')}</Button>
         </div>
       </div>}
-      {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {(error || connectionsFailed) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
       {sendError && <p role="alert" className="px-4 text-sm text-danger">{translate(sendError)}</p>}
-      {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{common('tryAgain')}</Button>}
+      {(error || connectionsFailed) && !connections && <Button variant="link" onClick={() => { void reloadConnections(); void loadLists(); }}>{common('tryAgain')}</Button>}
       {connections && !configured && (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {translate.rich('configure', {

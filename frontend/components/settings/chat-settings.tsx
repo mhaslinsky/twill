@@ -1,25 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { FIELD, SELECT_BOX, SettingsPart, SettingsRow, WORD_BUTTON } from '@/components/settings/rows';
 import type { Saves } from '@/components/settings/settings-screen';
 import { Input } from '@/components/ui/input';
 import { api, ApiError } from '@/lib/api';
-import { CHAT_CONNECTIONS, newChatConnection, type ChatConnectionChoice, type ChatConnectionKind } from '@/lib/chat-connections';
+import { CHAT_CONNECTIONS, chatConnectionsQuery, newChatConnection, type ChatConnection as Connection, type ChatConnectionKind } from '@/lib/chat-connections';
 import { cn } from '@/lib/utils';
 
-type TestStatus = 'address_works_key_not_checked' | 'key_works' | 'key_rejected' | 'address_not_allowed' | 'connection_failed' | 'invalid_models' | 'timeout' | 'no_key' | 'enter_key_again' | 'setup_missing' | 'setup_outdated';
 type ErrorMessage = 'load' | 'save' | 'test' | 'remove' | 'invalid_address' | 'invalid_model' | 'invalid_key' | 'key_storage_unavailable' | 'connection_changed' | 'download';
 type ErrorAction = 'load' | 'save' | 'test' | 'remove';
 type FormError = { action: ErrorAction; message: ErrorMessage };
-interface Connection extends ChatConnectionChoice {
-  address: string;
-  model: string;
-  key_status: NonNullable<ChatConnectionChoice['key_status']>;
-  test_status: TestStatus | null;
-  model_missing: boolean | null;
-}
 
 const HARBORWALL_CONNECTION = `${CHAT_CONNECTIONS}/harborwall`;
 
@@ -39,8 +32,8 @@ function actionError(error: unknown, fallback: ErrorMessage): ErrorMessage {
 
 export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) {
   const translate = useTranslations('settings.chat');
-  const [connections, setConnections] = useState<Connection[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data: connections, isError: failed, refetch } = useQuery(chatConnectionsQuery);
+  const queryClient = useQueryClient();
   const [ownSaves, setOwnSaves] = useState<Saves>({ busy: false, failed: false });
   const [harborwallSaves, setHarborwallSaves] = useState<Saves>({ busy: false, failed: false });
   const [choosing, setChoosing] = useState(false);
@@ -48,12 +41,6 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
   const own = connections?.find(({ kind }) => kind === 'own_key') ?? null;
   const harborwall = connections?.find(({ kind }) => kind === 'harborwall') ?? null;
 
-  async function load() {
-    setFailed(false);
-    try { setConnections(await api.get<Connection[]>(CHAT_CONNECTIONS)); }
-    catch { setFailed(true); }
-  }
-  useEffect(() => { void load(); }, []);
   useEffect(() => {
     onSaves?.({
       busy: ownSaves.busy || harborwallSaves.busy || choosing,
@@ -63,7 +50,8 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
   }, [onSaves, ownSaves, harborwallSaves, choosing, choiceFailed]);
 
   function update(kind: ChatConnectionKind, next: Connection | null) {
-    setConnections((previous) => {
+    void queryClient.cancelQueries(chatConnectionsQuery);
+    queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => {
       const remaining = (previous ?? []).filter((item) => item.kind !== kind);
       if (!next) return remaining;
       const prior = previous?.find((item) => item.kind === kind);
@@ -76,21 +64,22 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
     setChoiceFailed(false);
     try {
       await api.patch(`${HARBORWALL_CONNECTION}/preference`, { kind });
-      setConnections((previous) => previous?.map((item) => item.kind === 'harborwall'
-        ? { ...item, preferred: kind === 'harborwall' } : item) ?? null);
+      await queryClient.cancelQueries(chatConnectionsQuery);
+      queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.map((item) => item.kind === 'harborwall'
+        ? { ...item, preferred: kind === 'harborwall' } : item));
     } catch { setChoiceFailed(true); }
     finally { setChoosing(false); }
   }
 
   if (!connections) return <SettingsPart title={translate('title')}>
-    {failed ? <button type="button" className={WORD_BUTTON} onClick={load}>{translate('retry')}</button>
+    {failed ? <button type="button" className={WORD_BUTTON} onClick={() => void refetch()}>{translate('retry')}</button>
       : <p className="py-3 text-sm">{translate('loading')}</p>}
     {failed && <p role="alert" className="pt-2 text-sm text-danger">{translate('errors.load')}</p>}
   </SettingsPart>;
 
   return <>
-    <ConnectionForm kind="own_key" connection={own} onChange={update} onSaves={setOwnSaves} />
-    {harborwall && <ConnectionForm kind="harborwall" connection={harborwall} onChange={update} onSaves={setHarborwallSaves}>
+    <ConnectionForm kind="own_key" connection={own} onChange={update} onSaves={setOwnSaves} reload={refetch} />
+    {harborwall && <ConnectionForm kind="harborwall" connection={harborwall} onChange={update} onSaves={setHarborwallSaves} reload={refetch}>
       {own?.key_status === 'saved' && harborwall.key_status === 'saved' && <SettingsRow label={translate('harborwall.newChats')} htmlFor="chat-connection-choice">
         <select id="chat-connection-choice" className={SELECT_BOX} value={newChatConnection(connections)}
           disabled={choosing || ownSaves.busy || harborwallSaves.busy} onChange={(event) => void choose(event.target.value === 'harborwall' ? 'harborwall' : 'own_key')}>
@@ -103,11 +92,12 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
   </>;
 }
 
-function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
+function ConnectionForm({ kind, connection, onChange, onSaves, reload, children }: {
   kind: ChatConnectionKind;
   connection: Connection | null;
   onChange: (kind: ChatConnectionKind, next: Connection | null) => void;
   onSaves: (saves: Saves) => void;
+  reload: ReturnType<typeof useQuery<Connection[]>>['refetch'];
   children?: React.ReactNode;
 }) {
   const translate = useTranslations('settings.chat');
@@ -117,23 +107,23 @@ function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
   const [address, setAddress] = useState(connection?.address ?? '');
   const [model, setModel] = useState(connection?.model ?? '');
   const [key, setKey] = useState('');
-  const [pending, setPending] = useState<'save' | 'test' | 'remove' | 'download' | null>(null);
+  const [pending, setPending] = useState<'save' | 'test' | 'remove' | 'download' | 'reload' | null>(null);
   const [error, setError] = useState<FormError | null>(null);
   const busy = pending !== null;
   const unsaved = address !== (connection?.address ?? '') || model !== (connection?.model ?? '') || key !== '';
   const saving = pending === 'save' || pending === 'remove';
   const failed = error?.action === 'save' || error?.action === 'remove';
-  const current = connection !== null && address === connection.address && model === connection.model && key === '';
+  const current = connection !== null && key === '' && (harborwall || (address === connection.address && model === connection.model));
 
   useEffect(() => { onSaves?.({ busy: saving, failed, unsaved }); }, [onSaves, saving, failed, unsaved]);
 
   const load = async (notice: FormError) => {
     try {
-      const connections = await api.get<Connection[]>(CHAT_CONNECTIONS);
-      const current = connections.find((item) => item.kind === kind) ?? null;
-      onChange(kind, current);
+      const { data: connections } = await reload({ throwOnError: true });
+      const current = connections?.find((item) => item.kind === kind) ?? null;
       setAddress(current?.address ?? '');
       setModel(current?.model ?? '');
+      setError(notice);
     } catch {
       setError({ action: notice.action, message: 'load' });
     }
@@ -144,6 +134,12 @@ function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
     setError(notice);
     if (notice.message === 'connection_changed') await load(notice);
   };
+
+  async function retryLoad(notice: FormError) {
+    setPending('reload');
+    try { await load({ ...notice, message: 'connection_changed' }); }
+    finally { setPending(null); }
+  }
 
   const save = async () => {
     setPending('save');
@@ -204,6 +200,7 @@ function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
   }
 
   const result = connection?.test_status;
+  const showResult = current && connection.key_status !== 'enter_key_again' && pending !== 'test';
   const resultMessage = result === 'setup_missing' ? chatError('setup_missing')
     : result === 'setup_outdated' ? translate('harborwall.outdated')
     : harborwall && (result === 'address_not_allowed' || result === 'connection_failed' || result === 'timeout')
@@ -231,9 +228,10 @@ function ConnectionForm({ kind, connection, onChange, onSaves, children }: {
         {connection && !harborwall && <button type="button" className={WORD_BUTTON} onClick={() => remove(false)} disabled={busy}>{translate('removeAll')}</button>}
         {harborwall && <button type="button" className={WORD_BUTTON} onClick={download} disabled={busy}>{translate('harborwall.download')}</button>}
       </div>
-      {current && connection.key_status !== 'enter_key_again' && resultMessage && <p role="status" className="pt-2 text-sm">{resultMessage}</p>}
-      {current && connection.key_status !== 'enter_key_again' && connection.model_missing && <p role="status" className="pt-2 text-sm">{translate('modelMissing')}</p>}
+      {showResult && resultMessage && <p role="status" className="pt-2 text-sm">{resultMessage}</p>}
+      {showResult && connection.model_missing && <p role="status" className="pt-2 text-sm">{translate('modelMissing')}</p>}
       {children}
+      {error?.message === 'load' && <button type="button" className={WORD_BUTTON} disabled={busy} onClick={() => void retryLoad(error)}>{translate('retry')}</button>}
       {error && <p role="alert" className="pt-2 text-sm text-danger">{translate(error.message === 'download' ? 'harborwall.downloadFailed' : harborwall && error.message === 'invalid_key' ? 'harborwall.invalidKey' : `errors.${error.message}`)}</p>}
     </SettingsPart>
   );

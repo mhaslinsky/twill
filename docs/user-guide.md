@@ -629,8 +629,8 @@ backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
    **Save**, then **Test**. If Twill reports an older setup, download and import
    the current file. You can still chat with the older setup.
 4. If both keys are saved, choose **New chats use**. The setting follows your
-   account and applies to chats you start afterward. Select **Remove key**
-   to clear the Harborwall key.
+   account and applies to chats you start afterward, even if a chat is already
+   open. Select **Remove key** to clear the Harborwall key.
 
 Harborwall receives your chat messages and relevant look-up results from Twill
 and can read the clothing notes in `twill-notes`. Twill uses only your saved
