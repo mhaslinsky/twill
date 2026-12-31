@@ -163,7 +163,7 @@ describe('mutation cache invalidation', () => {
     [
       'useCreateStudioOutfit',
       () => invalidatedKeys(useCreateStudioOutfit, { items: ['i1'], occasion: 'casual' }),
-      [...VIEWS, ['analytics'], ['learning']],
+      [...VIEWS, ['analytics'], ['learning'], queryKeys.trips.all],
     ],
     [
       'useCreateStudioOutfit (worn)',
@@ -173,7 +173,7 @@ describe('mutation cache invalidation', () => {
           occasion: 'casual',
           mark_worn: true,
         }),
-      [...VIEWS, ['analytics'], ['learning'], ...EVERY_ITEM_WEAR],
+      [...VIEWS, ['analytics'], ['learning'], queryKeys.trips.all, ...EVERY_ITEM_WEAR],
     ],
     [
       'useCreateWoreInstead',
