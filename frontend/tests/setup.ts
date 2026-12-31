@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 import { configure } from '@testing-library/dom'
-import { inject, vi } from 'vitest'
+import { afterAll, inject, vi } from 'vitest'
 import type { Session } from 'next-auth'
 
 declare module 'vitest' {
@@ -10,6 +10,10 @@ declare module 'vitest' {
 }
 
 configure({ asyncUtilTimeout: inject('testHangCeilingMs') })
+
+// An open dialog starts one more timer when the clean-up removes it; let it fire while the page still exists.
+const realSetTimeout = setTimeout
+afterAll(() => new Promise<void>((resolve) => { realSetTimeout(resolve, 0) }))
 
 export const sessionMock = { data: null as Session | null, status: 'unauthenticated' as 'loading' | 'authenticated' | 'unauthenticated' }
 export const translationMock = { includeNamespace: false }
