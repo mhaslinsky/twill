@@ -162,8 +162,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             return;
           }
           setError(true);
-          retryDelay = Math.min(MAX_POLL_RETRY_MS, retryDelay * 2);
-          timer = setTimeout(poll, Math.max(retryDelay, document.hidden ? HIDDEN_POLL_INTERVAL_MS : 0));
+          const minimumDelay = document.hidden ? HIDDEN_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+          retryDelay = Math.min(MAX_POLL_RETRY_MS, Math.max(retryDelay, minimumDelay) * 2);
+          timer = setTimeout(poll, retryDelay);
         }
       } finally {
         loading = false;
