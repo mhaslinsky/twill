@@ -1,6 +1,7 @@
 import asyncio
 import json
 import ssl
+from collections.abc import Awaitable, Callable
 from typing import Literal, NamedTuple
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -13,7 +14,7 @@ from app.services.chat_secrets import KeyUnavailable
 from app.services.public_download import resolve_addresses
 
 MAX_ADDRESS_LENGTH = 2048
-MAX_MODELS_BYTES = 1024 * 1024
+MAX_MODELS_BYTES = 8 * 1024 * 1024
 AUTH_REQUIRED = {401, 403}
 ProbeStatus = (
     Literal[
@@ -66,6 +67,7 @@ async def probe_connection(
     model: str,
     key: str | None,
     unavailable: KeyUnavailable | None,
+    check_revision: Callable[[], Awaitable[None]],
 ) -> ProbeResult:
     private = kind == "harborwall"
     try:
@@ -94,9 +96,12 @@ async def probe_connection(
                         status, models = await fetch_models(client, pinned, url, headers)
                     except (httpx.ConnectError, httpx.ConnectTimeout):
                         continue
-                    if status in AUTH_REQUIRED:
+                    if 400 <= status < 500:
                         if key is None:
-                            return ProbeResult(unavailable or "no_key")
+                            if status in AUTH_REQUIRED:
+                                return ProbeResult(unavailable or "no_key")
+                            return ProbeResult("connection_failed")
+                        await check_revision()
                         headers["Authorization"] = f"Bearer {key}"
                         status, models = await fetch_models(client, pinned, url, headers)
                         if status in AUTH_REQUIRED:

@@ -152,6 +152,7 @@ def tls_server(tmp_path):
     return context, str(cert_path)
 
 
+@pytest.mark.parametrize("challenge", [b"401 Unauthorized", b"404 Not Found"])
 async def test_probe_tls_challenge_redirect_and_edit(
     session_client,
     db_session,
@@ -159,6 +160,7 @@ async def test_probe_tls_challenge_redirect_and_edit(
     settings,
     monkeypatch,
     tmp_path,
+    challenge,
 ):
     context, ca_file = tls_server(tmp_path)
     sni_names = []
@@ -182,9 +184,9 @@ async def test_probe_tls_challenge_redirect_and_edit(
             status, headers, body = b"200 OK", b"", json.dumps({"data": [{"id": "shown"}]}).encode()
             if mode == "redirect":
                 status, headers, body = b"302 Found", b"Location: /other\r\n", b""
-            if mode == "challenge" and not authorized:
-                status, body = b"401 Unauthorized", b""
-            if mode == "wait":
+            if mode in {"challenge", "wait"} and not authorized:
+                status, body = challenge, b""
+            if mode == "wait" and not authorized:
                 reached.set()
                 await release.wait()
             writer.write(
@@ -252,6 +254,8 @@ async def test_probe_tls_challenge_redirect_and_edit(
             finally:
                 release.set()
         assert pending.result().status_code == 409
+        assert pending.result().json()["detail"] == "connection_changed"
+        assert [sent for _, _, sent in requests[4:]] == [False]
         assert (await session_client.get(PATH)).json()[0]["test_status"] is None
 
 

@@ -158,9 +158,18 @@ async def test_connection(
     revision = connection.revision
     info = connection_info(connection, unavailable)
     # Release the database connection while the external service responds.
-    await db.commit()
+    await db.close()
+
+    async def check_revision() -> None:
+        try:
+            current = await db.scalar(select(ChatConnection.revision).where(*scope))
+        finally:
+            await db.close()
+        if current != revision:
+            raise HTTPException(409, "connection_changed")
+
     result = await probe_connection(
-        settings, user_id, kind, info.address, info.model, key, unavailable
+        settings, user_id, kind, info.address, info.model, key, unavailable, check_revision
     )
     saved = await db.scalar(
         update(ChatConnection)

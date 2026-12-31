@@ -573,8 +573,9 @@ you supply a replacement.
 
 Use `POST /own_key/test` to check the saved settings. If the service shares its
 model list publicly, Twill reports that the address works and the key was
-unchecked. If the service asks for authentication, Twill tries your saved key.
-The test also flags a model that is missing from the list. If Twill asks you to
+unchecked. If the service returns a 4xx error, Twill retries at the same address
+with your saved key, if you have one.
+The test also flags a model missing from the list. If Twill asks you to
 enter your key again, save it before retrying.
 
 Use `DELETE /own_key/key` to clear the key and keep the address and model. Use

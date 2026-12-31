@@ -103,8 +103,8 @@ class ChatConnectionMiddleware:
             return
         try:
             await self.app(scope, receive, send_no_store)
-        except Exception:
-            logger.error("Chat connection request failed")
+        except Exception as error:
+            logger.error("Chat connection request failed (%s)", type(error).__name__)
             if started:
                 raise RuntimeError("Chat connection response failed") from None
             await JSONResponse({"detail": "connection_request_failed"}, status_code=500)(
