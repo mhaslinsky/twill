@@ -2528,7 +2528,9 @@ async def redraw_item_photo(
     item = await ItemService(db).get_by_id(item_id, user_id)
     if item is None:
         raise HTTPException(404, "Item not found")
-    await photos.PhotoRedrawService().redraw(db, item, retry=request.retry if request else False)
+    await photos.PhotoRedrawService().redraw(
+        db, item, retry=request.retry if request else False, assess=False
+    )
     item = await ItemService(db).get_by_id(item_id, user_id)
     if item is None:
         raise HTTPException(404, "Item deleted during redraw")

@@ -77,8 +77,56 @@ def test_color_drift(color, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("previously_skipped", [False, True])
+async def test_single_redraw_draws_catalog_photo(
+    previously_skipped, client, auth_headers, photo_item, db_session
+):
+    if previously_skipped:
+        photo_item.photo_redraw = {"status": "skipped", "paid": True, "provider_calls": 1}
+        await db_session.commit()
+
+    encoded = BytesIO()
+    garment().convert("RGB").save(encoded, "PNG")
+    calls = []
+    real_client = httpx.AsyncClient
+
+    def respond(request):
+        modality = json.loads(request.content)["generationConfig"]["responseModalities"]
+        calls.append(modality)
+        if modality == ["TEXT"]:
+            return reply(
+                [
+                    {
+                        "text": json.dumps(
+                            {"needs_redraw": False, "confidence": 0.99, "reason": "Catalog"}
+                        )
+                    }
+                ]
+            )
+        return reply([{"inlineData": {"data": base64.b64encode(encoded.getvalue()).decode()}}])
+
+    with (
+        patch(
+            "app.services.photo_redraw_service.httpx.AsyncClient",
+            side_effect=lambda **kwargs: real_client(
+                transport=httpx.MockTransport(respond), **kwargs
+            ),
+        ),
+        patch("app.services.photo_redraw_service.cutout", return_value=garment()),
+    ):
+        response = await client.post(
+            f"/api/v1/items/{photo_item.id}/redraw-photo",
+            json={"retry": previously_skipped},
+            headers=auth_headers,
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["photo_redraw"]["status"] == "generated"
+    assert calls == [["IMAGE"]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "mode", ["generated", "color_drift", "failed", "skipped", "malformed", "checkerboard"]
+    "mode", ["generated", "color_drift", "failed", "malformed", "checkerboard"]
 )
 async def test_gemini_cutout_fallback_and_no_double_charge(
     mode, client, auth_headers, photo_item, db_session
@@ -102,14 +150,8 @@ async def test_gemini_cutout_fallback_and_no_double_charge(
         body = json.loads(request.content)
         calls.append(body)
         assert request.headers["x-goog-api-key"] == "test-key"
-        if len(calls) == 1:
-            text = json.dumps(
-                {"needs_redraw": mode != "skipped", "confidence": 0.95, "reason": "Hanging"}
-            )
-            parts = [{"text": text}]
-        else:
-            assert body["generationConfig"]["responseModalities"] == ["IMAGE"]
-            parts = [] if mode == "malformed" else [{"inlineData": inline}]
+        assert body["generationConfig"]["responseModalities"] == ["IMAGE"]
+        parts = [] if mode == "malformed" else [{"inlineData": inline}]
         return reply(parts)
 
     transport = httpx.MockTransport(respond)
@@ -168,7 +210,7 @@ async def test_gemini_cutout_fallback_and_no_double_charge(
         else mode
     )
     assert duplicate.status_code == 409
-    assert len(calls) == (1 if mode == "skipped" else 2)
+    assert len(calls) == 1
     assert ImageService().get_image_path(original_path).read_bytes() == original_bytes
     if mode not in ("generated", "color_drift"):
         assert data["image_path"] == original_path
@@ -359,6 +401,7 @@ async def test_bulk_missing_disabled_and_ownership(
     monkeypatch.setattr(get_settings(), "ai_image_model", "gemini-3.1-flash-image")
     real_client = httpx.AsyncClient
     calls = []
+    item_id = photo_item.id
 
     def respond(request):
         calls.append(request)
@@ -371,12 +414,19 @@ async def test_bulk_missing_disabled_and_ownership(
     ):
         response = await client.post(
             "/api/v1/items/bulk/redraw-photo",
-            json={"item_ids": [str(photo_item.id), str(uuid4())]},
+            json={"item_ids": [str(item_id), str(uuid4())]},
+            headers=auth_headers,
+        )
+        repeated = await client.post(
+            "/api/v1/items/bulk/redraw-photo",
+            json={"item_ids": [str(item_id)], "retry": True},
             headers=auth_headers,
         )
     assert response.status_code == 200, response.text
     assert response.json()["results"][0]["status"] == "skipped"
     assert response.json()["results"][1]["error"] == "Item not found"
+    assert repeated.json()["results"][0]["status"] is None
+    assert repeated.json()["results"][0]["error"]
     assert len(calls) == 1
 
 

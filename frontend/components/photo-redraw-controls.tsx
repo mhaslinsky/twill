@@ -53,7 +53,7 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
   const photo = item.photo_redraw;
   const status = photo?.status === 'generating' && photo.claim_stale === true ? 'failed' : photo?.status;
   const busy = redraw.isPending || choose.isPending || status === 'generating';
-  const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed');
+  const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed' || status === 'skipped');
   const paidRetry = !!(photo?.paid || (photo?.provider_calls ?? 0) > 0);
   const choices = item.photo_choices;
   useEffect(() => { setConfirm(false); setMessage(null); }, [item.id]);

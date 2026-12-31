@@ -41,9 +41,9 @@ describe('photo redraw controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
     await waitFor(() => expect(mocks.redraw).toHaveBeenCalledWith({ id: 'one', retry: false }));
   });
-  it('requires explicit confirmation for a paid retry', async () => {
-    show({ photo_redraw: { status: 'failed', paid: true } });
-    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+  it.each(['failed', 'skipped'] as const)('requires explicit confirmation after %s', async (status) => {
+    show({ photo_redraw: { status, paid: true } });
+    fireEvent.click(screen.getByRole('button', { name: status === 'failed' ? 'retry' : 'redraw' }));
     expect(screen.getByText('paidRetry')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
     await waitFor(() => expect(mocks.redraw).toHaveBeenCalledWith({ id: 'one', retry: true }));
@@ -64,7 +64,7 @@ describe('photo redraw controls', () => {
     expect(mocks.redraw).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('conflict')).toBeInTheDocument();
   });
-  it.each(['generating', 'skipped', 'color_drift', 'source_changed'])('does not offer another paid request after %s', (status) => {
+  it.each(['generating', 'color_drift', 'source_changed'])('does not offer another paid request after %s', (status) => {
     show({ photo_redraw: { status } });
     expect(screen.queryByRole('button', { name: 'redraw' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'retry' })).toBeNull();

@@ -350,6 +350,7 @@ class PhotoRedrawService:
         self.is_footwear = False
         self.is_socks = False
         self.is_belt = False
+        self.assess = True
 
     async def request(
         self,
@@ -440,20 +441,22 @@ class PhotoRedrawService:
         )
 
     async def generate(self, source: Image.Image) -> tuple[Image.Image | None, dict]:
-        """Assess redraw eligibility, then cut out and color-check one generated image."""
+        """Optionally assess the photo, then cut out and color-check the drawing."""
         buffer = BytesIO()
         source.save(buffer, "PNG")
         image = buffer.getvalue()
         if self.mark_paid is not None:
             await self.mark_paid()
-        assessment = await self.request(image, self.prompt("photo_redraw_assessment"), "TEXT")
-        text = "".join(part.get("text", "") for part in response_parts(assessment)).strip()
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1].rsplit("```", 1)[0]
-        gate = Assessment.model_validate(json.loads(text), strict=True)
-        metadata = gate.model_dump()
-        if not gate.needs_redraw or gate.confidence < 0.85:
-            return None, {**metadata, "status": "skipped"}
+        metadata = {}
+        if self.assess:
+            assessment = await self.request(image, self.prompt("photo_redraw_assessment"), "TEXT")
+            text = "".join(part.get("text", "") for part in response_parts(assessment)).strip()
+            if text.startswith("```"):
+                text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+            gate = Assessment.model_validate(json.loads(text), strict=True)
+            metadata = gate.model_dump()
+            if not gate.needs_redraw or gate.confidence < 0.85:
+                return None, {**metadata, "status": "skipped"}
         try:
             mask = await asyncio.to_thread(cutout, source)
         except NoGarmentFound:
@@ -492,8 +495,8 @@ class PhotoRedrawService:
             "model": get_settings().ai_image_model,
         }
 
-    async def redraw(self, db, item, retry=False) -> None:
-        """Persist one claim; failures after assessment starts need explicit paid retry."""
+    async def redraw(self, db, item, retry=False, *, assess=True) -> None:
+        """Persist one claim; paid attempts need explicit retry confirmation."""
         item_id = item.id
         if not photo_redraw_enabled():
             raise HTTPException(503, "Photo redraw is disabled")
@@ -503,8 +506,13 @@ class PhotoRedrawService:
         status = previous.get("status")
         stale = status == "generating" and stale_claim(previous)
         completed_retry = retry and status in ("generated", "color_drift")
+        skipped_single = not assess and status == "skipped"
         if item.status != ItemStatus.ready or (
-            previous and status != "failed" and not stale and not completed_retry
+            previous
+            and status != "failed"
+            and not stale
+            and not completed_retry
+            and not skipped_single
         ):
             raise HTTPException(409, "Photo redraw already requested or item busy")
         if previous.get("paid", previous.get("provider_calls", 0) > 0) and not retry:
@@ -512,6 +520,7 @@ class PhotoRedrawService:
         self.is_footwear = item.type in types_for_role("footwear")
         self.is_socks = item.type == "socks"
         self.is_belt = item.type == "belt"
+        self.assess = assess
         self.recorded_colors = {
             "primary_color": item.primary_color,
             "colors": item.colors,
