@@ -12,6 +12,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Twill',
   description: 'AI-powered wardrobe management and outfit recommendations',
+  formatDetection: { telephone: false, date: false, address: false, email: false, url: false },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
