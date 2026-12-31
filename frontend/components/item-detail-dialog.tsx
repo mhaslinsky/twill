@@ -105,6 +105,7 @@ import { PhotoRedrawControls } from '@/components/photo-redraw-controls';
 import { ItemTagsEditor, PieceLengthSelect } from '@/components/item-tags-editor';
 import { ReplaceAnalysisDialog } from '@/components/replace-analysis-dialog';
 import {
+  colorsFrom,
   diffTags,
   draftFromTags,
   lengthKeyOf,
@@ -526,7 +527,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
     url: item.photo_choices![choice]!, id: choice, label: tw(`photoViewer.${choice}`),
   }));
 
-  const colorInfo = clothingColors.find((c) => c.value === item.primary_color);
+  const colors = colorsFrom(primaryColorOfItem(item), item.colors ?? []);
+  const colorRoles = [t('primaryColor'), t('tagsEditor.secondaryColor'), t('tagsEditor.tertiaryColor')];
   const typeInfo = clothingTypes.find((type) => type.value === normalizedItemType);
   const unrecognizedType = item.type === 'unknown' ? item.ai_unrecognized_type : null;
   const subtypeSuggestions = CLOTHING_SUBTYPES[editForm.type] ?? [];
@@ -536,7 +538,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
   // AI-generated tags
   const tags = item.tags || {};
-  const hasAiTags = !!(tags.colors?.length || tags.pattern || tags.material ||
+  const hasAiTags = !!(tags.pattern || tags.material ||
                    tags.style?.length || tags.season?.length || tags.formality || tags.fit);
 
   return (
@@ -1071,14 +1073,21 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         <span>{item.brand}</span>
                       </div>
                     )}
-                    {colorInfo && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <Palette className="h-4 w-4 text-muted-foreground" />
-                        <div
-                          className="w-4 h-4 rounded-full border"
-                          style={{ backgroundColor: colorInfo.hex }}
-                        />
-                        <span>{colorInfo.name}</span>
+                    {colors.length > 0 && (
+                      <div className="flex items-start gap-2 text-sm">
+                        <Palette className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden="true" />
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          {colors.map((color, index) => {
+                            const colorInfo = clothingColors.find((option) => option.value === color);
+                            return (
+                              <span key={color} className="inline-flex items-center gap-2">
+                                <span className="sr-only">{colorRoles[index] ?? t('view.additionalColor')}: </span>
+                                {colorInfo && <span className="w-4 h-4 rounded-full border" style={{ backgroundColor: colorInfo.hex }} aria-hidden="true" />}
+                                <span>{colorLabel(color)}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                     {item.wear_count > 0 && (
@@ -1328,11 +1337,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                         </p>
                       )}
                       {hasAiTags && <div className="flex flex-wrap gap-1.5">
-                        {tags.colors?.map((color) => (
-                          <Badge key={color} variant="outline" className="text-xs">
-                            {colorLabel(color)}
-                          </Badge>
-                        ))}
                         {tags.pattern && (
                           <Badge variant="outline" className="text-xs">
                             {patternLabel(tags.pattern)}

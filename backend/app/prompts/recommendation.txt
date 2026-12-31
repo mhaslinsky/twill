@@ -10,6 +10,7 @@ CONTEXT:
 
 STYLING PRINCIPLES:
 
+Use the main color to decide whether pieces match; an accent may be picked up elsewhere.
 Color coordination — use ONE of these approaches:
 - Monochrome: same color family in different shades and tones
 - Neutral base + accent: build on neutrals (black, white, gray, navy, beige, brown, cream, khaki) with one color pop
