@@ -163,6 +163,22 @@ def set_redraw_source(item, paths) -> None:
         item.photo_redraw = photo
 
 
+async def rotate_redraw_source(item, direction, created) -> None:
+    photo = item.photo_redraw or {}
+    if not photo:
+        return
+    if active_photo_source(photo) == "photo":
+        set_redraw_source(item, {field: getattr(item, field) for field in PHOTO_FIELDS})
+    elif original := photo.get("original"):
+        service = ImageService()
+        rotated_original = await asyncio.to_thread(service.copy_photo, original)
+        created.update({f"source_{field}": path for field, path in rotated_original.items()})
+        await asyncio.to_thread(
+            service.rotate_image, rotated_original["image_path"], direction, rotated_original
+        )
+        set_redraw_source(item, rotated_original)
+
+
 def swap_photo(item, stored: dict[str, str], created: dict[str, str]) -> None:
     """Point the item at an edit's output. Replaced files stay on disk: gallery entries,
     looks and other rows may still show them.

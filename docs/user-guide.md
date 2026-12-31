@@ -102,7 +102,7 @@ Use **Rotate left** or **Rotate right** under **More actions** to turn a photo 9
 
 **Redraw photo** generates a new garment image and selects it automatically on success. You can also redraw a piece previously marked **No redraw needed**. To replace an existing drawing, choose **Redraw again** and confirm the AI charge. Twill draws from your last chosen photo, with its rotation and the piece's current colors. If it fails, the earlier drawing stays. Compare the versions in the photo gallery and check the colors and garment details. Tap **Redrawn** to switch back to the original; **Use redrawn** then selects the saved redraw again. **Use original** appears after other photo edits when the original is available. If a redraw fails, check the item before using **Retry redraw**.
 
-You can select several wardrobe items for bulk actions, including redraw. The confirmation warns that each selected photo may incur an AI charge. Paid retries can incur another charge; include them only when you intend to retry those photos. Redraw requires an image model, an API key, and background removal configured by the operator.
+You can select several wardrobe items for bulk actions, including redraw. Bulk rotation also turns the photo used for future redraws. The confirmation warns that each selected photo may incur an AI charge. Paid retries can incur another charge; include them only when you intend to retry those photos. Redraw requires an image model, an API key, and background removal configured by the operator.
 
 Choose **Glasses** as the item type to clear its wash status and keep it out of outfit suggestions and laundry. For glasses you own, turn on **Always wear in previews** in the item editor to include them in every outfit preview.
 

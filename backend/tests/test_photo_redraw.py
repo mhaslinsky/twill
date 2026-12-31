@@ -4,7 +4,7 @@ import shutil
 import threading
 from contextlib import nullcontext
 from io import BytesIO
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -778,6 +778,8 @@ async def test_retry_generates_from_saved_original(photo_item, db_session):
         ("primary", "color_drift", "original", False),
         ("rotate", "generated", "original", False),
         ("rotate", "source_changed", "redrawn", False),
+        ("bulk_rotate", "generated", "original", False),
+        ("bulk_rotate", "source_changed", "redrawn", False),
     ],
 )
 async def test_redraw_uses_chosen_photo_after_edits(
@@ -810,6 +812,30 @@ async def test_redraw_uses_chosen_photo_after_edits(
         edited = await client.post(
             prefix + f"/images/{added.json()['id']}/set-primary", headers=auth_headers
         )
+    elif action == "bulk_rotate":
+        from app.workers.rotation import rotate_item_image_job
+
+        redis = AsyncMock()
+        redis.enqueue_job.side_effect = lambda *args, **kwargs: MagicMock(job_id=kwargs["_job_id"])
+        with patch("app.api.items.create_pool", AsyncMock(return_value=redis)):
+            queued = await client.post(
+                "/api/v1/items/bulk/rotate",
+                json={"item_ids": [str(item_id)], "direction": "cw"},
+                headers=auth_headers,
+            )
+        assert queued.status_code == 200 and queued.json()["queued"] == 1
+        (_, *job_args), job_kwargs = redis.enqueue_job.await_args
+        with (
+            patch("app.workers.rotation.get_db_session", return_value=db_session),
+            patch.object(db_session, "close", new_callable=AsyncMock),
+        ):
+            result = await rotate_item_image_job(
+                {"job_id": job_kwargs["_job_id"]},
+                *job_args,
+                final_status=job_kwargs["final_status"],
+            )
+        assert result["status"] == "success", result
+        edited = await client.get(prefix, headers=auth_headers)
     else:
         edited = await client.post(prefix + "/rotate", headers=auth_headers)
     assert edited.status_code == 200, edited.text
@@ -830,6 +856,7 @@ async def test_redraw_uses_chosen_photo_after_edits(
         switched = await client.post(prefix + "/photo/redrawn", headers=auth_headers)
         assert switched.status_code == 200, switched.text
         assert ImageService().get_image_path(chosen_path).exists()
+    chosen = Image.open(ImageService().get_image_path(chosen_path)).convert("RGB")
     captured = []
 
     async def generate(source):
@@ -852,14 +879,14 @@ async def test_redraw_uses_chosen_photo_after_edits(
     assert response.status_code == 200, response.text
     data = response.json()
     assert len(captured) == 1
-    if action == "rotate" and selected == "redrawn":
+    if action in ("rotate", "bulk_rotate") and selected == "redrawn":
         assert captured[0].size == (300, 180)
         pixel = captured[0].getpixel((10, 10))
         assert pixel[1] > pixel[0]
     else:
-        chosen = Image.open(ImageService().get_image_path(chosen_path)).convert("RGB")
         assert captured[0].size == chosen.size
         assert captured[0].tobytes() == chosen.tobytes()
+        assert ImageService().get_image_path(chosen_path).exists()
     assert data["photo_choices"]["original"]
     saved = Image.open(
         ImageService().get_image_path(data["photo_redraw"]["original"]["image_path"])

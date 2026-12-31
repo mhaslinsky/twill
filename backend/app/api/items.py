@@ -2094,9 +2094,6 @@ async def rotate_item_image(
     _refuse_during_image_job(item)
     try:
         image_service = ImageService()
-        photo = item.photo_redraw or {}
-        source = photos.active_photo_source(photo)
-        original = photo.get("original")
         async with photos.edit_photo(db, item, fresh_copy=True) as created:
             # to_thread because rotate_image is a blocking decode/resize/encode
             # cycle; calling it directly stalls the whole event loop for its
@@ -2108,22 +2105,7 @@ async def rotate_item_image(
                 {field: getattr(item, field) for field in photos.PHOTO_FIELDS},
             )
             photos.retain_backup(item)
-            if item.photo_redraw and source == "photo":
-                photos.set_redraw_source(
-                    item, {field: getattr(item, field) for field in photos.PHOTO_FIELDS}
-                )
-            elif item.photo_redraw and original:
-                rotated_original = await asyncio.to_thread(image_service.copy_photo, original)
-                created.update(
-                    {f"source_{field}": path for field, path in rotated_original.items()}
-                )
-                await asyncio.to_thread(
-                    image_service.rotate_image,
-                    rotated_original["image_path"],
-                    direction,
-                    rotated_original,
-                )
-                photos.set_redraw_source(item, rotated_original)
+            await photos.rotate_redraw_source(item, direction, created)
         await db.refresh(item, attribute_names=["updated_at"])
         return ItemResponse.model_validate(item)
     except ValueError as e:
