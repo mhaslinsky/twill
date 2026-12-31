@@ -35,7 +35,7 @@ function LoggedWear({ result, onClose }: { result: Extract<Result, { kind: 'wear
   if (result.undone || undone) return <p>{translate('wearUndone')}</p>;
   return <>
     <Link href={`/dashboard/suggest?date=${result.day}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('wearLogged')}</Link>
-    {result.wear_id && <UndoSingleWear wearId={result.wear_id} outfitId={result.outfit_id} date={result.day} />}
+    {result.wear_id && <div className="[&_button]:min-h-11"><UndoSingleWear wearId={result.wear_id} outfitId={result.outfit_id} date={result.day} /></div>}
   </>;
 }
 
