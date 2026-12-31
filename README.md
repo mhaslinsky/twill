@@ -199,7 +199,7 @@ See [docker-compose.prod.yml](docker-compose.prod.yml) for production configurat
 
 ### Kubernetes
 
-See [k8s/](k8s/) for manifests (PostgreSQL and Redis with persistent storage, backend API and worker, frontend, ingress with TLS, network policies). Replace the upstream image references with images built from this repository. The [k8s README](k8s/README.md#upgrading) has the upgrade steps for a cluster.
+See [k8s/](k8s/) for manifests (PostgreSQL and Redis with persistent storage, backend API and worker, frontend, ingress with TLS, network policies). Build the backend and frontend images from this repository, push them to your registry, and replace the placeholder image names in the manifests. The [k8s README](k8s/README.md#upgrading) has the upgrade steps for a cluster.
 
 ### Client IPs behind a reverse proxy
 
@@ -481,8 +481,8 @@ docker compose exec backend alembic current
 docker compose exec backend alembic history
 
 # If migrations are corrupted, reset (WARNING: Deletes all data!)
-docker compose down -v
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.source.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.source.yml up -d
 sleep 10
 docker compose exec backend alembic upgrade head
 ```
