@@ -98,6 +98,10 @@ async def repack(db: AsyncSession, trip: Trip) -> None:
     trip.packing = await packing_for_days(db, trip.days)
 
 
+class DestinationNotFound(ValueError):
+    pass
+
+
 class TripWeather:
     def __init__(self):
         self.weather = WeatherService()
@@ -107,7 +111,7 @@ class TripWeather:
     ) -> list[tuple[WeatherData, str]]:
         location = await self.weather.geocode_location_name(destination)
         if location is None:
-            raise ValueError("Destination not found")
+            raise DestinationNotFound("Destination not found")
         try:
             return await self._for_location(location, dates, active_hours)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
@@ -270,6 +274,20 @@ class TripOverlapError(ValueError):
 class TripService:
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def listed(
+        self, user_id: UUID, *, from_day: date | None = None, trip_id: UUID | None = None
+    ) -> list[Trip]:
+        query = select(Trip).where(Trip.user_id == user_id)
+        if trip_id is not None:
+            query = query.where(Trip.id == trip_id)
+        if from_day is not None:
+            query = (
+                query.where(Trip.end_date >= from_day).order_by(Trip.start_date, Trip.id).limit(5)
+            )
+        else:
+            query = query.order_by(Trip.start_date.desc())
+        return list(await self.db.scalars(query))
 
     async def delete(self, user: User, trip_id: UUID) -> bool:
         """Remove this trip's suggestions and unused outfits in one transaction."""

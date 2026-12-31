@@ -160,7 +160,7 @@ class ItemService:
         return result.scalar() or 0
 
     @staticmethod
-    def _apply_filters(query, user_id: UUID, filters: ItemFilter):
+    def _apply_filters(query, user_id: UUID, filters: ItemFilter, *, include_notes: bool = True):
         query = query.where(ClothingItem.user_id == user_id, owned_item())
         if filters.type:
             query = query.where(ClothingItem.type == filters.type)
@@ -208,7 +208,7 @@ class ItemService:
             query = query.where(ClothingItem.type.in_(types_in_group(filters.group)))
 
         if filters.search:
-            clause = search_clause(filters.search)
+            clause = search_clause(filters.search, include_notes=include_notes)
             if clause is not None:
                 query = query.where(clause)
 
@@ -220,10 +220,12 @@ class ItemService:
         filters: ItemFilter,
         page: int = 1,
         page_size: int = 20,
+        *,
+        include_notes: bool = True,
     ) -> tuple[list[ClothingItem], int]:
-        query = self._apply_filters(select(ClothingItem), user_id, filters).options(
-            selectinload(ClothingItem.additional_images)
-        )
+        query = self._apply_filters(
+            select(ClothingItem), user_id, filters, include_notes=include_notes
+        ).options(selectinload(ClothingItem.additional_images))
 
         # Get total count
         count_query = select(func.count()).select_from(query.subquery())
