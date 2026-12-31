@@ -8,7 +8,7 @@ from app.services.pinned_ai import PinnedClient
 
 @contextmanager
 def mock_notification_posts(post):
-    async def pinned_post(_client, url, *, read_error_body, **kwargs):
+    async def pinned_post(_client, url, *, read_body, **kwargs):
         return await post(url, **kwargs)
 
     with (

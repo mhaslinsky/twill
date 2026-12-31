@@ -21,6 +21,10 @@ class InvalidAddress(ValueError):
 class AddressNotAllowed(ValueError):
     code: Literal["address_not_allowed"] = "address_not_allowed"
 
+    def __init__(self, message: str, *, host: str | None = None):
+        super().__init__(message)
+        self.host = host
+
 
 class InvalidPinnedReply(httpx.RequestError):
     pass
@@ -73,7 +77,7 @@ def checked_address(
         if entry.raw_path == b"/" and origin(url) == origin(entry):
             return url, True
     if url.scheme == "http":
-        raise AddressNotAllowed("address_not_allowed")
+        raise AddressNotAllowed("address_not_allowed", host=url.host)
     return url, False
 
 
@@ -153,7 +157,7 @@ class PinnedClient:
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
         content: str | bytes | None = None,
-        read_error_body: bool = True,
+        read_body: bool = True,
     ) -> httpx.Response:
         response, _ = await self._request(
             "POST",
@@ -161,7 +165,7 @@ class PinnedClient:
             headers=headers,
             json=json,
             content=content,
-            read_error_body=read_error_body,
+            read_body=read_body,
         )
         return response
 
@@ -174,6 +178,7 @@ class PinnedClient:
         json: dict[str, Any] | None = None,
         content: str | bytes | None = None,
         address_ip: str | None = None,
+        read_body: bool = True,
         read_error_body: bool = True,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
@@ -207,7 +212,11 @@ class PinnedClient:
                             last_error = error
                             continue
                         body = bytearray()
-                        if not response.is_redirect and (response.is_success or read_error_body):
+                        if (
+                            read_body
+                            and not response.is_redirect
+                            and (response.is_success or read_error_body)
+                        ):
                             encoding = response.headers.get("Content-Encoding", "identity").strip()
                             if encoding.lower() != "identity":
                                 raise InvalidPinnedReply("Unsupported reply encoding")

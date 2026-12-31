@@ -97,7 +97,9 @@ class TestNotificationSettings:
                 )
             if outcome in {"redirect", "http error"}:
                 return httpx.Response(502, text="private reply marker")
-            return httpx.Response(200, stream=httpx.ByteStream(b'{"id":"fake-notification"}'))
+            return httpx.Response(
+                200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"")
+            )
 
         monkeypatch.setattr(loop, "getaddrinfo", lookup)
         monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", peer)
@@ -127,6 +129,8 @@ class TestNotificationSettings:
         assert calls == []
 
         tested = await client.post(f"{path}/{setting_id}/test", headers=auth_headers)
+        if outcome == "refused":
+            assert f"AddressNotAllowed address_not_allowed for {base.host}" in caplog.text
         assert tested.status_code == (200 if outcome == "sent" else 400)
         assert calls == ([] if outcome == "refused" else [(addresses[0], base.netloc.decode())])
         if outcome in {"redirect", "http error"}:

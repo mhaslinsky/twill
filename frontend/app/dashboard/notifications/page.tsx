@@ -34,6 +34,10 @@ import {
 import { useUserProfile } from '@/lib/hooks/use-user';
 import { ApiError } from '@/lib/api';
 
+function notificationErrorCode(error: ApiError): unknown {
+  return (error.data as { detail?: { error_code?: unknown } } | null)?.detail?.error_code;
+}
+
 /** What stands in a part that has no rows to show. */
 function PartState({ loading, failed, empty }: { loading: boolean; failed: boolean; empty: string }) {
   const common = useTranslations('common');
@@ -68,7 +72,7 @@ export default function NotificationsPage() {
       toast.success(t('channels.channelAdded'));
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 422) {
-        const code = (error.data as { detail?: { error_code?: unknown } } | null)?.detail?.error_code;
+        const code = notificationErrorCode(error);
         if (code === 'invalid_address') {
           toast.error(t('channels.invalidAddress'));
           throw error;
@@ -102,6 +106,16 @@ export default function NotificationsPage() {
       toast.success(result.message || t('channels.testSent'));
     } catch (error: unknown) {
       const channel = settings?.find((setting) => setting.id === id)?.channel;
+      if (error instanceof ApiError && error.status === 400) {
+        if (notificationErrorCode(error) === 'address_not_allowed') {
+          toast.error(addressError('address_not_allowed'));
+          return;
+        }
+        if (/^HTTP [1-5]\d{2}$/.test(error.message)) {
+          toast.error(error.message);
+          return;
+        }
+      }
       const message = channel === 'email' && error instanceof Error
         ? error.message
         : t('channels.testFailed');

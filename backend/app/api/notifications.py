@@ -27,7 +27,11 @@ from app.schemas.notification import (
     TestNotificationResponse,
 )
 from app.services.learning_service import LearningService
-from app.services.notification_providers import channel_config_error, validate_notification_address
+from app.services.notification_providers import (
+    NOTIFICATION_ADDRESS_REFUSED,
+    channel_config_error,
+    validate_notification_address,
+)
 from app.services.notification_service import NotificationService
 from app.services.pinned_ai import AddressNotAllowed, InvalidAddress
 from app.services.suggestion_cache import clear_suggestions
@@ -180,6 +184,10 @@ async def test_notification_setting(
         raise HTTPException(status_code=400, detail=error)
     success, message = await service.test_setting(setting)
     if not success:
+        if setting.channel != NotificationChannel.email and message == NOTIFICATION_ADDRESS_REFUSED:
+            raise HTTPException(
+                status_code=400, detail={"error_code": AddressNotAllowed.code, "message": message}
+            )
         raise HTTPException(status_code=400, detail=message)
     return TestNotificationResponse(success=True, message=message)
 

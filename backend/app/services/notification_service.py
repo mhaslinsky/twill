@@ -177,10 +177,11 @@ class NotificationService:
     async def test_setting(self, setting: NotificationSettings) -> tuple[bool, str]:
         try:
             return await build_provider(setting.channel, setting.config).test_connection()
-        except Exception as e:
-            return False, str(
-                e
-            ) if setting.channel == NotificationChannel.email else HTTP_NOTIFICATION_FAILED
+        except Exception as error:
+            if setting.channel == NotificationChannel.email:
+                return False, str(error)
+            logger.warning("Notification test failed: %s", type(error).__name__)
+            return False, HTTP_NOTIFICATION_FAILED
 
     async def get_user_schedules(self, user_id: UUID) -> list[Schedule]:
         result = await self.db.execute(select(Schedule).where(Schedule.user_id == user_id))
