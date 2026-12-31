@@ -1080,10 +1080,14 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                           {colors.map((color, index) => {
                             const colorInfo = clothingColors.find((option) => option.value === color);
                             return (
-                              <span key={color} className="inline-flex items-center gap-2">
-                                <span className="sr-only">{colorRoles[index] ?? t('view.additionalColor')}: </span>
-                                {colorInfo && <span className="w-4 h-4 rounded-full border" style={{ backgroundColor: colorInfo.hex }} aria-hidden="true" />}
-                                <span>{colorLabel(color)}</span>
+                              <span key={color} className="inline-flex flex-col gap-1 whitespace-nowrap">
+                                {colors.length > 1 && (
+                                  <span className="text-xs text-muted-foreground">{colorRoles[index] ?? t('view.additionalColor')}</span>
+                                )}
+                                <span className="inline-flex items-center gap-2">
+                                  {colorInfo && <span className="w-4 h-4 rounded-full border" style={{ backgroundColor: colorInfo.hex }} aria-hidden="true" />}
+                                  <span>{colorLabel(color)}</span>
+                                </span>
                               </span>
                             );
                           })}
