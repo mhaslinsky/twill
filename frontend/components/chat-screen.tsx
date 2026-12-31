@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { api, NetworkError } from '@/lib/api';
+import { api, ApiError, NetworkError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
@@ -19,8 +19,23 @@ type Event = { id: number; turn_id: string } & (
 );
 type Page = { events: Event[]; next_after: number; has_more: boolean; latest_turn: { id: string; status: Status } | null };
 type Chat = { id: string; first_message: string | null; last_message_at: string | null };
+type Connection = { kind: 'own_key' | 'harborwall' };
 type Pending = { chatId: string; messageId: string; text: string; created: boolean };
+type Turn = {
+  id: string;
+  user: string;
+  answer: string;
+  question: string;
+  tools: string[];
+  outcome: 'stopped' | 'interrupted' | null;
+  error: ErrorCode | null;
+};
 const ACTIVE: Status[] = ['queued', 'running'];
+const POLL_INTERVAL_MS = 1000;
+const HIDDEN_POLL_INTERVAL_MS = 5000;
+const MAX_POLL_RETRY_MS = 30000;
+const SCROLL_END_TOLERANCE = 1;
+const PHONE_WIDTH_PX = 640;
 
 export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const translate = useTranslations('dashboard.chat');
@@ -28,23 +43,28 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const locale = useLocale();
   const [mobile, setMobile] = useState(true);
   const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
-  const [connections, setConnections] = useState<unknown[] | null>(null);
+  const [connections, setConnections] = useState<Connection[] | null>(null);
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [latest, setLatest] = useState<Page['latest_turn']>(null);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<Pending | null>(null);
-  const [pendingError, setPendingError] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const [sendError, setSendError] = useState<'dailyLimit' | 'sendLater' | null>(null);
   const [error, setError] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const currentChat = useRef<string | null>(null);
+  const createdChats = useRef(new Set<string>());
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  const followMessages = useRef(true);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 639px)');
+    const query = window.matchMedia(`(max-width: ${PHONE_WIDTH_PX - 1}px)`);
     const update = () => setMobile(query.matches);
     update();
     query.addEventListener('change', update);
@@ -67,7 +87,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   async function loadLists() {
     try {
       const [saved, earlier] = await Promise.all([
-        api.get<unknown[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
+        api.get<Connection[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
       ]);
       setConnections(saved);
       setChats(earlier);
@@ -75,24 +95,46 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     } catch { setError(true); }
   }
 
-  useEffect(() => { if (open) void loadLists(); }, [open]);
+  useEffect(() => {
+    if (open) void loadLists();
+    else composing.current = false;
+  }, [open]);
 
-  function selectChat(id: string | null) {
+  function selectChat(id: string | null, exists = true) {
     if (id && currentChat.current === id) setRefresh((value) => value + 1);
+    if (id && exists) createdChats.current.add(id);
     currentChat.current = id;
+    followMessages.current = true;
     setChatId(id);
     setEvents([]);
     setLatest(null);
     setHistory(false);
     setError(false);
+    setSendError(null);
   }
 
+  useLayoutEffect(() => {
+    const opening = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (!open || history || !messagesRef.current) return;
+    if (opening) followMessages.current = true;
+    if (followMessages.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+  }, [open, history, chatId, events, pending]);
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [draft, open, history, viewport]);
+
   useEffect(() => {
-    if (!chatId) return;
+    if (!open || !chatId || !createdChats.current.has(chatId)) return;
     let stopped = false;
     let loading = false;
     let visibleAgain = false;
     let cursor = 0;
+    let retryDelay = POLL_INTERVAL_MS;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       if (loading || stopped) return;
@@ -101,6 +143,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         const page = await api.get<Page>(`/chats/${chatId}/events`, { params: { after: String(cursor) } });
         if (stopped) return;
         cursor = page.next_after;
+        retryDelay = POLL_INTERVAL_MS;
         setEvents((previous) => {
           const seen = new Set(previous.map((event) => event.id));
           return [...previous, ...page.events.filter((event) => !seen.has(event.id))];
@@ -108,12 +151,19 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         setLatest(page.latest_turn);
         setError(false);
         if (page.has_more || (page.latest_turn && ACTIVE.includes(page.latest_turn.status))) {
-          timer = setTimeout(poll, document.hidden ? 5000 : page.has_more ? 0 : 1000);
+          timer = setTimeout(poll, document.hidden ? HIDDEN_POLL_INTERVAL_MS : page.has_more ? 0 : POLL_INTERVAL_MS);
         }
-      } catch {
+      } catch (failure) {
         if (!stopped) {
+          if (failure instanceof ApiError && failure.status === 404) {
+            stopped = true;
+            selectChat(null);
+            void loadLists();
+            return;
+          }
           setError(true);
-          timer = setTimeout(poll, document.hidden ? 5000 : 1000);
+          retryDelay = Math.min(MAX_POLL_RETRY_MS, retryDelay * 2);
+          timer = setTimeout(poll, Math.max(retryDelay, document.hidden ? HIDDEN_POLL_INTERVAL_MS : 0));
         }
       } finally {
         loading = false;
@@ -130,59 +180,73 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     document.addEventListener('visibilitychange', visible);
     void poll();
     return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [chatId, refresh]);
+  }, [chatId, refresh, open]);
 
   useEffect(() => {
     if (!pending) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const send = async () => {
+      let sendingMessage = pending.created;
       try {
-        if (!pending.created) await api.post('/chats', { id: pending.chatId, connection_kind: 'own_key' });
+        if (!pending.created) {
+          await api.post('/chats', { id: pending.chatId, connection_kind: 'own_key' });
+          createdChats.current.add(pending.chatId);
+        }
+        sendingMessage = true;
         await api.post(`/chats/${pending.chatId}/messages`, { client_message_id: pending.messageId, message: pending.text });
         if (stopped) return;
         setPending(null);
-        setPendingError(false);
+        setSendError(null);
         if (currentChat.current === pending.chatId) setRefresh((value) => value + 1);
         void loadLists();
       } catch (failure) {
         if (stopped) return;
-        setError(true);
-        if (failure instanceof NetworkError) timer = setTimeout(send, document.hidden ? 5000 : 1000);
-        else setPendingError(true);
+        if (failure instanceof NetworkError) {
+          setError(true);
+          timer = setTimeout(send, document.hidden ? HIDDEN_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
+        } else {
+          setDraft(pending.text);
+          setPending(null);
+          setError(false);
+          setSendError(failure instanceof ApiError && failure.status === 429 && sendingMessage ? 'dailyLimit' : 'sendLater');
+        }
       }
     };
     void send();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [pending, retry]);
+  }, [pending]);
 
   function send(text: string) {
-    if (!text.trim() || !connections?.length || pending || (latest && ACTIVE.includes(latest.status))) return;
+    if (!text.trim() || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
     const id = chatId ?? crypto.randomUUID();
-    if (!chatId) selectChat(id);
+    if (!chatId) selectChat(id, false);
     setDraft('');
-    setPending({ chatId: id, messageId: crypto.randomUUID(), text, created: chatId !== null });
+    setError(false);
+    setSendError(null);
+    setPending({ chatId: id, messageId: crypto.randomUUID(), text, created: createdChats.current.has(id) });
   }
 
   const turns = useMemo(() => {
-    const result: { id: string; user: string; answer: string; question: string; tools: string[]; error: ErrorCode | null }[] = [];
+    const result: Turn[] = [];
     for (const event of events) {
       let turn = result.find((item) => item.id === event.turn_id);
       if (!turn) {
-        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], error: null };
+        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], outcome: null, error: null };
         result.push(turn);
       }
       if (event.kind === 'user_message') turn.user = event.payload.text;
       if (event.kind === 'text') turn.answer += event.payload.text;
       if (event.kind === 'question') turn.question += event.payload.text;
-      if (event.kind === 'tool_call') turn.tools.push(event.payload.name);
+      if (event.kind === 'tool_call' && turn.tools.at(-1) !== event.payload.name) turn.tools.push(event.payload.name);
       if (event.kind === 'error') turn.error = event.payload.code;
+      if (event.kind === 'turn_done' && (event.payload.status === 'stopped' || event.payload.status === 'interrupted')) turn.outcome = event.payload.status;
     }
     return result;
   }, [events]);
 
   const active = latest && ACTIVE.includes(latest.status);
-  const configured = connections && connections.length > 0;
+  const configured = connections?.some((connection) => connection.kind === 'own_key') ?? false;
   const errorCode = (code: ErrorCode) => translate(`errors.${code}`);
   const toolStatus = (name: string) => {
     switch (name) {
@@ -198,13 +262,13 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
 
   return <Dialog open={open} onOpenChange={onOpenChange} modal={mobile}>
     <DialogContent
-      className="left-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:left-auto sm:right-0 sm:w-[28rem] [&>button]:top-[max(1rem,env(safe-area-inset-top))] [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"
+      className="left-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:left-auto sm:right-0 sm:w-[28rem] [&>button]:top-[calc(env(safe-area-inset-top)+0.625rem)] [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"
       style={mobile && viewport ? { top: viewport.top, height: viewport.height } : undefined}
       onInteractOutside={(event) => { if (!mobile) event.preventDefault(); }}
       aria-describedby={undefined}
       closeLabel={common('close')}
     >
-      <header className="flex min-h-16 items-center gap-2 border-b px-4 pr-16 pt-[env(safe-area-inset-top)]">
+      <header className="flex min-h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 border-b px-4 pr-16 pt-[env(safe-area-inset-top)]">
         <DialogTitle className="mr-auto">{translate('title')}</DialogTitle>
         <Button variant="ghost" onClick={() => { selectChat(null); setDraft(''); }}>
           {translate('new')}
@@ -221,14 +285,27 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           </button>
           <Button variant="ghost" onClick={() => setDeleting(chat.id)}>{common('delete')}</Button>
         </div>)}
-      </div> : <div className="flex-1 space-y-4 overflow-y-auto p-4" data-posthog-secret>
+      </div> : <div
+        ref={messagesRef}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+        data-posthog-secret
+        onScroll={(event) => {
+          const list = event.currentTarget;
+          followMessages.current = list.scrollHeight - list.scrollTop - list.clientHeight <= SCROLL_END_TOLERANCE;
+        }}
+      >
         {turns.map((turn) => <div key={turn.id} className="space-y-2 whitespace-pre-wrap break-words">
-          <p className="font-medium">{turn.user}</p>
+          {turn.user && <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2">{turn.user}</p>}
           {turn.answer && <p>{turn.answer}</p>}
           {turn.question && <p>{turn.question}</p>}
           {active && latest?.id === turn.id && turn.tools.map((name, index) => (
             <p key={index} className="text-sm text-muted-foreground">{toolStatus(name)}</p>
           ))}
+          {active && latest?.id === turn.id && <p role="status" className="text-sm text-muted-foreground">{translate('thinking')}</p>}
+          {turn.outcome && <div>
+            <p role="status" className="text-sm text-muted-foreground">{translate(turn.outcome)}</p>
+            {turn.outcome === 'interrupted' && <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>}
+          </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
             {turn.error === 'not_configured' ? (
@@ -239,12 +316,14 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
                 <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
               </>
             ) : (
-              <Button variant="link" disabled={!!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
+              <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
             )}
           </div>}
         </div>)}
-        {pending?.chatId === chatId && <p className="whitespace-pre-wrap">{pending.text}</p>}
-        {pendingError && pending?.chatId === chatId && <Button variant="link" onClick={() => { setPendingError(false); setRetry((value) => value + 1); }}>{common('tryAgain')}</Button>}
+        {pending?.chatId === chatId && <div>
+          <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2">{pending.text}</p>
+          <p role="status" className="text-sm text-muted-foreground">{translate('thinking')}</p>
+        </div>}
       </div>}
       {deleting && <div className="border-t p-4">
         <p>{translate('deleteQuestion')}</p>
@@ -260,7 +339,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           <Button variant="ghost" onClick={() => setDeleting(null)}>{common('cancel')}</Button>
         </div>
       </div>}
-      {(error || pendingError) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {sendError && <p role="alert" className="px-4 text-sm text-danger">{translate(sendError)}</p>}
       {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{common('tryAgain')}</Button>}
       {connections && !configured ? (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -269,7 +349,26 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           })}
         </p>
       ) : <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
-        <Textarea aria-label={translate('message')} data-posthog-secret value={draft} onChange={(event) => setDraft(event.target.value)} disabled={!connections || !!pending || !!active} />
+        <Textarea
+          ref={inputRef}
+          rows={1}
+          className="min-h-11 max-h-32 resize-none"
+          aria-label={translate('message')}
+          data-posthog-secret
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onKeyDown={(event) => {
+            const phone = /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent)
+              || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < PHONE_WIDTH_PX);
+            if (!phone && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              send(draft);
+            }
+          }}
+          disabled={!connections || !!pending || !!active}
+        />
         {active ? (
           <Button type="button" onClick={async () => {
             try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }

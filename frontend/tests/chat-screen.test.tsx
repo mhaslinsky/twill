@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
-import { api, NetworkError } from '@/lib/api';
+import { api, ApiError, NetworkError } from '@/lib/api';
 
 vi.mock('next-intl', () => ({
   useLocale: () => 'en',
@@ -106,4 +106,53 @@ it('reuses the message ID when a dropped connection is retried', async () => {
   expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: 'own_key' });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
   expect(bodies[1]).toEqual(bodies[0]);
+});
+
+it('returns a refused message to the field so it can be sent again', async () => {
+  let messages = 0;
+  const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
+    if (path.endsWith('/messages') && ++messages === 1) throw new ApiError('rate limited', 429, {});
+    return {} as never;
+  });
+  render(<ChatScreen open onOpenChange={vi.fn()} />);
+  const input = screen.getByRole('textbox', { name: 'message' });
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: 'Hello' } });
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await screen.findByRole('alert');
+  expect(input).toBeEnabled();
+  expect(input).toHaveValue('Hello');
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
+  await waitFor(() => expect(input).toHaveValue(''));
+});
+
+it('shows stopped and interrupted earlier turns and retries the interrupted message', async () => {
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/users/me/chat-connections') return saved as never;
+    if (path === '/chats') return earlier as never;
+    if (path.endsWith('/events')) return {
+      latest_turn: { id: 'last', status: 'finished' },
+      events: [
+        { id: 1, turn_id: 'interrupted', kind: 'user_message', payload: { text: 'First message' } },
+        { id: 2, turn_id: 'interrupted', kind: 'turn_done', payload: { status: 'interrupted' } },
+        { id: 3, turn_id: 'stopped', kind: 'user_message', payload: { text: 'Second message' } },
+        { id: 4, turn_id: 'stopped', kind: 'turn_done', payload: { status: 'stopped' } },
+        { id: 5, turn_id: 'last', kind: 'user_message', payload: { text: 'Latest message' } },
+        { id: 6, turn_id: 'last', kind: 'turn_done', payload: { status: 'finished' } },
+      ],
+      next_after: 6,
+      has_more: false,
+    } as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  const post = vi.spyOn(api, 'post').mockResolvedValue({} as never);
+  render(<ChatScreen open onOpenChange={vi.fn()} />);
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/chats'));
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
+  await screen.findByText('Latest message');
+  expect(screen.getAllByRole('status')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'tryAgain' }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/chats/chat-1/messages', expect.objectContaining({ message: 'First message' })));
 });

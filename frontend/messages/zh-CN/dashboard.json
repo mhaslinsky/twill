@@ -19,6 +19,11 @@
     "message": "消息",
     "stop": "停止",
     "send": "发送",
+    "dailyLimit": "已达到每日消息上限。",
+    "sendLater": "请稍后重试。",
+    "stopped": "已停止。",
+    "interrupted": "回答已中断。",
+    "thinking": "正在思考",
     "errors": {
       "not_configured": "连接不存在或已更改。",
       "timed_out": "回答耗时过长。",

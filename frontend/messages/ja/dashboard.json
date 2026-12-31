@@ -19,6 +19,11 @@
     "message": "メッセージ",
     "stop": "停止",
     "send": "送信",
+    "dailyLimit": "1日のメッセージ上限に達しました。",
+    "sendLater": "後でもう一度お試しください。",
+    "stopped": "停止しました。",
+    "interrupted": "回答が中断されました。",
+    "thinking": "考えています",
     "errors": {
       "not_configured": "接続がないか、変更されています。",
       "timed_out": "回答に時間がかかりすぎました。",

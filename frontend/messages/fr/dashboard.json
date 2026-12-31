@@ -19,6 +19,11 @@
     "message": "Message",
     "stop": "Arrêter",
     "send": "Envoyer",
+    "dailyLimit": "Limite quotidienne de messages atteinte.",
+    "sendLater": "Réessayez plus tard.",
+    "stopped": "Arrêté.",
+    "interrupted": "Réponse interrompue.",
+    "thinking": "Réflexion en cours",
     "errors": {
       "not_configured": "La connexion manque ou a changé.",
       "timed_out": "La réponse a pris trop de temps.",

@@ -42,7 +42,11 @@ export function ChatButton({ onOpen }: { onOpen: () => void }) {
       if (value && Number.isFinite(value.left) && Number.isFinite(value.top)) saved = value;
     } catch { /* Use the initial position when storage is unavailable. */ }
     move(saved ?? { left: window.innerWidth - BUTTON_SIZE - 16, top: window.innerHeight }, false);
-    const resize = () => setPosition((current) => current && clamp(current));
+    const resize = () => setPosition((current) => {
+      if (!current) return current;
+      const next = clamp(current);
+      return next.left === current.left && next.top === current.top ? current : next;
+    });
     const observer = new MutationObserver(resize);
     observer.observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
     window.addEventListener('resize', resize);
