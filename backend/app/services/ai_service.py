@@ -17,11 +17,11 @@ from app.services.ai_telemetry_service import CallContext, record_ai_call
 from app.services.garment_detector import DETECTION_EXAMPLE, DetectedGarment, parse_detection
 from app.services.image_service import _flatten_to_rgb
 from app.services.pinned_ai import (
-    AIAddressNotAllowed,
-    InvalidAIAddress,
-    PinnedAIClient,
+    AddressNotAllowed,
+    InvalidAddress,
+    PinnedClient,
+    checked_address,
     models_url,
-    personal_ai_address,
     tags_url,
 )
 from app.utils.garment_vocabulary import (
@@ -343,14 +343,14 @@ class AIService:
 
     async def _connect(
         self, endpoint: AIEndpointConfig, timeout: float
-    ) -> tuple[httpx.AsyncClient | PinnedAIClient, str]:
+    ) -> tuple[httpx.AsyncClient | PinnedClient, str]:
         if endpoint.source == "server":
             return httpx.AsyncClient(timeout=timeout, follow_redirects=True), endpoint.url
         try:
-            url, private = personal_ai_address(endpoint.url, self.settings.ai_allowed_addresses)
-        except InvalidAIAddress as error:
-            raise AIAddressNotAllowed("address_not_allowed") from error
-        return await PinnedAIClient.connect(url, private=private, timeout=timeout), str(url).rstrip(
+            url, private = checked_address(endpoint.url, self.settings.ai_allowed_addresses)
+        except InvalidAddress as error:
+            raise AddressNotAllowed("address_not_allowed") from error
+        return await PinnedClient.connect(url, private=private, timeout=timeout), str(url).rstrip(
             "/"
         )
 
@@ -491,7 +491,7 @@ class AIService:
 
             try:
                 client, base_url = await self._connect(endpoint, self.timeout)
-            except (AIAddressNotAllowed, httpx.RequestError) as error:
+            except (AddressNotAllowed, httpx.RequestError) as error:
                 last_error = error
                 every_endpoint_repeats = False
                 logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
@@ -794,7 +794,7 @@ class AIService:
                                 "error": f"HTTP {response.status_code}",
                             }
                         )
-            except AIAddressNotAllowed:
+            except AddressNotAllowed:
                 endpoints_health.append(
                     {
                         "name": endpoint.name,
@@ -850,7 +850,7 @@ class AIService:
 
             try:
                 client, base_url = await self._connect(endpoint, self.timeout)
-            except (AIAddressNotAllowed, httpx.RequestError) as error:
+            except (AddressNotAllowed, httpx.RequestError) as error:
                 last_error = error
                 logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
                 continue
