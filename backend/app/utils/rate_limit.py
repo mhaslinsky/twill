@@ -84,7 +84,9 @@ def _get_client_ip(request: Request) -> str:
     return _client_bucket(entries[-hops]) or peer
 
 
-async def check_rate_limit(key: str, limit: int, window_seconds: int) -> None:
+async def check_rate_limit(
+    key: str, limit: int, window_seconds: int, *, fail_closed: bool = False
+) -> None:
     key = build_key(key)
     settings = get_settings()
     try:
@@ -108,6 +110,8 @@ async def check_rate_limit(key: str, limit: int, window_seconds: int) -> None:
     except HTTPException:
         raise
     except Exception as e:
+        if fail_closed:
+            raise HTTPException(503, "rate_limit_unavailable") from None
         logger.warning("Rate limit check failed (allowing request): %s", e)
 
 
@@ -118,7 +122,7 @@ async def rate_limit_by_ip(request: Request, action: str, limit: int, window_sec
 
 
 async def rate_limit_by_user(
-    user_id: UUID, action: str, max_requests: int, window_seconds: int
+    user_id: UUID, action: str, max_requests: int, window_seconds: int, *, fail_closed: bool = False
 ) -> None:
     key = f"rate_limit:{action}:user:{user_id}"
-    await check_rate_limit(key, max_requests, window_seconds)
+    await check_rate_limit(key, max_requests, window_seconds, fail_closed=fail_closed)

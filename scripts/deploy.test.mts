@@ -249,7 +249,7 @@ test("only unused images that the script built are removed", () => {
 test("the dev env is a fixed list with no key in it", () => {
   assert.deepEqual(Object.keys(devSettings("http://dev")).sort(), [
     "AI_INTERNAL_ENABLED", "AI_TEXT_ENABLED", "AI_VISION_ENABLED", "APP_URL", "BACKEND_URL", "BG_REMOVAL_PROVIDER",
-    "NEXTAUTH_URL", "REDIS_URL", "STORAGE_PATH", "TRUSTED_PROXY_COUNT",
+    "CHAT_ENABLED", "NEXTAUTH_URL", "REDIS_URL", "STORAGE_PATH", "TRUSTED_PROXY_COUNT",
   ]);
   const host = start(["dev"]);
   host.go();
@@ -492,6 +492,18 @@ test("secrets and sign-in maps are set to 600 before they are written, and again
     const secrets = createSecrets.replaceAll(devDirectory, directory);
     assert.equal(modes(secrets)[0], "600 secrets.env.new 0");
     assert.match(modes(secrets).join(), /^600 secrets\.env [1-9]\d*$/);
+    const keyFile = directory + "/secrets.env";
+    const readChatKey = () => readFileSync(keyFile, "utf8").match(/^CHAT_SECRETS_KEY=(.*)$/m)?.[1];
+    const first = readChatKey();
+    assert.ok(first && Buffer.from(first, "base64url").toString("base64")
+      .replaceAll("+", "-").replaceAll("/", "_") === first && Buffer.from(first, "base64url").length === 32);
+    writeFileSync(keyFile, "SECRET_KEY=stand-in\n");
+    modes(secrets);
+    const upgraded = readChatKey();
+    assert.ok(upgraded && upgraded !== first && Buffer.from(upgraded, "base64url").length === 32);
+    modes(secrets);
+    assert.ok(readChatKey() === upgraded);
+    assert.ok(readFileSync(keyFile, "utf8").startsWith("SECRET_KEY=stand-in\n"));
     writeFileSync(directory + "/live", ["a", "b", "c"].map(name => `map $x $${name} {\n}\n`).join(""));
     const maps = copySignInMaps(directory + "/live", directory + "/maps.conf");
     assert.deepEqual(modes(maps), ["600 maps.conf.new 0"]);

@@ -565,6 +565,37 @@ The latest change saves after the current save finishes.
 
 Sources: [color settings](../frontend/components/settings/color-settings.tsx), [season palettes](../backend/app/data/color_seasons.py), [item scoring](../backend/app/services/item_scorer.py), [suggestion preferences](../backend/app/services/recommendation_service.py).
 
+### Chat connections through the API
+
+When chat is enabled, sign in to manage your chat connection at
+`/api/v1/users/me/chat-connections`. Send your HTTPS base address, model ID, and
+optional key with `PUT /own_key` under that path. Include the service's API path,
+such as `/v1`, in the address. Changing the address clears the saved key unless
+you supply a replacement.
+
+Use `POST /own_key/test` to check the saved settings. If the service shares its
+model list publicly, Twill reports that the address works and the key was
+unchecked. If the service returns a 4xx error, Twill retries at the same address
+with your saved key, if you have one.
+The test also flags a model missing from the list. If Twill asks you to
+enter your key again, save it before retrying.
+
+Use `DELETE /own_key/key` to clear the key and keep the address and model. Use
+`DELETE /own_key` to remove the connection.
+
+For self-hosted Twill, configure `CHAT_SECRETS_KEY` in the backend's secret store
+before setting `CHAT_ENABLED=true`. Generate the value with Python's
+`cryptography.fernet.Fernet.generate_key()`. To rotate it, restart the backend
+with the new key first and the old key after a comma.
+Newly entered keys use the new encryption key. Keep the old key until affected
+people have saved their keys again. The dev site generates its own encryption
+key and clears chat connections when it copies live data.
+
+For a server-managed Harborwall connection, set `CHAT_HARBORWALL_OWNER_ID` to the
+owner's Twill user ID and `CHAT_HARBORWALL_ORIGIN` to the exact scheme, host, and
+port. For a private HTTPS certificate authority, mount its certificate in the
+backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
+
 ### AI call records
 
 AI results and feedback are recorded to improve the app. These records keep prompt and image sizes and hashes, structured answers, and provider usage when available. Plain-text answers are kept only as sizes and hashes, except the reason when the AI will not draw a note: it is kept as the model wrote it and can quote part of your note. Preview comments and redraw notes refer to the image you judged; outfit ratings and comments follow the source AI call. Older results and dropped recordings can have no linked call. Call records are deleted with your account.

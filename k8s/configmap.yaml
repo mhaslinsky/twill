@@ -50,6 +50,10 @@ data:
   # per-capability switches inherit the master when unset, so uncomment one only
   # to turn that capability off while the master stays on.
   AI_INTERNAL_ENABLED: "true"
+  CHAT_ENABLED: "false"
+  # CHAT_HARBORWALL_OWNER_ID: ""
+  # CHAT_HARBORWALL_ORIGIN: ""
+  # CHAT_HARBORWALL_CA_FILE: ""
   # AI_VISION_ENABLED: "false"
   # AI_TEXT_ENABLED: "false"
 
