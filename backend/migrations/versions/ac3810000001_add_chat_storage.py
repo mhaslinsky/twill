@@ -1,7 +1,7 @@
 """Add chat storage
 
 Revision ID: ac3810000001
-Revises: e324a1b2c3d4
+Revises: war380_preview_requests
 Create Date: 2026-12-30 22:16:26.801089
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "ac3810000001"
-down_revision: str | None = "e324a1b2c3d4"
+down_revision: str | None = "war380_preview_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
