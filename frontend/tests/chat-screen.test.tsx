@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
-import { api, ApiError, NetworkError } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 
 vi.mock('next-intl', () => ({
   useLocale: () => 'en',
@@ -91,7 +91,7 @@ it('joins paged answer pieces once and restores them when reopening the chat', a
   expect(screen.getAllByRole('button', { name: 'new' })).toHaveLength(2);
 });
 
-it('reuses the message ID when a dropped connection is retried', async () => {
+it('reuses the message ID when a proxy error is retried', async () => {
   const originalTimeout = globalThis.setTimeout;
   let retrySend: (() => void) | undefined;
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: TimerHandler, delay?: number) => {
@@ -103,21 +103,43 @@ it('reuses the message ID when a dropped connection is retried', async () => {
   }) as typeof setTimeout);
   const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
     if (path.endsWith('/messages') && post.mock.calls.filter(([called]) => called.endsWith('/messages')).length === 1) {
-      throw new NetworkError();
+      throw new ApiError('Bad gateway', 502, {});
     }
-    return {} as never;
+    return (path.endsWith('/messages') ? { turn_id: 'turn-1' } : {}) as never;
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'message' })).toBeEnabled());
   fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
-  await waitFor(() => expect(retrySend).toBeDefined());
+  await act(async () => {});
+  expect(retrySend).toBeDefined();
   await act(async () => { retrySend?.(); });
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
   expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: 'own_key' });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
   expect(bodies[1]).toEqual(bodies[0]);
+});
+
+it('closes the delete question on navigation and keeps the newly opened chat after deletion', async () => {
+  let finishDelete: () => void = () => {};
+  const deleting = new Promise<void>((resolve) => { finishDelete = resolve; });
+  vi.spyOn(api, 'delete').mockImplementation(async () => deleting as never);
+  render(<ChatScreen open onOpenChange={vi.fn()} />);
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/chats'));
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'delete' })[0]);
+  expect(screen.getByText('deleteQuestion')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Old connection/ }));
+  await screen.findByText('Unknown question');
+  expect(screen.queryByText('deleteQuestion')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'delete' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'delete' }).at(-1)!);
+  fireEvent.click(screen.getByRole('button', { name: /Old connection/ }));
+  await screen.findByText('Unknown question');
+  await act(async () => { finishDelete(); });
+  expect(screen.getByText('Unknown question')).toBeInTheDocument();
 });
 
 it('returns a refused message to the field so it can be sent again', async () => {
@@ -128,17 +150,24 @@ it('returns a refused message to the field so it can be sent again', async () =>
   const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
     if (path === '/chats' && connectionRemoved) throw new ApiError('not_configured', 409, { detail: 'not_configured' });
     if (path.endsWith('/messages') && ++messages === 1) return firstSend;
-    return {} as never;
+    return (path.endsWith('/messages') ? { turn_id: 'turn-1' } : {}) as never;
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/chats'));
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
+  await screen.findByText('Scripted reply');
   const input = screen.getByRole('textbox', { name: 'message' });
   await waitFor(() => expect(input).toBeEnabled());
   fireEvent.change(input, { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
   fireEvent.click(screen.getByRole('button', { name: 'history' }));
-  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Old connection/ }));
   await act(async () => { refuse(new ApiError('rate limited', 429, {})); });
+  await screen.findByText('Unknown question');
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
   await screen.findByRole('alert');
   expect(input).toBeEnabled();
   expect(input).toHaveValue('Hello');

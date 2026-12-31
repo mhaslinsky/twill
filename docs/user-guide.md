@@ -616,9 +616,9 @@ backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
 
 When chat is enabled, select the round chat button on any dashboard screen. Drag it with a mouse or finger to move it, or focus it and use the arrow keys. Select the small close button to hide it until you reload the app.
 
-On a phone, chat fills the screen. On a computer, it opens beside the page. Write a message and select **Send**. On a computer, press Enter to send or Shift+Enter for a new line. On a phone, Enter adds a new line. The message field keeps its text if the server refuses a send. If the daily message limit is reached, try again later.
+On a phone, chat fills the screen, including when held sideways. On a computer, it opens beside the page. Write a message and select **Send**. On a computer, press Enter to send or Shift+Enter for a new line. On a phone, Enter adds a new line. Each chat keeps its draft while the app is open. The message field keeps its text if the server refuses a send. If the daily message limit is reached, try again later.
 
-While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
+While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If a send cannot be confirmed, chat retries it. Select **Cancel** to return the text to the field, or use another chat while it retries. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
 Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat. If the key is refused or the model is unavailable, check the connection in Settings.
 

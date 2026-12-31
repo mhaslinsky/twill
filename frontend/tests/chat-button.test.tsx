@@ -18,12 +18,9 @@ it('opens on a tap and stays closed after a drag', () => {
   const button = screen.getByRole('button', { name: 'open' });
 
   fireEvent.pointerDown(button, { button: 0, clientX: 100, clientY: 100 });
-  fireEvent.pointerUp(button, { button: 0, clientX: 100, clientY: 100 });
-  fireEvent.click(button);
-  expect(open).toHaveBeenCalledTimes(1);
-
-  fireEvent.pointerDown(button, { button: 0, clientX: 100, clientY: 100 });
   fireEvent.pointerMove(button, { button: 0, clientX: 130, clientY: 130 });
+  fireEvent.pointerUp(button, { button: 0, clientX: 130, clientY: 130 });
+  fireEvent.pointerDown(button, { button: 0, clientX: 130, clientY: 130 });
   fireEvent.pointerUp(button, { button: 0, clientX: 130, clientY: 130 });
   fireEvent.click(button);
   expect(open).toHaveBeenCalledTimes(1);

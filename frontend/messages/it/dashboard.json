@@ -1,5 +1,6 @@
 {
   "chat": {
+    "tooLong": "Il messaggio è troppo lungo.",
     "open": "Apri chat",
     "hide": "Nascondi pulsante chat",
     "title": "Chat",

@@ -14,16 +14,22 @@ const KEY_STEP = 20;
 export function ChatButton({ onOpen }: { onOpen: () => void }) {
   const translate = useTranslations('dashboard.chat');
   const dock = useRef<HTMLDivElement>(null);
+  const safeArea = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number; position: Position; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const [position, setPosition] = useState<Position | null>(null);
   const [hidden, setHidden] = useState(false);
 
   function clamp(next: Position): Position {
-    const bottom = dock.current?.getBoundingClientRect().top ?? window.innerHeight;
+    const insets = safeArea.current ? getComputedStyle(safeArea.current) : null;
+    const top = parseFloat(insets?.paddingTop ?? '') || 0;
+    const right = parseFloat(insets?.paddingRight ?? '') || 0;
+    const bottomInset = parseFloat(insets?.paddingBottom ?? '') || 0;
+    const left = parseFloat(insets?.paddingLeft ?? '') || 0;
+    const bottom = Math.min(dock.current?.getBoundingClientRect().top ?? window.innerHeight, window.innerHeight - bottomInset);
     return {
-      left: Math.max(44 + MARGIN, Math.min(next.left, window.innerWidth - BUTTON_SIZE - MARGIN)),
-      top: Math.max(MARGIN, Math.min(next.top, bottom - BUTTON_SIZE - MARGIN)),
+      left: Math.max(left + 44 + MARGIN, Math.min(next.left, window.innerWidth - right - BUTTON_SIZE - MARGIN)),
+      top: Math.max(top + MARGIN, Math.min(next.top, bottom - BUTTON_SIZE - MARGIN)),
     };
   }
 
@@ -61,6 +67,7 @@ export function ChatButton({ onOpen }: { onOpen: () => void }) {
   return (
     <>
       <div ref={dock} aria-hidden className="pointer-events-none fixed bottom-[var(--dock)]" />
+      <div ref={safeArea} aria-hidden className="pointer-events-none fixed inset-0 p-[env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]" />
       {!hidden && position && <div className="fixed z-40 h-14 w-14" style={{ left: position.left, top: position.top }}>
         <button
           type="button"
@@ -68,6 +75,7 @@ export function ChatButton({ onOpen }: { onOpen: () => void }) {
           className="flex h-14 w-14 touch-none items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
+            suppressClick.current = false;
             event.currentTarget.setPointerCapture(event.pointerId);
             pointer.current = { x: event.clientX, y: event.clientY, position, moved: false };
           }}
@@ -93,6 +101,8 @@ export function ChatButton({ onOpen }: { onOpen: () => void }) {
             else onOpen();
           }}
           onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') suppressClick.current = false;
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
             const offsets: Record<string, Position> = {
               ArrowLeft: { left: -KEY_STEP, top: 0 }, ArrowRight: { left: KEY_STEP, top: 0 },
               ArrowUp: { left: 0, top: -KEY_STEP }, ArrowDown: { left: 0, top: KEY_STEP },
