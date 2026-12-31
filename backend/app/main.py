@@ -24,6 +24,7 @@ from app.services.chat_connection import ChatConnection, ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
+from app.services.harborwall_connection import HarborwallConnection
 from app.services.own_key_connection import OwnKeyConnection
 from app.utils.public_origin import PublicHostMiddleware
 
@@ -47,6 +48,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         connections: dict[ConnectionKind, ChatConnection] = {
             ConnectionKind.OWN_KEY: OwnKeyConnection(database.async_session_maker, cipher)
         }
+        if settings.chat_harborwall_owner_id.strip() and settings.chat_harborwall_origin.strip():
+            connections[ConnectionKind.HARBORWALL] = HarborwallConnection(
+                database.async_session_maker, cipher, settings
+            )
         if settings.chat_scripted_test:
             connections[ConnectionKind.SCRIPTED] = ScriptedConnection(
                 enabled=True, events=({"kind": EventKind.TEXT, "text": "Scripted reply"},)

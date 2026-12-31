@@ -1,7 +1,7 @@
 from asyncio import Event, Timeout, get_running_loop, timeout
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol, TypeVar
+from typing import Annotated, Literal, Protocol, TypeVar, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, Field, TypeAdapter
@@ -105,6 +105,18 @@ class SavedTurn:
     user_id: UUID
     address: str | None
     state: dict
+
+
+@dataclass(frozen=True)
+class SavedConversation:
+    user_id: UUID
+    address: str | None
+    state: dict
+
+
+@runtime_checkable
+class DeletesConversation(Protocol):
+    async def delete(self, conversation: SavedConversation) -> None: ...
 
 
 class PersonWaitExpired(Exception):

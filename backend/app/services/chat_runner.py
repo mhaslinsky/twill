@@ -12,14 +12,16 @@ from app.services.chat_connection import (
     ChatConnection,
     ConnectionEvent,
     ConnectionNotConfigured,
+    DeletesConversation,
     ErrorCode,
     PersonWaitExpired,
     ProviderError,
     RunContext,
+    SavedConversation,
     TurnLimitExceeded,
     connection_event,
 )
-from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteStop, TurnRef
+from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteAction, TurnRef
 from app.services.chat_tools import bind_tools
 
 logger = logging.getLogger(__name__)
@@ -131,7 +133,7 @@ class ChatRunner:
         connections: dict[ConnectionKind, ChatConnection],
     ) -> None:
         self.store, self.connections = store, connections
-        self.store.stop_remote = self._stop_remote
+        self.store.clean_remote = self._clean_remote
         self.pending: dict[TurnRef, None] = {}
         self.running: dict[asyncio.Task, Job] = {}
         self.resuming: dict[UUID, tuple[Job, asyncio.Future[None]]] = {}
@@ -297,12 +299,16 @@ class ChatRunner:
             status = TurnStatus.FAILED
         await self.store.settle(job.ref, job.run_id, status, output.pending, error)
 
-    async def _stop_remote(self, snapshot: RemoteStop) -> None:
+    async def _clean_remote(self, snapshot: RemoteAction) -> None:
         kind, saved = snapshot
         connection = self.connections.get(kind)
         if connection is not None:
             try:
                 async with asyncio.timeout(STOP_TIMEOUT):
-                    await connection.stop(saved)
+                    if isinstance(saved, SavedConversation):
+                        if isinstance(connection, DeletesConversation):
+                            await connection.delete(saved)
+                    else:
+                        await connection.stop(saved)
             except Exception:
-                logger.warning("Chat connection stop failed")
+                logger.warning("Chat connection cleanup failed")
