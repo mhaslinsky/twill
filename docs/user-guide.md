@@ -393,6 +393,10 @@ Under **Notification Channels** in **Settings > Notifications**, choose **Add Ch
 
 - **ntfy Push Notifications**: use the server URL and topic agreed with the operator, and subscribe to that topic in your ntfy app. Add an access token if the server requires one; a server-configured token may be used when offered.
 - **Mattermost**: supply an incoming webhook created in Mattermost.
+
+Use a public HTTPS address for ntfy or Mattermost. Twill checks the address when you save it and each time it sends a notification. Use the final address because Twill stops at redirects.
+
+For a private or HTTP address, ask the operator to add the exact origin to `NOTIFICATION_ALLOWED_ADDRESSES`. The setting accepts comma-separated origins with their scheme, host and port, without paths. The origin of the operator's `NTFY_SERVER` is already allowed for ntfy.
 - **Email**: enter the delivery address. The operator must configure SMTP before the app can send email.
 
 Use **Test** to check delivery when you are ready to receive a notification. A saved channel alone does not prove delivery works. You can enable, disable, or delete channels. A channel marked **Invalid settings** must be deleted and added again.

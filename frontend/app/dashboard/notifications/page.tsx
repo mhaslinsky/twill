@@ -32,6 +32,7 @@ import {
   useDeleteSchedule,
 } from '@/lib/hooks/use-notifications';
 import { useUserProfile } from '@/lib/hooks/use-user';
+import { ApiError } from '@/lib/api';
 
 /** What stands in a part that has no rows to show. */
 function PartState({ loading, failed, empty }: { loading: boolean; failed: boolean; empty: string }) {
@@ -44,6 +45,7 @@ function PartState({ loading, failed, empty }: { loading: boolean; failed: boole
 export default function NotificationsPage() {
   const t = useTranslations('notifications');
   const tc = useTranslations('common');
+  const addressError = useTranslations('settings.aiEndpoints.testErrors');
   const { data: settings, isPending: loadingSettings, isError: settingsFailed } = useNotificationSettings();
   const { data: schedules, isPending: loadingSchedules, isError: schedulesFailed } = useSchedules();
   const { data: userProfile } = useUserProfile();
@@ -65,6 +67,17 @@ export default function NotificationsPage() {
       await createSetting.mutateAsync(data);
       toast.success(t('channels.channelAdded'));
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 422) {
+        const code = (error.data as { detail?: { error_code?: unknown } } | null)?.detail?.error_code;
+        if (code === 'invalid_address') {
+          toast.error(t('channels.invalidAddress'));
+          throw error;
+        }
+        if (code === 'address_not_allowed' || code === 'connection_failed') {
+          toast.error(addressError(code));
+          throw error;
+        }
+      }
       const message = error instanceof Error ? error.message : t('channels.addFailed');
       toast.error(message);
       throw error; // Re-throw so dialog knows it failed
@@ -88,7 +101,10 @@ export default function NotificationsPage() {
       const result = await testSetting.mutateAsync(id);
       toast.success(result.message || t('channels.testSent'));
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : t('channels.testFailed');
+      const channel = settings?.find((setting) => setting.id === id)?.channel;
+      const message = channel === 'email' && error instanceof Error
+        ? error.message
+        : t('channels.testFailed');
       toast.error(message);
     } finally {
       setTestingId(null);

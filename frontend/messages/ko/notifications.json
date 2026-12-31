@@ -1,6 +1,7 @@
 {
   "channels": {
     "addChannel": "채널 추가",
+    "invalidAddress": "올바른 URL을 입력하세요",
     "addFailed": "채널 추가 실패",
     "channelAdded": "채널이 추가되었어요",
     "channelDeleted": "채널이 삭제되었어요",

@@ -6,6 +6,9 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 def configure_logging(settings: Settings) -> None:
+    # HTTP client logs include full URLs, including secret webhook paths.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     # The handler goes on "app" rather than root because arq's CLI gives its own
     # logger a handler without disabling propagation, so a root handler would print
     # every arq line twice and would also surface INFO chatter from httpx and friends.

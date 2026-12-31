@@ -837,6 +837,8 @@ def server_process():
             "STORAGE_PATH": str(directory / "storage"),
             "AI_BASE_URL": f"{stub_address}/v1",
             "AI_ALLOWED_ADDRESSES": stub_address,
+            "NOTIFICATION_ALLOWED_ADDRESSES": stub_address,
+            "NTFY_SERVER": stub_address,
             "OPENMETEO_URL": f"http://127.0.0.1:{stub.server_port}/v1",
             "AI_TEXT_MODEL": "nightly",
             "AI_VISION_MODEL": "nightly",

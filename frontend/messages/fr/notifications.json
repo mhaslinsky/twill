@@ -1,6 +1,7 @@
 {
   "channels": {
     "addChannel": "Ajouter un canal",
+    "invalidAddress": "Saisissez une URL valide",
     "addFailed": "Échec de l'ajout du canal",
     "channelAdded": "Canal ajouté",
     "channelDeleted": "Canal supprimé",

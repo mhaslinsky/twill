@@ -1,6 +1,7 @@
 {
   "channels": {
     "addChannel": "新增頻道",
+    "invalidAddress": "請輸入有效的網址",
     "addFailed": "新增頻道失敗",
     "channelAdded": "管道已新增",
     "channelDeleted": "管道已刪除",

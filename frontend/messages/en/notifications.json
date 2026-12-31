@@ -1,6 +1,7 @@
 {
   "channels": {
     "addChannel": "Add Channel",
+    "invalidAddress": "Enter a valid URL",
     "addFailed": "Failed to add channel",
     "channelAdded": "Channel added",
     "channelDeleted": "Channel deleted",
