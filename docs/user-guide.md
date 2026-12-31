@@ -166,7 +166,7 @@ For the skill and JSON formats, clear **Include my style preferences and sizes**
 - Once you have logged an outfit, **Today** shows what you are wearing, with **Undo** on the picture. Right after **Wear this**, **Undo** is with the answer buttons instead. Any other outfit logged that day is named above the picture with its own **Undo**.
 - **Get another idea** opens **Suggest Outfit**, where you can ask for new suggestions, plan tomorrow, build around a piece, pick one of your outfits or a past one, or **Replace** what you logged.
 
-The strip on top shows the past six days, today and two days ahead. A narrow phone leaves out the oldest one or two. Select a past day's picture to open what you wore. Select an empty past day to log it on **Suggest Outfit**. Select a day ahead to plan it; a planned day shows its outfit. An outfit without a picture shows up to four of its main pieces. **Schedules**, notification channels and **Analytics** are under **More**.
+The strip on top shows the past six days, today and two days ahead. A narrow phone leaves out the oldest one or two. Select a past day's picture to open what you wore. Select an empty past day to log it on **Suggest Outfit**. Select a day ahead to plan it; a planned day shows its outfit. An outfit without a picture shows up to four of its main pieces. Today and future days without a picture or pieces show a shirt icon. **Schedules**, notification channels and **Analytics** are under **More**.
 
 ### Plan a day ahead
 
@@ -427,7 +427,7 @@ You can also type a pose under **What should change?**, such as “put me in a s
 
 If the AI will not draw what your note asks, the dialog opens again with your note and says **The AI won't draw that. Try other words.** No new picture is saved, and the one you had stays. Change the words and send them again. The refused attempt can still cost an AI call.
 
-With an **In clothes** photo, every drawing takes two image-generation calls: the clothes, then the stance. Without one, layered outfits are drawn in stages: the base outfit first, then up to two outer layers from the inside out. Each layer edit requires another image-generation call. A drawing takes about a minute, and **Drawing your picture** shows in the picture's place meanwhile. You can leave the page: the drawing goes on, and it shows again when you come back. If the connection times out, the preview keeps checking for the finished image.
+With an **In clothes** photo, every drawing takes two image-generation calls: the clothes, then the stance. Without one, layered outfits are drawn in stages: the base outfit first, then up to two outer layers from the inside out. Each layer edit requires another image-generation call. A drawing takes about a minute, and **Drawing your picture** shows in the picture's place meanwhile. You can leave the page: the drawing goes on, and it shows again when you come back. Elsewhere in the app, **Picture ready** offers **Open** when it finishes. If it fails, **The picture failed** offers **Try again**. Twill checks again when you reopen the app and keeps trying for up to a day if it cannot reach the server. It never starts another drawing without your confirmation.
 
 When configured, layered outfits drawn without an **In clothes** photo use a try-on step for fit before the image model refines each garment's details.
 

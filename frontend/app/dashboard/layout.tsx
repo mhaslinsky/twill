@@ -13,6 +13,7 @@ import { LightboxProvider } from '@/lib/lightbox-context';
 import { RatingProvider } from '@/components/outfits/rating-provider';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { useDropHandedOnWear } from '@/lib/hooks/use-logged-wear';
+import { PictureFollower } from '@/components/picture-follower';
 
 export default function DashboardLayout({
   children,
@@ -56,6 +57,7 @@ export default function DashboardLayout({
   }
 
   return (
+    <PictureFollower key={user!.id} accountId={user!.id}>
     <LightboxProvider>
       <div className="min-h-screen bg-background">
         <TopNav />
@@ -68,5 +70,6 @@ export default function DashboardLayout({
         <ImageLightbox />
       </div>
     </LightboxProvider>
+    </PictureFollower>
   );
 }
