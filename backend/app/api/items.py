@@ -2094,7 +2094,10 @@ async def rotate_item_image(
     _refuse_during_image_job(item)
     try:
         image_service = ImageService()
-        async with photos.edit_photo(db, item, fresh_copy=True):
+        photo = item.photo_redraw or {}
+        source = photos.active_photo_source(photo)
+        original = photo.get("original")
+        async with photos.edit_photo(db, item, fresh_copy=True) as created:
             # to_thread because rotate_image is a blocking decode/resize/encode
             # cycle; calling it directly stalls the whole event loop for its
             # duration, which on a large image is seconds of dead API.
@@ -2105,6 +2108,22 @@ async def rotate_item_image(
                 {field: getattr(item, field) for field in photos.PHOTO_FIELDS},
             )
             photos.retain_backup(item)
+            if item.photo_redraw and source == "photo":
+                photos.set_redraw_source(
+                    item, {field: getattr(item, field) for field in photos.PHOTO_FIELDS}
+                )
+            elif item.photo_redraw and original:
+                rotated_original = await asyncio.to_thread(image_service.copy_photo, original)
+                created.update(
+                    {f"source_{field}": path for field, path in rotated_original.items()}
+                )
+                await asyncio.to_thread(
+                    image_service.rotate_image,
+                    rotated_original["image_path"],
+                    direction,
+                    rotated_original,
+                )
+                photos.set_redraw_source(item, rotated_original)
         await db.refresh(item, attribute_names=["updated_at"])
         return ItemResponse.model_validate(item)
     except ValueError as e:
@@ -2297,7 +2316,10 @@ async def replace_item_image(
 
     if item.photo_redraw:
         old_paths = {}
-    photos.set_active_photo(item, image_paths, "custom")
+    photos.set_active_photo(item, image_paths, "custom", source="photo")
+    photos.set_redraw_source(
+        item, {field: image_paths[field] for field in photos.PHOTO_FIELDS if image_paths.get(field)}
+    )
     item.image_hash = image_paths["image_hash"]
     item.original_image_path = None
     await db.commit()
@@ -2401,7 +2423,7 @@ async def delete_item_image(
             detail="Item not found",
         )
 
-    await photos.lock_photo(db, item)
+    item = await photos.lock_photo(db, item)
     result = await db.execute(
         select(ItemImage)
         .where(ItemImage.id == image_id, ItemImage.item_id == item_id)
@@ -2417,11 +2439,13 @@ async def delete_item_image(
 
     require_shown_photo(item_image.image_path, shown)
     image_service_inst = ImageService()
+    photo = item.photo_redraw or {}
+    retained = {*photo.get("original", {}).values(), *photo.get("redrawn", {}).values()}
     image_service_inst.delete_images(
         {
-            "image_path": item_image.image_path,
-            "medium_path": item_image.medium_path,
-            "thumbnail_path": item_image.thumbnail_path,
+            field: path
+            for field in photos.PHOTO_FIELDS
+            if (path := getattr(item_image, field)) and path not in retained
         }
     )
 
@@ -2496,15 +2520,26 @@ async def set_primary_image(
         "medium_path": item.medium_path,
     }
 
+    photo = item.photo_redraw or {}
+    primary_path = item_image.image_path
+    known_photos = {*photo.get("photo_files", []), *photo.get("original", {}).values()}
+    known_drawings = {*photo.get("drawing_files", []), *photo.get("redrawn", {}).values()}
+    if primary_path in photo.get("files", []) and primary_path not in known_photos:
+        known_drawings.add(primary_path)
+    source = "drawing" if primary_path in known_drawings else "photo"
+    new_primary = {
+        "image_path": item_image.image_path,
+        "thumbnail_path": item_image.thumbnail_path,
+        "medium_path": item_image.medium_path,
+    }
     photos.set_active_photo(
         item,
-        {
-            "image_path": item_image.image_path,
-            "thumbnail_path": item_image.thumbnail_path,
-            "medium_path": item_image.medium_path,
-        },
+        new_primary,
         "custom",
+        source=source,
     )
+    if source == "photo":
+        photos.set_redraw_source(item, {field: path for field, path in new_primary.items() if path})
     # The backup is of the photo that just left, so undo must not put it over this one.
     item.original_image_path = None
 
@@ -2567,6 +2602,17 @@ async def choose_item_photo(
         )
         raise
     if paths:
-        ImageService().delete_images(old_live)
+        protected = {
+            *(item.photo_redraw or {}).get("original", {}).values(),
+            *(item.photo_redraw or {}).get("redrawn", {}).values(),
+            *(
+                getattr(image, field)
+                for image in item.additional_images
+                for field in photos.PHOTO_FIELDS
+            ),
+        }
+        ImageService().delete_images(
+            {field: path for field, path in old_live.items() if path not in protected}
+        )
     await db.refresh(item, attribute_names=["updated_at"])
     return ItemResponse.model_validate(item)
