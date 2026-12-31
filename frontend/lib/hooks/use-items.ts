@@ -1616,6 +1616,25 @@ export function useChoosePhoto() {
   });
 }
 
+export function useDeleteRedrawnPhoto() {
+  const queryClient = useQueryClient();
+  const { data: session } = useSession();
+  return useMutation({
+    mutationFn: ({ id }: { id: string }) => {
+      applySessionToken(session);
+      return api.delete<Item>(`/items/${id}/photo/redrawn`);
+    },
+    retry: false,
+    meta: { toastsOwnErrors: true },
+    onSuccess: (item) => {
+      queryClient.setQueryData(queryKeys.item(item.id), item);
+      queryClient.setQueriesData({ queryKey: queryKeys.items.all }, (old: ItemListResponse | undefined) =>
+        old ? { ...old, items: old.items.map((current) => current.id === item.id ? item : current) } : old);
+    },
+    onSettled: (_, __, variables) => invalidatePrimaryImageQueries(queryClient, variables.id),
+  });
+}
+
 export function useBulkRedrawPhotos() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
