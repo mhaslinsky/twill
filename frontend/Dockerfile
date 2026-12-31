@@ -17,6 +17,9 @@ COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED 1
 
+ARG NEXT_PUBLIC_ENABLE_IP_LOCATION_FALLBACK
+ARG NEXT_PUBLIC_NETWORK_LOCATION_URL
+
 RUN npm run build
 
 # Production image, copy all the files and run next

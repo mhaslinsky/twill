@@ -11,6 +11,8 @@ This guide uses the English interface names. Open your Twill address in your pho
 3. Set your location for weather-aware suggestions. Choose favorite colors, colors to avoid, and how strongly you prefer different styles.
 4. Add a first item, then choose **Go to Dashboard** to reach **Today**. You can change your preferences later under **Settings** in **More**.
 
+If browser location is unavailable, the server operator may enable an approximate location from your IP address. This sends your IP address to a third-party provider.
+
 If the browser signs in as another account, for example in a second tab, an open tab starts over and shows only that account's wardrobe.
 
 Sources: [sign-in page](../frontend/app/login/page.tsx), [onboarding page](../frontend/app/onboarding/page.tsx).
@@ -74,7 +76,7 @@ Choose **Search** and type a few words, such as **blue t-shirt** or **j crew cor
 
 Open an item, choose **Edit item**, correct its details, then save. Add useful fit information to **Notes**, such as “roomy through the waist” or “sleeves run short.” Correcting an incorrect type or color improves future suggestions and previews. Changing a type between one that counts toward the outfit and one that doesn't, by you or by the AI, regroups the outfits holding the item, worn and rated ones too. Ratings, notes and **Never** marks move along. When you change the type yourself, a line says how many outfits were combined or split; nothing shows a change the AI makes. Changing the type back does not restore everything a merge dropped. If another change is running, nothing is saved: try again.
 
-Under **AI tags** in **Edit item**, you can fix the pattern, material, formality, fit, styles, and seasons the AI picked. You can also add or change a **Secondary color** and **Tertiary color** after the primary color. Changing the primary color keeps the other colors in order behind it. Your changes stay if the item is analyzed again. Changing the type clears a subtype that belongs to another type. A tag value from before the current list is kept when you save, but a new value not on the list shows an error. Pick the value again and save.
+The item page shows its saved colors in order, starting with the primary color. When a piece has more than one color, each color is labeled by its role. Under **AI tags** in **Edit item**, you can fix the pattern, material, formality, fit, styles, and seasons the AI picked. You can also add or change a **Secondary color** and **Tertiary color** after the primary color. Changing the primary color keeps the other colors in order behind it. Your changes stay if the item is analyzed again. Changing the type clears a subtype that belongs to another type. A tag value from before the current list is kept when you save, but a new value not on the list shows an error. Pick the value again and save.
 
 Bottoms show a **Leg length** (short, cropped or full length) and socks a **Sock height** (no-show, ankle, crew or long). Skirts show no leg length. Twill guesses both and marks a guess with **Automatic**. The guess comes from the name, type, subtype and notes, and for bottoms also from the **Fit** tag (**Cropped** counts as cropped) and a size such as "Size: 38x30" or "feels like 38x30": when its second number is at least 1 inch shorter than the inseam in your measurements, the piece counts as cropped. To correct a guess, choose **Edit item** and pick another value; it stays if the item is analyzed again. Pick **Automatic** to go back to the guess.
 
@@ -541,7 +543,7 @@ Also correct individual clothing details and notes in Wardrobe. Personal measure
 
 If Fit profile reports **Profile changed**, another save has changed the stored profile. **Discard draft and reload** replaces your draft with the current version, so preserve any changes you need before choosing it.
 
-**AI Endpoints**, on **Settings > Account**, is an advanced section for custom image-analysis endpoints. Without custom endpoints, the app uses server defaults. Ask the operator for a supported endpoint before changing it; **Test Connection** checks the selected endpoint.
+**AI Endpoints**, on **Settings > Account**, is an advanced section for custom image-analysis endpoints. Without custom endpoints, the app uses server defaults. Twill does not send its own AI key to a custom endpoint, so use one that works without a key. Ask the operator for a supported endpoint before changing it; **Test Connection** checks the selected endpoint.
 
 **Access tokens**, on **Settings > Account**, supports integrations that need account access. Create a named token only for an integration you intend to use, copy it when shown, and keep it private. It is shown only once. **Revoke** removes its access when you no longer need it.
 

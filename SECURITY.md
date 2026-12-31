@@ -12,9 +12,7 @@ We take security vulnerabilities seriously. If you discover a security issue, pl
 
 ### How to Report
 
-1. **Do NOT create a public GitHub issue** for security vulnerabilities
-2. Email the security report to: [security contact - to be configured]
-3. Or use GitHub's private vulnerability reporting feature
+Do not disclose a vulnerability in public. A private reporting contact has not been configured.
 
 ### What to Include
 
@@ -23,24 +21,9 @@ We take security vulnerabilities seriously. If you discover a security issue, pl
 - Potential impact
 - Suggested fix (if any)
 
-### Response Timeline
-
-- **Initial Response**: Within 48 hours
-- **Status Update**: Within 7 days
-- **Fix Timeline**: Depends on severity
-
-### Severity Levels
-
-| Level | Description | Response Time |
-|-------|-------------|---------------|
-| Critical | Remote code execution, data breach | 24-48 hours |
-| High | Authentication bypass, privilege escalation | 7 days |
-| Medium | Information disclosure, XSS | 14 days |
-| Low | Minor issues | 30 days |
-
 ## Security Best Practices
 
-When self-hosting Wardrowbe, follow these recommendations:
+When self-hosting Twill, follow these recommendations:
 
 ### Secrets Management
 
@@ -96,4 +79,4 @@ When self-hosting Wardrowbe, follow these recommendations:
 
 ## Acknowledgments
 
-We appreciate security researchers who help keep Wardrowbe secure. Contributors will be acknowledged (with permission) in release notes.
+We appreciate security researchers who help keep Twill secure. Contributors will be acknowledged (with permission) in release notes.
