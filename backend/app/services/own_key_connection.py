@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 from asyncio import CancelledError
@@ -16,6 +17,7 @@ from app.models.chat_connection import ChatConnection
 from app.models.user import User
 from app.services.ai_telemetry_service import record_own_key_call
 from app.services.chat_connection import (
+    HISTORY_BYTES,
     ConnectionNotConfigured,
     History,
     ProviderError,
@@ -24,6 +26,8 @@ from app.services.chat_connection import (
     SavedTurn,
     Tools,
     TurnLimitExceeded,
+    selected_history,
+    wire,
 )
 from app.services.chat_secrets import open_key
 from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address
@@ -33,7 +37,6 @@ from app.utils.timezone import resolve_timezone
 MAX_CALLS = 8
 MAX_LOOKUPS = 16
 OUTPUT_TOKENS = 4_000
-HISTORY_BYTES = 24 * 1024
 TURN_BYTES = 400 * 1024
 REPLY_BYTES = 128 * 1024
 TOOL_ENVELOPE_BYTES = REPLY_BYTES + HISTORY_BYTES
@@ -41,24 +44,8 @@ ARGUMENT_BYTES = 8 * 1024
 JSON_NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")
 
 
-def wire(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-
-
 def history_messages(history: History) -> list[dict]:
-    exchanges: list[list[dict]] = []
-    size = 2
-    for index in range(len(history) - 2, 0, -1):
-        role, answer = history[index]
-        previous, question = history[index - 1]
-        if role != "assistant" or previous != "user":
-            continue
-        pair = [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
-        size += sum(len(wire(message)) + 1 for message in pair)
-        if size > HISTORY_BYTES:
-            break
-        exchanges.append(pair)
-    return [message for pair in reversed(exchanges) for message in pair]
+    return [message for _index, message in selected_history(history)]
 
 
 @dataclass(frozen=True)
@@ -182,6 +169,14 @@ def rejects_max_tokens(error: object) -> bool:
     )
 
 
+def rejects_photos(error: object) -> bool:
+    text = json.dumps(error).lower()
+    return bool(
+        re.search(r"image|photo|vision|multimodal", text)
+        and re.search(r"unsupported|not support|does not support|cannot|can't|text.only", text)
+    )
+
+
 class OwnKeyConnection:
     time_limit = 180.0
 
@@ -234,7 +229,14 @@ class OwnKeyConnection:
         prompt = load_prompt("chat").rstrip() + f"\nToday is {today:%A}, {today.isoformat()}."
         system = {"role": "system", "content": prompt}
         current = {"role": "user", "content": context.history[-1][1]}
-        history = history_messages(context.history)
+        selected = selected_history(context.history)
+        history = [message for _index, message in selected]
+        photo_messages: list[tuple[dict, list[bytes]]] = []
+        for history_index, message in selected:
+            if history_index in context.turn.photos:
+                photo_messages.append((message, context.turn.photos[history_index]))
+        if len(context.history) - 1 in context.turn.photos:
+            photo_messages.append((current, context.turn.photos[len(context.history) - 1]))
         rounds: list[list[dict]] = []
         compact_round: list[dict] = []
         schemas = [
@@ -292,13 +294,32 @@ class OwnKeyConnection:
             if len(body) > remaining:
                 raise ProviderError("bad_reply")
             remaining -= len(body)
+            image_messages = []
+            for message in messages:
+                photos = next((photos for entry, photos in photo_messages if entry is message), [])
+                if photos:
+                    content = [
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": "data:image/jpeg;base64,"
+                                + base64.b64encode(photo).decode("ascii")
+                            },
+                        }
+                        for photo in photos
+                    ]
+                    content.append({"type": "text", "text": message["content"]})
+                    image_messages.append({**message, "content": content})
+                else:
+                    image_messages.append(message)
+            body = request(image_messages, final)
             reply = await self._call(
                 context.turn,
                 client,
                 url,
                 headers,
                 model,
-                messages,
+                image_messages,
                 body,
                 final,
                 can_switch_tokens=token_field == "max_tokens" and number < MAX_CALLS,
@@ -384,6 +405,12 @@ class OwnKeyConnection:
             error, usage = data.get("error"), data.get("usage")
             if not response.is_success or error:
                 code = response_error(status, error)
+                if (
+                    status in (400, 415, 422)
+                    and any(isinstance(message.get("content"), list) for message in messages)
+                    and rejects_photos(error if error is not None else response.text)
+                ):
+                    code = "photos_unsupported"
                 token_error = error if error is not None else {"message": response.text}
                 if status == 400 and can_switch_tokens and rejects_max_tokens(token_error):
                     return None

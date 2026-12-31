@@ -1,11 +1,13 @@
 import time
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from threading import Event
 from uuid import uuid4
 
 import pytest
 from chat_app import SILENT_MESSAGE
 from conftest import HANG_CEILING
+from PIL import Image
 from test_journeys import add_piece, new_account, request
 
 CHATS = "/api/v1/chats"
@@ -177,7 +179,38 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             },
         )
         chat_request(owner, "POST", CHATS, 201, json={"id": own_id})
-        _, _, own_turn = send(f"what do I wear on {day}?", f"{CHATS}/{own_id}")
+        image = BytesIO()
+        Image.new("RGB", (20, 30), "blue").save(image, "JPEG")
+        own_message = {"client_message_id": str(uuid4()), "message": f"what do I wear on {day}?"}
+        own_path = f"{CHATS}/{own_id}/messages"
+        chat_request(
+            owner,
+            "POST",
+            own_path,
+            422,
+            data=own_message,
+            files={"photos": ("invalid.jpg", b"not a picture", "image/jpeg")},
+        )
+        assert chat_request(owner, "GET", f"{CHATS}/{own_id}/events")["events"] == []
+        own_turn = chat_request(
+            owner,
+            "POST",
+            own_path,
+            202,
+            data=own_message,
+            files={"photos": ("jacket.jpg", image.getvalue(), "image/jpeg")},
+        )
+        assert (
+            chat_request(
+                owner,
+                "POST",
+                own_path,
+                202,
+                data=own_message,
+                files={"photos": ("jacket.jpg", image.getvalue(), "image/jpeg")},
+            )
+            == own_turn
+        )
         own_events_path = f"{CHATS}/{own_id}/events"
         page = wait_for_page(
             owner,
@@ -188,6 +221,13 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             ),
         )
         assert finished(page, own_turn["turn_id"])
+        photo_ids = page["events"][0]["payload"]["photo_ids"]
+        assert len(photo_ids) == 1
+        photo_path = f"{CHATS}/{own_id}/photos/{photo_ids[0]}"
+        photo_response = owner.get(photo_path)
+        assert photo_response.status_code == 200
+        assert photo_response.headers["Cache-Control"] == "private, no-store"
+        assert other.get(photo_path).status_code == 404
         assert [event["kind"] for event in page["events"]] == [
             "user_message",
             "tool_call",
@@ -248,5 +288,7 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             > datetime.fromisoformat(first_summary["last_message_at"])
         )
         assert all(row["last_message_at"] is None for row in summaries[2:])
+        chat_request(owner, "DELETE", f"{CHATS}/{own_id}", 204)
+        assert owner.get(photo_path).status_code == 404
         chat_request(owner, "DELETE", chat, 204)
         chat_request(owner, "GET", chat, 404)

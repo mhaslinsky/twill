@@ -13,9 +13,24 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.models.chat import (
+    Chat,
+    ChatEvent,
+    ChatPhoto,
+    ChatTurn,
+    ConnectionKind,
+    EventKind,
+    TurnStatus,
+)
 from app.models.chat_connection import ChatConnection
-from app.services.chat_connection import ErrorCode, History, SavedConversation, SavedTurn
+from app.services.chat_connection import (
+    ErrorCode,
+    History,
+    SavedConversation,
+    SavedTurn,
+    selected_history,
+)
+from app.services.chat_photos import MAX_PHOTOS
 from app.services.chat_tools import OutfitOffer
 from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
@@ -282,7 +297,12 @@ class ChatStore:
             await db.delete(chat)
 
     async def accept(
-        self, user_id: UUID, chat_id: UUID, client_message_id: UUID, message: str
+        self,
+        user_id: UUID,
+        chat_id: UUID,
+        client_message_id: UUID,
+        message: str,
+        photos: tuple[bytes, ...] = (),
     ) -> tuple[TurnRef, bool]:
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
@@ -302,11 +322,17 @@ class ChatStore:
                 if message != previous:
                     raise HTTPException(409, "Message ID already used with different text")
                 return TurnRef(chat_id, turn_id), False
+            if photos and chat.connection_kind != ConnectionKind.OWN_KEY:
+                raise HTTPException(422, "Photos need your own key")
             try:
                 message_bytes = len(message.encode("utf-8"))
             except UnicodeEncodeError:
                 raise HTTPException(422, "Invalid chat message") from None
-            if not message.strip() or "\x00" in message or message_bytes > MAX_EVENT_BYTES:
+            if (
+                (not message.strip() and not photos)
+                or "\x00" in message
+                or message_bytes > MAX_EVENT_BYTES
+            ):
                 raise HTTPException(422, "Invalid chat message")
             if await self._settle_stale(db, chat, stops) is not None:
                 raise HTTPException(409, "Chat has an active turn")
@@ -326,8 +352,25 @@ class ChatStore:
             )
             db.add(turn)
             await db.flush()
-            record(db, turn, EventKind.USER_MESSAGE, text=message)
+            photo_ids = []
+            for position, data in enumerate(photos):
+                photo_id = uuid4()
+                photo_ids.append(str(photo_id))
+                db.add(ChatPhoto(id=photo_id, turn_id=turn.id, position=position, data=data))
+            record(db, turn, EventKind.USER_MESSAGE, text=message, photo_ids=photo_ids)
         return TurnRef(chat_id, turn.id), True
+
+    async def photo(self, user_id: UUID, chat_id: UUID, photo_id: UUID) -> bytes:
+        async with self.sessions() as db:
+            data = await db.scalar(
+                select(ChatPhoto.data)
+                .join(ChatTurn, ChatTurn.id == ChatPhoto.turn_id)
+                .join(Chat, Chat.id == ChatTurn.chat_id)
+                .where(Chat.user_id == user_id, Chat.client_id == chat_id, ChatPhoto.id == photo_id)
+            )
+            if data is None:
+                raise HTTPException(404, "Photo not found")
+            return data
 
     async def poll(
         self, user_id: UUID, chat_id: UUID, after: int = 0, *, limit: int | None = None
@@ -370,7 +413,7 @@ class ChatStore:
             turn.status, turn.run_id = TurnStatus.RUNNING, run_id
             turn.started_at = turn.heartbeat_at = datetime.now(UTC)
             rows = await db.execute(
-                select(ChatEvent.kind, ChatEvent.payload)
+                select(ChatEvent.id, ChatEvent.turn_id, ChatEvent.kind, ChatEvent.payload)
                 .join(ChatTurn)
                 .where(
                     ChatTurn.chat_id == ref.chat_id,
@@ -388,7 +431,8 @@ class ChatStore:
                 .order_by(ChatEvent.id)
             )
             history: History = []
-            for kind, payload in rows:
+            photo_messages = []
+            for event_id, turn_id, kind, payload in rows:
                 if kind == EventKind.CARD:
                     card = payload.get("card")
                     if (
@@ -434,12 +478,48 @@ class ChatStore:
                 else:
                     text = payload["text"]
                 if kind == EventKind.USER_MESSAGE:
+                    if payload.get("photo_ids"):
+                        photo_messages.append((event_id, turn_id, len(history)))
                     history.append(("user", text))
                 elif history[-1][0] == "assistant":
                     history[-1] = ("assistant", history[-1][1] + text)
                 else:
                     history.append(("assistant", text))
             kind, saved = stop_snapshot(chat, turn)
+            refused_after = await db.scalar(
+                select(func.max(ChatEvent.id))
+                .join(ChatTurn)
+                .where(
+                    ChatTurn.chat_id == ref.chat_id,
+                    ChatEvent.kind == EventKind.ERROR,
+                    ChatEvent.payload["code"].as_string() == "photos_unsupported",
+                )
+            )
+            retained = {index for index, _message in selected_history(history)}
+            eligible = [
+                entry
+                for entry in photo_messages
+                if (entry[1] == ref.turn_id or entry[2] in retained)
+                and (refused_after is None or entry[0] > refused_after)
+            ]
+            current = [entry for entry in eligible if entry[1] == ref.turn_id]
+            earlier = [entry for entry in eligible if entry[1] != ref.turn_id]
+            candidates = current + earlier[-1:]
+            remaining = MAX_PHOTOS
+            for _event_id, photo_turn, history_index in candidates:
+                data = list(
+                    await db.scalars(
+                        select(ChatPhoto.data)
+                        .where(ChatPhoto.turn_id == photo_turn)
+                        .order_by(ChatPhoto.position)
+                        .limit(remaining)
+                    )
+                )
+                if data:
+                    saved.photos[history_index] = data
+                    remaining -= len(data)
+                if not remaining:
+                    break
             return kind, saved, history
 
     async def heartbeat(self, ref: TurnRef, run_id: UUID | None) -> bool | None:

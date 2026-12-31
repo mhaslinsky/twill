@@ -124,7 +124,9 @@ class ChatConnectionMiddleware:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                headers = MutableHeaders(scope=message)
+                if headers.get("Cache-Control") != "private, no-store":
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         if not get_settings().chat_enabled:

@@ -117,12 +117,14 @@ class ImageService:
         unique_id = uuid.uuid4().hex[:8]
         return f"{timestamp}_{unique_id}{extension}"
 
-    def _convert_heic(self, image_data: bytes) -> Image.Image:
+    @staticmethod
+    def _convert_heic(image_data: bytes) -> Image.Image:
         """Convert HEIC/HEIF to PIL Image."""
         register_heif_opener()
         return Image.open(BytesIO(image_data))
 
-    def _open_bounded(self, image_data: bytes, ext: str) -> Image.Image:
+    @staticmethod
+    def _open_bounded(image_data: bytes, ext: str) -> Image.Image:
         """Open an upload without ever allocating a full-resolution buffer for it.
 
         Image.open parses only the header, and draft() picks a JPEG DCT scaling
@@ -132,7 +134,7 @@ class ImageService:
         ceiling is checked on the post-draft size.
         """
         if ext in (".heic", ".heif"):
-            image = self._convert_heic(image_data)
+            image = ImageService._convert_heic(image_data)
         else:
             image = Image.open(BytesIO(image_data))
 
