@@ -10,13 +10,15 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
+from app.config import get_settings
 from app.database import get_db
 from app.main import app
+from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
-from app.models.outfit_record import OutfitIdMap, OutfitSuggestion
+from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
 from app.models.user import User
 from app.services.learning_service import LearningService
 from app.services.suggestion_service import SuggestionService
@@ -157,6 +159,66 @@ async def planned(api, outfit, day) -> dict:
     response = await plan(api, outfit, day)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def test_planning_a_chat_card_twice_keeps_one_plan_and_preserves_saved_pieces(
+    api, db_session, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    closet["shirt"].name = "Blue shirt"
+    await db_session.commit()
+    day = get_user_today(test_user) + timedelta(days=1)
+    existing = await make_outfit(db_session, test_user, closet, ["shirt", "jeans", "socks"])
+    chat = Chat(user_id=test_user.id, client_id=uuid4(), connection_kind=ConnectionKind.SCRIPTED)
+    db_session.add(chat)
+    await db_session.flush()
+    turn = ChatTurn(chat_id=chat.id, client_message_id=uuid4(), status=TurnStatus.FINISHED)
+    db_session.add(turn)
+    await db_session.flush()
+    event = ChatEvent(
+        turn_id=turn.id,
+        kind=EventKind.CARD,
+        payload={
+            "card": {
+                "version": 1,
+                "kind": "outfit",
+                "day": day.isoformat(),
+                "name": "A look",
+                "reason": "For today",
+                "piece_ids": [str(closet[name].id) for name in ("shirt", "jeans")],
+            }
+        },
+    )
+    db_session.add(event)
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event.id}/plan"
+    first, second = await asyncio.gather(api.post(path), api.post(path))
+    retry = await api.post(path)
+    assert first.status_code == second.status_code == retry.status_code == 201
+    assert first.json()["id"] == second.json()["id"] == retry.json()["id"]
+    rows = await rows_for(db_session, test_user.id, day)
+    assert len(rows) == 1
+    assert {entry["item_id"] for entry in next(iter(rows.values())).proposed_items} == {
+        str(closet[name].id) for name in ("shirt", "jeans")
+    }
+    links = await db_session.scalars(
+        select(OutfitItem.item_id).where(OutfitItem.outfit_id == existing.id)
+    )
+    assert set(links) == {closet[name].id for name in ("shirt", "jeans", "socks")}
+    closet["shirt"].needs_wash = True
+    await db_session.commit()
+    dirty = await api.post(path)
+    assert dirty.status_code == 409
+    assert dirty.json()["detail"] == {
+        "error_code": "OUTFIT_PIECES_IN_WASH",
+        "pieces": [closet["shirt"].name],
+    }
+    closet["shirt"].needs_wash = False
+    db_session.add(OutfitWear(user_id=test_user.id, outfit_id=existing.id, local_date=day))
+    await db_session.commit()
+    logged = await api.post(path)
+    assert logged.status_code == 409
+    assert logged.json()["detail"]["error_code"] == "DAY_LOGGED"
 
 
 async def listed(api, day) -> list[dict]:

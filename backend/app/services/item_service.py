@@ -47,6 +47,15 @@ def in_wash():
     return or_(ClothingItem.needs_wash.is_(True), ClothingItem.clean_count < ClothingItem.quantity)
 
 
+def available_for_suggestion():
+    return and_(
+        ClothingItem.status == ItemStatus.ready,
+        ClothingItem.is_archived.is_(False),
+        ClothingItem.needs_wash.is_(False),
+        owned_item(),
+    )
+
+
 @dataclass
 class ItemWearEntry:
     history: ItemHistory

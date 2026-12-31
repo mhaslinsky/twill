@@ -35,6 +35,7 @@ from app.utils.timezone import get_user_today
 # Every stored origin. "pairing" is no longer written, and old rows still hold it.
 SuggestionOrigin = Literal["scheduled", "on_demand", "pairing", "external", "inspiration", "manual"]
 OPEN_STATUSES = ("suggested", "viewed")
+PLAN_AHEAD_DAYS = 366
 
 
 def proposed_ids(suggestion: OutfitSuggestion) -> set[str]:

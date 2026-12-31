@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.outfits import (
     OutfitResponse,
@@ -17,7 +18,8 @@ from app.api.outfits import (
 from app.database import DbSession
 from app.models.considering import owned_item
 from app.models.item import ClothingItem
-from app.models.outfit_record import OutfitSuggestion, OutfitWear
+from app.models.outfit import Outfit
+from app.models.outfit_record import OutfitSuggestion, OutfitWear, ProposedItem
 from app.models.user import User
 from app.schemas.suggestion import (
     DismissRequest,
@@ -33,6 +35,7 @@ from app.services.suggested_outfit import suggested_outfits
 from app.services.suggestion_cache import clear_suggestions
 from app.services.suggestion_service import (
     OPEN_STATUSES,
+    PLAN_AHEAD_DAYS,
     SuggestionClosedError,
     SuggestionNotFoundError,
     SuggestionService,
@@ -53,7 +56,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/suggestions", tags=["Suggestions"])
 MAX_RANGE_DAYS = 366
-PLAN_AHEAD_DAYS = 366
 
 
 class SuggestionRow(SuggestionRead):
@@ -145,6 +147,39 @@ async def _range(
     return await _rows(db, user, reads, suggestions) if with_outfits else reads
 
 
+async def begin_plan(db: AsyncSession, user: User, day: Date) -> WearService:
+    today = get_user_today(user)
+    if not today <= day <= today + timedelta(days=PLAN_AHEAD_DAYS):
+        raise HTTPException(422, "Choose a day from today to a year ahead")
+    wears = WearService(db)
+    await wears.begin(user)
+    await wears.lock_day(user.id, day)
+    worn = await db.scalars(
+        select(OutfitWear.outfit_id).where(
+            OutfitWear.user_id == user.id, OutfitWear.local_date == day
+        )
+    )
+    if worn_ids := sorted(set(worn)):
+        raise map_wear_error(DayLogged(worn_ids))
+    return wears
+
+
+async def save_plan(
+    db: AsyncSession,
+    user: User,
+    wears: WearService,
+    outfit: Outfit,
+    day: Date,
+    items: list[ProposedItem],
+) -> OutfitSuggestion:
+    item_ids = [UUID(item["item_id"]) for item in items]
+    await wears._validate(user, outfit, item_ids, outfit_status=False)
+    if outfit.never_at is not None:
+        raise marked_never(outfit)
+    await ExternalOutfitService(db).refuse_never(user, item_ids)
+    return await SuggestionService(db).plan(user, outfit, day, items)
+
+
 @router.post("/plan", response_model=SuggestionRead, status_code=201)
 @wear_http()
 async def plan_outfit(
@@ -156,21 +191,9 @@ async def plan_outfit(
 
     A named suggestion lends the plan its pieces and is otherwise left alone.
     """
-    today = get_user_today(user)
-    if not today <= request.date <= today + timedelta(days=PLAN_AHEAD_DAYS):
-        raise HTTPException(422, "Choose a day from today to a year ahead")
-    wears = WearService(db)
-    await wears.begin(user)
-    await wears.lock_day(user.id, request.date)
+    wears = await begin_plan(db, user, request.date)
     outfit_id = await redirected_outfit_id(db, user.id, request.outfit_id) or request.outfit_id
     outfit = await wears._load(user.id, outfit_id)
-    worn = await db.scalars(
-        select(OutfitWear.outfit_id).where(
-            OutfitWear.user_id == user.id, OutfitWear.local_date == request.date
-        )
-    )
-    if worn_ids := sorted(set(worn)):
-        raise map_wear_error(DayLogged(worn_ids))
     service = SuggestionService(db)
     if request.suggestion_id is None:
         items = [
@@ -182,12 +205,9 @@ async def plan_outfit(
         if card is None or (card.outfit_id, card.suggested_for) != (outfit.id, request.date):
             raise SuggestionNotFoundError()
         items = card.proposed_items
-    item_ids = [UUID(item["item_id"]) for item in items]
-    await wears._validate(user, outfit, item_ids, outfit_status=False)
-    if outfit.never_at is not None:
-        raise marked_never(outfit)
-    await ExternalOutfitService(db).refuse_never(user, item_ids)
-    read = SuggestionRead.model_validate(await service.plan(user, outfit, request.date, items))
+    read = SuggestionRead.model_validate(
+        await save_plan(db, user, wears, outfit, request.date, items)
+    )
     await db.commit()
     return read
 

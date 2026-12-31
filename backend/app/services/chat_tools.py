@@ -13,21 +13,30 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.models.chat import EventKind
 from app.models.considering import owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit, OutfitItem
+from app.models.outfit_record import OutfitSuggestion
 from app.models.user import User
 from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
 from app.services.chat_connection import BoundTool, Tools
-from app.services.color_preferences import avoid_scopes
-from app.services.item_rule_service import rules_in_force
-from app.services.item_service import ItemService
+from app.services.color_preferences import avoid_colors_on, avoid_scopes
+from app.services.item_rule_service import first_clash, rules_in_force
+from app.services.item_service import ItemService, available_for_suggestion
 from app.services.outfit_references import trip_day_ids
 from app.services.preference_service import PreferenceService
-from app.services.suggestion_service import SuggestionService
+from app.services.suggestion_service import (
+    OPEN_STATUSES,
+    PLAN_AHEAD_DAYS,
+    SuggestionService,
+    proposed_ids,
+)
 from app.services.trip_service import DestinationNotFound, TripService, TripWeather
 from app.services.wear_list_service import WearListService
+from app.services.wear_service import AlreadyThis, WearService
+from app.utils.clothing import count_composition
 from app.utils.garment_vocabulary import SEASONS
 from app.utils.item_search import GROUPS
 from app.utils.piece_rules import NEVER, WITH
@@ -35,6 +44,7 @@ from app.utils.timezone import get_user_today
 
 logger = logging.getLogger(__name__)
 TOOL_TIMEOUT = 20
+MAX_CARDS_PER_TURN = 4
 MAX_RESULT_BYTES = 8 * 1024
 TEXT_LIMIT = 300
 PAGE_LIMIT = 30
@@ -99,6 +109,13 @@ class RecentWears(OffsetQuery):
 class DaySuggestions(Arguments):
     day: date | None = None
     suggestion_id: UUID | None = None
+
+
+class OutfitOffer(Arguments):
+    day: date
+    piece_ids: list[UUID] = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=300)
 
 
 class TripsQuery(Arguments):
@@ -315,6 +332,59 @@ class Lookups:
         if user is None:
             raise NotFound
         return user
+
+    async def offer_outfit(self, args: OutfitOffer) -> bool:
+        async with self.read() as db:
+            user = await self.user(db)
+            today = get_user_today(user)
+            if not today <= args.day <= today + timedelta(days=PLAN_AHEAD_DAYS):
+                return False
+            if len(args.piece_ids) != len(set(args.piece_ids)):
+                return False
+            if any(ord(char) < 32 for value in (args.name, args.reason) for char in value):
+                return False
+            items = list(
+                await db.scalars(
+                    select(ClothingItem).where(
+                        ClothingItem.id.in_(args.piece_ids),
+                        ClothingItem.user_id == self.user_id,
+                        available_for_suggestion(),
+                    )
+                )
+            )
+            if len(items) != len(args.piece_ids):
+                return False
+            composition = count_composition([(item.type, 1) for item in items])
+            if composition.base_tops + composition.full_body != 1:
+                return False
+            preferences = await PreferenceService(db).get_preferences(self.user_id)
+            if any(avoid_colors_on(item, preferences) for item in items):
+                return False
+            if await first_clash(db, self.user_id, args.piece_ids):
+                return False
+            suggestions = SuggestionService(db)
+            if await suggestions.never_outfit(self.user_id, args.piece_ids):
+                return False
+            identity = await suggestions.identity_key_for_items(
+                self.user_id, args.piece_ids, args.piece_ids[0]
+            )
+            outfit = await suggestions.find_keyed_outfit(self.user_id, identity)
+            if isinstance(
+                await WearService(db)._logged_day(user.id, args.day, outfit, args.piece_ids),
+                AlreadyThis,
+            ):
+                return False
+            answered = await db.scalars(
+                select(OutfitSuggestion).where(
+                    OutfitSuggestion.user_id == self.user_id,
+                    OutfitSuggestion.suggested_for == args.day,
+                    ~OutfitSuggestion.status.in_((*OPEN_STATUSES, "expired")),
+                )
+            )
+            return all(
+                proposed_ids(row) != {str(piece_id) for piece_id in args.piece_ids}
+                for row in answered
+            )
 
     async def pieces(self, db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, OutfitPiece]:
         if not ids:
@@ -752,6 +822,49 @@ REGISTRY = (
 )
 
 
-def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID) -> Tools:
+def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=None) -> Tools:
     lookups = Lookups(sessions, user_id)
-    return {tool.name: tool.bind(lookups) for tool in REGISTRY}
+    tools = {tool.name: tool.bind(lookups) for tool in REGISTRY}
+    offered = 0
+
+    async def offer(arguments: dict) -> dict:
+        nonlocal offered
+        try:
+            args = OutfitOffer.model_validate(arguments)
+        except ValidationError:
+            return failure("invalid_arguments")
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT):
+                accepted = offered < MAX_CARDS_PER_TURN and await lookups.offer_outfit(args)
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat offer validation failed")
+            return failure("unavailable")
+        if not accepted:
+            return {"error": "outfit_refused", "piece_ids": [str(item) for item in args.piece_ids]}
+        if emit is None:
+            return failure("unavailable")
+        await emit(
+            {
+                "kind": EventKind.CARD,
+                "card": {
+                    "version": 1,
+                    "kind": "outfit",
+                    "day": args.day.isoformat(),
+                    "name": args.name,
+                    "reason": args.reason,
+                    "piece_ids": [str(item) for item in args.piece_ids],
+                },
+            },
+            None,
+        )
+        offered += 1
+        return {
+            "data": {"shown": True, "instruction": "The card is shown. Do not list its pieces."}
+        }
+
+    tools["offer_outfit"] = BoundTool(
+        "Show a validated outfit card. The person chooses whether to plan it.", OutfitOffer, offer
+    )
+    return tools

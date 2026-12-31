@@ -52,6 +52,7 @@ from app.services.item_scorer import (
     stays_above_hot_threshold,
     temperature_band,
 )
+from app.services.item_service import available_for_suggestion
 from app.services.learning_service import LearningService, learned_weather_band, own_color_choices
 from app.services.outfit_notes import authored_note_lines, split_note_date, wearer_lines
 from app.services.outfit_read_service import identity_pieces
@@ -1531,12 +1532,7 @@ class RecommendationService:
                     ClothingItem.formality,
                     ClothingItem.tags,
                     # Read again here: a pair can be washed or archived while the model runs.
-                    and_(
-                        ClothingItem.status == ItemStatus.ready,
-                        ClothingItem.is_archived.is_(False),
-                        ClothingItem.needs_wash.is_(False),
-                        owned_item(),
-                    ).label("usable"),
+                    available_for_suggestion().label("usable"),
                 ).where(
                     ClothingItem.id.in_({*valid_ids, *ranked_ids, *spare_ids, *(sock_ids or [])})
                 )
