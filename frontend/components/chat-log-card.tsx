@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
@@ -19,7 +19,7 @@ import { LAUNDRY } from '@/lib/places';
 
 export type LogCard = { version: 1; kind: 'wear' | 'wash'; piece_ids: string[]; day?: string };
 type Result = { result: null; day_logged: boolean } | { kind: 'wash' } | {
-  kind: 'wear'; outfit_id: string; wear_id: string | null; day: string; undone?: boolean;
+  kind: 'wear'; outfit_id: string; wear_id: string | null; day: string; undone?: boolean; already_logged?: boolean;
 };
 
 export function isLogCard(value: unknown): value is LogCard {
@@ -29,13 +29,17 @@ export function isLogCard(value: unknown): value is LogCard {
     && Array.isArray(card.piece_ids) && card.piece_ids.length > 0 && card.piece_ids.every((id) => typeof id === 'string');
 }
 
-function LoggedWear({ result, onClose }: { result: Extract<Result, { kind: 'wear' }>; onClose: () => void }) {
+function LoggedWear({ id, result, onClose }: { id: number; result: Extract<Result, { kind: 'wear' }>; onClose: () => void }) {
   const translate = useTranslations('dashboard.chat');
-  const undone = useWearUndone(result.wear_id || '');
+  const client = useQueryClient();
+  const undone = useWearUndone(result.wear_id || '', 'complete');
+  useEffect(() => {
+    if (undone) void client.invalidateQueries({ queryKey: ['chat-card-result', id] });
+  }, [client, id, undone]);
   if (result.undone || undone) return <p>{translate('wearUndone')}</p>;
   return <>
     <Link href={`/dashboard/suggest?date=${result.day}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('wearLogged')}</Link>
-    {result.wear_id && <div className="[&_button]:min-h-11"><UndoSingleWear wearId={result.wear_id} outfitId={result.outfit_id} date={result.day} /></div>}
+    {result.wear_id && result.already_logged === false && <div className="[&_button]:min-h-11"><UndoSingleWear wearId={result.wear_id} outfitId={result.outfit_id} date={result.day} /></div>}
   </>;
 }
 
@@ -46,6 +50,7 @@ export function ChatLogCard({ id, card, onClose }: { id: number; card: LogCard; 
   const problem = usePlanProblem();
   const client = useQueryClient();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
+  const missing = pieces.settled && !pieces.failed && pieces.found.size !== card.piece_ids.length;
   const key = ['chat-card-result', id];
   const result = useQuery({ queryKey: key, queryFn: () => api.get<Result>(`/chats/cards/${id}/result`), meta: { toastsOwnErrors: true } });
   const [error, setError] = useState('');
@@ -80,12 +85,13 @@ export function ChatLogCard({ id, card, onClose }: { id: number; card: LogCard; 
     <h3 className="font-semibold">{translate(card.kind === 'wear' ? 'offerWear' : 'offerWash')}</h3>
     {dayLabel && <time dateTime={card.day}>{dayLabel}</time>}
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
+    {missing && <p>{translate('pieceGone')}</p>}
     {result.data && 'kind' in result.data ? result.data.kind === 'wear'
-      ? <LoggedWear result={result.data} onClose={onClose} />
+      ? <LoggedWear id={id} result={result.data} onClose={onClose} />
       : <Link href={LAUNDRY} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('washLogged')}</Link>
       : <>
         {result.data?.day_logged && <p>{translate('dayAlreadyLogged')}</p>}
-        <Button className="min-h-11 w-full" disabled={!result.data || !pieces.settled || !!pieces.failed || pending} onClick={() => void log()}>{translate(card.kind === 'wear' ? 'logWear' : 'logWash')}</Button>
+        <Button className="min-h-11 w-full" disabled={!result.data || !pieces.settled || !!pieces.failed || missing || pending} onClick={() => void log()}>{translate(card.kind === 'wear' ? 'logWear' : 'logWash')}</Button>
       </>}
     {(result.isError || pieces.failed) && <p role="alert">{translate('networkError')}</p>}
     {error && <p role="alert">{error}</p>}

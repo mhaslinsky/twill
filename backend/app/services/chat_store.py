@@ -17,6 +17,7 @@ from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind
 from app.models.chat_connection import ChatConnection
 from app.services.chat_connection import ErrorCode, History, SavedConversation, SavedTurn
 from app.services.chat_tools import OutfitOffer
+from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
 STALE_AFTER = timedelta(seconds=30)
@@ -396,8 +397,14 @@ class ChatStore:
                         and card.get("kind") in ("wear", "wash")
                     ):
                         text = "\nOffered " + str(card) + "\n"
-                        if payload.get("result"):
-                            text += "The person logged this card.\n"
+                        result = payload.get("result")
+                        if result:
+                            if result.get("wear_id") and await wear_was_undone(
+                                db, UUID(result["wear_id"])
+                            ):
+                                text += "The person logged this card and then undid it.\n"
+                            else:
+                                text += "The person logged this card.\n"
                         if history[-1][0] == "assistant":
                             history[-1] = ("assistant", history[-1][1] + text)
                         else:

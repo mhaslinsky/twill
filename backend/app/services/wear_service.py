@@ -45,6 +45,10 @@ class DayLogged:
     existing_ids: list[UUID]
 
 
+async def wear_was_undone(db: AsyncSession, wear_id: UUID) -> bool:
+    return await db.get(OutfitWear, wear_id) is None
+
+
 def map_wear_error(
     error: DayLogged | HTTPException | ItemOwnershipError | LookupError | FutureWearDateError,
     *,

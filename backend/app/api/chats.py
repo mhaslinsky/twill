@@ -20,7 +20,14 @@ from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
 from app.services.item_service import ItemService
 from app.services.studio_service import StudioService
-from app.services.wear_service import AlreadyThis, WearService, require_wear, wear_http
+from app.services.wear_service import (
+    AlreadyThis,
+    ItemOwnershipError,
+    WearService,
+    require_wear,
+    wear_http,
+    wear_was_undone,
+)
 from app.utils.auth import SessionUser
 from app.utils.timezone import get_user_today
 
@@ -254,8 +261,7 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id)
     result = event.payload.get("result")
     if result and result.get("wear_id"):
-        wear = await db.get(OutfitWear, UUID(result["wear_id"]))
-        return {**result, "undone": wear is None}
+        return {**result, "undone": await wear_was_undone(db, UUID(result["wear_id"]))}
     if result is not None:
         return result
     logged = False
@@ -281,6 +287,17 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
         service = WearService(db)
         await service.begin(user, offer.day)
         await service.lock_day(user.id, offer.day)
+        past = offer.day < get_user_today(user)
+        if not past and await db.scalar(
+            select(ClothingItem.id)
+            .where(
+                ClothingItem.id.in_(offer.piece_ids),
+                ClothingItem.user_id == user.id,
+                ClothingItem.is_archived.is_(True),
+            )
+            .limit(1)
+        ):
+            raise ItemOwnershipError("Items are unavailable")
         source = await StudioService(db).create_from_scratch(
             user,
             offer.piece_ids,
@@ -290,10 +307,17 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
             False,
             None,
             keyed=True,
-            allow_owned=True,
+            allow_owned=past,
         )
+        await service._validate(user, source, offer.piece_ids, availability=False)
         worn = await service.log_worn(
-            user, source, offer.day, offer.piece_ids, caller="wore", allow_owned=True
+            user,
+            source,
+            offer.day,
+            offer.piece_ids,
+            caller="wore",
+            allow_owned=past,
+            baseline_item_ids=offer.piece_ids,
         )
         outfit = require_wear(worn)
         result = {
@@ -301,6 +325,7 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
             "outfit_id": str(outfit.id),
             "wear_id": str(worn.wear_id) if worn.wear_id else None,
             "day": offer.day.isoformat(),
+            "already_logged": isinstance(worn, AlreadyThis),
         }
     else:
         washed = await ItemService(db).laundry_done(
@@ -308,9 +333,9 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
         )
         if set(washed) != set(offer.piece_ids):
             unavailable = set(offer.piece_ids) - set(washed)
-            names = list(
+            items = list(
                 await db.scalars(
-                    select(ClothingItem.name).where(
+                    select(ClothingItem).where(
                         ClothingItem.id.in_(unavailable), ClothingItem.user_id == user.id
                     )
                 )
@@ -319,7 +344,7 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
                 409,
                 detail={
                     "error_code": "NOTHING_TO_WASH",
-                    "pieces": [name for name in names if name],
+                    "pieces": [item.name or item.type for item in items],
                 },
             )
         result = {"kind": "wash", "piece_ids": [str(item_id) for item_id in washed]}

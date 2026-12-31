@@ -20,6 +20,7 @@ from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
 from app.models.user import User
+from app.services.chat_store import ChatStore
 from app.services.learning_service import LearningService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
@@ -233,9 +234,15 @@ async def log_card(db, user, kind, piece_ids, day=None):
     chat = Chat(user_id=user.id, client_id=uuid4(), connection_kind=ConnectionKind.SCRIPTED)
     db.add(chat)
     await db.flush()
-    turn = ChatTurn(chat_id=chat.id, client_message_id=uuid4(), status=TurnStatus.FINISHED)
+    turn = ChatTurn(
+        chat_id=chat.id,
+        client_message_id=uuid4(),
+        status=TurnStatus.FINISHED,
+        finished_at=datetime.now(UTC),
+    )
     db.add(turn)
     await db.flush()
+    db.add(ChatEvent(turn_id=turn.id, kind=EventKind.USER_MESSAGE, payload={"text": "Log this"}))
     card = {"version": 1, "kind": kind, "piece_ids": [str(item_id) for item_id in piece_ids]}
     if day is not None:
         card["day"] = day.isoformat()
@@ -246,10 +253,11 @@ async def log_card(db, user, kind, piece_ids, day=None):
 
 
 async def test_wear_chat_card_logs_once_after_concurrent_taps_and_undo(
-    api, db_session, test_user, closet, monkeypatch
+    api, db_session, session_maker, test_user, closet, monkeypatch
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     day = get_user_today(test_user) - timedelta(days=1)
+    existing = await make_outfit(db_session, test_user, closet, ["shirt", "jeans", "socks"])
     closet["shirt"].is_archived = True
     closet["shirt"].status = ItemStatus.archived
     closet["jeans"].needs_wash = True
@@ -260,11 +268,56 @@ async def test_wear_chat_card_logs_once_after_concurrent_taps_and_undo(
     first, second = await asyncio.gather(api.post(path), api.post(path))
     assert first.status_code == second.status_code == 200
     assert first.json() == second.json()
+    assert first.json()["already_logged"] is False
+    assert first.json()["outfit_id"] == str(existing.id)
     wear_id = first.json()["wear_id"]
+    wear_row = await db_session.get(OutfitWear, UUID(wear_id))
+    assert wear_row.worn_with_modifications is False
+    another_event = await log_card(
+        db_session, test_user, "wear", [closet["shirt"].id, closet["jeans"].id], day
+    )
+    already = await api.post(f"/api/v1/chats/cards/{another_event}/log")
+    assert already.status_code == 200, already.text
+    assert already.json()["already_logged"] is True
+    other_day = day - timedelta(days=1)
+    screen_outfit = await make_outfit(db_session, test_user, closet, ["jeans"])
+    screen_wear = await api.post(
+        f"/api/v1/outfits/{screen_outfit.id}/wore", json={"date": other_day.isoformat()}
+    )
+    assert screen_wear.status_code == 200, screen_wear.text
+    screen_event = await log_card(db_session, test_user, "wear", [closet["jeans"].id], other_day)
+    same_wear = await api.post(f"/api/v1/chats/cards/{screen_event}/log")
+    assert same_wear.status_code == 200, same_wear.text
+    assert same_wear.json()["already_logged"] is True
+    assert same_wear.json()["wear_id"] == screen_wear.json()["wear_id"]
+    await make_outfit(
+        db_session, test_user, closet, ["sweater", "boots"], status=OutfitStatus.rejected
+    )
+    rejected_event = await log_card(
+        db_session,
+        test_user,
+        "wear",
+        [closet["sweater"].id, closet["boots"].id],
+        other_day - timedelta(days=1),
+    )
+    rejected = await api.post(f"/api/v1/chats/cards/{rejected_event}/log")
+    assert rejected.status_code == 422
+    today_event = await log_card(
+        db_session, test_user, "wear", [closet["shirt"].id], get_user_today(test_user)
+    )
+    refused_today = await api.post(f"/api/v1/chats/cards/{today_event}/log")
+    assert refused_today.status_code == 403
     undone = await api.post(f"/api/v1/wears/{wear_id}/undo", json={})
     assert undone.status_code == 200, undone.text
     reloaded = await api.get(f"/api/v1/chats/cards/{event_id}/result")
     assert reloaded.json()["undone"] is True
+    chat_id = await db_session.scalar(
+        select(ChatTurn.chat_id).join(ChatEvent).where(ChatEvent.id == event_id)
+    )
+    store = ChatStore(session_maker)
+    ref, _created = await store.accept(test_user.id, chat_id, uuid4(), "Offer it again")
+    _kind, _saved, history = await store.claim(ref, uuid4())
+    assert "The person logged this card and then undid it." in history[1][1]
     retry = await api.post(path)
     assert retry.status_code == 200
     assert retry.json()["wear_id"] == wear_id
@@ -282,7 +335,14 @@ async def test_wash_chat_card_logs_once_after_concurrent_taps_and_another_wear(
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     shirt = closet["shirt"]
     shirt.needs_wash = True
+    closet["jeans"].name = None
     await db_session.commit()
+    mixed = await log_card(db_session, test_user, "wash", [shirt.id, closet["jeans"].id])
+    refused = await api.post(f"/api/v1/chats/cards/{mixed}/log")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["pieces"] == [closet["jeans"].type]
+    await db_session.refresh(shirt)
+    assert shirt.needs_wash
     event_id = await log_card(db_session, test_user, "wash", [shirt.id])
     path = f"/api/v1/chats/cards/{event_id}/log"
     first, second = await asyncio.gather(api.post(path), api.post(path))
