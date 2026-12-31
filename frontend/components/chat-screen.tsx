@@ -91,6 +91,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     if (!chatId) return;
     let stopped = false;
     let loading = false;
+    let visibleAgain = false;
     let cursor = 0;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -107,17 +108,24 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         setLatest(page.latest_turn);
         setError(false);
         if (page.has_more || (page.latest_turn && ACTIVE.includes(page.latest_turn.status))) {
-          timer = setTimeout(poll, page.has_more ? 0 : document.hidden ? 5000 : 1000);
+          timer = setTimeout(poll, document.hidden ? 5000 : page.has_more ? 0 : 1000);
         }
       } catch {
         if (!stopped) {
           setError(true);
           timer = setTimeout(poll, document.hidden ? 5000 : 1000);
         }
-      } finally { loading = false; }
+      } finally {
+        loading = false;
+        if (visibleAgain && !stopped) { visibleAgain = false; clearTimeout(timer); void poll(); }
+      }
     };
     const visible = () => {
-      if (!document.hidden) { clearTimeout(timer); void poll(); }
+      if (!document.hidden) {
+        clearTimeout(timer);
+        if (loading) visibleAgain = true;
+        else void poll();
+      }
     };
     document.addEventListener('visibilitychange', visible);
     void poll();
