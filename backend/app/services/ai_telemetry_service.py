@@ -18,6 +18,7 @@ import httpx
 
 from app.database import async_session_maker
 from app.models.ai_call import AICall
+from app.services.chat_connection import ProviderErrorCode
 from app.services.pinned_ai import PinnedClient
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,52 @@ def _enqueue(record: dict[str, Any]) -> None:
         return
     _pending.add(task)
     task.add_done_callback(_pending.discard)
+
+
+def record_own_key_call(
+    *,
+    user_id: UUID,
+    turn_id: UUID,
+    model: str,
+    created_at: datetime,
+    request: bytes,
+    messages: list[dict],
+    latency_ms: float,
+    http_status: int | None,
+    error_code: ProviderErrorCode | Literal["cancelled", "limit_exceeded"] | None,
+    usage: object,
+) -> None:
+    counts = {}
+    cost = None
+    if isinstance(usage, dict):
+        for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = usage.get(name)
+            if type(value) is int and 0 <= value < 2**63:
+                counts[name] = value
+        value = usage.get("cost")
+        if isinstance(value, (str, int, float)) and len(str(value)) <= 40:
+            reported = _reported_cost(value)
+            if reported is not None and 0 <= reported <= 1_000_000:
+                cost = reported.quantize(Decimal("0.000000000001"))
+    _enqueue(
+        {
+            "id": uuid4(),
+            "created_at": created_at,
+            "user_id": user_id,
+            "feature": "chat",
+            "resource_type": "chat_turn",
+            "resource_id": turn_id,
+            "provider": "own_key",
+            "requested_model": model,
+            **_request_metadata({"messages": messages}, request),
+            "latency_ms": latency_ms,
+            "http_status": http_status,
+            "outcome": "error" if error_code else "success",
+            "error_kind": error_code,
+            "usage": counts or None,
+            "reported_cost": cost,
+        }
+    )
 
 
 async def record_ai_call(

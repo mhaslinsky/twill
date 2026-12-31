@@ -178,13 +178,15 @@ class WeatherService:
                 )
                 response.raise_for_status()
                 data = response.json()
-            except httpx.HTTPError as e:
-                logger.error(f"Geocoding error for {query!r}: {e}")
-                raise GeocodingServiceError(f"Failed to geocode location {query!r}: {e}") from None
-            except ValueError as e:
-                logger.error(f"Geocoding returned invalid JSON for {query!r}: {e}")
+            except httpx.HTTPError as error:
+                error_type = type(error).__name__
+                logger.error("Geocoding failed: %s", error_type)
+                raise GeocodingServiceError(f"Failed to geocode location: {error_type}") from None
+            except ValueError as error:
+                error_type = type(error).__name__
+                logger.error("Geocoding returned invalid JSON: %s", error_type)
                 raise GeocodingServiceError(
-                    f"Failed to decode geocoding response for location {query!r}: {e}"
+                    f"Failed to decode geocoding response: {error_type}"
                 ) from None
 
         if not data or not isinstance(data, list):

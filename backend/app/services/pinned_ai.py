@@ -158,6 +158,7 @@ class PinnedClient:
         json: dict[str, Any] | None = None,
         content: str | bytes | None = None,
         read_body: bool = True,
+        max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> httpx.Response:
         response, _ = await self._request(
             "POST",
@@ -166,6 +167,7 @@ class PinnedClient:
             json=json,
             content=content,
             read_body=read_body,
+            max_reply_bytes=max_reply_bytes,
         )
         return response
 
@@ -180,6 +182,7 @@ class PinnedClient:
         address_ip: str | None = None,
         read_body: bool = True,
         read_error_body: bool = True,
+        max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
@@ -221,7 +224,7 @@ class PinnedClient:
                             if encoding.lower() != "identity":
                                 raise InvalidPinnedReply("Unsupported reply encoding")
                             async for chunk in response.aiter_raw():
-                                if len(body) + len(chunk) > MAX_REPLY_BYTES:
+                                if len(body) + len(chunk) > max_reply_bytes:
                                     raise InvalidPinnedReply("Reply is too large")
                                 body.extend(chunk)
                         response.request.url = url
