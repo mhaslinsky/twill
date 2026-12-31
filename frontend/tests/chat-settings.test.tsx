@@ -75,6 +75,7 @@ it('clears the key after saving and never fills it from the saved connection', a
   expect(screen.queryByText('modelMissing')).not.toBeInTheDocument();
   await act(async () => { rejectTest(new Error('failed')); });
   expect(await screen.findByText('errors.test')).toBeInTheDocument();
+  expect(screen.queryByText('autosave.error')).not.toBeInTheDocument();
   expect(screen.queryByText('results.key_works')).not.toBeInTheDocument();
 });
 

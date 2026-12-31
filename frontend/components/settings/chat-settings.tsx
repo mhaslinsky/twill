@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils';
 type TestStatus = 'address_works_key_not_checked' | 'key_works' | 'key_rejected' | 'address_not_allowed' | 'connection_failed' | 'invalid_models' | 'timeout' | 'no_key' | 'enter_key_again';
 type KeyStatus = 'saved' | 'no_key' | 'enter_key_again';
 type ErrorMessage = 'load' | 'save' | 'test' | 'remove' | 'invalid_address' | 'invalid_model' | 'invalid_key' | 'key_storage_unavailable' | 'connection_changed';
+type ErrorAction = 'load' | 'save' | 'test' | 'remove';
+type FormError = { action: ErrorAction; message: ErrorMessage };
 interface Connection {
   kind: 'own_key' | 'harborwall';
   address: string;
@@ -45,16 +47,16 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
   const [key, setKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<'save' | 'test' | 'remove' | null>(null);
-  const [error, setError] = useState<ErrorMessage | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
   const busy = pending !== null;
   const unsaved = address !== (connection?.address ?? '') || model !== (connection?.model ?? '') || key !== '';
   const saving = pending === 'save' || pending === 'remove';
-  const failed = error !== null;
+  const failed = error?.action === 'save' || error?.action === 'remove';
   const current = connection !== null && address === connection.address && model === connection.model && key === '';
 
   useEffect(() => { onSaves?.({ busy: saving, failed, unsaved }); }, [onSaves, saving, failed, unsaved]);
 
-  const load = async (notice: 'connection_changed' | null = null) => {
+  const load = async (notice: FormError | null = null) => {
     setLoading(true);
     setError(notice);
     try {
@@ -64,7 +66,7 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
       setAddress(own?.address ?? '');
       setModel(own?.model ?? '');
     } catch {
-      setError('load');
+      setError({ action: notice?.action ?? 'load', message: 'load' });
     } finally {
       setLoading(false);
     }
@@ -72,10 +74,10 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
 
   useEffect(() => { void load(); }, []);
 
-  const reportError = async (failure: unknown, fallback: ErrorMessage) => {
-    const message = actionError(failure, fallback);
-    setError(message);
-    if (message === 'connection_changed') await load(message);
+  const reportError = async (failure: unknown, action: Exclude<ErrorAction, 'load'>) => {
+    const notice = { action, message: actionError(failure, action) };
+    setError(notice);
+    if (notice.message === 'connection_changed') await load(notice);
   };
 
   const save = async () => {
@@ -129,7 +131,7 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
 
   return (
     <SettingsPart title={t('title')}>
-      {loading ? <p className="py-3 text-sm">{t('loading')}</p> : error === 'load' ? (
+      {loading ? <p className="py-3 text-sm">{t('loading')}</p> : error?.message === 'load' ? (
         <button type="button" className={WORD_BUTTON} onClick={() => void load()}>{t('retry')}</button>
       ) : (
         <>
@@ -153,7 +155,7 @@ export function ChatSettings({ onSaves }: { onSaves?: (saves: Saves) => void }) 
           {current && connection.key_status !== 'enter_key_again' && connection.model_missing && <p role="status" className="pt-2 text-sm">{t('modelMissing')}</p>}
         </>
       )}
-      {error && <p role="alert" className="pt-2 text-sm text-danger">{t(`errors.${error}`)}</p>}
+      {error && <p role="alert" className="pt-2 text-sm text-danger">{t(`errors.${error.message}`)}</p>}
     </SettingsPart>
   );
 }
