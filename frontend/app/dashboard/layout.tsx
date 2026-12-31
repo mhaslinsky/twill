@@ -14,6 +14,7 @@ import { RatingProvider } from '@/components/outfits/rating-provider';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { useDropHandedOnWear } from '@/lib/hooks/use-logged-wear';
 import { PictureFollower } from '@/components/picture-follower';
+import { Chat } from '@/components/chat';
 
 export default function DashboardLayout({
   children,
@@ -68,6 +69,7 @@ export default function DashboardLayout({
         <OfflineIndicator />
         <UploadQueueIndicator />
         <ImageLightbox />
+        <Chat />
       </div>
     </LightboxProvider>
     </PictureFollower>
