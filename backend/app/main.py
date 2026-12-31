@@ -9,11 +9,16 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from app import database
 from app.api.router import api_router
 from app.config import Settings, get_settings
 from app.database import engine
 from app.logging_config import configure_logging
+from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
+from app.services.chat_connection import ChatConnection, ScriptedConnection
+from app.services.chat_runner import ChatRunner
+from app.services.chat_store import ChatStore
 from app.utils.public_origin import PublicHostMiddleware
 
 settings = get_settings()
@@ -27,9 +32,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if warning:
         logger.error("Configuration: %s", warning)
     logger.info("Auth mode: %s", settings.get_auth_mode())
-    yield
-    await drain_recordings()
-    await engine.dispose()
+    runner = None
+    if settings.chat_enabled:
+        connections: dict[ConnectionKind, ChatConnection] = {}
+        if settings.chat_scripted_test:
+            connections[ConnectionKind.SCRIPTED] = ScriptedConnection(
+                enabled=True, events=({"kind": EventKind.TEXT, "text": "Scripted reply"},)
+            )
+        runner = ChatRunner(ChatStore(database.async_session_maker), connections)
+        await runner.start()
+    app.state.chat_runner = runner
+    try:
+        yield
+    finally:
+        try:
+            if runner is not None:
+                await runner.close()
+        finally:
+            try:
+                await drain_recordings()
+            finally:
+                await engine.dispose()
 
 
 def docs_urls(settings: Settings) -> dict[str, str | None]:
