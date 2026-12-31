@@ -825,8 +825,12 @@ class PreviewService:
                 if request_id:
                     await self.db.execute(
                         update(PreviewRequest)
-                        .where(PreviewRequest.id == request_id)
-                        .values(status="succeeded")
+                        .where(
+                            PreviewRequest.id == request_id,
+                            PreviewRequest.user_id == user_id,
+                            PreviewRequest.status == "running",
+                        )
+                        .values(status="ready")
                     )
                 await self.db.commit()
                 return result
@@ -1083,8 +1087,12 @@ class PreviewService:
             if request_id:
                 await self.db.execute(
                     update(PreviewRequest)
-                    .where(PreviewRequest.id == request_id)
-                    .values(status="succeeded")
+                    .where(
+                        PreviewRequest.id == request_id,
+                        PreviewRequest.user_id == user_id,
+                        PreviewRequest.status == "running",
+                    )
+                    .values(status="ready")
                 )
             await self.db.commit()
         except BaseException as error:

@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "圖片已完成", "open": "開啟", "failed": "圖片產生失敗", "tryAgain": "重試", "followFailed": "無法追蹤圖片狀態" },
+  "pictureReady": { "ready": "圖片已完成", "open": "開啟", "failed": "圖片產生失敗", "tryAgain": "重試", "followFailed": "無法追蹤圖片狀態", "notStarted": "圖片未開始產生" },
   "bulkActions": {
     "deleteError": "刪除穿搭失敗",
     "deletePartialFailed": "刪除 {count, plural, one {# 套穿搭} other {# 套穿搭}} 失敗",

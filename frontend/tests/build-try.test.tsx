@@ -68,7 +68,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
         if (url.startsWith('/items/')) return every().find((item) => `/items/${item.id}` === url);
         server.calls.push(`GET ${url}`);
         const record = recordOf(url)!;
-        if (url.includes('/preview/requests/')) return { status: record.drawing ? 'running' : record.picture ? 'succeeded' : 'failed', outfit_id: record.id };
+        if (url.includes('/preview/requests/')) return { status: record.drawing ? 'running' : record.picture ? 'ready' : 'failed', outfit_id: record.id };
         checkPieces(record, new URLSearchParams(url.split('?')[1]).getAll('item_ids'));
         if (!record.picture) throw new real.ApiError('none', 404, { detail: record.drawing ? { code: 'NO_PREVIEW', drawing: true } : 'NO_PREVIEW' });
         return record.picture;

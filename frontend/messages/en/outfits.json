@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "Picture ready", "open": "Open", "failed": "The picture failed", "tryAgain": "Try again", "followFailed": "Couldn't follow this picture" },
+  "pictureReady": { "ready": "Picture ready", "open": "Open", "failed": "The picture failed", "tryAgain": "Try again", "followFailed": "Couldn't follow this picture", "notStarted": "The picture didn't start" },
   "bulkActions": {
     "deleteError": "Failed to delete outfits",
     "deletePartialFailed": "Failed to delete {count, plural, one {# outfit} other {# outfits}}",

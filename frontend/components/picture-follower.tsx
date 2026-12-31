@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { PREVIEW_POLL_INTERVAL } from '@/lib/preview-timing';
@@ -19,6 +19,7 @@ interface DrawingRequest {
 }
 
 type PictureView = { createdAt: string | null; failed: boolean };
+type PictureOutcome = 'ready' | 'failed' | 'refused' | 'notStarted';
 interface Follower {
   requests: DrawingRequest[];
   start: (outfitId: string, pieces: string[], previousCreatedAt: string | null) => string;
@@ -28,6 +29,7 @@ interface Follower {
 const Context = createContext<Follower | null>(null);
 // The server owns CLAIM_LIFETIME in preview_service.py.
 const CLAIM_LIFETIME = 15 * 60 * 1000;
+const NOT_STARTED_AFTER = 60 * 1000;
 const storageKey = (accountId: string) => `picture_requests_v1:${accountId}`;
 const UPDATE_EVENT = 'picture-request-update';
 const appHidden = () => document.visibilityState === 'hidden';
@@ -47,7 +49,7 @@ function stored(accountId: string): DrawingRequest[] {
 
 export function PictureFollower({ accountId, children }: { accountId: string; children: React.ReactNode }) {
   const [requests, setRequests] = useState(() => stored(accountId));
-  const [completed, setCompleted] = useState<{ request: DrawingRequest; status: 'succeeded' | 'failed' }[]>([]);
+  const [completed, setCompleted] = useState<{ request: DrawingRequest; status: PictureOutcome }[]>([]);
   const current = useRef(requests);
   const visible = useRef(new Map<string, Map<symbol, () => PictureView>>());
   const checking = useRef(new Set<string>());
@@ -55,6 +57,7 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
   const client = useQueryClient();
   const router = useRouter();
   const t = useTranslations('outfits.pictureReady');
+  const previewText = useTranslations('outfits.preview');
   const save = useCallback((next: DrawingRequest[]) => {
     current.current = next;
     setRequests(next);
@@ -75,25 +78,37 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
 
   useEffect(() => {
     let mounted = true;
+    const finish = async (request: DrawingRequest, status: PictureOutcome, outfitId: string) => {
+      await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(request.outfitId) });
+      if (outfitId !== request.outfitId) await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(outfitId) });
+      invalidateOutfitCaches(client, outfitId);
+      if (!mounted || appHidden() || !current.current.some((entry) => entry.id === request.id)) return;
+      queued.current.add(request.id);
+      setCompleted((previous) => [...previous, { request: { ...request, outfitId }, status }]);
+    };
+    const stopFollowing = (request: DrawingRequest) => {
+      save(current.current.filter((entry) => entry.id !== request.id));
+      toast.error(t('followFailed'));
+    };
     const poll = () => {
       if (appHidden()) return;
       for (const request of current.current) {
-        if (Date.now() - request.startedAt >= CLAIM_LIFETIME) {
-          save(current.current.filter((entry) => entry.id !== request.id));
-          continue;
-        }
         if (checking.current.has(request.id) || queued.current.has(request.id)) continue;
         checking.current.add(request.id);
-        void api.get<{ status: 'running' | 'succeeded' | 'failed'; outfit_id: string }>(`/outfits/${request.outfitId}/preview/requests/${request.id}`)
+        void api.get<{ status: 'running' | 'ready' | 'failed' | 'refused'; outfit_id: string }>(`/outfits/${request.outfitId}/preview/requests/${request.id}`)
           .then(async ({ status, outfit_id: outfitId }) => {
-            if (!mounted || appHidden() || typeof outfitId !== 'string' || !outfitId || (status !== 'succeeded' && status !== 'failed') || !current.current.some((entry) => entry.id === request.id)) return;
-            await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(request.outfitId) });
-            if (outfitId !== request.outfitId) await client.invalidateQueries({ queryKey: queryKeys.outfitPreview(outfitId) });
-            invalidateOutfitCaches(client, outfitId);
             if (!mounted || appHidden() || !current.current.some((entry) => entry.id === request.id)) return;
-            queued.current.add(request.id);
-            setCompleted((previous) => [...previous, { request: { ...request, outfitId }, status }]);
-          }).catch(() => { /* A later read can recover after a lost connection. */ })
+            if (typeof outfitId === 'string' && outfitId && (status === 'ready' || status === 'failed' || status === 'refused')) await finish(request, status, outfitId);
+            else if (Date.now() - request.startedAt >= CLAIM_LIFETIME) stopFollowing(request);
+          }).catch(async (error: unknown) => {
+            if (!mounted || appHidden() || !current.current.some((entry) => entry.id === request.id)) return;
+            const detail = error instanceof ApiError && error.data && typeof error.data === 'object' ? (error.data as { detail?: unknown }).detail : undefined;
+            if (error instanceof ApiError && error.status === 404 && detail === 'PREVIEW_REQUEST_NOT_FOUND' && Date.now() - request.startedAt >= NOT_STARTED_AFTER) {
+              await finish(request, 'notStarted', request.outfitId);
+            } else if (Date.now() - request.startedAt >= CLAIM_LIFETIME) {
+              stopFollowing(request);
+            }
+          })
           .finally(() => checking.current.delete(request.id));
       }
     };
@@ -114,19 +129,20 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
       const views = visible.current.get(request.outfitId);
       const shown = views && Array.from(views.values()).some((view) => {
         const currentView = view();
-        return status === 'succeeded'
+        return status === 'ready'
           ? !!currentView.createdAt && currentView.createdAt !== request.previousCreatedAt
-          : currentView.failed;
+          : status !== 'notStarted' && currentView.failed;
       });
       if (!shown) {
-        const action = { label: t(status === 'succeeded' ? 'open' : 'tryAgain'), onClick: () => router.push(`/dashboard/outfits/${request.outfitId}`) };
+        const action = { label: t(status === 'ready' ? 'open' : 'tryAgain'), onClick: () => router.push(`/dashboard/outfits/${request.outfitId}`) };
         const options = { action, classNames: { actionButton: 'min-h-11 min-w-11' } };
-        if (status === 'succeeded') toast.success(t('ready'), options);
-        else toast.error(t('failed'), options);
+        if (status === 'ready') toast.success(t('ready'), options);
+        else if (status === 'refused') toast.error(previewText('refused'), options);
+        else toast.error(t(status === 'notStarted' ? 'notStarted' : 'failed'), options);
       }
     }
     if (completed.length) setCompleted([]);
-  }, [completed, router, save, t]);
+  }, [completed, previewText, router, save, t]);
 
   return <Context.Provider value={{ requests, start, show }}>{children}</Context.Provider>;
 }

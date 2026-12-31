@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2165,18 +2165,16 @@ async def create_outfit_preview(
     regenerate: bool = False,
     body: PreviewDrawRequest | None = None,
 ):
-    from app.services.preview_service import CLAIM_LIFETIME, PreviewService
+    from app.services.preview_service import PreviewService
 
     service = PreviewService(db)
     request_id = body.request_id if body else None
     if request_id:
-        await service.outfit(outfit_id, current_user.id)
-        await db.execute(
-            delete(PreviewRequest).where(
-                PreviewRequest.user_id == current_user.id,
-                PreviewRequest.started_at < datetime.now(UTC) - CLAIM_LIFETIME,
-            )
+        owned = await db.scalar(
+            select(Outfit.id).where(Outfit.id == outfit_id, Outfit.user_id == current_user.id)
         )
+        if owned is None:
+            raise HTTPException(404, "Outfit not found")
         inserted = await db.scalar(
             insert(PreviewRequest)
             .values(id=request_id, user_id=current_user.id, outfit_id=outfit_id, status="running")
@@ -2197,19 +2195,34 @@ async def create_outfit_preview(
             body.pose if body else None,
             request_id,
         )
-    except Exception:
+    except Exception as error:
         if request_id:
             await db.rollback()
+            outcome = (
+                "refused"
+                if isinstance(error, HTTPException) and error.detail == "PREVIEW_REFUSED"
+                else "failed"
+            )
             await db.execute(
                 update(PreviewRequest)
-                .where(PreviewRequest.id == request_id, PreviewRequest.status == "running")
-                .values(status="failed")
+                .where(
+                    PreviewRequest.id == request_id,
+                    PreviewRequest.user_id == current_user.id,
+                    PreviewRequest.status == "running",
+                )
+                .values(status=outcome)
             )
             await db.commit()
         raise
     if request_id:
         await db.execute(
-            update(PreviewRequest).where(PreviewRequest.id == request_id).values(status="succeeded")
+            update(PreviewRequest)
+            .where(
+                PreviewRequest.id == request_id,
+                PreviewRequest.user_id == current_user.id,
+                PreviewRequest.status == "running",
+            )
+            .values(status="ready")
         )
         await db.commit()
     return result
@@ -2222,6 +2235,8 @@ async def get_preview_request(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ):
+    from app.services.preview_service import CLAIM_LIFETIME
+
     request = await db.scalar(
         select(PreviewRequest).where(
             PreviewRequest.id == request_id,
@@ -2233,6 +2248,20 @@ async def get_preview_request(
         and await redirected_outfit_id(db, current_user.id, outfit_id) != request.outfit_id
     ):
         raise HTTPException(404, "PREVIEW_REQUEST_NOT_FOUND")
+    cutoff = datetime.now(UTC) - CLAIM_LIFETIME
+    if request.status == "running" and request.started_at <= cutoff:
+        await db.execute(
+            update(PreviewRequest)
+            .where(
+                PreviewRequest.id == request_id,
+                PreviewRequest.user_id == current_user.id,
+                PreviewRequest.status == "running",
+                PreviewRequest.started_at <= cutoff,
+            )
+            .values(status="failed")
+        )
+        await db.commit()
+        await db.refresh(request)
     return {"status": request.status, "outfit_id": str(request.outfit_id)}
 
 

@@ -1,5 +1,5 @@
 {
-  "pictureReady": { "ready": "사진이 준비됐어요", "open": "열기", "failed": "사진을 만들지 못했어요", "tryAgain": "다시 시도", "followFailed": "사진 상태를 확인할 수 없어요" },
+  "pictureReady": { "ready": "사진이 준비됐어요", "open": "열기", "failed": "사진을 만들지 못했어요", "tryAgain": "다시 시도", "followFailed": "사진 상태를 확인할 수 없어요", "notStarted": "사진 만들기가 시작되지 않았어요" },
   "bulkActions": {
     "deleteError": "코디 삭제 실패",
     "deletePartialFailed": "{count, plural, other {코디 #개 삭제 실패}}",

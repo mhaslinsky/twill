@@ -21,7 +21,7 @@ def upgrade():
         sa.Column(
             "started_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
-        sa.CheckConstraint("status IN ('running', 'succeeded', 'failed')"),
+        sa.CheckConstraint("status IN ('running', 'ready', 'failed', 'refused')"),
     )
     op.create_index("ix_preview_requests_user_id", "preview_requests", ["user_id"])
 

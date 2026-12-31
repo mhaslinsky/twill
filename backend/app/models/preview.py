@@ -54,12 +54,12 @@ class OutfitPreview(Base):
 
 class PreviewRequest(Base):
     __tablename__ = "preview_requests"
-    __table_args__ = (CheckConstraint("status IN ('running', 'succeeded', 'failed')"),)
+    __table_args__ = (CheckConstraint("status IN ('running', 'ready', 'failed', 'refused')"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     outfit_id: Mapped[UUID] = mapped_column(ForeignKey("outfits.id", ondelete="CASCADE"))
-    status: Mapped[Literal["running", "succeeded", "failed"]] = mapped_column(Text)
+    status: Mapped[Literal["running", "ready", "failed", "refused"]] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

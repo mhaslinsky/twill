@@ -53,7 +53,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   await wait();
   expect(posts()).toBe(1);
   view.rerender(tree('second', false));
-  status = 'succeeded';
+  status = 'ready';
   destination = 'combined';
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
   expect(toast.success).not.toHaveBeenCalled();
@@ -64,6 +64,10 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   action.onClick();
   expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/combined');
   await wait(4001);
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  view.rerender(tree('second', false));
+  view.rerender(tree('first', false));
+  await wait();
   expect(toast.success).toHaveBeenCalledTimes(1);
   expect(posts()).toBe(1);
 });
@@ -83,7 +87,7 @@ it('does not notify when the open screen already shows the new picture', async (
   await wait();
   await act(async () => { void result.current.draw(); await vi.advanceTimersByTimeAsync(1); });
   picture = response(saved);
-  status = 'succeeded';
+  status = 'ready';
   await act(async () => { finish(picture); await vi.advanceTimersByTimeAsync(1); });
   expect(result.current.preview).toEqual(saved);
   await wait(2001);
@@ -117,6 +121,93 @@ it('reports a failed drawing after leaving the screen', async () => {
   expect(posts()).toBe(1);
 });
 
+it.each([
+  ['the server has not seen the request', () => response({ detail: 'PREVIEW_REQUEST_NOT_FOUND' }, 404), true],
+  ['the network is unavailable', () => { throw new TypeError('offline'); }, false],
+  ['the server response is malformed', () => response({ status: 'unknown' }), false],
+])('handles %s after a minute without sending another drawing', async (_name, statusResponse, reports) => {
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return statusResponse();
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(); }}>Draw</button>;
+  }
+  const tree = (show: boolean) => <QueryClientProvider client={client}><PictureFollower accountId="first">{show && <Drawing />}</PictureFollower></QueryClientProvider>;
+  const view = render(tree(true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  view.rerender(tree(false));
+  expect(toast.error).not.toHaveBeenCalled();
+  vi.setSystemTime(Date.now() + 60_001);
+  await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.error).toHaveBeenCalledTimes(reports ? 1 : 0);
+  if (reports) {
+    const action = vi.mocked(toast.error).mock.calls[0][1]?.action as unknown as { onClick: () => void };
+    action.onClick();
+    expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
+    await wait(4001);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  } else {
+    vi.setSystemTime(Date.now() + 14 * 60 * 1000);
+    await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  }
+  expect(posts()).toBe(1);
+  await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
+});
+
+it('reports a server-expired drawing when the app returns after the claim limit', async () => {
+  let status = 'running';
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: 'one' });
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(); }}>Draw</button>;
+  }
+  const tree = (show: boolean) => <QueryClientProvider client={client}><PictureFollower accountId="first">{show && <Drawing />}</PictureFollower></QueryClientProvider>;
+  const view = render(tree(true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  view.rerender(tree(false));
+  status = 'failed';
+  vi.setSystemTime(Date.now() + 15 * 60 * 1000 + 1);
+  await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(posts()).toBe(1);
+  await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
+});
+
+it('reports a refusal after the drawing screen closes', async () => {
+  let status = 'running';
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: 'one' });
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(true, 'a note'); }}>Draw</button>;
+  }
+  const tree = (show: boolean) => <QueryClientProvider client={client}><PictureFollower accountId="first">{show && <Drawing />}</PictureFollower></QueryClientProvider>;
+  const view = render(tree(true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  view.rerender(tree(false));
+  status = 'refused';
+  await act(async () => { finish(response({ detail: 'PREVIEW_REFUSED' }, 422)); await vi.advanceTimersByTimeAsync(2001); });
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(posts()).toBe(1);
+});
+
 it('keeps a finished picture until the app is visible after the phone is locked', async () => {
   let status = 'running';
   let visibility: DocumentVisibilityState = 'visible';
@@ -137,7 +228,7 @@ it('keeps a finished picture until the app is visible after the phone is locked'
   await wait();
   view.rerender(tree(false));
   visibility = 'hidden';
-  status = 'succeeded';
+  status = 'ready';
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
   expect(toast.success).not.toHaveBeenCalled();
   visibility = 'visible';

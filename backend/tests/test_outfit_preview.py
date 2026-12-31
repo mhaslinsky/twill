@@ -3,7 +3,7 @@ import base64
 import json
 import re
 import threading
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +23,7 @@ from app.models.outfit_record import OutfitIdMap, OutfitPhoto, OutfitSuggestion
 from app.models.preview import OutfitPreview, PreviewPhoto, PreviewRequest
 from app.services.image_service import ImageService, ImageVariant
 from app.services.photo_redraw_service import PhotoRedrawService
-from app.services.preview_service import PreviewService
+from app.services.preview_service import CLAIM_LIFETIME, PreviewService
 from app.utils.preview_poses import POSES
 from app.utils.prompts import load_prompt
 from tests.photo_helpers import backend_url
@@ -662,25 +662,118 @@ async def test_failure_keeps_previous(
     await db_session.commit()
     provider.side_effect, provider.return_value = None, payload
     calls = provider.await_count
-    successful_id = str(uuid4())
+    successful_id = uuid4()
     assert (
         await client.post(
             preview_setup["url"] + "?regenerate=true",
             headers=auth_headers,
-            json={"request_id": successful_id},
+            json={"request_id": str(successful_id)},
         )
     ).status_code == 200
     assert provider.await_count == calls + 1
     status = await client.get(
         preview_setup["url"] + f"/requests/{successful_id}", headers=auth_headers
     )
-    assert status.status_code == 200 and status.json()["status"] == "succeeded"
+    assert status.status_code == 200 and status.json()["status"] == "ready"
     duplicate = await client.post(
         preview_setup["url"] + "?regenerate=true",
         headers=auth_headers,
-        json={"request_id": successful_id},
+        json={"request_id": str(successful_id)},
     )
     assert duplicate.status_code == 409 and provider.await_count == calls + 1
+
+
+async def test_a_request_id_cannot_draw_twice_after_the_claim_limit(
+    client, auth_headers, preview_setup, provider, db_session
+):
+    await upload(client, auth_headers)
+    request_id = uuid4()
+    body = {"request_id": str(request_id)}
+    assert (
+        await client.post(preview_setup["url"], headers=auth_headers, json=body)
+    ).status_code == 200
+    calls = provider.await_count
+    saved_request = await db_session.get(PreviewRequest, request_id, populate_existing=True)
+    saved_request.started_at = datetime.now(UTC) - CLAIM_LIFETIME - timedelta(minutes=1)
+    await db_session.commit()
+    again = await client.post(
+        preview_setup["url"] + "?regenerate=true", headers=auth_headers, json=body
+    )
+    assert again.status_code == 409 and provider.await_count == calls
+
+
+async def test_an_expired_running_picture_is_reported_as_failed(
+    client, auth_headers, preview_setup, db_session
+):
+    request_id = uuid4()
+    db_session.add(
+        PreviewRequest(
+            id=request_id,
+            user_id=preview_setup["user"],
+            outfit_id=preview_setup["outfit"],
+            status="running",
+            started_at=datetime.now(UTC) - CLAIM_LIFETIME - timedelta(minutes=1),
+        )
+    )
+    await db_session.commit()
+    unknown = await client.get(preview_setup["url"] + f"/requests/{uuid4()}", headers=auth_headers)
+    assert unknown.status_code == 404 and unknown.json()["detail"] == "PREVIEW_REQUEST_NOT_FOUND"
+    url = preview_setup["url"] + f"/requests/{request_id}"
+    assert (await client.get(url, headers=auth_headers)).json()["status"] == "failed"
+    saved_request = await db_session.get(PreviewRequest, request_id, populate_existing=True)
+    assert saved_request.status == "failed"
+    duplicate = await client.post(
+        preview_setup["url"], headers=auth_headers, json={"request_id": str(request_id)}
+    )
+    assert duplicate.status_code == 409
+
+
+async def test_picture_request_is_recorded_before_slow_preparation(
+    client, auth_headers, preview_setup, provider, session_maker, monkeypatch, test_user
+):
+    from app.api.outfits import PreviewDrawRequest, create_outfit_preview
+
+    await upload(client, auth_headers)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_preparation(_service, _user_id):
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(PreviewService, "warm_face", wait_for_preparation)
+    request_id = uuid4()
+    drawing = asyncio.create_task(
+        client.post(
+            preview_setup["url"], headers=auth_headers, json={"request_id": str(request_id)}
+        )
+    )
+    waiting = asyncio.create_task(entered.wait())
+    try:
+        finished, _pending = await asyncio.wait(
+            (waiting, drawing), return_when=asyncio.FIRST_COMPLETED
+        )
+        assert waiting in finished, "Drawing ended before preparation began"
+        async with session_maker() as separate:
+            saved_request = await separate.get(PreviewRequest, request_id)
+            assert saved_request is not None and saved_request.status == "running"
+            with pytest.raises(HTTPException) as duplicate:
+                await create_outfit_preview(
+                    preview_setup["outfit"],
+                    separate,
+                    test_user,
+                    False,
+                    PreviewDrawRequest(request_id=request_id),
+                )
+            assert duplicate.value.status_code == 409
+            assert provider.await_count == 0
+    finally:
+        release.set()
+        if not waiting.done():
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+        result = await drawing
+    assert result.status_code == 200
+    assert provider.await_count == 1
 
 
 async def test_missing_disabled_rate_limit_and_ownership(
@@ -874,7 +967,7 @@ async def test_picture_request_follows_a_combined_outfit(
                 id=request_id,
                 user_id=preview_setup["user"],
                 outfit_id=preview_setup["outfit"],
-                status="succeeded",
+                status="ready",
             ),
         ]
     )
@@ -883,7 +976,7 @@ async def test_picture_request_follows_a_combined_outfit(
         f"/api/v1/outfits/{old_id}/preview/requests/{request_id}", headers=auth_headers
     )
     assert result.status_code == 200
-    assert result.json() == {"status": "succeeded", "outfit_id": str(preview_setup["outfit"])}
+    assert result.json() == {"status": "ready", "outfit_id": str(preview_setup["outfit"])}
 
 
 async def test_jpeg_threads_and_prompt_fence(
