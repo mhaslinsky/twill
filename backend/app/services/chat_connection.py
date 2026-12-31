@@ -1,4 +1,4 @@
-from asyncio import Event, Timeout, get_running_loop
+from asyncio import Event, Timeout, get_running_loop, timeout
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol, TypeVar
@@ -9,7 +9,10 @@ from typing_extensions import TypedDict
 
 from app.models.chat import EventKind
 
-ErrorCode = Literal["not_configured", "timed_out", "connection_failed", "limit_exceeded"]
+ErrorCode = Literal[
+    "not_configured", "timed_out", "person_wait_expired", "connection_failed", "limit_exceeded"
+]
+PERSON_WAIT_TIMEOUT = 3600.0
 History = list[tuple[Literal["user", "assistant"], str]]
 Result = TypeVar("Result")
 
@@ -89,6 +92,10 @@ class SavedTurn:
     state: dict
 
 
+class PersonWaitExpired(Exception):
+    pass
+
+
 @dataclass
 class RunContext:
     turn: SavedTurn
@@ -96,6 +103,8 @@ class RunContext:
     stop: Event
     emit: Callable[[ConnectionEvent, dict | None], Awaitable[None]]
     deadline: Timeout
+    release_slot: Callable[[], None]
+    acquire_slot: Callable[[], Awaitable[None]]
 
     async def wait_for_person(self, reply: Awaitable[Result]) -> Result:
         loop = get_running_loop()
@@ -103,10 +112,15 @@ class RunContext:
         assert expiry is not None
         remaining = expiry - loop.time()
         self.deadline.reschedule(None)
+        self.release_slot()
         try:
-            return await reply
-        finally:
-            self.deadline.reschedule(loop.time() + remaining)
+            async with timeout(PERSON_WAIT_TIMEOUT):
+                result = await reply
+        except TimeoutError as error:
+            raise PersonWaitExpired from error
+        await self.acquire_slot()
+        self.deadline.reschedule(loop.time() + remaining)
+        return result
 
 
 class ChatConnection(Protocol):

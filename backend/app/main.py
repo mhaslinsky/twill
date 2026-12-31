@@ -45,10 +45,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        if runner is not None:
-            await runner.close()
-        await drain_recordings()
-        await engine.dispose()
+        try:
+            if runner is not None:
+                await runner.close()
+        finally:
+            try:
+                await drain_recordings()
+            finally:
+                await engine.dispose()
 
 
 def docs_urls(settings: Settings) -> dict[str, str | None]:

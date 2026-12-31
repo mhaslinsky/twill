@@ -1,7 +1,10 @@
 import asyncio
 import json
 import logging
+from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import monotonic
 from uuid import UUID, uuid4
 
 from app.models.chat import ConnectionKind, EventKind, TurnStatus
@@ -9,16 +12,19 @@ from app.services.chat_connection import (
     ChatConnection,
     ConnectionEvent,
     ErrorCode,
+    PersonWaitExpired,
     RunContext,
     Tools,
     connection_event,
 )
-from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, TurnRef
+from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteStop, TurnRef
 
 logger = logging.getLogger(__name__)
 MAX_RUNNING = 4
 MAX_EVENTS = 256
 TEXT_INTERVAL = 0.5
+TEXT_INTERVAL_STEP = 16
+TRUNCATED = " [truncated]"
 HEARTBEAT_INTERVAL = 1.0
 STOP_TIMEOUT = 2.0
 SHUTDOWN_TIMEOUT = 3.0
@@ -32,6 +38,19 @@ class TurnClosed(Exception):
     pass
 
 
+def event_size(payload: dict) -> int:
+    return len(json.dumps(payload, ensure_ascii=False).encode())
+
+
+def truncate(text: str, payload: Callable[[str], dict]) -> str:
+    length = bisect_right(
+        range(len(text) + 1),
+        MAX_EVENT_BYTES,
+        key=lambda length: event_size(payload(text[:length] + TRUNCATED)),
+    )
+    return text[: max(0, length - 1)] + TRUNCATED
+
+
 @dataclass
 class Job:
     ref: TurnRef
@@ -39,6 +58,7 @@ class Job:
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     model: asyncio.Task[None] | None = None
     writing: bool = False
+    holds_slot: bool = True
 
 
 class TurnOutput:
@@ -47,12 +67,14 @@ class TurnOutput:
         self.pending = ""
         self.next_text = 0.0
         self.count = 0
+        self.text_count = 0
+        self.text_truncated = False
 
     async def _append(self, kind: EventKind, payload: dict, state: dict | None) -> None:
         if (
             self.count >= MAX_EVENTS - 3
-            or len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_EVENT_BYTES
-            or (state is not None and len(json.dumps(state).encode()) > MAX_EVENT_BYTES)
+            or event_size(payload) > MAX_EVENT_BYTES
+            or (state is not None and event_size(state) > MAX_EVENT_BYTES)
         ):
             raise EventLimitExceeded
         self.job.writing = True
@@ -65,34 +87,41 @@ class TurnOutput:
         self.count += 1
 
     async def _flush(self, state: dict | None = None) -> None:
-        loop = asyncio.get_running_loop()
-        delay = self.next_text - loop.time()
-        if delay > 0:
-            await asyncio.sleep(delay)
         await self._append(EventKind.TEXT, {"text": self.pending}, state)
         self.pending = ""
-        self.next_text = loop.time() + TEXT_INTERVAL
+        self.text_count += 1
+        self.next_text = monotonic() + TEXT_INTERVAL * 2 ** (self.text_count // TEXT_INTERVAL_STEP)
 
     async def emit(self, event: ConnectionEvent, state: dict | None = None) -> None:
         payload = connection_event.validate_python(event)
         kind = payload.pop("kind")
+        if "text" in payload:
+            payload["text"] = payload["text"].replace("\x00", "")
         if kind == EventKind.TEXT:
-            combined = self.pending + payload["text"]
-            if len(json.dumps({"text": combined}, ensure_ascii=False).encode()) > MAX_EVENT_BYTES:
-                if self.pending:
-                    await self._flush()
-                combined = payload["text"]
-                if (
-                    len(json.dumps({"text": combined}, ensure_ascii=False).encode())
-                    > MAX_EVENT_BYTES
-                ):
-                    raise EventLimitExceeded
-            self.pending = combined
-            if state is not None or asyncio.get_running_loop().time() >= self.next_text:
+            if not self.text_truncated:
+                combined = self.pending + payload["text"]
+                if event_size({"text": combined}) > MAX_EVENT_BYTES:
+                    if self.pending and self.count < MAX_EVENTS - 3:
+                        await self._flush()
+                        combined = payload["text"]
+                    if event_size({"text": combined}) > MAX_EVENT_BYTES:
+                        combined = truncate(combined, lambda text: {"text": text})
+                        self.text_truncated = True
+                self.pending = combined
+            if state is not None or (
+                self.pending and self.count < MAX_EVENTS - 3 and monotonic() >= self.next_text
+            ):
                 await self._flush(state)
         else:
-            if self.pending:
+            if self.pending and self.count < MAX_EVENTS - 4:
                 await self._flush()
+            if kind == EventKind.TOOL_RESULT and event_size(payload) > MAX_EVENT_BYTES:
+
+                def preview(text: str) -> dict:
+                    return {"call_id": payload["call_id"], "result": {"preview": text}}
+
+                result = json.dumps(payload["result"], ensure_ascii=False)
+                payload = preview(truncate(result, preview))
             await self._append(kind, payload, state)
 
 
@@ -104,19 +133,33 @@ class ChatRunner:
         tools: Tools | None = None,
     ) -> None:
         self.store, self.connections = store, connections
+        self.store.stop_remote = self._stop_remote
         self.tools = {} if tools is None else tools
         self.pending: dict[TurnRef, None] = {}
         self.running: dict[asyncio.Task, Job] = {}
+        self.resuming: dict[UUID, tuple[Job, asyncio.Future[None]]] = {}
         self.idle = asyncio.Event()
         self.idle.set()
         self.monitor: asyncio.Task[None] | None = None
         self.admission = asyncio.Lock()
+        self.accepting: set[asyncio.Task[TurnRef]] = set()
 
     async def start(self) -> None:
         await self.store.interrupt_all()
         self.monitor = asyncio.create_task(self._heartbeat(), name="chat-heartbeat")
 
     async def send(self, user_id: UUID, chat_id: UUID, message_id: UUID, message: str) -> TurnRef:
+        task = asyncio.create_task(self._send(user_id, chat_id, message_id, message))
+        self.accepting.add(task)
+        task.add_done_callback(self._accepted)
+        return await asyncio.shield(task)
+
+    def _accepted(self, task: asyncio.Task[TurnRef]) -> None:
+        self.accepting.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def _send(self, user_id: UUID, chat_id: UUID, message_id: UUID, message: str) -> TurnRef:
         async with self.admission:
             if self.monitor is None:
                 raise RuntimeError("Chat runner is closed")
@@ -131,28 +174,54 @@ class ChatRunner:
         await self.idle.wait()
 
     async def close(self) -> None:
+        monitor, self.monitor = self.monitor, None
+        if monitor is None:
+            return
         try:
             async with asyncio.timeout(SHUTDOWN_TIMEOUT):
                 async with self.admission:
-                    monitor, self.monitor = self.monitor, None
-                    if monitor is None:
-                        return
                     tasks = [monitor, *self.running]
                     for task in tasks:
                         task.cancel()
                     self.pending.clear()
                 await self.store.interrupt_all()
+                await self.store.drain_stops()
                 await asyncio.wait(tasks)
         except TimeoutError:
             logger.error("Chat shutdown timed out")
 
+    def _release_slot(self, job: Job) -> None:
+        job.holds_slot = False
+        self._start_ready()
+
+    async def _acquire_slot(self, job: Job) -> None:
+        ready = asyncio.get_running_loop().create_future()
+        self.resuming[job.run_id] = job, ready
+        self._start_ready()
+        try:
+            await ready
+        finally:
+            self.resuming.pop(job.run_id, None)
+
     def _start_ready(self) -> None:
-        while self.monitor is not None and self.pending and len(self.running) < MAX_RUNNING:
+        occupied = sum(job.holds_slot for job in self.running.values())
+        while self.monitor is not None and occupied < MAX_RUNNING:
+            if self.resuming:
+                run_id = next(iter(self.resuming))
+                job, ready = self.resuming.pop(run_id)
+                if not ready.cancelled():
+                    job.holds_slot = True
+                    ready.set_result(None)
+                    occupied += 1
+                continue
+            if not self.pending:
+                break
             ref = next(iter(self.pending))
             del self.pending[ref]
             job = Job(ref)
             task = asyncio.create_task(self._run(job), name="chat-turn")
             self.running[task] = job
+            occupied += 1
             task.add_done_callback(self._completed)
         if not self.pending and not self.running:
             self.idle.set()
@@ -180,7 +249,7 @@ class ChatRunner:
                                 model.cancel()
                 self._start_ready()
             except Exception:
-                logger.error("Chat heartbeat failed")
+                logger.exception("Chat heartbeat failed")
 
     async def _run(self, job: Job) -> None:
         claim = await self.store.claim(job.ref, job.run_id)
@@ -195,7 +264,15 @@ class ChatRunner:
             error = "not_configured"
         else:
             deadline = asyncio.timeout(connection.time_limit)
-            context = RunContext(saved, history, job.stop, output.emit, deadline)
+            context = RunContext(
+                saved,
+                history,
+                job.stop,
+                output.emit,
+                deadline,
+                lambda: self._release_slot(job),
+                lambda: self._acquire_slot(job),
+            )
             try:
                 async with deadline:
                     job.model = asyncio.create_task(connection.run(context, self.tools))
@@ -208,16 +285,22 @@ class ChatRunner:
                 status = TurnStatus.STOPPED
             except EventLimitExceeded:
                 error = "limit_exceeded"
+            except PersonWaitExpired:
+                error = "person_wait_expired"
             except TimeoutError:
                 error = "timed_out"
             except Exception:
                 error = "connection_failed"
         if error is not None:
             status = TurnStatus.FAILED
-        stopped = await self.store.settle(job.ref, job.run_id, status, output.pending, error)
-        if connection is not None and stopped is not None:
+        await self.store.settle(job.ref, job.run_id, status, output.pending, error)
+
+    async def _stop_remote(self, snapshot: RemoteStop) -> None:
+        kind, saved = snapshot
+        connection = self.connections.get(kind)
+        if connection is not None:
             try:
                 async with asyncio.timeout(STOP_TIMEOUT):
-                    await connection.stop(stopped)
+                    await connection.stop(saved)
             except Exception:
                 logger.warning("Chat connection stop failed")

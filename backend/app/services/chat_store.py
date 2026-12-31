@@ -1,6 +1,10 @@
+import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
@@ -16,6 +20,16 @@ MAX_EVENT_BYTES = 16_384
 class TurnRef(NamedTuple):
     chat_id: UUID
     turn_id: UUID
+
+
+RemoteStop = tuple[ConnectionKind, SavedTurn]
+
+
+def stop_snapshot(chat: Chat, turn: ChatTurn) -> RemoteStop:
+    return (
+        ConnectionKind(chat.connection_kind),
+        SavedTurn(turn.id, chat.user_id, chat.connection_address, turn.connection_state),
+    )
 
 
 def record(db: AsyncSession, turn: ChatTurn, kind: EventKind, **payload) -> None:
@@ -42,6 +56,36 @@ def finish(
 class ChatStore:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.sessions = sessions
+        self.stop_remote: Callable[[RemoteStop], Awaitable[None]] | None = None
+        self._locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+        self._stops: dict[UUID, asyncio.Task[None]] = {}
+
+    @asynccontextmanager
+    async def _change(self, chat_id: UUID):
+        lock = self._locks.get(chat_id)
+        if lock is None:
+            lock = self._locks[chat_id] = asyncio.Lock()
+        while True:
+            async with lock:
+                stopping = self._stops.get(chat_id)
+                if stopping is None:
+                    stops: list[RemoteStop] = []
+                    async with self.sessions.begin() as db:
+                        yield db, stops
+                    if stops and self.stop_remote is not None:
+                        self._stops[chat_id] = stopping = asyncio.create_task(
+                            self._stop(chat_id, stops[0]), name="chat-remote-stop"
+                        )
+                    break
+            await asyncio.shield(stopping)
+        if stopping is not None:
+            await asyncio.shield(stopping)
+
+    async def _stop(self, chat_id: UUID, snapshot: RemoteStop) -> None:
+        try:
+            await self.stop_remote(snapshot)
+        finally:
+            del self._stops[chat_id]
 
     async def create(self, user_id: UUID, kind: ConnectionKind, address: str | None = None) -> UUID:
         async with self.sessions.begin() as db:
@@ -70,12 +114,19 @@ class ChatStore:
         )
 
     async def _active(self, db: AsyncSession, chat_id: UUID) -> ChatTurn | None:
-        turn = await db.scalar(
+        return await db.scalar(
             select(ChatTurn)
             .where(ChatTurn.chat_id == chat_id, ChatTurn.finished_at.is_(None))
             .with_for_update()
         )
+
+    async def _settle_stale(
+        self, db: AsyncSession, chat: Chat, stops: list[RemoteStop]
+    ) -> ChatTurn | None:
+        turn = await self._active(db, chat.id)
         if turn is not None and turn.heartbeat_at < datetime.now(UTC) - STALE_AFTER:
+            if turn.run_id is not None:
+                stops.append(stop_snapshot(chat, turn))
             finish(db, turn, TurnStatus.INTERRUPTED)
             await db.flush()
             return None
@@ -84,9 +135,9 @@ class ChatStore:
     async def set_connection(
         self, user_id: UUID, chat_id: UUID, kind: ConnectionKind, address: str | None
     ) -> None:
-        async with self.sessions.begin() as db:
+        async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
-            active = await self._active(db, chat_id)
+            active = await self._settle_stale(db, chat, stops)
             changed = (chat.connection_kind, chat.connection_address) != (kind, address)
             if changed and active is None:
                 chat.connection_kind, chat.connection_address, chat.connection_state = (
@@ -98,17 +149,22 @@ class ChatStore:
             raise HTTPException(409, "Chat has an active turn")
 
     async def delete(self, user_id: UUID, chat_id: UUID) -> None:
-        async with self.sessions.begin() as db:
-            await db.delete(await self._chat(db, chat_id, user_id))
+        async with self._change(chat_id) as (db, stops):
+            chat = await self._chat(db, chat_id, user_id)
+            turn = await self._active(db, chat_id)
+            if turn is not None and turn.run_id is not None:
+                stops.append(stop_snapshot(chat, turn))
+            await db.delete(chat)
 
     async def accept(
         self, user_id: UUID, chat_id: UUID, client_message_id: UUID, message: str
     ) -> tuple[TurnRef, bool]:
+        message = message.replace("\x00", "")
         if not message.strip() or len(message.encode("utf-8")) > MAX_EVENT_BYTES:
             raise HTTPException(422, "Invalid chat message")
-        async with self.sessions.begin() as db:
+        async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
-            active = await self._active(db, chat_id)
+            active = await self._settle_stale(db, chat, stops)
             existing = await db.scalar(
                 select(ChatTurn.id).where(
                     ChatTurn.chat_id == chat_id, ChatTurn.client_message_id == client_message_id
@@ -133,9 +189,9 @@ class ChatStore:
     async def poll(
         self, user_id: UUID, ref: TurnRef, after: int = 0
     ) -> tuple[TurnStatus, list[ChatEvent]]:
-        async with self.sessions.begin() as db:
-            await self._chat(db, ref.chat_id, user_id)
-            await self._active(db, ref.chat_id)
+        async with self._change(ref.chat_id) as (db, stops):
+            chat = await self._chat(db, ref.chat_id, user_id)
+            await self._settle_stale(db, chat, stops)
             turn = await self._turn(db, ref)
             if turn is None:
                 raise HTTPException(404, "Turn not found")
@@ -158,7 +214,7 @@ class ChatStore:
                     finish(db, turn, TurnStatus.STOPPED)
 
     async def claim(self, ref: TurnRef, run_id: UUID):
-        async with self.sessions.begin() as db:
+        async with self._change(ref.chat_id) as (db, _stops):
             chat = await self._chat(db, ref.chat_id)
             turn = await self._turn(db, ref) if chat is not None else None
             if turn is None or turn.status != TurnStatus.QUEUED or turn.run_id is not None:
@@ -183,8 +239,8 @@ class ChatStore:
                     history[-1] = ("assistant", history[-1][1] + payload["text"])
                 else:
                     history.append(("assistant", payload["text"]))
-            saved = SavedTurn(turn.id, chat.user_id, chat.connection_address, turn.connection_state)
-            return ConnectionKind(chat.connection_kind), saved, history
+            kind, saved = stop_snapshot(chat, turn)
+            return kind, saved, history
 
     async def heartbeat(self, ref: TurnRef, run_id: UUID | None) -> bool | None:
         locked_chat = select(Chat.id).where(Chat.id == ref.chat_id).with_for_update().cte()
@@ -208,17 +264,14 @@ class ChatStore:
         async with self.sessions.begin() as db:
             chat = await self._chat(db, ref.chat_id)
             turn = await self._turn(db, ref) if chat is not None else None
-            if (
-                turn is None
-                or turn.status != TurnStatus.RUNNING
-                or turn.run_id != run_id
-                or turn.stop_requested_at is not None
-            ):
+            if turn is None or turn.status != TurnStatus.RUNNING or turn.run_id != run_id:
                 return False
-            record(db, turn, kind, **payload)
             if state is not None:
                 chat.connection_state = turn.connection_state = state
-            return True
+            if state is not None or turn.stop_requested_at is None:
+                record(db, turn, kind, **payload)
+                return True
+            return False
 
     async def settle(
         self,
@@ -227,21 +280,18 @@ class ChatStore:
         status: TurnStatus,
         final_text: str = "",
         error: ErrorCode | None = None,
-    ) -> SavedTurn | None:
-        async with self.sessions.begin() as db:
+    ) -> None:
+        async with self._change(ref.chat_id) as (db, stops):
             chat = await self._chat(db, ref.chat_id)
             turn = await self._turn(db, ref) if chat is not None else None
             expected = TurnStatus.QUEUED if run_id is None else TurnStatus.RUNNING
             if turn is None or turn.status != expected or turn.run_id != run_id:
-                return None
+                return
             if turn.stop_requested_at is not None and status != TurnStatus.INTERRUPTED:
                 status, error = TurnStatus.STOPPED, None
             finish(db, turn, status, final_text, error)
-            if status == TurnStatus.STOPPED:
-                return SavedTurn(
-                    turn.id, chat.user_id, chat.connection_address, turn.connection_state
-                )
-            return None
+            if run_id is not None and status != TurnStatus.FINISHED:
+                stops.append(stop_snapshot(chat, turn))
 
     async def interrupt_all(self) -> None:
         async with self.sessions() as db:
@@ -252,5 +302,13 @@ class ChatStore:
                     )
                 )
             ).all()
-        for chat_id, turn_id, run_id in rows:
-            await self.settle(TurnRef(chat_id, turn_id), run_id, TurnStatus.INTERRUPTED)
+        await asyncio.gather(
+            *(
+                self.settle(TurnRef(chat_id, turn_id), run_id, TurnStatus.INTERRUPTED)
+                for chat_id, turn_id, run_id in rows
+            )
+        )
+
+    async def drain_stops(self) -> None:
+        if self._stops:
+            await asyncio.wait(tuple(self._stops.values()))

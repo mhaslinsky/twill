@@ -1,5 +1,7 @@
 import asyncio
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from uuid import uuid4
 
 import pytest
@@ -8,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.services import chat_connection, chat_runner
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
@@ -22,9 +25,11 @@ class PausedConnection(ScriptedConnection):
         self.release = asyncio.Event()
         self.histories = []
         self.stopped = []
+        self.stops_at_run = []
 
     async def run(self, context, tools):
         self.histories.append(context.history)
+        self.stops_at_run.append(len(self.stopped))
         await context.emit({"kind": EventKind.STATUS, "text": "Working"}, {"remote": "test"})
         self.started.set()
         await context.wait_for_person(self.release.wait())
@@ -82,9 +87,13 @@ async def test_interrupted_turn_allows_next_message(chat_lane, recovery):
         await runner.start()
     else:
         previous, _created = await store.accept(user_id, chat_id, uuid4(), "Old")
+    if recovery != "shutdown":
+        run_id = uuid4()
+        assert await store.claim(previous, run_id) is not None
+        assert await store.append(
+            previous, run_id, EventKind.STATUS, {"text": "Working"}, {"remote": "test"}
+        )
     if recovery in ("poll", "send"):
-        if recovery == "send":
-            assert await store.claim(previous, uuid4()) is not None
         async with store.sessions.begin() as db:
             dead = await db.get(ChatTurn, previous.turn_id)
             dead.heartbeat_at = datetime.now(UTC) - timedelta(seconds=31)
@@ -100,6 +109,8 @@ async def test_interrupted_turn_allows_next_message(chat_lane, recovery):
     assert (await store.poll(user_id, current))[0] == TurnStatus.FINISHED
     earlier_history = [[("user", "Old")]] if recovery == "shutdown" else []
     assert connection.histories == [*earlier_history, [("user", "New")]]
+    assert connection.stopped == [{"remote": "test"}]
+    assert connection.stops_at_run == ([0, 1] if recovery == "shutdown" else [1])
 
 
 @pytest.mark.parametrize("stop_wins", [True, False])
@@ -135,4 +146,103 @@ async def test_deleted_chat_ends_its_turn(chat_lane):
         assert not await db.scalar(
             select(func.count()).select_from(ChatEvent).where(ChatEvent.turn_id == ref.turn_id)
         )
-    assert connection.stopped == []
+    assert connection.stopped == [{"remote": "test"}]
+
+
+async def test_waiting_turn_releases_and_reacquires_its_place(chat_lane, monkeypatch):
+    runner, connection, user_id, chat_id = chat_lane
+    monkeypatch.setattr(chat_runner, "MAX_RUNNING", 1)
+    other = await runner.store.create(user_id, ConnectionKind.SCRIPTED)
+    waiting, second_started, answer, answered, second_release = (
+        asyncio.Event() for _index in range(5)
+    )
+
+    async def reply():
+        waiting.set()
+        await answer.wait()
+        answered.set()
+
+    async def run(context, tools):
+        if context.history[-1][1] == "First":
+            await context.wait_for_person(reply())
+        else:
+            second_started.set()
+            await second_release.wait()
+        await context.emit({"kind": EventKind.TEXT, "text": "Reply"}, None)
+
+    monkeypatch.setattr(connection, "run", run)
+    async with asyncio.timeout(HANG_TIMEOUT):
+        first = await runner.send(user_id, chat_id, uuid4(), "First")
+        await waiting.wait()
+        second = await runner.send(user_id, other, uuid4(), "Second")
+        await second_started.wait()
+        answer.set()
+        await answered.wait()
+        status, events = await runner.store.poll(user_id, first)
+        assert status == TurnStatus.RUNNING
+        assert [event.kind for event in events] == [EventKind.USER_MESSAGE]
+        second_release.set()
+        await runner.wait_idle()
+    assert (await runner.store.poll(user_id, first))[0] == TurnStatus.FINISHED
+    assert (await runner.store.poll(user_id, second))[0] == TurnStatus.FINISHED
+
+
+@pytest.mark.parametrize("error", ["person_wait_expired", "timed_out", "connection_failed"])
+async def test_failed_turn_stops_remote(chat_lane, monkeypatch, error):
+    runner, connection, user_id, chat_id = chat_lane
+    monkeypatch.setattr(chat_connection, "PERSON_WAIT_TIMEOUT", 0)
+
+    async def run(context, tools):
+        await context.emit({"kind": EventKind.STATUS, "text": "Working"}, {"remote": "test"})
+        if error == "person_wait_expired":
+            await context.wait_for_person(asyncio.Event().wait())
+        elif error == "timed_out":
+            context.deadline.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Event().wait()
+        else:
+            raise RuntimeError("Connection failed")
+
+    monkeypatch.setattr(connection, "run", run)
+    ref = await runner.send(user_id, chat_id, uuid4(), "Hello")
+    async with asyncio.timeout(HANG_TIMEOUT):
+        await runner.wait_idle()
+    status, events = await runner.store.poll(user_id, ref)
+    assert status == TurnStatus.FAILED
+    assert events[-1].payload == {"code": error}
+    assert connection.stopped == [{"remote": "test"}]
+
+
+@pytest.mark.parametrize("output", ["text", "tool_result"])
+async def test_large_output_finishes_the_turn(chat_lane, monkeypatch, output):
+    runner, connection, user_id, chat_id = chat_lane
+    ticks = count(step=0.51)
+    monkeypatch.setattr(chat_runner, "monotonic", lambda: next(ticks))
+    text = "word " * 6000
+
+    async def run(context, tools):
+        if output == "text":
+            for _index in range(300):
+                await context.emit({"kind": EventKind.TEXT, "text": "x"}, None)
+        else:
+            await context.emit(
+                {"kind": EventKind.TOOL_RESULT, "call_id": "call-1", "result": {"text": text}},
+                None,
+            )
+
+    monkeypatch.setattr(connection, "run", run)
+    ref = await runner.send(user_id, chat_id, uuid4(), "Hello")
+    async with asyncio.timeout(HANG_TIMEOUT):
+        await runner.wait_idle()
+    status, events = await runner.store.poll(user_id, ref)
+    assert status == TurnStatus.FINISHED
+    kinds = Counter(event.kind for event in events)
+    if output == "text":
+        assert kinds[EventKind.TEXT] < 100
+        assert (
+            "".join(event.payload["text"] for event in events if event.kind == output) == "x" * 300
+        )
+    else:
+        assert kinds[EventKind.TOOL_RESULT] == 1
+        payload = next(event.payload for event in events if event.kind == output)
+        assert payload["call_id"] == "call-1"
+        assert payload["result"]["preview"].endswith("[truncated]")
