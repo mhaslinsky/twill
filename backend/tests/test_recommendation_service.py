@@ -40,7 +40,9 @@ def _make_user(timezone: str = "UTC") -> User:
 
 
 class TestWeeklyRotation:
-    async def _candidates(self, db_session, user, monkeypatch, specs, mandatory=(), cached=False):
+    async def _candidates(
+        self, db_session, user, monkeypatch, specs, mandatory=(), cached=False, occasion="casual"
+    ):
         today = date(2026, 10, 30)
         user.preferences = None
         user.timezone = "America/New_York"
@@ -104,7 +106,7 @@ class TestWeeklyRotation:
             with pytest.raises(RuntimeError, match="Captured candidates before AI"):
                 await service.generate_recommendations(
                     user,
-                    "casual",
+                    occasion,
                     weather_override=weather,
                     include_items=[items[index].id for index in mandatory],
                     time_of_day=TimeOfDay.afternoon,
@@ -113,6 +115,25 @@ class TestWeeklyRotation:
             event.remove(engine, "before_cursor_execute", capture_query)
         candidate_calls[0]["weekly_wear_counts"] = apply_cap.call_args.args[1]
         return items, candidate_calls[0], history_queries, pop
+
+    @pytest.mark.parametrize("worn_twice", [False, True])
+    async def test_exercise_filters_cached_and_fresh_candidates(
+        self, db_session, test_user, monkeypatch, worn_twice
+    ):
+        if worn_twice:
+            specs = (
+                [("jeans", [])] * 4
+                + [("boots", [])] * 4
+                + [("leggings", [3, 4]), ("sneakers", [3, 4]), ("shirt", [])]
+            )
+        else:
+            specs = [("jeans", []), ("leggings", []), ("sneakers", []), ("shirt", [])]
+        items, call, _, pop = await self._candidates(
+            db_session, test_user, monkeypatch, specs, cached=not worn_twice, occasion="gym"
+        )
+        assert {item.id for item in call["items"]} == {item.id for item in items[-3:]}
+        if not worn_twice:
+            assert pop.await_count == 2
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
