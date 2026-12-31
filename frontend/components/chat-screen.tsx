@@ -364,7 +364,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           onKeyDown={(event) => {
             const phone = /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent)
               || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < PHONE_WIDTH_PX);
-            if (!phone && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            if (!phone && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.keyCode !== 229) {
               event.preventDefault();
               send(draft);
             }
