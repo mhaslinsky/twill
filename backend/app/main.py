@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.chat_connections import CHAT_CONNECTIONS_PATH
 from app.api.router import api_router
@@ -72,22 +74,45 @@ app.add_middleware(PublicHostMiddleware, settings=settings)
 app.include_router(api_router, prefix=API_PREFIX)
 
 
-@app.middleware("http")
-async def chat_connection_responses(request: Request, call_next):
-    path = request.scope["path"]
-    prefix = API_PREFIX + CHAT_CONNECTIONS_PATH
-    if path != prefix and not path.startswith(prefix + "/"):
-        return await call_next(request)
-    if not get_settings().chat_enabled:
-        response = JSONResponse({"detail": "Not Found"}, status_code=404)
-    else:
+class ChatConnectionMiddleware:
+    def __init__(self, app: ASGIApp, prefix: str):
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if scope["type"] != "http" or (
+            path != self.prefix and not path.startswith(self.prefix + "/")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def send_no_store(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        if not get_settings().chat_enabled:
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(
+                scope, receive, send_no_store
+            )
+            return
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_no_store)
         except Exception:
             logger.error("Chat connection request failed")
-            response = JSONResponse({"detail": "connection_request_failed"}, status_code=500)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+            if started:
+                raise RuntimeError("Chat connection response failed") from None
+            await JSONResponse({"detail": "connection_request_failed"}, status_code=500)(
+                scope, receive, send_no_store
+            )
+
+
+app.add_middleware(ChatConnectionMiddleware, prefix=API_PREFIX + CHAT_CONNECTIONS_PATH)
 
 
 # Global exception handlers
