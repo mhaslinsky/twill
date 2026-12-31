@@ -236,6 +236,7 @@ export function OutfitCountingSettings({ saved, ...washing }: Props) {
     queryClient.invalidateQueries({ queryKey: queryKeys.preferences });
     queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
     invalidateOutfitViews(queryClient);
+    queryClient.invalidateQueries({ queryKey: queryKeys.trips.all });
     queryClient.invalidateQueries({ queryKey: queryKeys.analytics.all });
   };
 
