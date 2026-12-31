@@ -27,7 +27,10 @@ vi.mock('@/components/ui/select', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/components/ui/select')>(),
   Select: () => null,
 }))
-vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
+vi.mock('@/lib/api', async (original) => ({
+  ...await original<typeof import('@/lib/api')>(),
+  api: { get: vi.fn() },
+}))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 beforeEach(() => {
