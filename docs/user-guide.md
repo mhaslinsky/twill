@@ -541,7 +541,7 @@ Also correct individual clothing details and notes in Wardrobe. Personal measure
 
 If Fit profile reports **Profile changed**, another save has changed the stored profile. **Discard draft and reload** replaces your draft with the current version, so preserve any changes you need before choosing it.
 
-**AI Endpoints**, on **Settings > Account**, is an advanced section for custom image-analysis endpoints. Without custom endpoints, the app uses server defaults. Ask the operator for a supported endpoint before changing it; **Test Connection** checks the selected endpoint.
+**AI Endpoints**, on **Settings > Account**, is an advanced section for custom image-analysis endpoints. Without custom endpoints, the app uses server defaults. Twill does not send its own AI key to a custom endpoint, so use one that works without a key. Ask the operator for a supported endpoint before changing it; **Test Connection** checks the selected endpoint.
 
 **Access tokens**, on **Settings > Account**, supports integrations that need account access. Create a named token only for an integration you intend to use, copy it when shown, and keep it private. It is shown only once. **Revoke** removes its access when you no longer need it.
 
