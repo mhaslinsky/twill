@@ -8,33 +8,13 @@ import { api } from '@/lib/api';
 import { previewErrorCode, useOutfitPreview, type OutfitPreview } from '@/lib/hooks/use-outfit-preview';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import type { Outfit } from '@/lib/hooks/use-outfits';
+import { usePictureFollower } from '@/components/picture-follower';
 
 export interface TryAnswer {
   outfit: Outfit;
   only_try: boolean;
   saved: boolean;
   small_pieces_differ: boolean;
-}
-
-const WAITING_KEY = 'try_on_waiting_v1';
-
-/** The sets of pieces whose drawing was asked for in this tab and has not been seen to end. */
-function waitingKeys(): string[] {
-  try {
-    const stored: unknown = JSON.parse(window.sessionStorage.getItem(WAITING_KEY) ?? '[]');
-    return Array.isArray(stored) ? stored.filter((entry) => typeof entry === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function setWaiting(key: string, waiting: boolean) {
-  const others = waitingKeys().filter((entry) => entry !== key);
-  try {
-    window.sessionStorage.setItem(WAITING_KEY, JSON.stringify(waiting ? [...others, key] : others));
-  } catch {
-    // Storage is full or off: the drawing is then not found again after leaving.
-  }
 }
 
 /** One tap on one set of pieces. */
@@ -62,18 +42,17 @@ interface Drawing {
 }
 
 /** Holds one drawing for as long as the screen is open, whatever pieces it shows meanwhile. */
-function Watcher({ id, piecesKey, answer, active, waiting, resumed, onChange, onSent, refresh }: {
-  id: string; piecesKey: string; answer: TryAnswer; active: boolean; waiting: boolean;
+function Watcher({ id, piecesKey, answer, active, waiting, shown, resumed, onChange, onSent, refresh }: {
+  id: string; piecesKey: string; answer: TryAnswer; active: boolean; waiting: boolean; shown: boolean;
   resumed: boolean; onChange: (id: string, drawing: Drawing) => void;
   onSent: () => void; refresh: () => Promise<TryAnswer | undefined>;
 }) {
   const t = useTranslations('outfits.build');
   const [sent, setSent] = useState(false);
   const hook = useOutfitPreview(answer.outfit.id, answer.outfit.items.map((item) => item.id), () => {
-    setWaiting(piecesKey, true);
     setSent(true);
     onSent();
-  });
+  }, active && (shown || waiting), piecesKey.split(','));
   const { preview, error, missingPhoto, piecesChanged } = hook;
   const draw: typeof hook.draw = async (...args) => {
     if (!piecesChanged) return hook.draw(...args);
@@ -104,6 +83,7 @@ function Watcher({ id, piecesKey, answer, active, waiting, resumed, onChange, on
 
 export function useTryOn(itemIds: string[], occasion: string | null) {
   useSetTokenIfAvailable();
+  const follower = usePictureFollower();
   const key = [...itemIds].sort().join();
   const [asks, setAsks] = useState<Record<string, Ask>>({});
   const [drawings, setDrawings] = useState<Record<string, Drawing>>({});
@@ -176,13 +156,8 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
   const resume = useRef(start);
   resume.current = start;
   useEffect(() => {
-    if (key && !state.current.asks[key] && waitingKeys().includes(key)) resume.current(true);
-  }, [key]);
-  useEffect(() => {
-    for (const [other, entry] of Object.entries(asks)) {
-      if ((entry.refused || drawings[`${other}:${entry.run}`]?.pending === false) && waitingKeys().includes(other)) setWaiting(other, false);
-    }
-  }, [asks, drawings]);
+    if (key && !state.current.asks[key] && follower?.requests.some((entry) => [...entry.pieces].sort().join() === key)) resume.current(true);
+  }, [key, follower?.requests]);
 
   const preview = drawing && !drawing.piecesChanged ? drawing.preview : null;
   return {
@@ -203,7 +178,7 @@ export function useTryOn(itemIds: string[], occasion: string | null) {
     reset: () => { setAsks({}); setDrawings({}); },
     watchers: Object.entries(asks).map(([other, entry]) => entry.answer && (
       <Watcher key={`${other}:${entry.run}`} id={`${other}:${entry.run}`} piecesKey={other} answer={entry.answer}
-        active={other === key} waiting={entry.waiting} resumed={entry.resumed} onChange={report}
+        active={other === key} waiting={entry.waiting} shown={entry.open} resumed={entry.resumed} onChange={report}
         onSent={() => markSent(other, entry.run)} refresh={() => refresh(other, entry.run)} />
     )),
   };

@@ -10,6 +10,10 @@ export function setSessionAccount(id: string | undefined) {
   currentAccount = id;
 }
 
+export function getSessionAccount() {
+  return currentAccount;
+}
+
 export function applySessionToken(session: Session | null | undefined) {
   // What still holds another account's session must not sign requests with it again.
   const stale = currentAccount && session?.user?.id && session.user.id !== currentAccount;

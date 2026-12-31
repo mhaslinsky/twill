@@ -1,4 +1,5 @@
 {
+  "pictureReady": { "ready": "Bild fertig", "open": "Öffnen", "failed": "Bild fehlgeschlagen", "tryAgain": "Erneut versuchen", "followFailed": "Bildstatus nicht verfügbar" },
   "bulkActions": {
     "deleteError": "Outfits konnten nicht gelöscht werden",
     "deletePartialFailed": "{count, plural, one {# Outfit konnte nicht gelöscht werden} other {# Outfits konnten nicht gelöscht werden}}",

@@ -796,7 +796,6 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
     client,
     auth_headers,
     db_session,
-    session_maker,
     test_user,
     pieces,
     provider,  # noqa: F811
@@ -815,21 +814,32 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
         return drawn
 
     provider.side_effect = blocked
-    async with session_maker() as drawing:
-        task = asyncio.create_task(
-            PreviewService(drawing).generate(UUID(tried), test_user.id, False)
+    request_id = uuid4()
+    task = asyncio.create_task(
+        client.post(
+            f"/api/v1/outfits/{tried}/preview",
+            headers=auth_headers,
+            json={"request_id": str(request_id)},
         )
-        await entered.wait()
-        response = await client.patch(
-            f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
-        )
-        release.set()
-        picture = await task
+    )
+    await entered.wait()
+    response = await client.patch(
+        f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
+    )
+    release.set()
+    drawn = await task
+    assert drawn.status_code == 200, drawn.text
+    picture = drawn.json()
 
     assert response.status_code == 200, response.text
     kept = await client.get(f"/api/v1/outfits/{original}/preview", headers=auth_headers)
     assert kept.status_code == 200, kept.text
     assert stable(kept.json()) == stable({**picture, "created_at": kept.json()["created_at"]})
+    status = await client.get(
+        f"/api/v1/outfits/{tried}/preview/requests/{request_id}", headers=auth_headers
+    )
+    assert status.status_code == 200
+    assert status.json() == {"status": "ready", "outfit_id": original}
 
 
 def stable(picture):
