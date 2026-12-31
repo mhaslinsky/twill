@@ -6,19 +6,30 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
+from app.api.outfits import after_wore
 from app.api.suggestions import begin_plan, save_plan
 from app.config import get_settings
 from app.database import DbSession
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.item import ClothingItem
+from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
-from app.services.chat_tools import OutfitOffer
+from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
 from app.services.harborwall_connection import harborwall_owner
+from app.services.item_service import ItemService
 from app.services.studio_service import StudioService
-from app.services.wear_service import wear_http
+from app.services.wear_service import (
+    AlreadyThis,
+    ItemOwnershipError,
+    WearService,
+    require_wear,
+    wear_http,
+    wear_was_undone,
+)
 from app.utils.auth import SessionUser
+from app.utils.timezone import get_user_today
 
 CHATS_PATH = "/chats"
 MAX_EVENT_PAGE = 100
@@ -216,6 +227,132 @@ async def plan_card(event_id: int, db: DbSession, user: SessionUser) -> Suggesti
     row = await save_plan(db, user, wears, outfit, offer.day, items)
     await db.commit()
     return SuggestionRead.model_validate(row)
+
+
+async def log_card_event(db: DbSession, user_id: UUID, event_id: int, *, lock: bool = False):
+    query = (
+        select(ChatEvent)
+        .join(ChatTurn, ChatTurn.id == ChatEvent.turn_id)
+        .join(Chat, Chat.id == ChatTurn.chat_id)
+        .where(ChatEvent.id == event_id, ChatEvent.kind == EventKind.CARD, Chat.user_id == user_id)
+    )
+    if lock:
+        query = query.with_for_update(of=ChatEvent)
+    event = await db.scalar(query)
+    card = event.payload.get("card") if event is not None else None
+    if (
+        not isinstance(card, dict)
+        or card.get("version") != 1
+        or card.get("kind") not in ("wear", "wash")
+    ):
+        raise HTTPException(404, "Card not found")
+    try:
+        model = WearOffer if card["kind"] == "wear" else WashOffer
+        offer = model.model_validate(
+            {key: card[key] for key in ("day", "piece_ids") if key in card}
+        )
+    except ValidationError:
+        raise HTTPException(404, "Card not found") from None
+    return event, offer
+
+
+@router.get("/cards/{event_id}/result")
+async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
+    event, offer = await log_card_event(db, user.id, event_id)
+    result = event.payload.get("result")
+    if result and result.get("wear_id"):
+        return {**result, "undone": await wear_was_undone(db, UUID(result["wear_id"]))}
+    if result is not None:
+        return result
+    logged = False
+    if isinstance(offer, WearOffer):
+        logged = (
+            await db.scalar(
+                select(OutfitWear.id)
+                .where(OutfitWear.user_id == user.id, OutfitWear.local_date == offer.day)
+                .limit(1)
+            )
+            is not None
+        )
+    return {"result": None, "day_logged": logged}
+
+
+@router.post("/cards/{event_id}/log")
+@wear_http()
+async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
+    event, offer = await log_card_event(db, user.id, event_id, lock=True)
+    if result := event.payload.get("result"):
+        return result
+    if isinstance(offer, WearOffer):
+        service = WearService(db)
+        await service.begin(user, offer.day)
+        await service.lock_day(user.id, offer.day)
+        past = offer.day < get_user_today(user)
+        if not past and await db.scalar(
+            select(ClothingItem.id)
+            .where(
+                ClothingItem.id.in_(offer.piece_ids),
+                ClothingItem.user_id == user.id,
+                ClothingItem.is_archived.is_(True),
+            )
+            .limit(1)
+        ):
+            raise ItemOwnershipError("Items are unavailable")
+        source = await StudioService(db).create_from_scratch(
+            user,
+            offer.piece_ids,
+            "casual",
+            None,
+            None,
+            False,
+            None,
+            keyed=True,
+            allow_owned=past,
+        )
+        await service._validate(user, source, offer.piece_ids, availability=False)
+        worn = await service.log_worn(
+            user,
+            source,
+            offer.day,
+            offer.piece_ids,
+            caller="wore",
+            allow_owned=past,
+            baseline_item_ids=offer.piece_ids,
+        )
+        outfit = require_wear(worn)
+        result = {
+            "kind": "wear",
+            "outfit_id": str(outfit.id),
+            "wear_id": str(worn.wear_id) if worn.wear_id else None,
+            "day": offer.day.isoformat(),
+            "already_logged": isinstance(worn, AlreadyThis),
+        }
+    else:
+        washed = await ItemService(db).laundry_done(
+            user.id, get_user_today(user), set(offer.piece_ids)
+        )
+        if set(washed) != set(offer.piece_ids):
+            unavailable = set(offer.piece_ids) - set(washed)
+            items = list(
+                await db.scalars(
+                    select(ClothingItem).where(
+                        ClothingItem.id.in_(unavailable), ClothingItem.user_id == user.id
+                    )
+                )
+            )
+            raise HTTPException(
+                409,
+                detail={
+                    "error_code": "NOTHING_TO_WASH",
+                    "pieces": [item.name or item.type for item in items],
+                },
+            )
+        result = {"kind": "wash", "piece_ids": [str(item_id) for item_id in washed]}
+    event.payload = {**event.payload, "result": result}
+    await db.commit()
+    if isinstance(offer, WearOffer):
+        await after_wore(db, user, outfit, isinstance(worn, AlreadyThis))
+    return result
 
 
 @router.get("/{chat_id}/events")

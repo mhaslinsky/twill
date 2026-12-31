@@ -1,5 +1,17 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "이 옷차림은 착용할 수 없습니다.",
+    "wearDateInFuture": "미래 날짜는 기록할 수 없습니다.",
+    "couldNotLogPieces": "기록할 수 없습니다: {pieces}",
+    "offerWear": "착용을 기록할까요?",
+    "offerWash": "세탁을 기록할까요?",
+    "logWear": "착용 기록",
+    "logWash": "세탁 기록",
+    "wearLogged": "착용함. 날짜 보기",
+    "washLogged": "세탁함. 세탁 목록 보기",
+    "wearUndone": "착용 기록을 취소했습니다.",
+    "dayAlreadyLogged": "이 날짜에 이미 착용 기록이 있습니다.",
+    "nothingToWash": "세탁할 옷이 없습니다: {pieces}",
     "planFor": "{day}에 계획",
     "planned": "계획됨. 날짜 보기",
     "replacesPlan": "그날의 계획을 바꿉니다.",

@@ -1,5 +1,17 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "This outfit cannot be worn.",
+    "wearDateInFuture": "Wear date cannot be in the future.",
+    "couldNotLogPieces": "Could not log: {pieces}",
+    "offerWear": "Log this wear?",
+    "offerWash": "Log this wash?",
+    "logWear": "Log wear",
+    "logWash": "Log wash",
+    "wearLogged": "Worn. View day",
+    "washLogged": "Washed. View laundry",
+    "wearUndone": "Wear undone.",
+    "dayAlreadyLogged": "An outfit is already logged for this day.",
+    "nothingToWash": "Nothing to wash: {pieces}",
     "planFor": "Plan for {day}",
     "planned": "Planned. View day",
     "replacesPlan": "This replaces the day's plan.",

@@ -24,7 +24,12 @@ from app.schemas.item import ItemFilter
 from app.services.chat_connection import BoundTool, Tools
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
 from app.services.item_rule_service import first_clash, rules_in_force
-from app.services.item_service import ItemService, available_for_suggestion, suggestion_restriction
+from app.services.item_service import (
+    ItemService,
+    available_for_suggestion,
+    in_wash,
+    suggestion_restriction,
+)
 from app.services.outfit_references import trip_day_ids
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import (
@@ -41,6 +46,7 @@ from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, is_suggestion_type
 from app.utils.item_search import GROUPS
 from app.utils.piece_rules import NEVER, WITH
 from app.utils.timezone import get_user_today
+from app.utils.washing import never_washed
 
 logger = logging.getLogger(__name__)
 TOOL_TIMEOUT = 20
@@ -73,6 +79,7 @@ OfferReason = Literal[
     "never_outfit",
     "already_answered",
     "card_limit",
+    "nothing_to_wash",
 ]
 
 
@@ -154,6 +161,14 @@ class OutfitOffer(Arguments):
     piece_ids: list[UUID] = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=1, max_length=300)
+
+
+class WashOffer(Arguments):
+    piece_ids: list[UUID] = Field(min_length=1, max_length=20)
+
+
+class WearOffer(WashOffer):
+    day: date
 
 
 class TripsQuery(Arguments):
@@ -370,6 +385,43 @@ class Lookups:
         if user is None:
             raise NotFound
         return user
+
+    async def offer_log(self, args: WearOffer | WashOffer) -> OfferAccepted | OfferRefused:
+        async with self.read() as db:
+            user = await self.user(db)
+            if isinstance(args, WearOffer) and args.day > get_user_today(user):
+                return OfferRefused("day_out_of_range", args.piece_ids)
+            if len(args.piece_ids) != len(set(args.piece_ids)):
+                return OfferRefused("repeated_piece", args.piece_ids)
+            owned = set(
+                await db.scalars(
+                    select(ClothingItem.id).where(
+                        ClothingItem.id.in_(args.piece_ids),
+                        ClothingItem.user_id == user.id,
+                        owned_item(),
+                    )
+                )
+            )
+            missing = [piece_id for piece_id in args.piece_ids if piece_id not in owned]
+            if missing:
+                return OfferRefused("piece_unavailable", missing)
+            if isinstance(args, WashOffer) and not isinstance(args, WearOffer):
+                washable = set(
+                    await db.scalars(
+                        select(ClothingItem.id).where(
+                            ClothingItem.id.in_(args.piece_ids),
+                            ClothingItem.user_id == user.id,
+                            owned_item(),
+                            ClothingItem.is_archived.is_(False),
+                            in_wash(),
+                            ~never_washed(ClothingItem),
+                        )
+                    )
+                )
+                clean = [piece_id for piece_id in args.piece_ids if piece_id not in washable]
+                if clean:
+                    return OfferRefused("nothing_to_wash", clean)
+            return OfferAccepted()
 
     async def offer_outfit(self, args: OutfitOffer) -> OfferAccepted | OfferRefused:
         async with self.read() as db:
@@ -957,5 +1009,55 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
 
     tools["offer_outfit"] = BoundTool(
         "Show a validated outfit card. The person chooses whether to plan it.", OutfitOffer, offer
+    )
+
+    def log_offer(kind: Literal["wear", "wash"]):
+        async def run(arguments: dict) -> dict:
+            nonlocal offered
+            if offered >= MAX_CARDS_PER_TURN:
+                try:
+                    piece_ids = TypeAdapter(list[UUID]).validate_python(arguments["piece_ids"])
+                except (KeyError, TypeError, ValidationError):
+                    piece_ids = []
+                return {
+                    **offer_refusal(OfferRefused("card_limit", piece_ids)),
+                    "instruction": "Stop offering cards for this turn.",
+                }
+            try:
+                args = (WearOffer if kind == "wear" else WashOffer).model_validate(arguments)
+            except ValidationError:
+                return failure("invalid_arguments")
+            try:
+                async with asyncio.timeout(TOOL_TIMEOUT):
+                    result = await lookups.offer_log(args)
+            except TimeoutError:
+                return failure("timed_out")
+            except Exception:
+                logger.warning("Chat offer validation failed")
+                return failure("unavailable")
+            if result.kind == "refused":
+                return offer_refusal(result)
+            if emit is None:
+                return failure("unavailable")
+            await emit(
+                {
+                    "kind": EventKind.CARD,
+                    "card": {"version": 1, "kind": kind, **args.model_dump(mode="json")},
+                },
+                None,
+            )
+            offered += 1
+            return {
+                "data": {
+                    "shown": True,
+                    "instruction": "The card is shown. Nothing is logged until the person taps it.",
+                }
+            }
+
+        return run
+
+    tools["offer_wear"] = BoundTool("Offer a card to log a wear.", WearOffer, log_offer("wear"))
+    tools["offer_wash"] = BoundTool(
+        "Offer a card to log a wash today.", WashOffer, log_offer("wash")
     )
     return tools

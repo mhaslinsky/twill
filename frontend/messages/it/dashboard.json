@@ -1,5 +1,17 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "Questo outfit non può essere indossato.",
+    "wearDateInFuture": "La data non può essere futura.",
+    "couldNotLogPieces": "Impossibile registrare: {pieces}",
+    "offerWear": "Registrare questo outfit indossato?",
+    "offerWash": "Registrare questo lavaggio?",
+    "logWear": "Registra outfit",
+    "logWash": "Registra lavaggio",
+    "wearLogged": "Indossato. Vedi giorno",
+    "washLogged": "Lavato. Vedi bucato",
+    "wearUndone": "Registrazione annullata.",
+    "dayAlreadyLogged": "Un outfit è già registrato per questo giorno.",
+    "nothingToWash": "Niente da lavare: {pieces}",
     "planFor": "Pianifica per {day}",
     "planned": "Pianificato. Vedi il giorno",
     "replacesPlan": "Questo sostituisce il programma del giorno.",
