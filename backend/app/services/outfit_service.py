@@ -20,7 +20,7 @@ from app.models.outfit import (
 )
 from app.models.outfit_record import OutfitWear
 from app.models.preference import UserPreference
-from app.models.preview import OutfitPreview, PreviewFeedback
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
 from app.models.user import User
 from app.schemas.preference import stored_outfit_identity_types
 from app.services.inspiration_service import inspiration_created
@@ -495,6 +495,11 @@ class OutfitService:
             cutoff = datetime.now(UTC) - CLAIM_LIFETIME
             if new.started_at > cutoff or own.claim_id is None or own.started_at <= cutoff:
                 own.claim_id, own.started_at = new.claim_id, new.started_at
+        await self.db.execute(
+            update(PreviewRequest)
+            .where(PreviewRequest.outfit_id == try_id, PreviewRequest.user_id == outfit.user_id)
+            .values(outfit_id=outfit.id)
+        )
         # Loaded relationships would still hold the moved rows.
         self.db.expire(tried)
         self.db.expire(outfit, ["preview"])

@@ -2,6 +2,7 @@ import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -177,7 +178,12 @@ async def test_a_refused_note_on_a_first_drawing_is_not_kept_or_learned_from(
     before = studio.files()
     gemini.answers[:] = [REFUSAL]
     url = preview_setup["url"] + ("?regenerate=true" if regenerate else "")
-    assert_refused(await client.post(url, headers=auth_headers, json={"note": NOTE}))
+    request_id = str(uuid4())
+    assert_refused(
+        await client.post(url, headers=auth_headers, json={"note": NOTE, "request_id": request_id})
+    )
+    state = await client.get(preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers)
+    assert state.status_code == 200 and state.json()["status"] == "refused"
     assert studio.files() == before
     read = await client.get(preview_setup["url"], headers=auth_headers)
     assert read.status_code == 404 and read.json() == {"detail": "NO_PREVIEW"}
