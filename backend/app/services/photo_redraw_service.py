@@ -112,7 +112,7 @@ def active_photo_source(photo: dict) -> Literal["photo", "drawing"]:
     source = photo.get("active_source")
     if source in ("photo", "drawing"):
         return source
-    return "photo" if photo.get("selected") in (None, "original") else "drawing"
+    return "drawing" if photo.get("selected") == "redrawn" else "photo"
 
 
 def set_active_photo(
@@ -562,6 +562,14 @@ class PhotoRedrawService:
             raise HTTPException(409, "Photo redraw already requested or item busy")
         if previous.get("paid", previous.get("provider_calls", 0) > 0) and not retry:
             raise HTTPException(409, "Confirm a paid retry")
+        if previous.get("selected") == "custom" and previous.get("active_source") not in (
+            "photo",
+            "drawing",
+        ):
+            current_paths = {field: getattr(item, field) for field in PHOTO_FIELDS}
+            set_active_photo(item, current_paths, "custom", source="photo")
+            set_redraw_source(item, current_paths)
+            previous = dict(item.photo_redraw)
         self.is_footwear = item.type in types_for_role("footwear")
         self.is_socks = item.type == "socks"
         self.is_belt = item.type == "belt"

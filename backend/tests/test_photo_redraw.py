@@ -756,7 +756,11 @@ async def test_retry_generates_from_saved_original(photo_item, db_session):
     Image.new("RGB", (64, 64), RED).save(service.get_image_path(replacement["image_path"]))
     for field, path in replacement.items():
         setattr(photo_item, field, path)
-    photo_item.photo_redraw = {**photo_item.photo_redraw, "selected": "custom"}
+    photo_item.photo_redraw = {
+        **photo_item.photo_redraw,
+        "selected": "custom",
+        "active_source": "drawing",
+    }
     await db_session.commit()
 
     async def inspect(source):
