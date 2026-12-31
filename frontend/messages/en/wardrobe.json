@@ -394,6 +394,7 @@
       "title": "Used in"
     },
     "view": {
+      "additionalColor": "Additional color",
       "addedDate": "Added {date}",
       "aiAnalysis": "AI Analysis",
       "aiAnalyzing": "AI Analyzing...",
