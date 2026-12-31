@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 from app.config import get_settings
 from app.models import ClothingItem, Outfit, OutfitItem, Trip, User
 from app.models.outfit_record import OutfitPhoto, OutfitSuggestion
-from app.models.preview import OutfitPreview, PreviewPhoto
+from app.models.preview import OutfitPreview, PreviewPhoto, PreviewRequest
 from app.services.image_service import ImageService, ImageVariant
 from app.services.photo_redraw_service import PhotoRedrawService
 from app.services.preview_service import PreviewService
@@ -630,8 +630,17 @@ async def test_failure_keeps_previous(
             if failure == "empty"
             else {"candidates": [{"content": {"parts": [{"inlineData": {"data": "!!!"}}]}}]}
         )
-    failed = await client.post(preview_setup["url"] + "?regenerate=true", headers=auth_headers)
+    request_id = str(uuid4())
+    failed = await client.post(
+        preview_setup["url"] + "?regenerate=true",
+        headers=auth_headers,
+        json={"request_id": request_id},
+    )
     assert failed.status_code == 502 and failed.json()["detail"] == "PREVIEW_FAILED"
+    status = await client.get(
+        preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+    )
+    assert status.status_code == 200 and status.json()["status"] == "failed"
     assert stable_response(
         (await client.get(preview_setup["url"], headers=auth_headers)).json()
     ) == stable_response(first.json())
@@ -653,10 +662,25 @@ async def test_failure_keeps_previous(
     await db_session.commit()
     provider.side_effect, provider.return_value = None, payload
     calls = provider.await_count
+    successful_id = str(uuid4())
     assert (
-        await client.post(preview_setup["url"] + "?regenerate=true", headers=auth_headers)
+        await client.post(
+            preview_setup["url"] + "?regenerate=true",
+            headers=auth_headers,
+            json={"request_id": successful_id},
+        )
     ).status_code == 200
     assert provider.await_count == calls + 1
+    status = await client.get(
+        preview_setup["url"] + f"/requests/{successful_id}", headers=auth_headers
+    )
+    assert status.status_code == 200 and status.json()["status"] == "succeeded"
+    duplicate = await client.post(
+        preview_setup["url"] + "?regenerate=true",
+        headers=auth_headers,
+        json={"request_id": successful_id},
+    )
+    assert duplicate.status_code == 409 and provider.await_count == calls + 1
 
 
 async def test_missing_disabled_rate_limit_and_ownership(
@@ -819,7 +843,15 @@ async def test_other_users_outfit_is_hidden(
     db_session.add(other)
     await db_session.commit()
     url = f"/api/v1/outfits/{other.id}/preview"
+    request_id = uuid4()
+    db_session.add(
+        PreviewRequest(id=request_id, user_id=other_id, outfit_id=other.id, status="failed")
+    )
+    await db_session.commit()
     assert (await client.get(url, headers=auth_headers)).status_code == 404
+    assert (
+        await client.get(url + f"/requests/{request_id}", headers=auth_headers)
+    ).status_code == 404
     assert (await client.post(url, headers=auth_headers)).status_code == 404
     assert provider.await_count == 0
     await upload(client, auth_headers)

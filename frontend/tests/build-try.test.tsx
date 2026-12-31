@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import StudioEditorPage from '@/app/dashboard/outfits/new/page';
+import { PictureFollower } from '@/components/picture-follower';
 import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -67,6 +68,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
         if (url.startsWith('/items/')) return every().find((item) => `/items/${item.id}` === url);
         server.calls.push(`GET ${url}`);
         const record = recordOf(url)!;
+        if (url.includes('/preview/requests/')) return { status: record.drawing ? 'running' : record.picture ? 'succeeded' : 'failed' };
         checkPieces(record, new URLSearchParams(url.split('?')[1]).getAll('item_ids'));
         if (!record.picture) throw new real.ApiError('none', 404, { detail: record.drawing ? { code: 'NO_PREVIEW', drawing: true } : 'NO_PREVIEW' });
         return record.picture;
@@ -99,7 +101,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
         }
         const record = recordOf(url)!;
         checkPieces(record, body.item_ids);
-        server.sent.push(body);
+        const submitted = { ...body };
+        delete submitted.request_id;
+        server.sent.push(submitted);
         if (server.noPhoto) throw fail(409, 'NO_PREVIEW_PHOTO');
         record.drawing = true;
         await server.hold;
@@ -145,7 +149,7 @@ function swipeTo(row: string, name: string) {
   });
 }
 async function open(client = new QueryClient()) {
-  render(<QueryClientProvider client={client}><LightboxProvider><StudioEditorPage /></LightboxProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PictureFollower accountId="one"><LightboxProvider><StudioEditorPage /></LightboxProvider></PictureFollower></QueryClientProvider>);
   await waitFor(() => expect(shown('top')).toBe('Tee'));
   await waitFor(() => expect(shown('bottom')).toBe('Jeans'));
 }
@@ -250,7 +254,7 @@ it('finds the drawing again after the page was left, without asking for another'
   await drawFromBuild();
   await waitFor(() => expect(draws()).toHaveLength(1));
   cleanup();
-  render(<QueryClientProvider client={new QueryClient()}><LightboxProvider><StudioEditorPage /></LightboxProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><PictureFollower accountId="one"><LightboxProvider><StudioEditorPage /></LightboxProvider></PictureFollower></QueryClientProvider>);
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('drawingTime'));
   await waitFor(() => expect(tries()).toBe(2));
   await release();
@@ -269,7 +273,7 @@ it('shows a redraw again over the old picture after the page was left', async ()
   // The server answers a read with its picture and says that it is drawing.
   server.records[0].picture.drawing = true;
   cleanup();
-  render(<QueryClientProvider client={new QueryClient()}><LightboxProvider><StudioEditorPage /></LightboxProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><PictureFollower accountId="one"><LightboxProvider><StudioEditorPage /></LightboxProvider></PictureFollower></QueryClientProvider>);
   await pictured('/old.jpg');
   expect(screen.getByRole('status')).toHaveTextContent('drawingTime');
   await release();
@@ -300,7 +304,6 @@ it('draws nothing by itself when the drawing had failed by the return', async ()
   await open();
   await waitFor(() => expect(button('seeOnMe')).toBeEnabled());
   expect(draws()).toHaveLength(1);
-  await waitFor(() => expect(window.sessionStorage.getItem('try_on_waiting_v1')).toBe('[]'));
 });
 
 it('shows a picture that exists without drawing, and redraws an old one only on Redraw', async () => {

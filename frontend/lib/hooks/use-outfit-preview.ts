@@ -4,11 +4,13 @@ import { useEffect, useRef } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { api, ApiError, NetworkError, API_BASE_PATH, getAccessToken } from '@/lib/api';
-import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
+import { getSessionAccount, useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import type { PreviewPose } from '@/lib/generated/preview-poses';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
+import { refreshPictureRequests, usePictureFollower, useShowingPicture } from '@/components/picture-follower';
+import { PREVIEW_POLL_INTERVAL } from '@/lib/preview-timing';
 
 type PreviewAngle = 'front' | 'quarter' | 'side';
 export const previewAngles: PreviewAngle[] = ['front', 'quarter', 'side'];
@@ -20,7 +22,6 @@ export interface OutfitPreview extends PreviewPhoto { created_at: string; stale:
 /** The server's answer: the saved picture, and whether it is drawing one now. */
 interface PreviewState { preview: OutfitPreview | null; drawing: boolean; failed?: boolean; /** Reads in a row that failed during the drawing. */ missed?: number }
 
-const POLL_INTERVAL = 2000;
 // About 20 seconds, so that a short network drop does not end a drawing on the screen.
 const MISSED_READS = 10;
 
@@ -127,24 +128,25 @@ export function usePreviewPhoto() {
 function pausePoll(signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => { clearTimeout(timer); reject(new Error('Preview cancelled')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, POLL_INTERVAL);
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, PREVIEW_POLL_INTERVAL);
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
   });
 }
 
-function previewDeadline(signal: AbortSignal) {
+function previewDeadline(signal?: AbortSignal) {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  signal.addEventListener('abort', abort, { once: true });
-  if (signal.aborted) abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
   const timer = setTimeout(abort, 200_000);
-  return { signal: controller.signal, clear: () => { clearTimeout(timer); signal.removeEventListener('abort', abort); } };
+  return { signal: controller.signal, clear: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } };
 }
 
 /** `itemIds` are the pieces the caller means to see; the server refuses a record that holds others. */
-export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawingSent?: () => void) {
+export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawingSent?: () => void, showing = true, followPieces?: string[]) {
   useSetTokenIfAvailable();
+  const follower = usePictureFollower();
   const client = useQueryClient();
   const active = useRef<AbortController | null>(null);
   const pieces = itemIds && [...itemIds].sort();
@@ -185,7 +187,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   const query = useQuery({
     queryKey: key, queryFn: ({ signal }) => load(signal),
     enabled: Boolean(outfitId),
-    refetchInterval: ({ state }) => (state.data?.drawing && !isFinal(state.error) ? POLL_INTERVAL : false),
+    refetchInterval: ({ state }) => (state.data?.drawing && !isFinal(state.error) ? PREVIEW_POLL_INTERVAL : false),
     retry: false, gcTime: 0,
     meta: { toastsOwnErrors: true },
   });
@@ -202,20 +204,22 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   const mutation = useMutation({
     mutationKey: drawKey,
     meta: { toastsOwnErrors: true },
-    mutationFn: async ({ regenerate, signal, note, comparisonCallId, pose }: { regenerate: boolean; signal: AbortSignal; note?: string; comparisonCallId?: string; pose?: PreviewPose }): Promise<PreviewState> => {
+    mutationFn: async ({ regenerate, signal, account, note, comparisonCallId, pose }: { regenerate: boolean; signal: AbortSignal; account: string | undefined; note?: string; comparisonCallId?: string; pose?: PreviewPose }): Promise<PreviewState> => {
       const landed = (preview: OutfitPreview): PreviewState => ({ preview: checkedPhoto(preview), drawing: false });
       const previousCreatedAt = client.getQueryData<PreviewState>(key)?.preview?.created_at;
       let drawing = false;
       if (!regenerate) {
-        const saved = await client.fetchQuery({ queryKey: key, queryFn: ({ signal: querySignal }) => load(querySignal), staleTime: 0, retry: false, meta: { toastsOwnErrors: true } });
+        const saved = await read();
         // The query follows a drawing that already runs; a note cannot join it, so the server refuses that.
         if (saved.drawing && !note?.trim()) return saved;
         if (saved.preview) return landed(saved.preview);
       }
-      if (signal.aborted) throw new Error('Preview cancelled');
-      const request = previewDeadline(signal);
+      if (getSessionAccount() !== account) throw new Error('Account changed');
+      const request = previewDeadline();
+      const requestId = follower?.start(outfitId, followPieces ?? pieces ?? [], previousCreatedAt ?? null);
       onDrawingSent?.();
-      try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, regenerate || note?.trim() || pose ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent, { signal: request.signal })); }
+      const body = regenerate || note?.trim() || pose ? { ...sent, note: note ?? '', ...(comparisonCallId ? { comparison_call_id: comparisonCallId } : {}), ...(pose ? { pose } : {}) } : sent;
+      try { return landed(await api.post<OutfitPreview>(`/outfits/${outfitId}/preview${regenerate ? '?regenerate=true' : ''}`, requestId ? { ...body, request_id: requestId } : body, { signal: request.signal })); }
       catch (error) {
         if (signal.aborted) throw error;
         const inProgress = error instanceof ApiError && error.status === 409 && previewErrorCode(error) === 'PREVIEW_IN_PROGRESS';
@@ -223,7 +227,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
         if (!inProgress && !interrupted) throw error;
         if (inProgress && note?.trim()) throw error;
       }
-      finally { request.clear(); }
+      finally { request.clear(); if (requestId) refreshPictureRequests(); }
       const polling = previewDeadline(signal);
       try {
         const deadline = Date.now() + 200_000;
@@ -280,7 +284,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
     active.current = controller;
     const cancelRead = () => { void client.cancelQueries({ queryKey: key }); };
     controller.signal.addEventListener('abort', cancelRead, { once: true });
-    try { await mutation.mutateAsync({ regenerate, signal: controller.signal, note, comparisonCallId, pose }); return true; }
+    try { await mutation.mutateAsync({ regenerate, signal: controller.signal, account: getSessionAccount(), note, comparisonCallId, pose }); return true; }
     // A refusal is null: still falsy, and apart from a failure for a caller that has to know.
     catch (error) { return previewErrorCode(error) === 'PREVIEW_REFUSED' ? null : false; }
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
@@ -288,6 +292,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
   const serverDrawing = !!query.data?.drawing && !isFinal(query.error);
   const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || serverDrawing;
+  useShowingPicture(outfitId, showing, { createdAt: query.data?.preview?.created_at ?? null, failed: !!query.data?.failed || mutation.isError });
   return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,

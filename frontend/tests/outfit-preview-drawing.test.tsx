@@ -1,8 +1,14 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useOutfitPreview } from '@/lib/hooks/use-outfit-preview';
+import { PictureFollower } from '@/components/picture-follower';
+import { toast } from 'sonner';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => navigation }));
 
 const saved = { image_url: '/full.jpg', medium_url: '/medium.jpg', stale: false, created_at: 'first', comment: '', drawing: false };
 const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
@@ -13,11 +19,114 @@ let answer: () => Response;
 let finish: (value: Response) => void;
 beforeEach(() => {
   vi.useFakeTimers();
+  localStorage.clear();
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
+  navigation.push.mockClear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   answer = () => none(false);
   vi.mocked(fetch).mockReset().mockImplementation(async (_url, options) => (
     options?.method === 'POST' ? new Promise((resolve) => { finish = resolve; }) : answer()
   ));
+});
+
+it('recovers a drawing after reload, keeps it from another account, and reports it once', async () => {
+  let status = 'running';
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status });
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(); }}>Draw</button>;
+  }
+  const tree = (account: string, show: boolean) => (
+    <QueryClientProvider client={client}>
+      <PictureFollower key={account} accountId={account}>{show && <Drawing />}</PictureFollower>
+    </QueryClientProvider>
+  );
+  const view = render(tree('first', true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  expect(posts()).toBe(1);
+  view.rerender(tree('second', false));
+  status = 'succeeded';
+  await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
+  expect(toast.success).not.toHaveBeenCalled();
+  view.rerender(tree('first', false));
+  await wait();
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  const action = vi.mocked(toast.success).mock.calls[0][1]?.action as unknown as { onClick: () => void };
+  action.onClick();
+  expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
+  await wait(4001);
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(posts()).toBe(1);
+});
+
+it('does not notify when the open screen already shows the new picture', async () => {
+  let status = 'running';
+  let picture: Response = none(false);
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status });
+    return picture;
+  });
+  const wrapperWithFollower = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><PictureFollower accountId="first">{children}</PictureFollower></QueryClientProvider>
+  );
+  const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: wrapperWithFollower });
+  await wait();
+  await act(async () => { void result.current.draw(); await vi.advanceTimersByTimeAsync(1); });
+  picture = response(saved);
+  status = 'succeeded';
+  await act(async () => { finish(picture); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current.preview).toEqual(saved);
+  await wait(2001);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it('reports a failed drawing after leaving the screen', async () => {
+  let status = 'running';
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/preview/requests/')) return response({ status });
+    return none(false);
+  });
+  function Drawing() {
+    const picture = useOutfitPreview('one');
+    return <button onClick={() => { void picture.draw(); }}>Draw</button>;
+  }
+  const tree = (show: boolean) => <QueryClientProvider client={client}><PictureFollower accountId="first">{show && <Drawing />}</PictureFollower></QueryClientProvider>;
+  const view = render(tree(true));
+  await wait();
+  fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+  await wait();
+  view.rerender(tree(false));
+  status = 'failed';
+  await act(async () => { finish(response({ detail: 'PREVIEW_FAILED' }, 502)); await vi.advanceTimersByTimeAsync(1); });
+  await wait(2001);
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  const action = vi.mocked(toast.error).mock.calls[0][1]?.action as unknown as { onClick: () => void };
+  action.onClick();
+  expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
+  expect(posts()).toBe(1);
+});
+
+it('warns when the browser cannot save a drawing for later', async () => {
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
+  const wrapperWithFollower = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><PictureFollower accountId="first">{children}</PictureFollower></QueryClientProvider>
+  );
+  const { result } = renderHook(() => useOutfitPreview('one'), { wrapper: wrapperWithFollower });
+  await wait();
+  await act(async () => { void result.current.draw(); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(posts()).toBe(1);
+  await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
+  storage.mockRestore();
 });
 afterEach(() => { client.clear(); vi.useRealTimers(); });
 
@@ -85,6 +194,28 @@ it('shows one drawing on two screens and sends one request', async () => {
   expect([first, second].map(({ result }) => result.current.drawing)).toEqual([true, true]);
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
   expect([first, second].map(({ result }) => result.current)).toMatchObject([{ preview: saved, drawing: false }, { preview: saved, drawing: false }]);
+  expect(posts()).toBe(1);
+});
+
+it('sends one drawing when the screen closes during the saved-picture read', async () => {
+  const { result, unmount } = screenOf();
+  await wait();
+  let releaseRead!: (value: Response) => void;
+  let readStarted!: () => void;
+  const started = new Promise<void>((resolve) => { readStarted = resolve; });
+  vi.mocked(fetch).mockImplementation(async (_url, options) => {
+    if (options?.method === 'POST') return response(saved);
+    readStarted();
+    return new Promise<Response>((resolve, reject) => {
+      releaseRead = resolve;
+      options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  });
+  let outcome!: Promise<boolean | null>;
+  act(() => { outcome = result.current.draw(); });
+  await act(async () => { await started; });
+  unmount();
+  await act(async () => { releaseRead(none(false)); await outcome; });
   expect(posts()).toBe(1);
 });
 

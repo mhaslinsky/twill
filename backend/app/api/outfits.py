@@ -5,7 +5,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
-from sqlalchemy import and_, select
+from sqlalchemy import and_, delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,6 +25,7 @@ from app.models.outfit import (
     UserFeedback,
 )
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
+from app.models.preview import PreviewRequest
 from app.models.user import User
 from app.schemas.outfit import (
     MAX_AUTHORING_TEXT_LENGTH,
@@ -2117,6 +2119,7 @@ async def get_outfit_preview(
 
 
 class PreviewDrawRequest(BaseModel):
+    request_id: UUID | None = None
     comparison_call_id: UUID | None = None
     note: str | None = Field(default=None, max_length=500)
     # The pieces the caller means to see; a different record is refused before it is drawn.
@@ -2162,17 +2165,73 @@ async def create_outfit_preview(
     regenerate: bool = False,
     body: PreviewDrawRequest | None = None,
 ):
-    from app.services.preview_service import PreviewService
+    from app.services.preview_service import CLAIM_LIFETIME, PreviewService
 
-    return await PreviewService(db).generate(
-        outfit_id,
-        current_user.id,
-        regenerate,
-        body.note if body else None,
-        body.comparison_call_id if body else None,
-        body.item_ids if body else None,
-        body.pose if body else None,
+    service = PreviewService(db)
+    request_id = body.request_id if body else None
+    if request_id:
+        await service.outfit(outfit_id, current_user.id)
+        await db.execute(
+            delete(PreviewRequest).where(
+                PreviewRequest.user_id == current_user.id,
+                PreviewRequest.started_at < datetime.now(UTC) - CLAIM_LIFETIME,
+            )
+        )
+        inserted = await db.scalar(
+            insert(PreviewRequest)
+            .values(id=request_id, user_id=current_user.id, outfit_id=outfit_id, status="running")
+            .on_conflict_do_nothing()
+            .returning(PreviewRequest.id)
+        )
+        if not inserted:
+            raise HTTPException(409, "PREVIEW_REQUEST_EXISTS")
+        await db.commit()
+    try:
+        result = await service.generate(
+            outfit_id,
+            current_user.id,
+            regenerate,
+            body.note if body else None,
+            body.comparison_call_id if body else None,
+            body.item_ids if body else None,
+            body.pose if body else None,
+            request_id,
+        )
+    except Exception:
+        if request_id:
+            await db.rollback()
+            await db.execute(
+                update(PreviewRequest)
+                .where(PreviewRequest.id == request_id, PreviewRequest.status == "running")
+                .values(status="failed")
+            )
+            await db.commit()
+        raise
+    if request_id:
+        await db.execute(
+            update(PreviewRequest).where(PreviewRequest.id == request_id).values(status="succeeded")
+        )
+        await db.commit()
+    return result
+
+
+@router.get("/{outfit_id}/preview/requests/{request_id}")
+async def get_preview_request(
+    outfit_id: UUID,
+    request_id: UUID,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    request = await db.scalar(
+        select(PreviewRequest).where(
+            PreviewRequest.id == request_id,
+            PreviewRequest.outfit_id == outfit_id,
+            PreviewRequest.user_id == current_user.id,
+        )
     )
+    if request is None:
+        raise HTTPException(404, "PREVIEW_REQUEST_NOT_FOUND")
+    return {"status": request.status}
 
 
 @router.post("/{outfit_id}/preview/compare")
