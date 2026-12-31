@@ -650,6 +650,13 @@ using the chat API. Sign in with a Twill session to access your chats.
 4. Use `POST /api/v1/chats/{id}/turns/{turn_id}/stop` to stop a turn or
    `DELETE /api/v1/chats/{id}` to remove a chat and its turns.
 
+The owner can create a chat with `"connection_kind": "harborwall"` when the
+server has a Harborwall connection and key for that account. Twill sends
+messages and relevant look-up results to the configured Harborwall service.
+Deleting the chat in Twill also requests deletion of its Harborwall conversation.
+If Harborwall has lost a conversation, Twill creates a replacement when you send
+your next message. The replacement includes recent exchanges within the service's limits.
+
 Chats use `own_key` by default. Save your AI service address and model
 under **Settings > Account > Chat** before creating a chat. Twill refuses to
 create a chat without a saved connection. Save a key before sending a message.

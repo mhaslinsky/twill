@@ -264,6 +264,7 @@ def record_own_key_call(
     http_status: int | None,
     error_code: ProviderErrorCode | Literal["cancelled", "limit_exceeded"] | None,
     usage: object,
+    provider: Literal["own_key", "harborwall"] = "own_key",
 ) -> None:
     counts = {}
     cost = None
@@ -285,7 +286,7 @@ def record_own_key_call(
             "feature": "chat",
             "resource_type": "chat_turn",
             "resource_id": turn_id,
-            "provider": "own_key",
+            "provider": provider,
             "requested_model": model,
             **_request_metadata({"messages": messages}, request),
             "latency_ms": latency_ms,
