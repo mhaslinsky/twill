@@ -8,13 +8,17 @@ from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.services.chat_connection import ErrorCode, History, SavedTurn
+from app.utils.rate_limit import rate_limit_by_user
 
 STALE_AFTER = timedelta(seconds=30)
 MAX_EVENT_BYTES = 16_384
+MAX_DAILY_MESSAGES = 100
+DAY_SECONDS = int(timedelta(days=1).total_seconds())
 
 
 class TurnRef(NamedTuple):
@@ -87,13 +91,65 @@ class ChatStore:
         finally:
             del self._stops[chat_id]
 
-    async def create(self, user_id: UUID, kind: ConnectionKind, address: str | None = None) -> UUID:
+    async def create(
+        self,
+        user_id: UUID,
+        kind: ConnectionKind,
+        address: str | None = None,
+        *,
+        client_id: UUID | None = None,
+    ) -> UUID:
+        chat_id = uuid4()
+        client_id = chat_id if client_id is None else client_id
         async with self.sessions.begin() as db:
-            chat = Chat(
-                id=uuid4(), user_id=user_id, connection_kind=kind, connection_address=address
+            statement = insert(Chat).values(
+                id=chat_id,
+                client_id=client_id,
+                user_id=user_id,
+                connection_kind=kind,
+                connection_address=address,
             )
-            db.add(chat)
-        return chat.id
+            saved = await db.scalar(
+                statement.on_conflict_do_update(
+                    index_elements=[Chat.user_id, Chat.client_id],
+                    set_={Chat.client_id: statement.excluded.client_id},
+                    where=(Chat.connection_kind == kind)
+                    & Chat.connection_address.is_not_distinct_from(address),
+                ).returning(Chat.id)
+            )
+            if saved is None:
+                raise HTTPException(409, "Chat ID already used with another connection")
+            return saved
+
+    async def _find(self, db: AsyncSession, user_id: UUID, client_id: UUID) -> Chat:
+        chat = await db.scalar(
+            select(Chat).where(Chat.user_id == user_id, Chat.client_id == client_id)
+        )
+        if chat is None:
+            raise HTTPException(404, "Chat not found")
+        return chat
+
+    async def resolve(self, user_id: UUID, client_id: UUID) -> UUID:
+        async with self.sessions() as db:
+            return (await self._find(db, user_id, client_id)).id
+
+    async def list_chats(self, user_id: UUID) -> list[Chat]:
+        async with self.sessions() as db:
+            return list(
+                await db.scalars(
+                    select(Chat).where(Chat.user_id == user_id).order_by(Chat.client_id)
+                )
+            )
+
+    async def chat_detail(self, user_id: UUID, client_id: UUID) -> tuple[Chat, list[ChatTurn]]:
+        async with self.sessions() as db:
+            chat = await self._find(db, user_id, client_id)
+            turns = await db.scalars(
+                select(ChatTurn)
+                .where(ChatTurn.chat_id == chat.id)
+                .order_by(ChatTurn.created_at, ChatTurn.id)
+            )
+            return chat, list(turns)
 
     async def _chat(
         self, db: AsyncSession, chat_id: UUID, user_id: UUID | None = None
@@ -159,21 +215,35 @@ class ChatStore:
     async def accept(
         self, user_id: UUID, chat_id: UUID, client_message_id: UUID, message: str
     ) -> tuple[TurnRef, bool]:
-        message = message.replace("\x00", "")
-        if not message.strip() or len(message.encode("utf-8")) > MAX_EVENT_BYTES:
-            raise HTTPException(422, "Invalid chat message")
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
-            active = await self._settle_stale(db, chat, stops)
-            existing = await db.scalar(
-                select(ChatTurn.id).where(
-                    ChatTurn.chat_id == chat_id, ChatTurn.client_message_id == client_message_id
+            existing = (
+                await db.execute(
+                    select(ChatTurn.id, ChatEvent.payload["text"].as_string())
+                    .join(ChatEvent)
+                    .where(
+                        ChatTurn.chat_id == chat_id,
+                        ChatTurn.client_message_id == client_message_id,
+                        ChatEvent.kind == EventKind.USER_MESSAGE,
+                    )
                 )
-            )
+            ).one_or_none()
             if existing is not None:
-                return TurnRef(chat_id, existing), False
-            if active is not None:
+                turn_id, previous = existing
+                if message != previous:
+                    raise HTTPException(409, "Message ID already used with different text")
+                return TurnRef(chat_id, turn_id), False
+            try:
+                message_bytes = len(message.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise HTTPException(422, "Invalid chat message") from None
+            if not message.strip() or "\x00" in message or message_bytes > MAX_EVENT_BYTES:
+                raise HTTPException(422, "Invalid chat message")
+            if await self._settle_stale(db, chat, stops) is not None:
                 raise HTTPException(409, "Chat has an active turn")
+            await rate_limit_by_user(
+                user_id, "chat-messages", MAX_DAILY_MESSAGES, DAY_SECONDS, fail_closed=True
+            )
             turn = ChatTurn(
                 id=uuid4(),
                 chat_id=chat_id,
@@ -187,7 +257,7 @@ class ChatStore:
         return TurnRef(chat_id, turn.id), True
 
     async def poll(
-        self, user_id: UUID, ref: TurnRef, after: int = 0
+        self, user_id: UUID, ref: TurnRef, after: int = 0, *, limit: int | None = None
     ) -> tuple[TurnStatus, list[ChatEvent]]:
         async with self._change(ref.chat_id) as (db, stops):
             chat = await self._chat(db, ref.chat_id, user_id)
@@ -199,6 +269,7 @@ class ChatStore:
                 select(ChatEvent)
                 .where(ChatEvent.turn_id == turn.id, ChatEvent.id > after)
                 .order_by(ChatEvent.id)
+                .limit(limit)
             )
             return TurnStatus(turn.status), list(events)
 

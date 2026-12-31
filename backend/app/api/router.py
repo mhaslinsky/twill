@@ -7,6 +7,7 @@ from app.api.ai_calls import router as ai_calls_router
 from app.api.analytics import router as analytics_router
 from app.api.auth import router as auth_router
 from app.api.chat_connections import router as chat_connections_router
+from app.api.chats import router as chats_router
 from app.api.clear_out import router as clear_out_router
 from app.api.considering import router as considering_router
 from app.api.families import router as families_router
@@ -33,6 +34,7 @@ from app.api.weather import router as weather_router
 api_router = APIRouter()
 api_router.include_router(access_tokens_router)
 api_router.include_router(chat_connections_router)
+api_router.include_router(chats_router)
 api_router.include_router(ai_calls_router)
 
 # Include sub-routers

@@ -1,0 +1,167 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.config import get_settings
+from app.database import DbSession
+from app.models.chat import ChatEvent, ConnectionKind, EventKind, TurnStatus
+from app.services.chat_runner import ChatRunner
+from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
+from app.utils.auth import SessionUser
+
+CHATS_PATH = "/chats"
+MAX_EVENT_PAGE = 100
+router = APIRouter(prefix=CHATS_PATH, tags=["chats"])
+
+
+class ChatInput(BaseModel):
+    id: UUID
+    connection_kind: ConnectionKind = ConnectionKind.OWN_KEY
+
+
+class ChatInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID = Field(validation_alias="client_id")
+    connection_kind: ConnectionKind
+
+
+class TurnInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    client_message_id: UUID
+    status: TurnStatus
+
+
+class ChatDetail(ChatInfo):
+    turns: list[TurnInfo]
+
+
+class MessageInput(BaseModel):
+    client_message_id: UUID
+    message: str = Field(max_length=MAX_EVENT_BYTES)
+
+
+class MessageAccepted(BaseModel):
+    turn_id: UUID
+
+
+class BrowserEvent(BaseModel):
+    id: int
+    kind: EventKind
+    payload: dict
+
+
+class EventPage(BaseModel):
+    status: TurnStatus
+    events: list[BrowserEvent]
+    next_after: int
+    has_more: bool
+
+
+def browser_event(event: ChatEvent) -> BrowserEvent | None:
+    kind = EventKind(event.kind)
+    match kind:
+        case EventKind.TOOL_RESULT:
+            return None
+        case EventKind.TOOL_CALL:
+            payload = {"name": event.payload["name"], "call_id": event.payload["call_id"]}
+        case EventKind.TEXT | EventKind.USER_MESSAGE | EventKind.QUESTION | EventKind.STATUS:
+            payload = {"text": event.payload["text"]}
+        case EventKind.CARD:
+            payload = {"card": event.payload["card"]}
+        case EventKind.TURN_DONE:
+            payload = {"status": event.payload["status"]}
+        case EventKind.ERROR:
+            payload = {"code": event.payload["code"]}
+    return BrowserEvent(id=event.id, kind=kind, payload=payload)
+
+
+def get_runner(request: Request) -> ChatRunner:
+    runner = getattr(request.app.state, "chat_runner", None)
+    if runner is None:
+        raise HTTPException(503, "chat_unavailable")
+    return runner
+
+
+Runner = Annotated[ChatRunner, Depends(get_runner)]
+
+
+async def chat_user_id(user: SessionUser, db: DbSession) -> UUID:
+    user_id = user.id
+    # Release the auth connection before the chat store opens its own transaction.
+    await db.commit()
+    return user_id
+
+
+ChatUserID = Annotated[UUID, Depends(chat_user_id)]
+
+
+@router.post("", status_code=201)
+async def create_chat(body: ChatInput, user_id: ChatUserID, runner: Runner) -> ChatInfo:
+    if body.connection_kind == ConnectionKind.SCRIPTED and not get_settings().chat_scripted_test:
+        raise HTTPException(404, "Connection not found")
+    await runner.store.create(user_id, body.connection_kind, client_id=body.id)
+    return ChatInfo(client_id=body.id, connection_kind=body.connection_kind)
+
+
+@router.get("")
+async def list_chats(user_id: ChatUserID, runner: Runner) -> list[ChatInfo]:
+    return [ChatInfo.model_validate(chat) for chat in await runner.store.list_chats(user_id)]
+
+
+@router.get("/{chat_id}")
+async def open_chat(chat_id: UUID, user_id: ChatUserID, runner: Runner) -> ChatDetail:
+    chat, turns = await runner.store.chat_detail(user_id, chat_id)
+    return ChatDetail(
+        client_id=chat.client_id,
+        connection_kind=chat.connection_kind,
+        turns=[TurnInfo.model_validate(turn) for turn in turns],
+    )
+
+
+@router.delete("/{chat_id}", status_code=204)
+async def delete_chat(chat_id: UUID, user_id: ChatUserID, runner: Runner) -> Response:
+    await runner.store.delete(user_id, await runner.store.resolve(user_id, chat_id))
+    return Response(status_code=204)
+
+
+@router.post("/{chat_id}/messages", status_code=202)
+async def send_message(
+    chat_id: UUID, body: MessageInput, user_id: ChatUserID, runner: Runner
+) -> MessageAccepted:
+    internal_id = await runner.store.resolve(user_id, chat_id)
+    ref = await runner.send(user_id, internal_id, body.client_message_id, body.message)
+    return MessageAccepted(turn_id=ref.turn_id)
+
+
+@router.get("/{chat_id}/turns/{turn_id}/events")
+async def read_events(
+    chat_id: UUID,
+    turn_id: UUID,
+    user_id: ChatUserID,
+    runner: Runner,
+    after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_EVENT_PAGE)] = MAX_EVENT_PAGE,
+) -> EventPage:
+    internal_id = await runner.store.resolve(user_id, chat_id)
+    status, rows = await runner.store.poll(
+        user_id, TurnRef(internal_id, turn_id), after, limit=limit + 1
+    )
+    page = rows[:limit]
+    return EventPage(
+        status=status,
+        events=[visible for row in page if (visible := browser_event(row)) is not None],
+        next_after=page[-1].id if page else after,
+        has_more=len(rows) > limit,
+    )
+
+
+@router.post("/{chat_id}/turns/{turn_id}/stop", status_code=204)
+async def stop_turn(chat_id: UUID, turn_id: UUID, user_id: ChatUserID, runner: Runner) -> Response:
+    internal_id = await runner.store.resolve(user_id, chat_id)
+    await runner.store.request_stop(user_id, TurnRef(internal_id, turn_id))
+    return Response(status_code=204)
