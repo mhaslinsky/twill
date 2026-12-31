@@ -11,9 +11,12 @@ from app.models.chat import ConnectionKind, EventKind, TurnStatus
 from app.services.chat_connection import (
     ChatConnection,
     ConnectionEvent,
+    ConnectionNotConfigured,
     ErrorCode,
     PersonWaitExpired,
+    ProviderError,
     RunContext,
+    TurnLimitExceeded,
     connection_event,
 )
 from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteStop, TurnRef
@@ -28,10 +31,6 @@ TRUNCATED = " [truncated]"
 HEARTBEAT_INTERVAL = 1.0
 STOP_TIMEOUT = 2.0
 SHUTDOWN_TIMEOUT = 3.0
-
-
-class EventLimitExceeded(Exception):
-    pass
 
 
 class TurnClosed(Exception):
@@ -76,7 +75,7 @@ class TurnOutput:
             or event_size(payload) > MAX_EVENT_BYTES
             or (state is not None and event_size(state) > MAX_EVENT_BYTES)
         ):
-            raise EventLimitExceeded
+            raise TurnLimitExceeded
         self.job.writing = True
         try:
             appended = await self.store.append(self.job.ref, self.job.run_id, kind, payload, state)
@@ -282,8 +281,12 @@ class ChatRunner:
                 status = TurnStatus.STOPPED
             except TurnClosed:
                 status = TurnStatus.STOPPED
-            except EventLimitExceeded:
+            except TurnLimitExceeded:
                 error = "limit_exceeded"
+            except ConnectionNotConfigured:
+                error = "not_configured"
+            except ProviderError as failure:
+                error = failure.code
             except PersonWaitExpired:
                 error = "person_wait_expired"
             except TimeoutError:

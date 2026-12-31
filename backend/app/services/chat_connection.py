@@ -9,9 +9,15 @@ from typing_extensions import TypedDict
 
 from app.models.chat import EventKind
 
-ErrorCode = Literal[
-    "not_configured", "timed_out", "person_wait_expired", "connection_failed", "limit_exceeded"
+ProviderErrorCode = Literal[
+    "key_refused", "quota_reached", "model_unavailable", "service_down", "bad_reply"
 ]
+ErrorCode = (
+    ProviderErrorCode
+    | Literal[
+        "not_configured", "timed_out", "person_wait_expired", "connection_failed", "limit_exceeded"
+    ]
+)
 PERSON_WAIT_TIMEOUT = 3600.0
 History = list[tuple[Literal["user", "assistant"], str]]
 Result = TypeVar("Result")
@@ -103,6 +109,20 @@ class SavedTurn:
 
 class PersonWaitExpired(Exception):
     pass
+
+
+class ConnectionNotConfigured(Exception):
+    pass
+
+
+class TurnLimitExceeded(Exception):
+    pass
+
+
+class ProviderError(Exception):
+    def __init__(self, code: ProviderErrorCode) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 @dataclass
