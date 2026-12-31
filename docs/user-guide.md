@@ -166,7 +166,7 @@ For the skill and JSON formats, clear **Include my style preferences and sizes**
 - Once you have logged an outfit, **Today** shows what you are wearing, with **Undo** on the picture. Right after **Wear this**, **Undo** is with the answer buttons instead. Any other outfit logged that day is named above the picture with its own **Undo**.
 - **Get another idea** opens **Suggest Outfit**, where you can ask for new suggestions, plan tomorrow, build around a piece, pick one of your outfits or a past one, or **Replace** what you logged.
 
-The strip on top shows the past six days, today and two days ahead. A narrow phone leaves out the oldest one or two. Select a past day's picture to open what you wore. Select an empty past day to log it on **Suggest Outfit**. Select a day ahead to plan it; a planned day shows its outfit. An outfit without a picture shows up to four of its main pieces. **Schedules**, notification channels and **Analytics** are under **More**.
+The strip on top shows the past six days, today and two days ahead. A narrow phone leaves out the oldest one or two. Select a past day's picture to open what you wore. Select an empty past day to log it on **Suggest Outfit**. Select a day ahead to plan it; a planned day shows its outfit. An outfit without a picture shows up to four of its main pieces. Today and future days without a picture or pieces show a shirt icon. **Schedules**, notification channels and **Analytics** are under **More**.
 
 ### Plan a day ahead
 
