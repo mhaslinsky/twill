@@ -1,5 +1,6 @@
 from app.models.access_token import PersonalAccessToken
 from app.models.ai_call import AICall
+from app.models.chat import Chat, ChatEvent, ChatTurn
 from app.models.considering import ItemPurchase
 from app.models.family import Family, FamilyInvite
 from app.models.fit_profile import UserFitProfile
@@ -32,6 +33,9 @@ from app.models.user import User
 
 __all__ = [
     "AICall",
+    "Chat",
+    "ChatEvent",
+    "ChatTurn",
     "ItemPurchase",
     "PersonalAccessToken",
     "UserFitProfile",

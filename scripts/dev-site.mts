@@ -79,4 +79,9 @@ export const scrubSql = `DELETE FROM public.notification_settings;
 DELETE FROM public.notifications WHERE status IN ('pending', 'retrying');
 DELETE FROM public.personal_access_tokens;
 DELETE FROM public.family_invites;
+DO $scrub$ BEGIN
+  IF to_regclass('public.chats') IS NOT NULL THEN
+    DELETE FROM public.chats;
+  END IF;
+END $scrub$;
 UPDATE public.user_preferences SET ai_endpoints = '[]';`;
