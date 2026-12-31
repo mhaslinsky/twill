@@ -498,6 +498,7 @@
   },
   "photoRedraw": {
     "redraw": "重繪照片",
+    "redrawAgain": "再次重繪",
     "retry": "重試重繪",
     "useOriginal": "使用原圖",
     "useRedrawn": "使用重繪圖",

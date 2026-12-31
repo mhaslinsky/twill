@@ -498,6 +498,7 @@
   },
   "photoRedraw": {
     "redraw": "Foto neu zeichnen",
+    "redrawAgain": "Nochmals zeichnen",
     "retry": "Erneut zeichnen",
     "useOriginal": "Original verwenden",
     "useRedrawn": "Neuzeichnung verwenden",
