@@ -107,8 +107,13 @@ export default function NotificationsPage() {
     } catch (error: unknown) {
       const channel = settings?.find((setting) => setting.id === id)?.channel;
       if (error instanceof ApiError && error.status === 400) {
-        if (notificationErrorCode(error) === 'address_not_allowed') {
+        const code = notificationErrorCode(error);
+        if (code === 'address_not_allowed') {
           toast.error(addressError('address_not_allowed'));
+          return;
+        }
+        if (code === 'DeviceNotRegistered') {
+          toast.error(t('channels.deviceNotRegistered'));
           return;
         }
         if (/^HTTP [1-5]\d{2}$/.test(error.message)) {

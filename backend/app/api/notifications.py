@@ -28,6 +28,8 @@ from app.schemas.notification import (
 )
 from app.services.learning_service import LearningService
 from app.services.notification_providers import (
+    EXPO_DEVICE_NOT_REGISTERED,
+    EXPO_DEVICE_NOT_REGISTERED_MESSAGE,
     NOTIFICATION_ADDRESS_REFUSED,
     channel_config_error,
     validate_notification_address,
@@ -187,6 +189,14 @@ async def test_notification_setting(
         if setting.channel != NotificationChannel.email and message == NOTIFICATION_ADDRESS_REFUSED:
             raise HTTPException(
                 status_code=400, detail={"error_code": AddressNotAllowed.code, "message": message}
+            )
+        if (
+            setting.channel == NotificationChannel.expo_push
+            and message == EXPO_DEVICE_NOT_REGISTERED_MESSAGE
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": EXPO_DEVICE_NOT_REGISTERED, "message": message},
             )
         raise HTTPException(status_code=400, detail=message)
     return TestNotificationResponse(success=True, message=message)

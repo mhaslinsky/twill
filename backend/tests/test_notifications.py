@@ -173,6 +173,7 @@ async def test_expo_failure_keeps_only_the_known_ticket_code(monkeypatch, caplog
     result = await provider.deliver(NotificationMessage(title="Test", body="Test"))
     assert result["success"] is False
     assert token not in str(result) + caplog.text
+    assert ("DeviceNotRegistered" in caplog.text) == (outcome == "unregistered token")
     assert "redirect-marker" not in caplog.text
     assert len(requests) == 1
     assert result.get("error_code") == (

@@ -401,6 +401,8 @@ For a private or HTTP address, ask the operator to add the exact origin to `NOTI
 
 Use **Test** to check delivery when you are ready to receive a notification. A saved channel alone does not prove delivery works. You can enable, disable, or delete channels. A channel marked **Invalid settings** must be deleted and added again.
 
+If a mobile push test shows **Device not registered**, the push service no longer recognizes that device.
+
 **View Outfit** in an outfit notification opens the suggested outfit. Integrations can use `POST /api/v1/outfits/{id}/undo-wear` and `POST /api/v1/outfits/{id}/feedback` with a `wear_id` or `date`. When an outfit has several wears, undo without one of them returns the wear dates to choose from, and so do comfort, style and change notes. A comment without one joins the outfit's notes. Integrations can also undo the wear logged from a notification's suggestion with `POST /api/v1/notifications/{id}/undo-wear`. After swapping to another suggested outfit, undo from either suggestion's notification reopens both suggestions. If they are for today or tomorrow, they return to **Your day**.
 
 The operator must provide a reachable ntfy server for ntfy delivery. Email delivery, including family invitation emails, requires the server's `SMTP_*` configuration. Scheduled generation also depends on the server's background jobs running.

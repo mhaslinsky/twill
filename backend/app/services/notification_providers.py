@@ -518,6 +518,15 @@ class EmailProvider:
 
 # Expo Push Provider
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_DEVICE_NOT_REGISTERED = "DeviceNotRegistered"
+EXPO_DEVICE_NOT_REGISTERED_MESSAGE = "Device not registered"
+EXPO_TICKET_ERROR_CODES = {
+    EXPO_DEVICE_NOT_REGISTERED,
+    "MessageTooBig",
+    "MessageRateExceeded",
+    "MismatchSenderId",
+    "InvalidCredentials",
+}
 
 
 @dataclass
@@ -566,13 +575,16 @@ class ExpoPushProvider:
             if isinstance(ticket, dict) and ticket.get("status") == "ok":
                 return {"success": True, "ticket_id": ticket.get("id")}
             details = ticket.get("details") if isinstance(ticket, dict) else None
-            if isinstance(details, dict) and details.get("error") == "DeviceNotRegistered":
+            code = details.get("error") if isinstance(details, dict) else None
+            if not isinstance(code, str) or code not in EXPO_TICKET_ERROR_CODES:
+                code = "unknown"
+            logger.warning("Expo rejected a push to %s: %s", host, code)
+            if code == EXPO_DEVICE_NOT_REGISTERED:
                 return {
                     "success": False,
-                    "error": "Device not registered",
-                    "error_code": "DeviceNotRegistered",
+                    "error": EXPO_DEVICE_NOT_REGISTERED_MESSAGE,
+                    "error_code": code,
                 }
-            logger.warning("Expo rejected a push to %s", host)
             return {"success": False, "error": HTTP_NOTIFICATION_FAILED}
         except Exception as error:
             return _http_exception(error, host)

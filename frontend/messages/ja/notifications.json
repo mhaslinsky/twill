@@ -1,5 +1,6 @@
 {
   "channels": {
+    "deviceNotRegistered": "端末が登録されていません",
     "addChannel": "チャンネルを追加",
     "invalidAddress": "有効なURLを入力してください",
     "addFailed": "チャンネルの追加に失敗しました",
