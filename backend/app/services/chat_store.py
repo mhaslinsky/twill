@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.models.chat_connection import ChatConnection
 from app.services.chat_connection import ErrorCode, History, SavedTurn
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
@@ -111,7 +112,23 @@ class ChatStore:
     ) -> UUID:
         chat_id = uuid4()
         client_id = chat_id if client_id is None else client_id
+        use_saved_address = kind == ConnectionKind.OWN_KEY and address is None
         async with self.sessions.begin() as db:
+            if use_saved_address:
+                existing = await db.scalar(
+                    select(Chat).where(Chat.user_id == user_id, Chat.client_id == client_id)
+                )
+                if existing is not None:
+                    if existing.connection_kind != kind:
+                        raise HTTPException(409, "Chat ID already used with another connection")
+                    return existing.id
+                address = await db.scalar(
+                    select(ChatConnection.address).where(
+                        ChatConnection.user_id == user_id, ChatConnection.kind == kind.value
+                    )
+                )
+                if address is None:
+                    raise HTTPException(409, "not_configured")
             statement = insert(Chat).values(
                 id=chat_id,
                 client_id=client_id,
@@ -119,12 +136,14 @@ class ChatStore:
                 connection_kind=kind,
                 connection_address=address,
             )
+            same_connection = Chat.connection_kind == kind
+            if not use_saved_address:
+                same_connection &= Chat.connection_address.is_not_distinct_from(address)
             saved = await db.scalar(
                 statement.on_conflict_do_update(
                     index_elements=[Chat.user_id, Chat.client_id],
                     set_={Chat.client_id: statement.excluded.client_id},
-                    where=(Chat.connection_kind == kind)
-                    & Chat.connection_address.is_not_distinct_from(address),
+                    where=same_connection,
                 ).returning(Chat.id)
             )
             if saved is None:

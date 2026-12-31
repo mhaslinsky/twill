@@ -634,13 +634,20 @@ using the chat API. Sign in with a Twill session to access your chats.
 4. Use `POST /api/v1/chats/{id}/turns/{turn_id}/stop` to stop a turn or
    `DELETE /api/v1/chats/{id}` to remove a chat and its turns.
 
-Chats use `own_key` by default. Messages on that connection end with
-`not_configured` until Twill can send to the saved model.
+Chats use `own_key` by default. Save your AI service address, model and key
+under **Settings > Account > Chat** before sending a message. Twill sends your
+message, recent exchanges and relevant look-up results to your AI service.
+The event feed shows look-up progress before the reply. Start a new chat if you
+change the service address or connection type. A chat whose saved address is
+missing or has changed reports `not_configured`.
 Only the configured Harborwall owner can create a chat using `harborwall`.
 
 ### AI call records
 
 AI results and feedback are recorded to improve the app. These records keep prompt and image sizes and hashes, structured answers, and provider usage when available. Plain-text answers are kept only as sizes and hashes, except the reason when the AI will not draw a note: it is kept as the model wrote it and can quote part of your note. Preview comments and redraw notes refer to the image you judged; outfit ratings and comments follow the source AI call. Older results and dropped recordings can have no linked call. Call records are deleted with your account.
+
+Chat call records keep the model, request sizes and hashes, timing, outcome,
+and any usage and cost the service reports. Replies are saved in the chat.
 
 Signed-in integrations can read their own records with `GET /api/v1/ai-calls` and `GET /api/v1/ai-calls/{id}`. The list accepts `limit` (1 to 100) and returns `next_cursor` for the next page. Pass it back as `cursor`. Family membership does not grant access to another person's call records or private feedback.
 

@@ -24,6 +24,7 @@ from app.services.chat_connection import ChatConnection, ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
+from app.services.own_key_connection import OwnKeyConnection
 from app.utils.public_origin import PublicHostMiddleware
 
 settings = get_settings()
@@ -37,14 +38,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     warning = settings.validate_security()
     if warning:
         logger.error("Configuration: %s", warning)
-    if (settings.chat_enabled or settings.chat_secrets_key) and not chat_cipher(
-        settings.chat_secrets_key
-    ):
+    cipher = chat_cipher(settings.chat_secrets_key)
+    if (settings.chat_enabled or settings.chat_secrets_key) and cipher is None:
         logger.error("CHAT_SECRETS_KEY is missing or invalid")
     logger.info("Auth mode: %s", settings.get_auth_mode())
     runner = None
     if settings.chat_enabled:
-        connections: dict[ConnectionKind, ChatConnection] = {}
+        connections: dict[ConnectionKind, ChatConnection] = {
+            ConnectionKind.OWN_KEY: OwnKeyConnection(database.async_session_maker, cipher)
+        }
         if settings.chat_scripted_test:
             connections[ConnectionKind.SCRIPTED] = ScriptedConnection(
                 enabled=True, events=({"kind": EventKind.TEXT, "text": "Scripted reply"},)

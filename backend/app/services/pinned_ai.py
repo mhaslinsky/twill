@@ -155,8 +155,16 @@ class PinnedAIClient:
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
         content: bytes | None = None,
+        max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> httpx.Response:
-        response, _ = await self._request("POST", url, headers=headers, json=json, content=content)
+        response, _ = await self._request(
+            "POST",
+            url,
+            headers=headers,
+            json=json,
+            content=content,
+            max_reply_bytes=max_reply_bytes,
+        )
         return response
 
     async def _request(
@@ -169,6 +177,7 @@ class PinnedAIClient:
         content: bytes | None = None,
         address_ip: str | None = None,
         read_error_body: bool = True,
+        max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
@@ -206,7 +215,7 @@ class PinnedAIClient:
                             if encoding.lower() != "identity":
                                 raise InvalidAIReply("Unsupported AI reply encoding")
                             async for chunk in response.aiter_raw():
-                                if len(body) + len(chunk) > MAX_REPLY_BYTES:
+                                if len(body) + len(chunk) > max_reply_bytes:
                                     raise InvalidAIReply("AI reply is too large")
                                 body.extend(chunk)
                         response.request.url = url

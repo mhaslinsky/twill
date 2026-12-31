@@ -11,8 +11,10 @@ from app.models.chat import ConnectionKind, EventKind, TurnStatus
 from app.services.chat_connection import (
     ChatConnection,
     ConnectionEvent,
+    ConnectionNotConfigured,
     ErrorCode,
     PersonWaitExpired,
+    ProviderError,
     RunContext,
     connection_event,
 )
@@ -284,6 +286,10 @@ class ChatRunner:
                 status = TurnStatus.STOPPED
             except EventLimitExceeded:
                 error = "limit_exceeded"
+            except ConnectionNotConfigured:
+                error = "not_configured"
+            except ProviderError as failure:
+                error = failure.code
             except PersonWaitExpired:
                 error = "person_wait_expired"
             except TimeoutError:
