@@ -7,11 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.considering import ItemPurchase, owned_item
 from app.models.item import ClothingItem, ItemStatus
+from app.models.user import User
 from app.schemas.fit_evidence import FitEvidence
 from app.schemas.fit_profile import FitProfile
 from app.services.fit_evidence_outfits import outfit_ideas, outfit_pool
 from app.services.fit_evidence_parser import EvidenceRecord, normalize, parse_item, parse_row
 from app.services.fit_profile_service import FitProfileService
+from app.services.size_chart import chart_size
 
 FEEL_FIELDS = frozenset({"fiber", "fit", "style", "fabric_detail", "warmth", "works", "doesnt"})
 
@@ -226,6 +228,15 @@ async def get_fit_evidence(db: AsyncSession, user_id: UUID, item_id: UUID) -> Fi
     ]
     size_values = {fact.value["normalized"] for fact in recommended}
     size_status = "conflict" if len(size_values) > 1 else "known" if size_values else "unknown"
+    user = await db.get(User, user_id)
+    chart = chart_size(anchor.notes, anchor.type, user.body_measurements if user else None)
+    size_source = (
+        "profile"
+        if size_status == "known"
+        else "chart"
+        if size_status == "unknown" and chart["status"] == "known"
+        else None
+    )
     if size_status == "conflict":
         for fact in recommended:
             fact.status = "conflict"
@@ -361,6 +372,8 @@ async def get_fit_evidence(db: AsyncSession, user_id: UUID, item_id: UUID) -> Fi
         facts=facts,
         size={
             "status": size_status,
+            "source": size_source,
+            "chart": chart,
             "rows": sizes,
             "recommended_size_fact_ids": [fact.fact_id for fact in recommended]
             if size_status == "known"

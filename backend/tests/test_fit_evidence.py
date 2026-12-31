@@ -62,6 +62,106 @@ async def evidence(client, headers, anchor):
 
 
 @pytest.mark.parametrize(
+    ("kind", "notes", "measurements", "expected"),
+    [
+        (
+            "dress",
+            "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
+            {"chest": 91.44, "waist": 71.12, "hips": 96.52},
+            {
+                "status": "known",
+                "sizes": ["M"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (in)\nM: bust 36-37, waist 28-29, hips 38-39\nL: bust 38-39, waist 30-31, hips 40-41",
+            {"chest": 91.44, "waist": 76.2, "hips": 96.52},
+            {
+                "status": "known",
+                "sizes": ["M", "L"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (cm)\nSize | Bust | Waist | Hips\nM | 90-94 | 70-74 | 96-100",
+            {"chest": 92, "waist": 72},
+            {"status": "missing", "sizes": [], "measurements": [], "missing": ["hips"]},
+        ),
+        (
+            "shirt",
+            "Size chart (cm)\nSize | Chest | Waist | Hips\nM | 90-94 | 70-74 | 96-100",
+            {"chest": 92, "waist": 72},
+            {"status": "known", "sizes": ["M"], "measurements": ["chest", "waist"], "missing": []},
+        ),
+        (
+            "dress",
+            "Size chart\nM: bust 36-37, waist 28-29, hips 38-39",
+            {"chest": 92, "waist": 72, "hips": 98},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+        ),
+        (
+            "dress",
+            "Size chart (in) Size Bust Waist Hips M 36-37 28-29 38-39 L 38-39 30-31 40-41",
+            {"chest": 91.44, "waist": 71.12, "hips": 96.52},
+            {
+                "status": "known",
+                "sizes": ["M"],
+                "measurements": ["chest", "waist", "hips"],
+                "missing": [],
+            },
+        ),
+        (
+            "shirt",
+            "Brand Size | Neck (in) | Chest (in) | Waist (in)\nMedium | 15 - 15.5 | 38 - 40 | 32.5 - 34.5\nMedium Tall | 15 - 15.5 | 38 - 40 | 32.5 - 34.5",
+            {"chest": 99.06, "waist": 85.09},
+            {
+                "status": "known",
+                "sizes": ["Medium", "Medium Tall"],
+                "measurements": ["chest", "waist"],
+                "missing": [],
+            },
+        ),
+        (
+            "dress",
+            "Size chart (cm)\nM: bust 90-94, waist 70-74, hips 96-100",
+            {"chest": 120, "waist": 72, "hips": 98},
+            {"status": "unknown", "sizes": [], "measurements": [], "missing": []},
+        ),
+    ],
+)
+async def test_chart_size_evidence(
+    client, auth_headers, db_session, test_user, kind, notes, measurements, expected
+):
+    anchor = await seed(db_session, test_user, owned=False, profile=False)
+    anchor.type = kind
+    anchor.notes = notes
+    test_user.body_measurements = measurements
+    await db_session.commit()
+    result = await evidence(client, auth_headers, anchor)
+    chart = result["size"]["chart"]
+    assert {key: chart[key] for key in expected} == expected
+    if expected["status"] == "known":
+        assert set(chart["by_measurement"]) == set(expected["measurements"])
+    assert result["size"]["source"] == ("chart" if expected["status"] == "known" else None)
+
+
+async def test_brand_size_takes_precedence_over_chart(client, auth_headers, db_session, test_user):
+    anchor = await seed(db_session, test_user, owned=False)
+    anchor.notes = "Line: Everyday\nSize chart (cm)\nL: chest 90-100"
+    test_user.body_measurements = {"chest": 95}
+    await db_session.commit()
+    result = await evidence(client, auth_headers, anchor)
+    assert result["size"]["source"] == "profile"
+    assert result["size"]["chart"]["sizes"] == ["L"]
+    assert result["size"]["status"] == "known"
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "empty",

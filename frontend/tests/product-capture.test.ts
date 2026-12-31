@@ -46,7 +46,7 @@ describe('saved public product pages', () => {
     expect(result.material_detail).toContain('60% Cotton, 40% Polyester');
     expect(result.care).toContain('Machine Wash');
     expect(result.fit).toContain('Fits close to the body');
-    expect(result.size_chart).toContain('X-Large17 - 17.546 - 4840.5 - 42.5');
+    expect(result.size_chart).toContain('X-Large | 17 - 17.5 | 46 - 48 | 40.5 - 42.5');
     expect(result.price).toBeUndefined();
     expect(result.currency).toBeUndefined();
     layout.mockRestore();
