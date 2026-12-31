@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     debug: bool = False
     secret_key: str = Field(default=DEFAULT_SECRET_KEY)
     studio_disabled: bool = False
+    chat_enabled: bool = False
+    chat_secrets_key: str = Field(default="", repr=False)
+    chat_harborwall_owner_id: str = ""
+    chat_harborwall_origin: str = ""
+    chat_harborwall_ca_file: str | None = None
     app_url: str = Field(default="http://localhost:3000")
     public_hosts: str = ""
     public_host_by_email: dict[str, str] = Field(default_factory=dict)

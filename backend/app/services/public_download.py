@@ -6,6 +6,25 @@ import httpx
 from fastapi import HTTPException
 
 
+async def resolve_addresses(url: httpx.URL, *, public_only: bool = True) -> list[str]:
+    port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
+    records = await asyncio.get_running_loop().getaddrinfo(
+        url.raw_host.decode("ascii"), port, type=socket.SOCK_STREAM
+    )
+    addresses = list(dict.fromkeys(record[4][0] for record in records))
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        checked = (ip.ipv4_mapped or ip) if isinstance(ip, ipaddress.IPv6Address) else ip
+        site_local = isinstance(checked, ipaddress.IPv6Address) and checked.is_site_local
+        if public_only and (
+            not checked.is_global or checked.is_multicast or checked.is_reserved or site_local
+        ):
+            raise ValueError("Use a public URL")
+    if not addresses:
+        raise ValueError("No addresses found")
+    return addresses
+
+
 async def download_public(
     url: str,
     *,
@@ -24,17 +43,9 @@ async def download_public(
             for _hop in range(5):
                 if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
                     raise ValueError("Use a public HTTP or HTTPS URL")
-                addresses = await asyncio.get_running_loop().getaddrinfo(
-                    parsed.host,
-                    parsed.port or (443 if parsed.scheme == "https" else 80),
-                    type=socket.SOCK_STREAM,
-                )
-                if not addresses or any(
-                    not ipaddress.ip_address(entry[4][0]).is_global for entry in addresses
-                ):
-                    raise ValueError("Use a public URL")
+                addresses = await resolve_addresses(parsed)
                 # Pin the checked address so DNS cannot redirect the connection to a private host.
-                target = parsed.copy_with(host=addresses[0][4][0])
+                target = parsed.copy_with(host=addresses[0])
                 async with client.stream(
                     "GET",
                     target,
