@@ -610,6 +610,14 @@ owner's Twill user ID and `CHAT_HARBORWALL_ORIGIN` to the exact scheme, host, an
 port. For a private HTTPS certificate authority, mount its certificate in the
 backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
 
+### Chat
+
+When chat is enabled, select the round chat button on any dashboard screen. Drag it with a mouse or finger to move it, or focus it and use the arrow keys. Select the small close button to hide it until you reload the app.
+
+On a phone, chat fills the screen. On a computer, it opens beside the page. Write a message and select **Send**. While an answer is in progress, select **Stop**. If an answer fails, select **Try again**. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
+
+Set up a connection under **Settings > Account > Chat** before sending a message. If a chat's connection is no longer available, start a new chat.
+
 ### Chats through the API
 
 Chat is off by default. Check `chat` in `GET /api/v1/health/features` before
@@ -718,4 +726,4 @@ The replay recorder loads with the app's analytics code instead of a separate re
 
 On allowed hosts, replay embeds photos as WebP images so the player can display them without signing in to the photo server.
 
-Your server operator can enable PostHog for session replay and client error reporting. On a host the operator allows, replay records what you type and shows images. Session replay always excludes chat addresses and keys, access tokens, notification tokens and topics, Mattermost webhook URLs, and family invite codes. On any other host, replay masks what you type, blocks images, and masks the body measurements and fit profile sections. Users are identified by their Twill ID. Signing out resets that identity. Accounts listed by the server operator are never recorded. Replay starts only on a fresh page load and stops for the rest of that page when the session refreshes, the account changes, or you sign out.
+Your server operator can enable PostHog for session replay and client error reporting. On a host the operator allows, replay records what you type and shows images. Session replay always excludes chat messages, drafts and earlier chats, chat addresses and keys, access tokens, notification tokens and topics, Mattermost webhook URLs, and family invite codes. On any other host, replay masks what you type, blocks images, and masks the body measurements and fit profile sections. Users are identified by their Twill ID. Signing out resets that identity. Accounts listed by the server operator are never recorded. Replay starts only on a fresh page load and stops for the rest of that page when the session refreshes, the account changes, or you sign out.

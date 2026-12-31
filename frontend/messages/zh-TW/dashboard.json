@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "開啟聊天",
+    "hide": "隱藏聊天按鈕",
+    "title": "聊天",
+    "new": "新聊天",
+    "history": "先前的聊天",
+    "empty": "空白聊天",
+    "delete": "刪除",
+    "deleteQuestion": "刪除此聊天？",
+    "cancel": "取消",
+    "looking": "正在查詢資訊",
+    "closet": "正在查看衣櫥",
+    "weather": "正在查看天氣",
+    "retry": "再試一次",
+    "networkError": "無法完成要求。",
+    "configure": "請在此設定聊天",
+    "settings": "設定 > 帳戶 > 聊天",
+    "message": "訊息",
+    "stop": "停止",
+    "send": "傳送",
+    "errors": {
+      "not_configured": "連線無法使用或已變更，請開始新聊天。",
+      "timed_out": "回答花費太久。",
+      "person_wait_expired": "等待回覆的時間太久。",
+      "connection_failed": "無法連線至聊天服務。",
+      "limit_exceeded": "回答超出限制。"
+    }
+  },
   "layout": {
     "loading": "正在載入你的衣櫥..."
   },

@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "Chat öffnen",
+    "hide": "Chat-Schaltfläche ausblenden",
+    "title": "Chat",
+    "new": "Neuer Chat",
+    "history": "Frühere Chats",
+    "empty": "Leerer Chat",
+    "delete": "Löschen",
+    "deleteQuestion": "Diesen Chat löschen?",
+    "cancel": "Abbrechen",
+    "looking": "Informationen werden gesucht",
+    "closet": "Suche in deinem Kleiderschrank",
+    "weather": "Wetter wird geprüft",
+    "retry": "Erneut versuchen",
+    "networkError": "Anfrage konnte nicht abgeschlossen werden.",
+    "configure": "Chat einrichten unter",
+    "settings": "Einstellungen > Konto > Chat",
+    "message": "Nachricht",
+    "stop": "Stopp",
+    "send": "Senden",
+    "errors": {
+      "not_configured": "Die Verbindung ist nicht verfügbar oder wurde geändert. Starte einen neuen Chat.",
+      "timed_out": "Die Antwort hat zu lange gedauert.",
+      "person_wait_expired": "Die Antwort hat zu lange gewartet.",
+      "connection_failed": "Der Chatdienst ist nicht erreichbar.",
+      "limit_exceeded": "Die Antwort hat das Limit überschritten."
+    }
+  },
   "layout": {
     "loading": "Dein Kleiderschrank wird geladen..."
   },

@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "Open chat",
+    "hide": "Hide chat button",
+    "title": "Chat",
+    "new": "New chat",
+    "history": "Earlier chats",
+    "empty": "Empty chat",
+    "delete": "Delete",
+    "deleteQuestion": "Delete this chat?",
+    "cancel": "Cancel",
+    "looking": "Looking up information",
+    "closet": "Looking in your closet",
+    "weather": "Checking the weather",
+    "retry": "Try again",
+    "networkError": "Could not complete the request.",
+    "configure": "Set up chat in",
+    "settings": "Settings > Account > Chat",
+    "message": "Message",
+    "stop": "Stop",
+    "send": "Send",
+    "errors": {
+      "not_configured": "The connection is unavailable or changed. Start a new chat.",
+      "timed_out": "The answer took too long.",
+      "person_wait_expired": "The answer waited too long for a reply.",
+      "connection_failed": "Could not reach the chat service.",
+      "limit_exceeded": "The answer exceeded its limit."
+    }
+  },
   "layout": {
     "loading": "Loading your wardrobe..."
   },

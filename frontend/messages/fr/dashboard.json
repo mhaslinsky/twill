@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "Ouvrir le chat",
+    "hide": "Masquer le bouton de chat",
+    "title": "Chat",
+    "new": "Nouveau chat",
+    "history": "Chats précédents",
+    "empty": "Chat vide",
+    "delete": "Supprimer",
+    "deleteQuestion": "Supprimer ce chat ?",
+    "cancel": "Annuler",
+    "looking": "Recherche en cours",
+    "closet": "Recherche dans votre garde-robe",
+    "weather": "Consultation de la météo",
+    "retry": "Réessayer",
+    "networkError": "Impossible de terminer la demande.",
+    "configure": "Configurez le chat dans",
+    "settings": "Paramètres > Compte > Chat",
+    "message": "Message",
+    "stop": "Arrêter",
+    "send": "Envoyer",
+    "errors": {
+      "not_configured": "La connexion est indisponible ou a changé. Commencez un nouveau chat.",
+      "timed_out": "La réponse a pris trop de temps.",
+      "person_wait_expired": "La réponse a attendu trop longtemps.",
+      "connection_failed": "Impossible de joindre le service de chat.",
+      "limit_exceeded": "La réponse a dépassé sa limite."
+    }
+  },
   "layout": {
     "loading": "Chargement de votre garde-robe..."
   },

@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "打开聊天",
+    "hide": "隐藏聊天按钮",
+    "title": "聊天",
+    "new": "新聊天",
+    "history": "以往的聊天",
+    "empty": "空聊天",
+    "delete": "删除",
+    "deleteQuestion": "删除此聊天？",
+    "cancel": "取消",
+    "looking": "正在查找信息",
+    "closet": "正在查看衣橱",
+    "weather": "正在查看天气",
+    "retry": "重试",
+    "networkError": "无法完成请求。",
+    "configure": "请在此处设置聊天",
+    "settings": "设置 > 账户 > 聊天",
+    "message": "消息",
+    "stop": "停止",
+    "send": "发送",
+    "errors": {
+      "not_configured": "连接不可用或已更改，请开始新聊天。",
+      "timed_out": "回答耗时过长。",
+      "person_wait_expired": "等待回复的时间过长。",
+      "connection_failed": "无法连接聊天服务。",
+      "limit_exceeded": "回答超过了限制。"
+    }
+  },
   "layout": {
     "loading": "正在加载您的衣橱..."
   },

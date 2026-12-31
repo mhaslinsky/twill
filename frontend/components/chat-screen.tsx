@@ -1,0 +1,265 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { api, NetworkError } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
+
+type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted';
+type ErrorCode = 'not_configured' | 'timed_out' | 'person_wait_expired' | 'connection_failed' | 'limit_exceeded';
+type Event = { id: number; turn_id: string } & (
+  | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string } }
+  | { kind: 'tool_call'; payload: { name: string; call_id: string } }
+  | { kind: 'error'; payload: { code: ErrorCode } }
+  | { kind: 'turn_done'; payload: { status: Status } }
+  | { kind: 'card'; payload: { card: Record<string, unknown> } }
+);
+type Page = { events: Event[]; next_after: number; has_more: boolean; latest_turn: { id: string; status: Status } | null };
+type Chat = { id: string; first_message: string | null; last_message_at: string | null };
+type Connection = { kind: 'own_key' | 'harborwall'; key_status: 'saved' | 'no_key' | 'enter_key_again' };
+type Pending = { chatId: string; messageId: string; text: string; created: boolean; kind: Connection['kind'] };
+const ACTIVE: Status[] = ['queued', 'running'];
+
+export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const translate = useTranslations('dashboard.chat');
+  const locale = useLocale();
+  const [mobile, setMobile] = useState(true);
+  const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
+  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [events, setEvents] = useState<Event[]>([]);
+  const [latest, setLatest] = useState<Page['latest_turn']>(null);
+  const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [pendingError, setPendingError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const currentChat = useRef<string | null>(null);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px)');
+    const update = () => setMobile(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    const visual = window.visualViewport;
+    if (!visual) return;
+    const update = () => setViewport({ top: visual.offsetTop, height: visual.height });
+    update();
+    visual.addEventListener('resize', update);
+    visual.addEventListener('scroll', update);
+    return () => {
+      visual.removeEventListener('resize', update);
+      visual.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  async function loadLists() {
+    try {
+      const [saved, earlier] = await Promise.all([
+        api.get<Connection[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
+      ]);
+      setConnections(saved);
+      setChats(earlier);
+      setError(false);
+    } catch { setError(true); }
+  }
+
+  useEffect(() => { if (open) void loadLists(); }, [open]);
+
+  function selectChat(id: string | null) {
+    if (id && currentChat.current === id) setRefresh((value) => value + 1);
+    currentChat.current = id;
+    setChatId(id);
+    setEvents([]);
+    setLatest(null);
+    setHistory(false);
+    setError(false);
+  }
+
+  useEffect(() => {
+    if (!chatId) return;
+    let stopped = false;
+    let loading = false;
+    let cursor = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      if (loading || stopped) return;
+      loading = true;
+      try {
+        const page = await api.get<Page>(`/chats/${chatId}/events`, { params: { after: String(cursor) } });
+        if (stopped) return;
+        cursor = page.next_after;
+        setEvents((previous) => {
+          const seen = new Set(previous.map((event) => event.id));
+          return [...previous, ...page.events.filter((event) => !seen.has(event.id))];
+        });
+        setLatest(page.latest_turn);
+        setError(false);
+        if (page.has_more || (page.latest_turn && ACTIVE.includes(page.latest_turn.status))) {
+          timer = setTimeout(poll, page.has_more ? 0 : document.hidden ? 5000 : 1000);
+        }
+      } catch {
+        if (!stopped) {
+          setError(true);
+          timer = setTimeout(poll, document.hidden ? 5000 : 1000);
+        }
+      } finally { loading = false; }
+    };
+    const visible = () => {
+      if (!document.hidden) { clearTimeout(timer); void poll(); }
+    };
+    document.addEventListener('visibilitychange', visible);
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
+  }, [chatId, refresh]);
+
+  useEffect(() => {
+    if (!pending) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const send = async () => {
+      try {
+        if (!pending.created) await api.post('/chats', { id: pending.chatId, connection_kind: pending.kind });
+        await api.post(`/chats/${pending.chatId}/messages`, { client_message_id: pending.messageId, message: pending.text });
+        if (stopped) return;
+        setPending(null);
+        setPendingError(false);
+        if (currentChat.current === pending.chatId) setRefresh((value) => value + 1);
+        void loadLists();
+      } catch (failure) {
+        if (stopped) return;
+        setError(true);
+        if (failure instanceof NetworkError) timer = setTimeout(send, document.hidden ? 5000 : 1000);
+        else setPendingError(true);
+      }
+    };
+    void send();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [pending, retry]);
+
+  function send(text: string) {
+    const connection = connections?.find((item) => item.kind === 'own_key')
+      ?? connections?.find((item) => item.kind === 'harborwall');
+    if (!text.trim() || !connection || pending || (latest && ACTIVE.includes(latest.status))) return;
+    const id = chatId ?? crypto.randomUUID();
+    if (!chatId) selectChat(id);
+    setDraft('');
+    setPending({ chatId: id, messageId: crypto.randomUUID(), text, created: chatId !== null, kind: connection.kind });
+  }
+
+  const turns = useMemo(() => {
+    const result: { id: string; user: string; answer: string; question: string; tools: string[]; error: ErrorCode | null }[] = [];
+    for (const event of events) {
+      let turn = result.find((item) => item.id === event.turn_id);
+      if (!turn) {
+        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], error: null };
+        result.push(turn);
+      }
+      if (event.kind === 'user_message') turn.user = event.payload.text;
+      if (event.kind === 'text') turn.answer += event.payload.text;
+      if (event.kind === 'question') turn.question += event.payload.text;
+      if (event.kind === 'tool_call') turn.tools.push(event.payload.name);
+      if (event.kind === 'error') turn.error = event.payload.code;
+    }
+    return result;
+  }, [events]);
+
+  const active = latest && ACTIVE.includes(latest.status);
+  const configured = connections && connections.length > 0;
+  const errorCode = (code: ErrorCode) => translate(`errors.${code}`);
+  const toolStatus = (name: string) => {
+    if (name.includes('weather')) return translate('weather');
+    if (/closet|wardrobe|item/.test(name)) return translate('closet');
+    return translate('looking');
+  };
+
+  return <Dialog open={open} onOpenChange={onOpenChange} modal={mobile}>
+    <DialogContent
+      className="left-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:left-auto sm:right-0 sm:w-[28rem] [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"
+      style={mobile && viewport ? { top: viewport.top, height: viewport.height } : undefined}
+      onInteractOutside={(event) => { if (!mobile) event.preventDefault(); }}
+      aria-describedby={undefined}
+    >
+      <header className="flex min-h-16 items-center gap-2 border-b px-4 pr-16 pt-[env(safe-area-inset-top)]">
+        <DialogTitle className="mr-auto">{translate('title')}</DialogTitle>
+        <Button variant="ghost" onClick={() => { selectChat(null); setDraft(''); }}>
+          {translate('new')}
+        </Button>
+        <Button variant="ghost" onClick={() => setHistory(!history)}>
+          {translate('history')}
+        </Button>
+      </header>
+      {history ? <div className="flex-1 overflow-y-auto p-4" data-posthog-secret>
+        {chats.map((chat) => <div key={chat.id} className="flex items-center border-b">
+          <button type="button" className="min-h-11 flex-1 py-2 text-left" onClick={() => selectChat(chat.id)}>
+            <span className="block truncate">{chat.first_message || translate('empty')}</span>
+            {chat.last_message_at && <time className="text-sm text-muted-foreground">{new Date(chat.last_message_at).toLocaleString(locale)}</time>}
+          </button>
+          <Button variant="ghost" onClick={() => setDeleting(chat.id)}>{translate('delete')}</Button>
+        </div>)}
+      </div> : <div className="flex-1 space-y-4 overflow-y-auto p-4" data-posthog-secret>
+        {turns.map((turn) => <div key={turn.id} className="space-y-2 whitespace-pre-wrap break-words">
+          <p className="font-medium">{turn.user}</p>
+          {turn.answer && <p>{turn.answer}</p>}
+          {turn.question && <p>{turn.question}</p>}
+          {active && latest?.id === turn.id && turn.tools.map((name, index) => (
+            <p key={index} className="text-sm text-muted-foreground">{toolStatus(name)}</p>
+          ))}
+          {turn.error && <div>
+            <p role="alert">{errorCode(turn.error)}</p>
+            {turn.error === 'not_configured' ? (
+              <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
+            ) : (
+              <Button variant="link" disabled={!!active || !!pending} onClick={() => send(turn.user)}>{translate('retry')}</Button>
+            )}
+          </div>}
+        </div>)}
+        {pending?.chatId === chatId && <p className="whitespace-pre-wrap">{pending.text}</p>}
+        {pendingError && pending?.chatId === chatId && <Button variant="link" onClick={() => { setPendingError(false); setRetry((value) => value + 1); }}>{translate('retry')}</Button>}
+      </div>}
+      {deleting && <div className="border-t p-4">
+        <p>{translate('deleteQuestion')}</p>
+        <div className="flex gap-2">
+          <Button variant="destructive" onClick={async () => {
+            try {
+              await api.delete(`/chats/${deleting}`);
+              if (chatId === deleting) selectChat(null);
+              setDeleting(null);
+              void loadLists();
+            } catch { setError(true); }
+          }}>{translate('delete')}</Button>
+          <Button variant="ghost" onClick={() => setDeleting(null)}>{translate('cancel')}</Button>
+        </div>
+      </div>}
+      {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{translate('retry')}</Button>}
+      {connections && !configured ? (
+        <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {translate('configure')}{' '}
+          <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>
+            {translate('settings')}
+          </Link>
+        </p>
+      ) : <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
+        <Textarea aria-label={translate('message')} data-posthog-secret value={draft} onChange={(event) => setDraft(event.target.value)} disabled={!connections || !!pending || !!active} />
+        {active ? (
+          <Button type="button" onClick={async () => {
+            try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }
+            catch { setError(true); }
+          }}>{translate('stop')}</Button>
+        ) : <Button type="submit" disabled={!connections || !!pending || !draft.trim()}>{translate('send')}</Button>}
+      </form>}
+    </DialogContent>
+  </Dialog>;
+}

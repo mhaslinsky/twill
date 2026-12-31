@@ -1,4 +1,32 @@
 {
+  "chat": {
+    "open": "채팅 열기",
+    "hide": "채팅 버튼 숨기기",
+    "title": "채팅",
+    "new": "새 채팅",
+    "history": "이전 채팅",
+    "empty": "빈 채팅",
+    "delete": "삭제",
+    "deleteQuestion": "이 채팅을 삭제할까요?",
+    "cancel": "취소",
+    "looking": "정보 찾는 중",
+    "closet": "옷장 살펴보는 중",
+    "weather": "날씨 확인 중",
+    "retry": "다시 시도",
+    "networkError": "요청을 완료할 수 없습니다.",
+    "configure": "채팅을 설정하세요",
+    "settings": "설정 > 계정 > 채팅",
+    "message": "메시지",
+    "stop": "중지",
+    "send": "보내기",
+    "errors": {
+      "not_configured": "연결을 사용할 수 없거나 변경되었습니다. 새 채팅을 시작하세요.",
+      "timed_out": "답변에 시간이 너무 오래 걸렸습니다.",
+      "person_wait_expired": "답변을 너무 오래 기다렸습니다.",
+      "connection_failed": "채팅 서비스에 연결할 수 없습니다.",
+      "limit_exceeded": "답변이 제한을 초과했습니다."
+    }
+  },
   "layout": {
     "loading": "옷장을 불러오는 중..."
   },
