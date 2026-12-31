@@ -1,4 +1,3 @@
-import asyncio
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -16,7 +15,7 @@ from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind
 from app.models.item import ClothingItem
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
-from app.services.chat_photos import MAX_PHOTOS, prepare_photo
+from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
@@ -200,9 +199,7 @@ async def send_message(
                     raise HTTPException(422, "Invalid photos")
                 for upload in uploads:
                     data = await read_upload_within_limit(upload, get_settings().max_upload_size_mb)
-                    photos.append(
-                        await asyncio.to_thread(prepare_photo, data, upload.filename or "")
-                    )
+                    photos.append(await prepare_photo_limited(data, upload.filename or ""))
         else:
             body = MessageInput.model_validate(await request.json())
     except UploadTooLargeError as error:

@@ -4,6 +4,7 @@ import re
 from asyncio import CancelledError
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from enum import Enum
 from time import monotonic
 from typing import Literal
 
@@ -170,11 +171,24 @@ def rejects_max_tokens(error: object) -> bool:
 
 
 def rejects_photos(error: object) -> bool:
-    text = json.dumps(error).lower()
+    text = error.get("message") if isinstance(error, dict) else error
+    if not isinstance(text, str):
+        return False
     return bool(
-        re.search(r"image|photo|vision|multimodal", text)
-        and re.search(r"unsupported|not support|does not support|cannot|can't|text.only", text)
+        re.search(
+            r"no endpoints found that support image input"
+            r"|unknown variant\s+[`'\"]?image_url[`'\"]?,?\s+expected\s+[`'\"]?text"
+            r"|(?:does not|doesn't|do not|don't|cannot|can't|not) support\s+(?:image_url|images?|photos?|vision|multimodal)\b"
+            r"|(?:image(?:s| input)?|photo(?:s| input)?|vision|multimodal)\s+(?:is|are)\s+(?:not supported|unsupported)\b"
+            r"|unsupported\s+(?:image|photo|vision|multimodal)\b",
+            text,
+            re.IGNORECASE,
+        )
     )
+
+
+class RetryWithoutPhotos(Enum):
+    RETRY = "retry"
 
 
 class OwnKeyConnection:
@@ -228,15 +242,21 @@ class OwnKeyConnection:
     ) -> None:
         prompt = load_prompt("chat").rstrip() + f"\nToday is {today:%A}, {today.isoformat()}."
         system = {"role": "system", "content": prompt}
-        current = {"role": "user", "content": context.history[-1][1]}
+        current = {"role": "user", "content": context.history[-1][1] or "[photo]"}
         selected = selected_history(context.history)
         history = [message for _index, message in selected]
-        photo_messages: list[tuple[dict, list[bytes]]] = []
+        photo_messages: list[tuple[dict, list[bytes], str]] = []
         for history_index, message in selected:
+            original_text = message["content"]
+            if message["role"] == "user" and not original_text:
+                message["content"] = "[photo]"
             if history_index in context.turn.photos:
-                photo_messages.append((message, context.turn.photos[history_index]))
+                photo_messages.append((message, context.turn.photos[history_index], original_text))
         if len(context.history) - 1 in context.turn.photos:
-            photo_messages.append((current, context.turn.photos[len(context.history) - 1]))
+            photo_messages.append(
+                (current, context.turn.photos[len(context.history) - 1], context.history[-1][1])
+            )
+        current_has_photos = any(entry is current for entry, _photos, _text in photo_messages)
         rounds: list[list[dict]] = []
         compact_round: list[dict] = []
         schemas = [
@@ -296,7 +316,15 @@ class OwnKeyConnection:
             remaining -= len(body)
             image_messages = []
             for message in messages:
-                photos = next((photos for entry, photos in photo_messages if entry is message), [])
+                attachment = next(
+                    (
+                        (photos, original)
+                        for entry, photos, original in photo_messages
+                        if entry is message
+                    ),
+                    None,
+                )
+                photos, original_text = attachment if attachment else ([], "")
                 if photos:
                     content = [
                         {
@@ -308,11 +336,13 @@ class OwnKeyConnection:
                         }
                         for photo in photos
                     ]
-                    content.append({"type": "text", "text": message["content"]})
+                    if original_text:
+                        content.append({"type": "text", "text": original_text})
                     image_messages.append({**message, "content": content})
                 else:
                     image_messages.append(message)
             body = request(image_messages, final)
+            has_photos = any(isinstance(message.get("content"), list) for message in image_messages)
             reply = await self._call(
                 context.turn,
                 client,
@@ -323,9 +353,15 @@ class OwnKeyConnection:
                 body,
                 final,
                 can_switch_tokens=token_field == "max_tokens" and number < MAX_CALLS,
+                can_retry_without_photos=not current_has_photos
+                and has_photos
+                and number < MAX_CALLS,
             )
             if reply is None:
                 token_field = "max_completion_tokens"
+                continue
+            if reply is RetryWithoutPhotos.RETRY:
+                photo_messages.clear()
                 continue
             if isinstance(reply, TextReply):
                 if context.stop.is_set():
@@ -386,7 +422,8 @@ class OwnKeyConnection:
         final: bool,
         *,
         can_switch_tokens: bool,
-    ) -> TextReply | ToolReply | None:
+        can_retry_without_photos: bool,
+    ) -> TextReply | ToolReply | RetryWithoutPhotos | None:
         created_at = datetime.now(UTC)
         started = monotonic()
         status = None
@@ -405,15 +442,17 @@ class OwnKeyConnection:
             error, usage = data.get("error"), data.get("usage")
             if not response.is_success or error:
                 code = response_error(status, error)
+                token_error = error if error is not None else {"message": response.text}
+                if status == 400 and can_switch_tokens and rejects_max_tokens(token_error):
+                    return None
+                if status in (400, 404, 415, 422) and can_retry_without_photos:
+                    return RetryWithoutPhotos.RETRY
                 if (
-                    status in (400, 415, 422)
+                    status in (400, 404, 415, 422)
                     and any(isinstance(message.get("content"), list) for message in messages)
                     and rejects_photos(error if error is not None else response.text)
                 ):
                     code = "photos_unsupported"
-                token_error = error if error is not None else {"message": response.text}
-                if status == 400 and can_switch_tokens and rejects_max_tokens(token_error):
-                    return None
                 raise ProviderError(code)
             code = "bad_reply"
             reply = parse_reply(payload, final)

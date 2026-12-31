@@ -642,7 +642,7 @@ When chat is enabled, select the round chat button on any dashboard screen. Drag
 
 On a phone, chat fills the screen, including when held sideways. On a computer, it opens beside the page. Write a message and select **Send**. On a computer, press Enter to send or Shift+Enter for a new line. On a phone, Enter adds a new line. Each chat keeps its draft while the app is open. The message field keeps its text if the server refuses a send. If the daily message limit is reached, try again later.
 
-With your own AI key, select **Add photo** to attach up to four photos. You can remove a photo before sending, tap a sent photo to enlarge it, or send photos without text. Twill sends them to your AI service and deletes them with the chat.
+With your own AI key, select **Add photo** to attach up to four photos. You can remove a photo before sending, tap a sent photo to enlarge it, or send photos without text. If a restored draft has more than four photos, remove the extras before sending. Tap an empty photo to load it again. Twill sends photos to your AI service and deletes them with the chat.
 
 While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If a send cannot be confirmed, chat retries it. Select **Cancel** to return the text to the field, or use another chat while it retries. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 

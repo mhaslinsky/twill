@@ -24,7 +24,6 @@ export function useChatSends(callbacks: Callbacks) {
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
   const jobs = useRef(new Map<string, Job>());
-  const accepted = useRef(new Map<string, ChatSend>());
   const canceled = useRef(new Map<string, { text: string; photos: File[]; messageId: string }>());
   const [sends, setSends] = useState<ChatSend[]>([]);
 
@@ -55,7 +54,6 @@ export function useChatSends(callbacks: Callbacks) {
         if (job.canceled) return;
         if (typeof result?.turn_id !== 'string') throw new Error('Missing turn ID');
         job.state = { status: 'accepted', turnId: result.turn_id };
-        accepted.current.set(result.turn_id, { chatId: job.chatId, messageId: job.messageId, text: job.text, photos: job.photos, ...job.state });
         publish();
         callbacksRef.current.changed(job.chatId);
         callbacksRef.current.accepted();
@@ -96,12 +94,7 @@ export function useChatSends(callbacks: Callbacks) {
 
   const cancel = useCallback((chatId: string, restore: boolean): Promise<void> | undefined => {
     const job = jobs.current.get(chatId);
-    if (!restore) {
-      canceled.current.delete(chatId);
-      accepted.current.forEach((send, turnId) => {
-        if (send.chatId === chatId) accepted.current.delete(turnId);
-      });
-    }
+    if (!restore) canceled.current.delete(chatId);
     if (!job) return;
     job.canceled = true;
     clearTimeout(job.timer);
@@ -114,18 +107,12 @@ export function useChatSends(callbacks: Callbacks) {
     return job.inFlight;
   }, [publish]);
 
-  const received = useCallback((chatId: string, events: { turn_id: string; kind: string }[]) => {
+  const received = useCallback((chatId: string, turnIds: Set<string>) => {
     const job = jobs.current.get(chatId);
     const turnId = job?.state.status === 'accepted' ? job.state.turnId : undefined;
-    if (turnId && events.some((event) => event.kind === 'user_message' && event.turn_id === turnId)) {
+    if (turnId && turnIds.has(turnId)) {
       jobs.current.delete(chatId);
       publish();
-    }
-    for (const event of events) {
-      const send = accepted.current.get(event.turn_id);
-      if (!send || (event.kind !== 'error' && event.kind !== 'turn_done')) continue;
-      accepted.current.delete(event.turn_id);
-      if (event.kind === 'error') callbacksRef.current.restore(send);
     }
   }, [publish]);
 

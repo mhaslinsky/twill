@@ -1,6 +1,7 @@
 {
   "chat": {
     "addPhoto": "添加照片",
+    "photoLimit": "最多 4 张照片",
     "invalidPhoto": "无法使用此照片。请选择另一张。",
     "removePhoto": "移除照片",
     "openPhoto": "打开照片",

@@ -1,6 +1,7 @@
 {
   "chat": {
     "addPhoto": "写真を追加",
+    "photoLimit": "写真は4枚まで",
     "invalidPhoto": "この写真は使えません。別の写真を選んでください。",
     "removePhoto": "写真を削除",
     "openPhoto": "写真を開く",

@@ -183,14 +183,15 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         Image.new("RGB", (20, 30), "blue").save(image, "JPEG")
         own_message = {"client_message_id": str(uuid4()), "message": f"what do I wear on {day}?"}
         own_path = f"{CHATS}/{own_id}/messages"
-        chat_request(
-            owner,
-            "POST",
-            own_path,
-            422,
-            data=own_message,
-            files={"photos": ("invalid.jpg", b"not a picture", "image/jpeg")},
-        )
+        for invalid in (b"not a picture", image.getvalue()[:30]):
+            chat_request(
+                owner,
+                "POST",
+                own_path,
+                422,
+                data=own_message,
+                files={"photos": ("invalid.jpg", invalid, "image/jpeg")},
+            )
         assert chat_request(owner, "GET", f"{CHATS}/{own_id}/events")["events"] == []
         own_turn = chat_request(
             owner,

@@ -198,11 +198,25 @@ it('returns a refused message to the field so it can be sent again', async () =>
   expect(input).toBeEnabled();
   expect(input).toHaveValue('Hello');
   expect(screen.getByRole('button', { name: 'removePhoto' })).toBeInTheDocument();
+  const get = vi.mocked(api.get);
+  const read = get.getMockImplementation()!;
+  get.mockImplementation((path, options) => path === '/chats/chat-1/events'
+    ? Promise.resolve({
+      latest_turn: { id: 'turn-1', status: 'failed' },
+      events: [
+        { id: 100, turn_id: 'turn-1', kind: 'user_message', payload: { text: 'Hello', photo_ids: ['photo-1'] } },
+        { id: 101, turn_id: 'turn-1', kind: 'error', payload: { code: 'service_down' } },
+      ],
+      next_after: 101,
+      has_more: false,
+    }) as never : read(path, options));
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
   const paths = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([path]) => path);
   expect(paths[1]).toBe(paths[0]);
-  await waitFor(() => expect(input).toHaveValue(''));
+  await screen.findByText('errors.service_down');
+  expect(input).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'removePhoto' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'new' }));
   connectionRemoved = true;
   fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Another message' } });

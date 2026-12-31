@@ -59,6 +59,7 @@ type PhotoProps =
 function Photo(props: PhotoProps) {
   const translate = useTranslations('dashboard.chat');
   const [url, setUrl] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const source = props.kind === 'draft' ? props.file : props.path;
   useEffect(() => {
     const controller = new AbortController();
@@ -77,10 +78,13 @@ function Photo(props: PhotoProps) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [source]);
+  }, [source, attempt]);
   return <div className="relative" data-posthog-secret>
     {props.kind === 'saved' ? (
-      <button type="button" onClick={() => props.open(url)} disabled={!url} aria-label={translate('openPhoto')}>
+      <button type="button" className="h-24 w-24 rounded bg-muted" onClick={() => {
+        if (url) props.open(url);
+        else setAttempt((previous) => previous + 1);
+      }} aria-label={translate('openPhoto')}>
         {url && <img src={url} alt="" className="h-24 w-24 rounded object-cover" />}
       </button>
     ) : url && <img src={url} alt="" className="h-20 w-20 rounded object-cover" />}
@@ -230,7 +234,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         if (stopped) return;
         cursor = page.next_after;
         retryDelay = POLL_INTERVAL_MS;
-        received(chatId, page.events);
+        received(chatId, new Set(page.events.filter((event) => event.kind === 'user_message').map((event) => event.turn_id)));
         setEvents((previous) => {
           const seen = new Set(previous.map((event) => event.id));
           return [...previous, ...page.events.filter((event) => !seen.has(event.id))];
@@ -275,7 +279,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
 
   function send(text: string, fromDraft = false, retryPhotos: File[] = []) {
     const photos = fromDraft ? draftPhotos : retryPhotos;
-    if ((!text.trim() && !photos.length) || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
+    if ((!text.trim() && !photos.length) || photos.length > MAX_PHOTOS || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
     const id = chatId ?? crypto.randomUUID();
     if (!chatId) {
       setLocalChats((previous) => new Map(previous).set(id, { id, first_message: text, last_message_at: null, connection_kind: connectionKind }));
@@ -451,6 +455,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             draftPhotos.filter((_photo, position) => position !== index)));
         }} />)}
       </div>}
+      {draftPhotos.length > MAX_PHOTOS && <p role="alert" className="px-4 text-sm text-danger">{translate('photoLimit')}</p>}
       {(!connections || configured || draft !== '' || draftPhotos.length > 0) && <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft, true); }}>
         {connectionKind === 'own_key' && <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
           <ImagePlus aria-hidden="true" />
@@ -487,7 +492,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }
             catch { setError(true); }
           }}>{translate('stop')}</Button>
-        ) : <Button type="submit" disabled={!configured || !!pending || (!draft.trim() && !draftPhotos.length)}>{translate('send')}</Button>}
+        ) : <Button type="submit" disabled={!configured || !!pending || draftPhotos.length > MAX_PHOTOS || (!draft.trim() && !draftPhotos.length)}>{translate('send')}</Button>}
       </form>}
       <Dialog open={!!largePhoto} onOpenChange={(value) => { if (!value) setLargePhoto(null); }}>
         <DialogContent data-posthog-secret aria-describedby={undefined}>
