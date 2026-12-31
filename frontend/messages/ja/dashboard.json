@@ -1,5 +1,10 @@
 {
   "chat": {
+    "planFor": "{day}に予定",
+    "planned": "予定済み。日付を見る",
+    "replacesPlan": "その日の予定を置き換えます。",
+    "pieceGone": "利用できないアイテムがあります。",
+    "piecesInWash": "洗濯中: {pieces}",
     "tooLong": "メッセージが長すぎます。",
     "open": "チャットを開く",
     "hide": "チャットボタンを隠す",

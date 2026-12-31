@@ -1,5 +1,10 @@
 {
   "chat": {
+    "planFor": "计划在{day}穿",
+    "planned": "已计划。查看当天",
+    "replacesPlan": "这会替换当天的计划。",
+    "pieceGone": "有一件衣物已不可用。",
+    "piecesInWash": "洗涤中：{pieces}",
     "tooLong": "消息太长。",
     "open": "打开聊天",
     "hide": "隐藏聊天按钮",

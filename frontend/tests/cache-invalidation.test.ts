@@ -113,7 +113,10 @@ describe('mutation cache invalidation', () => {
     ['useDeleteItem', () => invalidatedKeys(useDeleteItem, 'i1'), ITEM_DELETED],
     [
       'useBulkDeleteItems',
-      () => invalidatedKeys(useBulkDeleteItems, { item_ids: ['i1'] }),
+      () => {
+        vi.mocked(api.post).mockResolvedValueOnce({ deleted_ids: ['i1'], deleted: 1, failed: 0, errors: [], failed_ids: [], archive_only: [], skipped_ids: [] })
+        return invalidatedKeys(useBulkDeleteItems, { item_ids: ['i1'] })
+      },
       ITEM_DELETED,
     ],
     [

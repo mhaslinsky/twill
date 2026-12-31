@@ -19,7 +19,9 @@ from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
 from app.services.chat_store import ChatStore
 from app.services.harborwall_connection import HarborwallConnection
+from app.utils.timezone import get_user_today
 from tests.test_chat_runner import HANG_TIMEOUT, another_user
+from tests.test_outfit_read_api import wardrobe
 
 EXAMPLES = json.loads((Path(__file__).parent / "fixtures/harborwall/examples.json").read_text())
 KEY = "hwapp_v1_local_test"
@@ -43,6 +45,9 @@ class StandIn:
     conversation_id: str = CONVERSATION
     version: int = EXAMPLES["capabilities"][0]["definitionVersion"]
     started: asyncio.Event = field(default_factory=asyncio.Event)
+    tool_name: str = "search_closet"
+    tool_args: dict = field(default_factory=dict)
+    tool_count: int = 1
 
     async def serve(self, reader, writer):
         try:
@@ -131,7 +136,13 @@ class StandIn:
             else:
                 self.event()
                 if self.scenario != "expired":
-                    self.event(1, name="search_closet", args={})
+                    for index in range(self.tool_count):
+                        call_id = (
+                            EXAMPLES["event"][1]["callId"]
+                            if self.tool_count == 1
+                            else f"offer-{index}"
+                        )
+                        self.event(1, name=self.tool_name, args=self.tool_args, callId=call_id)
             if self.scenario in {"lost", "uncertain"}:
                 return None
             return 201, {**EXAMPLES["createTurnResponse"][0], "turnId": self.active}
@@ -149,7 +160,12 @@ class StandIn:
             self.stopped.append(self.active)
             self.active = None
             return 200, EXAMPLES["stopResponse"][0]
-        assert path == f"{current}/tool-results/{EXAMPLES['event'][1]['callId']}"
+        call_ids = (
+            [EXAMPLES["event"][1]["callId"]]
+            if self.tool_count == 1
+            else [f"offer-{index}" for index in range(self.tool_count)]
+        )
+        assert path in {f"{current}/tool-results/{call_id}" for call_id in call_ids}
         previous = self.results[-1] if self.results else None
         self.results.append(body)
         if self.scenario == "lost":
@@ -209,10 +225,16 @@ async def harborwall(session_maker, db_session, test_user, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "scenario", ["updated_definition", "missing_conversation", "accepted_then_missing"]
+    "scenario", ["updated_definition", "missing_conversation", "accepted_then_missing", "card"]
 )
-async def test_harborwall_followup(harborwall, test_user, scenario):
+async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
     peer, make_runner, chat, _settings = harborwall
+    if scenario == "card":
+        pieces = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
+        ids = [str(piece.id) for piece in pieces.values()]
+        day = get_user_today(test_user).isoformat()
+        peer.tool_name = "offer_outfit"
+        peer.tool_args = {"day": day, "piece_ids": ids, "name": "A look", "reason": "Today"}
     runner = make_runner()
     await runner.start()
     try:
@@ -221,14 +243,16 @@ async def test_harborwall_followup(harborwall, test_user, scenario):
             await runner.wait_idle()
             if scenario == "updated_definition":
                 peer.version += 1
-            elif scenario == "missing_conversation":
+            elif scenario in {"missing_conversation", "card"}:
                 peer.conversation = False
                 peer.conversation_id = "replacement"
+                if scenario == "card":
+                    peer.tool_count = 5
             else:
                 peer.scenario = scenario
             await runner.send(test_user.id, chat, uuid4(), MESSAGE)
             await runner.wait_idle()
-        latest, _events = await runner.store.poll(test_user.id, chat)
+        latest, events = await runner.store.poll(test_user.id, chat)
         creates = [
             body
             for method, target, body in peer.requests
@@ -240,13 +264,29 @@ async def test_harborwall_followup(harborwall, test_user, scenario):
         else:
             assert latest.status == TurnStatus.FINISHED
             assert latest.connection_state["conversation_id"] == peer.conversation_id
-            assert len(creates) == (2 if scenario == "missing_conversation" else 1)
+            assert len(creates) == (2 if scenario in {"missing_conversation", "card"} else 1)
             if scenario == "missing_conversation":
                 note = json.loads(creates[-1])["contextNote"]
                 assert json.loads(note.split("Previous conversation (JSON): ", 1)[1]) == [
                     {"role": "user", "content": MESSAGE},
                     {"role": "assistant", "content": EXAMPLES["event"][0]["delta"]},
                 ]
+            if scenario == "card":
+                card = next(event for event in events if event.kind == EventKind.CARD)
+                assert card.payload["card"]["piece_ids"] == ids
+                assert json.loads(peer.results[0])["result"]["data"]["shown"] is True
+                assert json.loads(peer.results[5]) == {
+                    "ok": True,
+                    "result": {
+                        "error": "outfit_refused",
+                        "reason": "card_limit",
+                        "piece_ids": ids,
+                        "instruction": "Stop offering outfits for this turn.",
+                    },
+                }
+                note = json.loads(creates[-1])["contextNote"]
+                previous = json.loads(note.split("Previous conversation (JSON): ", 1)[1])
+                assert all(value in previous[1]["content"] for value in (day, "A look", *ids))
     finally:
         await runner.close()
 

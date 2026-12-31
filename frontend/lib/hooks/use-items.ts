@@ -426,6 +426,9 @@ export function useDeleteItem() {
         });
       }
     },
+    onSuccess: (_data, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.item(id), exact: true });
+    },
     onSettled: () => {
       // Refetch to ensure consistency
       queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
@@ -1063,6 +1066,10 @@ export function useBulkDeleteItems() {
           queryClient.setQueryData(queryKey, data);
         });
       }
+      queryClient.invalidateQueries({ queryKey: queryKeys.everyItem });
+    },
+    onSuccess: (data) => {
+      data.deleted_ids.forEach((id) => queryClient.removeQueries({ queryKey: queryKeys.item(id), exact: true }));
     },
     onSettled: () => {
       // Refetch to ensure consistency

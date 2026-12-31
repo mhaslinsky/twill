@@ -453,7 +453,9 @@ class HarborwallConnection:
             await context.emit(
                 {"kind": EventKind.TOOL_RESULT, "call_id": call_id, "result": result}, None
             )
-        if "error" in result:
+        if "error" in result and not (
+            name == "offer_outfit" and result["error"] == "outfit_refused"
+        ):
             return wire({"ok": False, "error": result["error"]})
         return wire({"ok": True, "result": result})
 

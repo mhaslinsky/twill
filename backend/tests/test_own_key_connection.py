@@ -19,6 +19,7 @@ from app.services.chat_store import ChatStore
 from app.services.own_key_connection import OwnKeyConnection
 from app.services.pinned_ai import PinnedClient
 from tests.test_chat_runner import HANG_TIMEOUT
+from tests.test_outfit_read_api import wardrobe
 
 ADDRESS = "https://own-key.example/v1"
 TEST_KEY = "test-own-key"
@@ -283,3 +284,31 @@ async def test_own_key_keeps_whole_newest_exchanges(own_chat):
     messages = requests[-1]["messages"][1:]
     assert [message["role"] for message in messages] == ["user", "assistant", "user"]
     assert messages[0]["content"] == newest and messages[1]["content"].startswith("answer-2")
+
+
+async def test_own_key_offers_card_and_remembers_it(own_chat, db_session, test_user):
+    pieces = await wardrobe(db_session, test_user.id, "t-shirt", "jeans")
+    ids = [str(piece.id) for piece in pieces.values()]
+    day = datetime.now(ZoneInfo("Pacific/Kiritimati")).date().isoformat()
+
+    def respond(body, number):
+        if number == 1:
+            arguments = json.dumps(
+                {"day": day, "piece_ids": ids, "name": "A look", "reason": "Today"}
+            )
+            return httpx.Response(
+                200, json=result({"tool_calls": [lookup("offer", "offer_outfit", arguments)]})
+            )
+        if number == 2:
+            tool_result = next(message for message in body["messages"] if message["role"] == "tool")
+            assert json.loads(tool_result["content"])["data"]["shown"] is True
+        return httpx.Response(200, json=result({"content": "Done"}))
+
+    status, events, _, requests, _ = await own_chat(respond, history=("Suggest an outfit",))
+    assert status == TurnStatus.FINISHED
+    card = next(event for event in events if event.kind == EventKind.CARD)
+    assert card.payload["card"]["piece_ids"] == ids
+    answer = next(
+        message["content"] for message in requests[-1]["messages"] if message["role"] == "assistant"
+    )
+    assert all(value in answer for value in (day, "A look", *ids))

@@ -256,7 +256,29 @@ class AIHandler(BaseHTTPRequestHandler):
                 }
                 pieces = results["search_closet"]["data"]["pieces"]
                 assert "data" in results["my_rules"]
-                reply = {"content": "Wear your " + pieces[0]["untrusted_text"]["name"] + "."}
+                if "offer_outfit" in results:
+                    assert results["offer_outfit"]["data"]["shown"]
+                    reply = {"content": "Here is an outfit."}
+                else:
+                    day = re.search(r"\d{4}-\d{2}-\d{2}", messages[1]["content"]).group()
+                    arguments = {
+                        "day": day,
+                        "piece_ids": [piece["id"] for piece in pieces],
+                        "name": "A daily outfit",
+                        "reason": "For the day",
+                    }
+                    reply = {
+                        "tool_calls": [
+                            {
+                                "id": "offer_outfit",
+                                "type": "function",
+                                "function": {
+                                    "name": "offer_outfit",
+                                    "arguments": json.dumps(arguments),
+                                },
+                            }
+                        ]
+                    }
             self.respond({"choices": [{"message": reply}]})
             return
         if self.path == "/face":

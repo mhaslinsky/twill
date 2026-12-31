@@ -1,5 +1,10 @@
 {
   "chat": {
+    "planFor": "Prévoir pour {day}",
+    "planned": "Prévu. Voir le jour",
+    "replacesPlan": "Cela remplace la tenue prévue ce jour-là.",
+    "pieceGone": "Une pièce n'est plus disponible.",
+    "piecesInWash": "Au lavage : {pieces}",
     "tooLong": "Le message est trop long.",
     "open": "Ouvrir le chat",
     "hide": "Masquer le bouton de chat",

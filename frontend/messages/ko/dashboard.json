@@ -1,5 +1,10 @@
 {
   "chat": {
+    "planFor": "{day}에 계획",
+    "planned": "계획됨. 날짜 보기",
+    "replacesPlan": "그날의 계획을 바꿉니다.",
+    "pieceGone": "사용할 수 없는 옷이 있습니다.",
+    "piecesInWash": "세탁 중: {pieces}",
     "tooLong": "메시지가 너무 깁니다.",
     "open": "채팅 열기",
     "hide": "채팅 버튼 숨기기",
