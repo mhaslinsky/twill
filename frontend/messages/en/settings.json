@@ -316,5 +316,45 @@
       "pink": "Pink",
       "mono": "Mono"
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "address": "Address",
+    "model": "Model",
+    "key": "Key",
+    "save": "Save",
+    "test": "Test",
+    "removeKey": "Remove key",
+    "removeAll": "Remove all",
+    "loading": "Loading",
+    "retry": "Retry",
+    "keyStatus": {
+      "saved": "Key saved",
+      "no_key": "No key saved",
+      "enter_key_again": "Enter your key again"
+    },
+    "results": {
+      "address_works_key_not_checked": "Address works. Key not checked.",
+      "key_works": "Key works",
+      "key_rejected": "Key rejected",
+      "address_not_allowed": "Address not allowed",
+      "connection_failed": "Connection failed",
+      "invalid_models": "Invalid model list",
+      "timeout": "Connection timed out",
+      "no_key": "No key saved",
+      "enter_key_again": "Enter your key again"
+    },
+    "modelMissing": "Model not found",
+    "errors": {
+      "load": "Action failed",
+      "save": "Couldn't save",
+      "test": "Couldn't test",
+      "remove": "Couldn't remove",
+      "invalid_address": "Use an https address",
+      "invalid_model": "Enter a valid model",
+      "invalid_key": "Enter a valid key",
+      "key_storage_unavailable": "Keys can't be saved on this server yet",
+      "connection_changed": "Changed elsewhere. Reload."
+    }
   }
 }
