@@ -1924,6 +1924,8 @@ class RecommendationService:
         user_today = get_user_today(user)
         wear_counts_30_days, weekly_wear_counts = await self._get_wear_counts(user, user_today)
         usage_reference_items = candidates
+        rules = await rules_in_force(self.db, user.id)
+        exercise_items = exercise_candidates(candidates, occasion, set(include_items), rules)
         if not mood:
             # Apply rotation before cache validation so cached outfits obey the same cap.
             candidates = self._apply_weekly_wear_cap(
@@ -1936,8 +1938,11 @@ class RecommendationService:
                 "Please add more items or adjust filters."
             )
 
-        rules = await rules_in_force(self.db, user.id)
-        candidates = exercise_candidates(candidates, occasion, set(include_items), rules)
+        if not mood:
+            exercise_items = self._apply_weekly_wear_cap(
+                exercise_items, weekly_wear_counts, set(include_items)
+            )
+        candidates = exercise_items
         materialize = partial(
             self._materialize_option,
             user=user,

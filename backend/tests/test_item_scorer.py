@@ -468,6 +468,11 @@ class TestScoreItems:
         assert {item.id for item in fallback} == {item.id for item in items[:9] + [top]}
         dress_and_leggings = [items[4], items[-3]]
         assert exercise_candidates(dress_and_leggings, occasion, set(), []) == dress_and_leggings
+        sweater = _item(type="sweater")
+        assert exercise_candidates([*dress_and_leggings, sweater], occasion, set(), []) == [
+            *dress_and_leggings,
+            sweater,
+        ]
         assert exercise_candidates(items, "casual", set(), []) == items
 
     def test_cold_weather_sorts_and_penalizes_shorts(self):

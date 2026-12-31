@@ -116,15 +116,24 @@ class TestWeeklyRotation:
         candidate_calls[0]["weekly_wear_counts"] = apply_cap.call_args.args[1]
         return items, candidate_calls[0], history_queries, pop
 
+    @pytest.mark.parametrize("worn_twice", [False, True])
     async def test_exercise_filters_cached_and_fresh_candidates(
-        self, db_session, test_user, monkeypatch
+        self, db_session, test_user, monkeypatch, worn_twice
     ):
-        specs = [("jeans", []), ("leggings", []), ("sneakers", []), ("shirt", [])]
+        if worn_twice:
+            specs = (
+                [("jeans", [])] * 4
+                + [("boots", [])] * 4
+                + [("leggings", [3, 4]), ("sneakers", [3, 4]), ("shirt", [])]
+            )
+        else:
+            specs = [("jeans", []), ("leggings", []), ("sneakers", []), ("shirt", [])]
         items, call, _, pop = await self._candidates(
-            db_session, test_user, monkeypatch, specs, cached=True, occasion="gym"
+            db_session, test_user, monkeypatch, specs, cached=not worn_twice, occasion="gym"
         )
-        assert {item.id for item in call["items"]} == {item.id for item in items[1:]}
-        assert pop.await_count == 2
+        assert {item.id for item in call["items"]} == {item.id for item in items[-3:]}
+        if not worn_twice:
+            assert pop.await_count == 2
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

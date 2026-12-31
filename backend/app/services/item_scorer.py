@@ -8,13 +8,14 @@ from app.models.item import ClothingItem
 from app.models.preference import UserPreference
 from app.services.color_preferences import avoid_colors_on, is_liked, item_colors
 from app.services.weather_service import WeatherData
-from app.utils.clothing import ITEM_ROLE
+from app.utils.clothing import ITEM_ROLE, OVER_LAYER_SUBTYPES
 from app.utils.garment_vocabulary import (
     EXERCISE_ALTERNATIVES,
     EXERCISE_OCCASIONS,
     EXERCISE_OPTIONAL_UNSUITABLE,
     FORMALITY,
     NEAR_FACE_TYPES,
+    NEEDS_BASE_TOP_TYPES,
     OCCASION_FORMALITY,
     is_suggestion_type,
 )
@@ -493,7 +494,12 @@ def exercise_candidates(
             unsuitable.update(excluded)
 
     protected = set(mandatory_item_ids)
-    if not any(ITEM_ROLE.get(kind) == "base_top" for kind in types):
+    if not any(
+        ITEM_ROLE.get((item.type or "").strip().lower()) == "base_top"
+        and (item.type or "").strip().lower() not in NEEDS_BASE_TOP_TYPES
+        and (item.subtype or "").strip().lower() not in OVER_LAYER_SUBTYPES
+        for item in items
+    ):
         protected.update(
             item.id
             for item in items
