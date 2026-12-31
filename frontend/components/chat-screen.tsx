@@ -25,6 +25,7 @@ const ACTIVE: Status[] = ['queued', 'running'];
 
 export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const translate = useTranslations('dashboard.chat');
+  const common = useTranslations('common');
   const locale = useLocale();
   const [mobile, setMobile] = useState(true);
   const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
@@ -190,6 +191,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       style={mobile && viewport ? { top: viewport.top, height: viewport.height } : undefined}
       onInteractOutside={(event) => { if (!mobile) event.preventDefault(); }}
       aria-describedby={undefined}
+      closeLabel={common('close')}
     >
       <header className="flex min-h-16 items-center gap-2 border-b px-4 pr-16 pt-[env(safe-area-inset-top)]">
         <DialogTitle className="mr-auto">{translate('title')}</DialogTitle>
@@ -206,7 +208,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             <span className="block truncate">{chat.first_message || translate('empty')}</span>
             {chat.last_message_at && <time className="text-sm text-muted-foreground">{new Date(chat.last_message_at).toLocaleString(locale)}</time>}
           </button>
-          <Button variant="ghost" onClick={() => setDeleting(chat.id)}>{translate('delete')}</Button>
+          <Button variant="ghost" onClick={() => setDeleting(chat.id)}>{common('delete')}</Button>
         </div>)}
       </div> : <div className="flex-1 space-y-4 overflow-y-auto p-4" data-posthog-secret>
         {turns.map((turn) => <div key={turn.id} className="space-y-2 whitespace-pre-wrap break-words">
@@ -221,12 +223,12 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             {turn.error === 'not_configured' ? (
               <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
             ) : (
-              <Button variant="link" disabled={!!active || !!pending} onClick={() => send(turn.user)}>{translate('retry')}</Button>
+              <Button variant="link" disabled={!!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
             )}
           </div>}
         </div>)}
         {pending?.chatId === chatId && <p className="whitespace-pre-wrap">{pending.text}</p>}
-        {pendingError && pending?.chatId === chatId && <Button variant="link" onClick={() => { setPendingError(false); setRetry((value) => value + 1); }}>{translate('retry')}</Button>}
+        {pendingError && pending?.chatId === chatId && <Button variant="link" onClick={() => { setPendingError(false); setRetry((value) => value + 1); }}>{common('tryAgain')}</Button>}
       </div>}
       {deleting && <div className="border-t p-4">
         <p>{translate('deleteQuestion')}</p>
@@ -238,18 +240,17 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
               setDeleting(null);
               void loadLists();
             } catch { setError(true); }
-          }}>{translate('delete')}</Button>
-          <Button variant="ghost" onClick={() => setDeleting(null)}>{translate('cancel')}</Button>
+          }}>{common('delete')}</Button>
+          <Button variant="ghost" onClick={() => setDeleting(null)}>{common('cancel')}</Button>
         </div>
       </div>}
-      {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
-      {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{translate('retry')}</Button>}
+      {(error || pendingError) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{common('tryAgain')}</Button>}
       {connections && !configured ? (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {translate('configure')}{' '}
-          <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>
-            {translate('settings')}
-          </Link>
+          {translate.rich('configure', {
+            settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
+          })}
         </p>
       ) : <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
         <Textarea aria-label={translate('message')} data-posthog-secret value={draft} onChange={(event) => setDraft(event.target.value)} disabled={!connections || !!pending || !!active} />
