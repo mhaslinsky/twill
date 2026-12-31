@@ -6,8 +6,9 @@ import { useTranslations } from 'next-intl';
 import { FIELD, SettingsPart, SettingsRow, SWITCH, WORD_BUTTON } from '@/components/settings/rows';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { ApiError } from '@/lib/api';
 import type { PreferenceFields } from '@/lib/hooks/use-preference-fields';
-import { useTestAIEndpoint } from '@/lib/hooks/use-preferences';
+import { type AITestResult, useTestAIEndpoint } from '@/lib/hooks/use-preferences';
 import type { AIEndpoint } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -16,14 +17,9 @@ const ICON_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center disable
 // Kept out of the catalogs because model names are example input, identical in every locale.
 const EXAMPLE_VISION_MODEL = 'moondream';
 const EXAMPLE_TEXT_MODEL = 'phi3:mini';
+const EXAMPLE_URL = 'https://ai.example.com/v1';
 
-interface EndpointTestResult {
-  status: 'connected' | 'error' | 'testing' | null;
-  models?: string[];
-  visionModels?: string[];
-  textModels?: string[];
-  error?: string;
-}
+type EndpointTestResult = AITestResult | { status: 'testing' };
 
 const SHOWN_MODELS = 3;
 
@@ -45,46 +41,35 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
   const { values, updateField, saveStagedField } = preferences;
   const endpoints = values.ai_endpoints || [];
   const testEndpoint = useTestAIEndpoint();
-  const [endpointTests, setEndpointTests] = useState<Record<number, EndpointTestResult>>({});
+  const [endpointTests, setEndpointTests] = useState<Partial<Record<number, EndpointTestResult>>>({});
 
   const handleTestEndpoint = async (index: number, url: string) => {
-    setEndpointTests((prev) => ({ ...prev, [index]: { status: 'testing' } }));
+    const testing = { status: 'testing' } as const;
+    setEndpointTests((prev) => ({ ...prev, [index]: testing }));
+    let result: AITestResult;
     try {
-      const result = await testEndpoint.mutateAsync(url);
-      setEndpointTests((prev) => ({
-        ...prev,
-        [index]: {
-          status: result.status,
-          models: result.available_models,
-          visionModels: result.vision_models,
-          textModels: result.text_models,
-          error: result.error,
-        },
-      }));
-    } catch {
-      setEndpointTests((prev) => ({
-        ...prev,
-        [index]: { status: 'error', error: t('aiEndpoints.testFailed') },
-      }));
+      result = await testEndpoint.mutateAsync(url);
+    } catch (error) {
+      result = { status: 'error', error: error instanceof ApiError && error.status === 429 ? 'rate_limited' : 'connection_failed' };
     }
+    setEndpointTests((prev) => prev[index] === testing ? { ...prev, [index]: result } : prev);
   };
 
-  const change = (index: number, patch: Partial<AIEndpoint>, save = true) =>
+  const change = (index: number, patch: Partial<AIEndpoint>, save = true) => {
+    setEndpointTests((prev) => ({ ...prev, [index]: undefined }));
     updateField('ai_endpoints', endpoints.map((endpoint, position) => position === index ? { ...endpoint, ...patch } : endpoint), save);
+  };
 
   const moveUp = (index: number) => {
     const updated = [...endpoints];
     [updated[index - 1], updated[index]] = [updated[index], updated[index - 1]];
+    setEndpointTests({});
     updateField('ai_endpoints', updated);
   };
 
   const remove = (index: number) => {
     updateField('ai_endpoints', endpoints.filter((_, position) => position !== index));
-    setEndpointTests((previous) => {
-      const next = { ...previous };
-      delete next[index];
-      return next;
-    });
+    setEndpointTests({});
   };
 
   return (
@@ -109,7 +94,7 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
             </div>
             {([
               ['name', 'name', t('aiEndpoints.placeholders.name')],
-              ['url', 'url', 'http://localhost:11434/v1'],
+              ['url', 'url', EXAMPLE_URL],
               ['vision_model', 'visionModel', EXAMPLE_VISION_MODEL],
               ['text_model', 'textModel', EXAMPLE_TEXT_MODEL],
             ] as const).map(([field, label, placeholder]) => (
@@ -131,12 +116,12 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
                 {t('aiEndpoints.testConnection')}
               </button>
               {test?.status === 'connected' && <span role="status" className="text-sm text-success">{t('aiEndpoints.connected')}</span>}
-              {test?.status === 'error' && <span role="alert" className="min-w-0 break-words text-sm text-danger">{test.error || t('aiEndpoints.error')}</span>}
-              {test?.status === 'connected' && test.models && (
+              {test?.status === 'error' && <span role="alert" className="min-w-0 break-words text-sm text-danger">{t(`aiEndpoints.testErrors.${test.error}`)}</span>}
+              {test?.status === 'connected' && (
                 <div className="w-full space-y-1 pb-2 text-sm text-muted-foreground">
-                  <p>{t('aiEndpoints.modelsAvailable', { count: test.models.length })}</p>
-                  {!!test.visionModels?.length && <ModelList models={test.visionModels} label={(models) => t('aiEndpoints.visionModels', { models })} />}
-                  {!!test.textModels?.length && <ModelList models={test.textModels} label={(models) => t('aiEndpoints.textModels', { models })} />}
+                  <p>{t('aiEndpoints.modelsAvailable', { count: test.available_models.length })}</p>
+                  {!!test.vision_models.length && <ModelList models={test.vision_models} label={(models) => t('aiEndpoints.visionModels', { models })} />}
+                  {!!test.text_models.length && <ModelList models={test.text_models} label={(models) => t('aiEndpoints.textModels', { models })} />}
                 </div>
               )}
             </div>
@@ -148,7 +133,7 @@ export function AIEndpointSettings({ preferences }: { preferences: PreferenceFie
         className={cn(WORD_BUTTON, 'mt-1')}
         onClick={() => updateField('ai_endpoints', [...endpoints, {
           name: `Endpoint ${endpoints.length + 1}`,
-          url: 'http://localhost:11434/v1',
+          url: EXAMPLE_URL,
           vision_model: EXAMPLE_VISION_MODEL,
           text_model: EXAMPLE_TEXT_MODEL,
           enabled: true,

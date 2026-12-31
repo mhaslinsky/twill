@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} Modell verfügbar} other {{count} Modelle verfügbar}}",
     "noEndpoints": "Keine eigenen Endpunkte konfiguriert. Es werden die Standard-Servereinstellungen verwendet.",
     "placeholders": {
-      "name": "z. B. Lokales Ollama"
+      "name": "z. B. Mein KI-Server"
     },
     "testConnection": "Verbindung testen",
-    "testFailed": "Endpunkt konnte nicht getestet werden",
+    "testErrors": {
+      "invalid_address": "Gib eine gültige KI-URL ein",
+      "address_not_allowed": "Diese Adresse ist gesperrt",
+      "connection_failed": "Verbindung fehlgeschlagen",
+      "timeout": "Zeitüberschreitung",
+      "invalid_models": "Modellliste konnte nicht gelesen werden",
+      "rate_limited": "Zu viele Tests. Versuche es gleich erneut."
+    },
     "textModels": "Text: {models}",
     "title": "KI-Endpunkte",
     "visionModels": "Vision: {models}",

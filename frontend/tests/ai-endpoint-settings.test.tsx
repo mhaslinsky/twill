@@ -24,4 +24,8 @@ it('shows every model a tested endpoint has once its short list is opened', asyn
   expect(list).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('see')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'see' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox', { name: 'aiEndpoints.fields.url' }), {
+    target: { value: 'https://changed.example/v1' },
+  });
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });

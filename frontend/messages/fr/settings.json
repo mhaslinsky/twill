@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} modèle disponible} other {{count} modèles disponibles}}",
     "noEndpoints": "Aucun point de terminaison personnalisé configuré. Utilisation des paramètres serveur par défaut.",
     "placeholders": {
-      "name": "ex. Ollama local"
+      "name": "p. ex., Mon serveur IA"
     },
     "testConnection": "Tester la connexion",
-    "testFailed": "Échec du test du point de terminaison",
+    "testErrors": {
+      "invalid_address": "Saisissez une URL d’IA valide",
+      "address_not_allowed": "Cette adresse est bloquée",
+      "connection_failed": "Connexion impossible",
+      "timeout": "Délai de connexion dépassé",
+      "invalid_models": "Liste des modèles illisible",
+      "rate_limited": "Trop de tests. Réessayez dans un instant."
+    },
     "textModels": "Texte : {models}",
     "title": "Points de terminaison IA",
     "visionModels": "Vision : {models}",

@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} model available} other {{count} models available}}",
     "noEndpoints": "No custom endpoints configured. Using default server settings.",
     "placeholders": {
-      "name": "e.g., Local Ollama"
+      "name": "e.g., My AI server"
     },
     "testConnection": "Test Connection",
-    "testFailed": "Failed to test endpoint",
+    "testErrors": {
+      "invalid_address": "Enter a valid AI URL",
+      "address_not_allowed": "This address is blocked",
+      "connection_failed": "Could not connect",
+      "timeout": "Connection timed out",
+      "invalid_models": "Could not read the model list",
+      "rate_limited": "Too many tests. Try again shortly."
+    },
     "textModels": "Text: {models}",
     "title": "AI Endpoints",
     "visionModels": "Vision: {models}",

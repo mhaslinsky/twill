@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} 個可用模型} other {{count} 個可用模型}}",
     "noEndpoints": "尚未設定自訂端點。使用預設的伺服器設定。",
     "placeholders": {
-      "name": "例如：本機 Ollama"
+      "name": "例如：我的 AI 伺服器"
     },
     "testConnection": "測試連線",
-    "testFailed": "測試端點失敗",
+    "testErrors": {
+      "invalid_address": "請輸入有效的 AI 網址",
+      "address_not_allowed": "此位址已被封鎖",
+      "connection_failed": "無法連線",
+      "timeout": "連線逾時",
+      "invalid_models": "無法讀取模型清單",
+      "rate_limited": "測試次數過多，請稍後再試。"
+    },
     "textModels": "文字：{models}",
     "title": "AI 端點",
     "visionModels": "視覺：{models}",
