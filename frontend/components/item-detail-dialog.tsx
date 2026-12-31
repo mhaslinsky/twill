@@ -77,7 +77,7 @@ import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
 import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
-import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useStillClean, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, tagProcessingLabel } from '@/lib/hooks/use-items';
+import { useUpdateItem, useDeleteItem, useArchiveItem, useReanalyzeItem, useRotateImage, useRemoveBackground, useRestoreOriginal, useReplaceItemImage, useLogWear, useLogWash, usePutInWash, useStillClean, useWashHistory, useItemWearStats, useItemWearHistory, useAddItemImage, useDeleteItemImage, useSetPrimaryImage, useDeleteRedrawnPhoto, tagProcessingLabel } from '@/lib/hooks/use-items';
 import { CLOTHING_SUBTYPES, Item } from '@/lib/types';
 import { ITEM_ROLE } from '@/lib/generated/garment-vocabulary';
 import { usePreferences } from '@/lib/hooks/use-preferences';
@@ -184,6 +184,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const t = useTranslations('wardrobe.itemDetail');
   const tc = useTranslations('common');
   const tw = useTranslations('wardrobe');
+  const tr = useTranslations('wardrobe.photoRedraw');
   const locale = useLocale();
   const router = useRouter();
   const clothingTypes = useClothingTypes();
@@ -201,6 +202,11 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const sockHeightLabel = useSockHeightLabel();
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showDeleteDrawing, setShowDeleteDrawing] = useState(false);
+  const [redrawRequest, setRedrawRequest] = useState(0);
+  const [redrawItemId, setRedrawItemId] = useState<string | null>(null);
+  const [redrawBusy, setRedrawBusy] = useState(false);
+  const deleteDrawing = useDeleteRedrawnPhoto();
   const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
   const [imageKey, setImageKey] = useState(0);
   const [editForm, setEditForm] = useState<EditForm>({
@@ -291,6 +297,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
       setIsEditing(false);
       setActiveImageIndex(0);
       setShowSplit(false);
+      setRedrawItemId(null);
+      setShowDeleteDrawing(false);
     }
   }, [item?.id]);
 
@@ -535,6 +543,12 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
   const menuBusy = isAnalyzing || rotateImage.isPending || removeBackground.isPending
     || restoreOriginal.isPending || replaceImage.isPending;
+  const redrawStatus = item.photo_redraw?.status === 'generating' && item.photo_redraw.claim_stale
+    ? 'failed' : item.photo_redraw?.status;
+  const drawingBusy = redrawStatus === 'generating' || deleteDrawing.isPending || redrawBusy;
+  const redrawAvailable = features?.photo_redraw && item.status === 'ready' &&
+    (!redrawStatus || ['failed', 'skipped', 'generated', 'color_drift', 'generating'].includes(redrawStatus)
+      || (redrawStatus === 'source_changed' && !!item.photo_choices?.redrawn));
 
   // AI-generated tags
   const tags = item.tags || {};
@@ -620,6 +634,14 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                     <ImagePlus aria-hidden className="h-5 w-5 shrink-0" />
                     {t('titles.replaceImage')}
                   </DropdownMenuItem>
+                  {redrawAvailable && <DropdownMenuItem className="min-h-11 gap-3" disabled={drawingBusy}
+                    onSelect={() => { setRedrawItemId(item.id); setRedrawRequest((value) => value + 1); }}>
+                    <Sparkles aria-hidden className="h-5 w-5 shrink-0" />{tr('redrawPicture')}
+                  </DropdownMenuItem>}
+                  {item.photo_choices?.redrawn && <DropdownMenuItem className="min-h-11 gap-3" disabled={drawingBusy}
+                    onSelect={() => setShowDeleteDrawing(true)}>
+                    <Trash2 aria-hidden className="h-5 w-5 shrink-0" />{tr('deletePicture')}
+                  </DropdownMenuItem>}
                   <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => handleRotate('ccw')} disabled={rotateImage.isPending}>
                     <RotateCcw aria-hidden className="h-5 w-5 shrink-0" />
                     {t('titles.rotateLeft')}
@@ -699,7 +721,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
             <div className="grid gap-6 sm:grid-cols-2 [&>*]:min-w-0">
             {/* Image Gallery */}
             <div className="space-y-2">
-              <PhotoRedrawControls key={item.id} item={item} />
+              <PhotoRedrawControls key={item.id} item={item}
+                redrawRequest={redrawItemId === item.id ? redrawRequest : 0} onBusyChange={setRedrawBusy} />
               <div className="relative aspect-square bg-muted rounded-lg overflow-hidden">
                 {(() => {
                   const allImages = [
@@ -1455,6 +1478,21 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                 {tw('archive.action')}
               </AlertDialogAction>
             )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={showDeleteDrawing} onOpenChange={setShowDeleteDrawing}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tr('deleteTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{tr('deleteDescription')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              void deleteDrawing.mutateAsync({ id: item.id }).catch(() => toast.error(tr('error')));
+            }}>{tc('confirm')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

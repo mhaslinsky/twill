@@ -42,7 +42,9 @@ export function RedrawConfirmation({ open, onOpenChange, onConfirm, paidRetry, c
   </AlertDialog>;
 }
 
-export function PhotoRedrawControls({ item }: { item: Item }) {
+export function PhotoRedrawControls({ item, redrawRequest = 0, onBusyChange }: {
+  item: Item; redrawRequest?: number; onBusyChange?: (busy: boolean) => void;
+}) {
   const translate = useTranslations('wardrobe.photoRedraw');
   const { data: features } = useFeatures();
   const redraw = useRedrawPhoto();
@@ -58,6 +60,8 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
   const canRedraw = features?.photo_redraw === true && item.status === 'ready' && (!status || status === 'failed' || status === 'skipped' || completed);
   const paidRetry = !!(photo?.paid || (photo?.provider_calls ?? 0) > 0);
   useEffect(() => { setConfirm(false); setMessage(null); }, [item.id]);
+  useEffect(() => { if (redrawRequest) setConfirm(true); }, [redrawRequest]);
+  useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
 
   async function act(action: () => Promise<unknown>) {
     setMessage(null);
@@ -75,13 +79,12 @@ export function PhotoRedrawControls({ item }: { item: Item }) {
         <Sparkles className="mr-2 h-4 w-4" />{translate(status === 'failed' ? 'retry' : completed ? 'redrawAgain' : 'redraw')}
       </Button>}
       {photo?.selected === 'redrawn' && choices?.original && <Button variant="secondary" size="sm" disabled={busy}
-        onClick={() => void act(() => choose.mutateAsync({ id: item.id, choice: 'original' }))}>{translate('redrawn')}</Button>}
+        onClick={() => void act(() => choose.mutateAsync({ id: item.id, choice: 'original' }))}>{translate('useOriginal')}</Button>}
       {choices?.original && photo?.selected !== 'original' && photo?.selected !== 'redrawn' && <Button variant="outline" size="sm" disabled={busy}
         onClick={() => void act(() => choose.mutateAsync({ id: item.id, choice: 'original' }))}>{translate('useOriginal')}</Button>}
       {choices?.redrawn && photo?.selected !== 'redrawn' && <Button variant="outline" size="sm" disabled={busy}
         onClick={() => void act(() => choose.mutateAsync({ id: item.id, choice: 'redrawn' }))}>{translate('useRedrawn')}</Button>}
     </div>
-    {photo?.selected === 'redrawn' && <p className="text-xs text-muted-foreground">{translate('switchBack')}</p>}
     {statusKey && <p role="status" className="text-sm text-muted-foreground">{translate(statusKey)}</p>}
     {message && <p role="alert" className="text-sm text-destructive">{translate(message)}</p>}
     <RedrawConfirmation open={confirm} onOpenChange={setConfirm} paidRetry={paidRetry}
