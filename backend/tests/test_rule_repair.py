@@ -204,7 +204,10 @@ def test_another_clash_can_make_room_for_the_first():
     assert follow([*BASE, HAT], [CHINOS, TEE2], never) == ids(TEE, CHINOS, SHOES)
 
 
-def test_a_top_and_a_bottom_that_go_together_are_found_below_the_best_ones():
+@pytest.mark.parametrize("new_type", ["blouse", "camisole", "bodysuit", "tank-top"])
+@pytest.mark.parametrize("has_tee", [True, False])
+@pytest.mark.parametrize("path", ["layer", "separates", "replacement"])
+def test_a_top_and_a_bottom_that_go_together_are_found_below_the_best_ones(new_type, has_tee, path):
     tees, shirt = [piece("t-shirt") for _ in range(40)], piece("shirt")
     never = [rule(BOOTS, "never", DRESS), rule(JEANS, "never", "t-shirt")]
     for spares in ([*tees[:5], shirt, JEANS], [*tees, JEANS, shirt], [JEANS, *tees, shirt]):
@@ -214,6 +217,28 @@ def test_a_top_and_a_bottom_that_go_together_are_found_below_the_best_ones():
     layered = [DRESS, BOOTS, piece("cardigan")]
     found = follow(layered, [*polos, TEE, JEANS], never[:1], [BOOTS, layered[2]])
     assert found == ids(TEE, JEANS, *layered[1:])
+
+    new_top = piece(new_type)
+    bases = [new_top, TEE2] if has_tee else [new_top]
+    expected = TEE2 if has_tee else new_top
+    if path == "layer":
+        pieces = [SWEATER, JEANS, BOOTS, *bases]
+        types = {entry.id: entry.type for entry in pieces}
+        found = repair_top_layers(
+            [SWEATER.id, JEANS.id, BOOTS.id], [entry.id for entry in bases], types, {}
+        )
+        assert set(found) == ids(SWEATER, JEANS, BOOTS, expected)
+    elif path == "separates":
+        found = follow(layered, [*bases, JEANS], never[:1], [BOOTS, layered[2]])
+        assert found == ids(expected, JEANS, *layered[1:])
+    else:
+        found = follow(
+            [SWEATER, TEE, JEANS, BOOTS],
+            bases,
+            [rule(TEE, "never", JEANS)],
+            [SWEATER, JEANS],
+        )
+        assert found == ids(SWEATER, expected, JEANS, BOOTS)
 
 
 def test_separates_are_missed_only_when_no_two_go_together():
