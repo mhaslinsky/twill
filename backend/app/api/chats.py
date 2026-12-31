@@ -14,10 +14,10 @@ from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind
 from app.models.item import ClothingItem
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
-from app.services.chat_connection_probe import harborwall_owner
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
+from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
 from app.services.studio_service import StudioService
 from app.services.wear_service import (

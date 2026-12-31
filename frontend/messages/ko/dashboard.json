@@ -43,6 +43,8 @@
     "interrupted": "답변이 중단되었습니다.",
     "thinking": "생각 중",
     "errors": {
+      "harborwall_unreachable": "Harborwall에 연결할 수 없습니다.",
+      "setup_missing": "Harborwall에서 설정 파일을 가져오세요.",
       "not_configured": "연결이 없거나 변경되었습니다.",
       "timed_out": "답변에 시간이 너무 오래 걸렸습니다.",
       "person_wait_expired": "답변을 너무 오래 기다렸습니다.",

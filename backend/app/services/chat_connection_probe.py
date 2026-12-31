@@ -1,6 +1,5 @@
 import asyncio
 import json
-import ssl
 from collections.abc import Awaitable, Callable
 from typing import Literal, NamedTuple
 from uuid import UUID
@@ -9,9 +8,19 @@ import httpx
 
 from app.config import Settings
 from app.models.chat_connection import ChatConnectionKind
+from app.services.chat_connection import ProviderError
 from app.services.chat_secrets import KeyUnavailable
+from app.services.harborwall_connection import (
+    HarborwallAPI,
+    definition_version,
+    harborwall_client,
+    harborwall_headers,
+    harborwall_origin,
+    harborwall_owner,
+)
+from app.services.harborwall_definition import shipped_definition
 from app.services.pinned_ai import MAX_ADDRESS_LENGTH as MAX_ADDRESS_LENGTH
-from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, models_url
+from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, models_url, origin
 from app.services.pinned_ai import normalize_address as normalize_address
 
 AUTH_REQUIRED = {401, 403}
@@ -24,6 +33,8 @@ ProbeStatus = (
         "connection_failed",
         "invalid_models",
         "timeout",
+        "setup_missing",
+        "setup_outdated",
     ]
     | KeyUnavailable
 )
@@ -34,8 +45,43 @@ class ProbeResult(NamedTuple):
     model_missing: bool | None = None
 
 
-def harborwall_owner(settings: Settings, user_id: UUID) -> bool:
-    return settings.chat_harborwall_owner_id.strip().lower() == str(user_id)
+async def probe_harborwall(
+    settings: Settings,
+    user_id: UUID,
+    address: str,
+    model: str,
+    key: str | None,
+    unavailable: KeyUnavailable | None,
+    check_revision: Callable[[], Awaitable[None]],
+) -> ProbeResult:
+    base = harborwall_origin(settings)
+    if not harborwall_owner(settings, user_id) or origin(
+        normalize_address(address, allow_http=True)
+    ) != origin(base):
+        return ProbeResult("address_not_allowed")
+    if key is None:
+        return ProbeResult(unavailable or "no_key")
+    async with await harborwall_client(settings, base) as client:
+        await check_revision()
+        api = HarborwallAPI(base, client, harborwall_headers(user_id, key), model, "")
+        try:
+            remote = await api.capabilities()
+        except ProviderError as error:
+            match error.code:
+                case "key_refused":
+                    return ProbeResult("key_rejected")
+                case "setup_missing":
+                    return ProbeResult("setup_missing")
+                case _:
+                    return ProbeResult("connection_failed")
+    local = shipped_definition()
+    remote_hash = remote.get("sourceHash")
+    outdated = (
+        remote_hash != local["sourceHash"]
+        if remote_hash is not None
+        else definition_version(remote) < local["definitionVersion"]
+    )
+    return ProbeResult("setup_outdated" if outdated else "key_works")
 
 
 async def probe_connection(
@@ -48,25 +94,15 @@ async def probe_connection(
     unavailable: KeyUnavailable | None,
     check_revision: Callable[[], Awaitable[None]],
 ) -> ProbeResult:
-    private = kind == "harborwall"
     try:
-        url = normalize_address(address, allow_http=private)
-        if private:
-            origin = normalize_address(settings.chat_harborwall_origin, allow_http=True)
-            if (
-                not harborwall_owner(settings, user_id)
-                or origin.raw_path != b"/"
-                or (url.scheme, url.netloc) != (origin.scheme, origin.netloc)
-            ):
-                return ProbeResult("address_not_allowed")
         async with asyncio.timeout(8):
-            verify = True
-            if private and settings.chat_harborwall_ca_file:
-                verify = ssl.create_default_context(cafile=settings.chat_harborwall_ca_file)
+            if kind == "harborwall":
+                return await probe_harborwall(
+                    settings, user_id, address, model, key, unavailable, check_revision
+                )
+            url = normalize_address(address)
             target = models_url(url)
-            async with await PinnedClient.connect(
-                url, private=private, timeout=8, verify=verify
-            ) as client:
+            async with await PinnedClient.connect(url, private=False, timeout=8) as client:
                 response, address_ip = await client.probe_models(target)
                 if 400 <= response.status_code < 500:
                     if key is None:

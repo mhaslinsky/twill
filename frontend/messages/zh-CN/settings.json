@@ -325,6 +325,16 @@
     }
   },
   "chat": {
+    "harborwall": {
+      "name": "Harborwall",
+      "key": "Harborwall 密钥",
+      "newChats": "新聊天使用",
+      "ownKey": "自己的密钥",
+      "download": "下载设置文件",
+      "invalidKey": "请输入以 hwapp_v1_ 开头的密钥。",
+      "downloadFailed": "无法下载设置文件",
+      "outdated": "Harborwall 的设置已过时。请导入新文件。"
+    },
     "title": "聊天",
     "address": "地址",
     "model": "模型",

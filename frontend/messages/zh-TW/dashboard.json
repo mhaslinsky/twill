@@ -43,6 +43,8 @@
     "interrupted": "回答已中斷。",
     "thinking": "正在思考",
     "errors": {
+      "harborwall_unreachable": "無法連線至 Harborwall。",
+      "setup_missing": "請在 Harborwall 中匯入設定檔。",
       "not_configured": "連線不存在或已變更。",
       "timed_out": "回答花費太久。",
       "person_wait_expired": "等待回覆的時間太久。",

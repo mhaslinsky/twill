@@ -43,6 +43,8 @@
     "interrupted": "回答が中断されました。",
     "thinking": "考えています",
     "errors": {
+      "harborwall_unreachable": "Harborwall に接続できませんでした。",
+      "setup_missing": "Harborwall に設定ファイルをインポートしてください。",
       "not_configured": "接続がないか、変更されています。",
       "timed_out": "回答に時間がかかりすぎました。",
       "person_wait_expired": "返信の待機時間が長すぎました。",

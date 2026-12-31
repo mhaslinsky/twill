@@ -43,6 +43,8 @@
     "interrupted": "Answer interrupted.",
     "thinking": "Thinking",
     "errors": {
+      "harborwall_unreachable": "Could not reach Harborwall.",
+      "setup_missing": "No setup imported. Import the setup file in Harborwall.",
       "not_configured": "The connection is missing or has changed.",
       "timed_out": "The answer took too long.",
       "person_wait_expired": "The answer waited too long for a reply.",

@@ -91,7 +91,13 @@ class StandIn:
         if self.scenario == "revoked":
             return 401, EXAMPLES["httpError"][0]
         if path == "/capabilities":
-            return 200, {**EXAMPLES["capabilities"][0], "definitionVersion": self.version}
+            if self.scenario == "setup_missing":
+                return 404, {"error": {"code": "not_found", "message": "Not found"}}
+            return 200, {
+                **EXAMPLES["capabilities"][0],
+                "appId": "twill",
+                "definitionVersion": self.version,
+            }
         if (method, path) == ("POST", "/conversations"):
             assert not self.conversation
             self.conversation = True
@@ -298,6 +304,7 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
         "lost",
         "uncertain",
         "revoked",
+        "setup_missing",
         "question",
         "expired",
         "read_failed",
@@ -335,6 +342,7 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
             return
         errors = {
             "revoked": "key_refused",
+            "setup_missing": "setup_missing",
             "question": "bad_reply",
             "expired": "bad_reply",
             "read_failed": "service_down",

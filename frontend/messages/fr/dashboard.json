@@ -43,6 +43,8 @@
     "interrupted": "Réponse interrompue.",
     "thinking": "Réflexion en cours",
     "errors": {
+      "harborwall_unreachable": "Impossible de joindre Harborwall.",
+      "setup_missing": "Importez le fichier de configuration dans Harborwall.",
       "not_configured": "La connexion manque ou a changé.",
       "timed_out": "La réponse a pris trop de temps.",
       "person_wait_expired": "La réponse a attendu trop longtemps.",

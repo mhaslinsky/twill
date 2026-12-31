@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { api, ApiError } from '@/lib/api';
+import { chatConnectionsQuery, newChatConnection, type ChatConnectionKind } from '@/lib/chat-connections';
 import { useChatSends, type ChatSend } from '@/components/use-chat-sends';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -14,7 +16,7 @@ import { ChatLogCard, isLogCard, type LogCard } from '@/components/chat-log-card
 type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted';
 const ERROR_CODES = [
   'not_configured', 'timed_out', 'person_wait_expired', 'connection_failed', 'limit_exceeded',
-  'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply',
+  'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply', 'setup_missing',
 ] as const;
 type ErrorCode = typeof ERROR_CODES[number] | 'unknown';
 type Event = { id: number; turn_id: string } & (
@@ -25,8 +27,7 @@ type Event = { id: number; turn_id: string } & (
   | { kind: 'card'; payload: { card: Record<string, unknown> } }
 );
 type Page = { events: Event[]; next_after: number; has_more: boolean; latest_turn: { id: string; status: Status } | null };
-type Chat = { id: string; first_message: string | null; last_message_at: string | null };
-type Connection = { kind: 'own_key' | 'harborwall' };
+type Chat = { id: string; first_message: string | null; last_message_at: string | null; connection_kind?: ChatConnectionKind };
 type Turn = {
   id: string;
   user: string;
@@ -52,7 +53,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const locale = useLocale();
   const [mobile, setMobile] = useState(true);
   const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
-  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const { data: connections, isError: connectionsFailed, refetch: reloadConnections } = useQuery({ ...chatConnectionsQuery, enabled: open });
+  const queryClient = useQueryClient();
   const [chats, setChats] = useState<Chat[]>([]);
   const [localChats, setLocalChats] = useState(new Map<string, Chat>());
   const [chatId, setChatId] = useState<string | null>(null);
@@ -65,7 +67,6 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [deleting, setDeleting] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const currentChat = useRef<string | null>(null);
-  const connectionRevision = useRef(0);
   const createdChats = useRef(new Set<string>());
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -91,11 +92,11 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     changed: (id) => { if (currentChat.current === id) setRefresh((value) => value + 1); },
     accepted: () => { void loadLists(); },
     restore,
-    refused: (send, failure, creating) => {
+    refused: (send, failure, creating, connectionKind) => {
       restore(send);
       if (creating && failure instanceof ApiError && failure.status === 409 && failure.message === 'not_configured') {
-        connectionRevision.current += 1;
-        setConnections((previous) => previous?.filter((connection) => connection.kind !== 'own_key') ?? previous);
+        void queryClient.cancelQueries(chatConnectionsQuery);
+        queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.filter((connection) => connection.kind !== connectionKind));
       } else {
         const reason = !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
           : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong' : 'sendLater';
@@ -127,13 +128,8 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, []);
 
   async function loadLists() {
-    const revision = connectionRevision.current;
     try {
-      const [saved, earlier] = await Promise.all([
-        api.get<Connection[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
-      ]);
-      if (revision === connectionRevision.current) setConnections(saved);
-      setChats(earlier);
+      setChats(await api.get<Chat[]>('/chats'));
       setError(false);
     } catch { setError(true); }
   }
@@ -231,16 +227,16 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [chatId, refresh, open, received, cancelSend]);
 
   function send(text: string, fromDraft = false) {
-    if (!text.trim() || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
+    if (!text.trim() || !connectionKind || !configured || pending || composing.current || (latest && ACTIVE.includes(latest.status))) return;
     const id = chatId ?? crypto.randomUUID();
     if (!chatId) {
-      setLocalChats((previous) => new Map(previous).set(id, { id, first_message: text, last_message_at: null }));
+      setLocalChats((previous) => new Map(previous).set(id, { id, first_message: text, last_message_at: null, connection_kind: connectionKind }));
       selectChat(id, false);
     }
     if (fromDraft) setDraftFor(chatId, '');
     setError(false);
     setSendErrors((previous) => { const next = new Map(previous); next.delete(id); return next; });
-    queueSend(id, text, createdChats.current.has(id));
+    queueSend(id, text, createdChats.current.has(id), connectionKind);
   }
 
   const turns = useMemo(() => {
@@ -265,8 +261,10 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [events]);
 
   const active = latest && ACTIVE.includes(latest.status);
-  const configured = connections?.some((connection) => connection.kind === 'own_key') ?? false;
-  const errorCode = (code: ErrorCode) => translate(`errors.${code}`);
+  const pinnedConnection = chatId && (localChats.get(chatId) ?? chats.find(({ id }) => id === chatId))?.connection_kind;
+  const connectionKind = pinnedConnection || newChatConnection(connections ?? []);
+  const configured = connections?.some(({ kind, key_status }) => kind === connectionKind && (kind === 'own_key' || key_status === 'saved')) ?? false;
+  const errorCode = (code: ErrorCode) => translate(`errors.${pinnedConnection === 'harborwall' && code === 'service_down' ? 'harborwall_unreachable' : code}`);
   const toolStatus = (name: string) => {
     switch (name) {
       case 'search_closet': return translate('closet');
@@ -328,7 +326,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
-            {(turn.error === 'not_configured' || turn.error === 'key_refused' || turn.error === 'model_unavailable') && <p>{translate.rich('configure', {
+            {(turn.error === 'not_configured' || turn.error === 'key_refused' || turn.error === 'model_unavailable' || turn.error === 'setup_missing') && <p>{translate.rich('configure', {
               settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
             })}</p>}
             {turn.error === 'not_configured' ? (
@@ -365,9 +363,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           <Button variant="ghost" onClick={() => setDeleting(null)}>{common('cancel')}</Button>
         </div>
       </div>}
-      {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
+      {(error || connectionsFailed) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
       {sendError && <p role="alert" className="px-4 text-sm text-danger">{translate(sendError)}</p>}
-      {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{common('tryAgain')}</Button>}
+      {(error || connectionsFailed) && !connections && <Button variant="link" onClick={() => { void reloadConnections(); void loadLists(); }}>{common('tryAgain')}</Button>}
       {connections && !configured && (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {translate.rich('configure', {

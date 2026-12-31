@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -25,3 +25,4 @@ class ChatConnection(Base):
     revision: Mapped[UUID] = mapped_column()
     test_status: Mapped[str | None] = mapped_column(String(32))
     model_missing: Mapped[bool | None] = mapped_column()
+    preferred: Mapped[bool] = mapped_column(server_default=false())
