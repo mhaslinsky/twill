@@ -72,6 +72,12 @@ spec:
                   name: wardrobe-secrets
                   key: ai-api-key
                   optional: true
+            - name: CHAT_SECRETS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wardrobe-secrets
+                  key: chat-secrets-key
+                  optional: true
             - name: FORWARD_AUTH_SECRET
               valueFrom:
                 secretKeyRef:

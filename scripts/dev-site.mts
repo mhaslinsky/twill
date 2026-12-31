@@ -16,6 +16,7 @@ export function devSettings(url: string): Record<string, string> {
     AI_INTERNAL_ENABLED: "false",
     AI_VISION_ENABLED: "false",
     AI_TEXT_ENABLED: "false",
+    CHAT_ENABLED: "false",
   };
 }
 
@@ -36,7 +37,13 @@ if [ ! -s ${devDirectory}/secrets.env ]; then
   mv ${devDirectory}/secrets.env.new ${devDirectory}/secrets.env
 fi
 # The host's default ACL beats umask, so the mode is set by name.
-chmod 600 ${devDirectory}/secrets.env`;
+chmod 600 ${devDirectory}/secrets.env
+chat_secret_name=CHAT_SECRETS_KEY
+if ! grep -q "^$chat_secret_name=" ${devDirectory}/secrets.env; then
+  chat_key=$(openssl rand -base64 32)
+  chat_key=$(printf '%s' "$chat_key" | tr '+/' '-_')
+  printf '\\n%s=%s\\n' "$chat_secret_name" "$chat_key" >> ${devDirectory}/secrets.env
+fi`;
 
 // Only the tunnel host may send the Access header. 172.16.0.0/12 is Docker, which is where a
 // request from the host itself comes from.
@@ -79,4 +86,10 @@ export const scrubSql = `DELETE FROM public.notification_settings;
 DELETE FROM public.notifications WHERE status IN ('pending', 'retrying');
 DELETE FROM public.personal_access_tokens;
 DELETE FROM public.family_invites;
-UPDATE public.user_preferences SET ai_endpoints = '[]';`;
+UPDATE public.user_preferences SET ai_endpoints = '[]';
+DO $$
+BEGIN
+  IF to_regclass('public.chat_connections') IS NOT NULL THEN
+    DELETE FROM public.chat_connections;
+  END IF;
+END $$;`;
