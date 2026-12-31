@@ -1,0 +1,13 @@
+services:
+  backend:
+    image: wardrowbe-local-backend
+    build:
+      context: ./backend
+  frontend:
+    image: wardrowbe-local-frontend
+    build:
+      context: ./frontend
+  worker:
+    image: wardrowbe-local-backend
+  image-worker:
+    image: wardrowbe-local-backend
