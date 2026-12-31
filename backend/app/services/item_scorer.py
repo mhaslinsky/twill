@@ -10,11 +10,15 @@ from app.services.color_preferences import avoid_colors_on, is_liked, item_color
 from app.services.weather_service import WeatherData
 from app.utils.clothing import ITEM_ROLE
 from app.utils.garment_vocabulary import (
+    EXERCISE_ALTERNATIVES,
+    EXERCISE_OCCASIONS,
+    EXERCISE_OPTIONAL_UNSUITABLE,
     FORMALITY,
     NEAR_FACE_TYPES,
     OCCASION_FORMALITY,
     is_suggestion_type,
 )
+from app.utils.piece_rules import WITH, PieceRule
 from app.utils.preference_defaults import DEFAULT_PREFER_UNDERUSED_ITEMS
 from app.utils.scales import (
     DEFAULT_AVOID_REPEAT_DAYS,
@@ -471,6 +475,41 @@ def _pair_bonus(
     top_ids = {i.id for i in top_items}
     count = sum(1 for p in partners if p in top_ids)
     return min(0.15, count * 0.05)
+
+
+def exercise_candidates(
+    items: list[ClothingItem],
+    occasion: str,
+    mandatory_item_ids: set[UUID],
+    rules: list[PieceRule],
+) -> list[ClothingItem]:
+    if occasion.strip().lower() not in EXERCISE_OCCASIONS:
+        return items
+
+    types = {(item.type or "").strip().lower() for item in items}
+    unsuitable = set(EXERCISE_OPTIONAL_UNSUITABLE)
+    for excluded, suitable in EXERCISE_ALTERNATIVES:
+        if types & suitable:
+            unsuitable.update(excluded)
+
+    protected = set(mandatory_item_ids)
+    if not any(ITEM_ROLE.get(kind) == "base_top" for kind in types):
+        protected.update(
+            item.id
+            for item in items
+            if ITEM_ROLE.get((item.type or "").strip().lower()) == "full_body"
+        )
+    item_ids = {item.id for item in items}
+    for rule in rules:
+        if rule.kind == WITH and rule.asked_by in item_ids:
+            protected.add(rule.asked_by)
+            protected.update(item.id for item in items if rule.covers(item.id, item.type))
+
+    return [
+        item
+        for item in items
+        if item.id in protected or (item.type or "").strip().lower() not in unsuitable
+    ]
 
 
 def score_items(

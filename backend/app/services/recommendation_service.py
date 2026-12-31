@@ -42,6 +42,7 @@ from app.services.item_rule_service import rules_in_force
 from app.services.item_scorer import (
     MIN_CANDIDATES_PER_ESSENTIAL_ROLE,
     TOP_N,
+    exercise_candidates,
     get_season,
     needs_outerwear,
     rain_likely,
@@ -75,6 +76,7 @@ from app.utils.clothing import (
 )
 from app.utils.garment_vocabulary import (
     DEFAULT_FORMALITY,
+    EXERCISE_OCCASIONS,
     FORMALITY,
     ITEM_ROLE,
     canonical_color,
@@ -1935,6 +1937,7 @@ class RecommendationService:
             )
 
         rules = await rules_in_force(self.db, user.id)
+        candidates = exercise_candidates(candidates, occasion, set(include_items), rules)
         materialize = partial(
             self._materialize_option,
             user=user,
@@ -2125,12 +2128,19 @@ class RecommendationService:
             prompt_template = prompt_template.replace(
                 "exactly 3 distinct", f"exactly {count} distinct"
             )
+        if occasion.strip().lower() in EXERCISE_OCCASIONS:
+            preferences_text += "\nThese clothes are for exercise."
         if single_outfit:
             prompt_template = re.sub(
                 r"Respond with valid JSON containing exactly 3.*$",
                 SINGLE_OUTFIT_FORMAT,
                 prompt_template,
                 flags=re.DOTALL,
+            )
+        elif occasion.strip().lower() in EXERCISE_OCCASIONS:
+            prompt_template = prompt_template.replace(
+                "Respond with valid JSON containing exactly ",
+                "Respond with valid JSON containing up to ",
             )
 
         prompt_weather = weather.for_scoring()

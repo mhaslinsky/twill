@@ -185,6 +185,8 @@ Sources: [plan screen](../frontend/components/look/plan/plan-screen.tsx), [Today
 
 ### Suggest an outfit
 
+For gym, running, sport and sporty occasions, suggestions favor exercise clothes and shoes. If you have no exercise alternative, Twill can still use your other clothes. A piece you choose and your **Wear with** rules still apply, and you may get fewer options.
+
 In **Settings > Suggestions**, under **Outfit options per day**, choose 1 to 5. Changes save automatically. Scheduled runs generate that many options with one notification, and **Get options** fills the chosen day to that number. **Default (1 scheduled, 3 on request)** preserves the original counts. If the AI returns fewer options, those options are saved.
 
 1. Open **Suggest Outfit**, from **Get another idea** on **Today** or from **More**. Set your location in **Settings > Account** first if weather is missing.

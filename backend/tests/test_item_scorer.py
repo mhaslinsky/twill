@@ -13,12 +13,14 @@ from app.services.item_scorer import (
     _recency_score,
     _season_score,
     _weather_score,
+    exercise_candidates,
     get_season,
     score_items,
     scoring_temp_range,
     stays_above_hot_threshold,
 )
 from app.services.weather_service import WeatherData
+from app.utils.piece_rules import WITH, PieceRule
 
 
 def _item(**kwargs) -> ClothingItem:
@@ -431,6 +433,43 @@ class TestPairBonus:
 
 
 class TestScoreItems:
+    @pytest.mark.parametrize("occasion", ["gym", "running", "sport", "sporty"])
+    def test_exercise_candidates_keep_fallbacks_requested_pieces_and_wear_with(self, occasion):
+        types = [
+            "jeans",
+            "chinos",
+            "trousers",
+            "skirt",
+            "dress",
+            "boots",
+            "heels",
+            "flats",
+            "shoes",
+            "belt",
+            "bag",
+            "leggings",
+            "sneakers",
+            "shirt",
+        ]
+        items = [_item(type=kind) for kind in types]
+        chosen, paired, top = items[0], items[5], items[-1]
+        rules = [PieceRule(top.id, WITH, "boots", paired.id), PieceRule(top.id, WITH, "bag")]
+        result = exercise_candidates(items, occasion, {chosen.id}, rules)
+        assert {item.id for item in result} == {
+            chosen.id,
+            paired.id,
+            items[10].id,
+            items[-3].id,
+            items[-2].id,
+            top.id,
+        }
+
+        fallback = exercise_candidates(items[:11] + [top], occasion, set(), [])
+        assert {item.id for item in fallback} == {item.id for item in items[:9] + [top]}
+        dress_and_leggings = [items[4], items[-3]]
+        assert exercise_candidates(dress_and_leggings, occasion, set(), []) == dress_and_leggings
+        assert exercise_candidates(items, "casual", set(), []) == items
+
     def test_cold_weather_sorts_and_penalizes_shorts(self):
         items = [_item(type="shorts") for _ in range(MIN_ITEMS_FOR_SCORING - 1)]
         items.append(_item(type="coat"))
