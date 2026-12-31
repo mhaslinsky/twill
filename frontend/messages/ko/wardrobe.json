@@ -498,6 +498,7 @@
   },
   "photoRedraw": {
     "redraw": "사진 다시 그리기",
+    "redrawAgain": "다시 그리기",
     "retry": "다시 시도",
     "useOriginal": "원본 사용",
     "useRedrawn": "다시 그린 사진 사용",
