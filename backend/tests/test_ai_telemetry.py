@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import socket
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -291,17 +292,26 @@ async def test_logprobs_keep_only_numeric_summary(telemetry, db_session, test_us
     )
 
 
-async def test_empty_logprobs_answer_links_retry(telemetry, db_session, test_user):
+async def test_empty_logprobs_answer_links_retry(telemetry, db_session, test_user, monkeypatch):
     empty = chat_reply("")
     empty["choices"][0]["logprobs"] = {"content": []}
     context = telemetry.CallContext(test_user.id, "item_tagging")
     service = AIService(endpoints=[{"url": "https://first.test"}], telemetry=context)
     service.settings = service.settings.model_copy(update={"ai_max_retries": 1})
+    loop = asyncio.get_running_loop()
+    resolve = loop.getaddrinfo
+
+    async def dns(host, port, **kwargs):
+        if host == "first.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port))]
+        return await resolve(host, port, **kwargs)
+
+    monkeypatch.setattr(loop, "getaddrinfo", dns)
     replies = [
-        httpx.Response(200, json=payload, request=httpx.Request("POST", "https://stub.test"))
+        httpx.Response(200, stream=httpx.ByteStream(json.dumps(payload).encode()))
         for payload in (empty, chat_reply())
     ]
-    with patch("httpx.AsyncClient.post", AsyncMock(side_effect=replies)):
+    with patch("httpx.AsyncHTTPTransport.handle_async_request", AsyncMock(side_effect=replies)):
         content, error, _ = await service._call_with_fallback([], "tags", request_logprobs=True)
     assert content and error is None
     await telemetry.drain_recordings()
@@ -311,6 +321,7 @@ async def test_empty_logprobs_answer_links_retry(telemetry, db_session, test_use
         )
     )
     assert rows[0].error_kind == "empty_answer" and rows[0].outcome == "error"
+    assert rows[0].provider == "first.test"
     assert rows[1].previous_call_id == rows[0].id and rows[1].fallback_reason == "empty_answer"
 
 

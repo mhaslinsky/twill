@@ -42,10 +42,17 @@
     "modelsAvailable": "{count, plural, one {{count} 个可用模型} other {{count} 个可用模型}}",
     "noEndpoints": "未配置自定义端点。使用默认服务器设置。",
     "placeholders": {
-      "name": "例如：本地 Ollama"
+      "name": "例如：我的 AI 服务器"
     },
     "testConnection": "测试连接",
-    "testFailed": "测试端点失败",
+    "testErrors": {
+      "invalid_address": "请输入有效的 AI 网址",
+      "address_not_allowed": "此地址已被屏蔽",
+      "connection_failed": "无法连接",
+      "timeout": "连接超时",
+      "invalid_models": "无法读取模型列表",
+      "rate_limited": "测试次数过多，请稍后重试。"
+    },
     "textModels": "文本：{models}",
     "title": "AI 端点",
     "visionModels": "视觉：{models}",

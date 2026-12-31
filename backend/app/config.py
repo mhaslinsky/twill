@@ -138,6 +138,7 @@ class Settings(BaseSettings):
     buy_check_primary_model: str = "baseten/elephant-1:free"
     buy_check_fallback_model: str = "typesafe/jev-1.14"
     ai_base_url: str = Field(default="")
+    ai_allowed_addresses: str = ""
     ai_api_key: str | None = Field(default=None)
     fal_key: str | None = Field(default=None, repr=False)
     ai_image_model: str = Field(default="")
