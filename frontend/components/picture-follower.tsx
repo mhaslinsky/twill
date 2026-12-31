@@ -120,8 +120,9 @@ export function PictureFollower({ accountId, children }: { accountId: string; ch
       });
       if (!shown) {
         const action = { label: t(status === 'succeeded' ? 'open' : 'tryAgain'), onClick: () => router.push(`/dashboard/outfits/${request.outfitId}`) };
-        if (status === 'succeeded') toast.success(t('ready'), { action });
-        else toast.error(t('failed'), { action });
+        const options = { action, classNames: { actionButton: 'min-h-11 min-w-11' } };
+        if (status === 'succeeded') toast.success(t('ready'), options);
+        else toast.error(t('failed'), options);
       }
     }
     if (completed.length) setCompleted([]);
