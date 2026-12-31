@@ -55,7 +55,7 @@ export function useTrips() {
 }
 
 /** Reads each ID on its own. One that cannot be read is left out, as is one deleted since it was. */
-function useEachById<T>(
+export function useEachById<T>(
   ids: string[],
   queryKey: (id: string) => readonly unknown[],
   path: string,
@@ -75,6 +75,7 @@ function useEachById<T>(
       data && !(error instanceof ApiError && error.status === 404) ? [[ids[index], data] as const] : []
     ))),
     settled: results.every((result) => !result.isPending),
+    failed: results.some(({ error }) => error && !(error instanceof ApiError && error.status === 404)),
   };
 }
 

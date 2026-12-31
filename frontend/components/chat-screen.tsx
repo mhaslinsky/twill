@@ -8,6 +8,7 @@ import { useChatSends, type ChatSend } from '@/components/use-chat-sends';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
+import { ChatOutfitCard, isOutfitCard, type OutfitCard } from '@/components/chat-outfit-card';
 
 type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted';
 const ERROR_CODES = [
@@ -33,6 +34,7 @@ type Turn = {
   tools: string[];
   outcome: 'stopped' | 'interrupted' | null;
   error: ErrorCode | null;
+  cards: { id: number; card: OutfitCard }[];
 };
 const ACTIVE: Status[] = ['queued', 'running'];
 const POLL_INTERVAL_MS = 1000;
@@ -245,13 +247,16 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     for (const event of events) {
       let turn = result.find((item) => item.id === event.turn_id);
       if (!turn) {
-        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], outcome: null, error: null };
+        turn = { id: event.turn_id, user: '', answer: '', question: '', tools: [], outcome: null, error: null, cards: [] };
         result.push(turn);
       }
       if (event.kind === 'user_message') turn.user = event.payload.text;
       if (event.kind === 'text') turn.answer += event.payload.text;
       if (event.kind === 'question') turn.question += event.payload.text;
       if (event.kind === 'tool_call' && turn.tools.at(-1) !== event.payload.name) turn.tools.push(event.payload.name);
+      if (event.kind === 'card' && isOutfitCard(event.payload.card)) {
+        turn.cards.push({ id: event.id, card: event.payload.card });
+      }
       if (event.kind === 'error') turn.error = ERROR_CODES.find((code) => code === event.payload.code) ?? 'unknown';
       if (event.kind === 'turn_done' && (event.payload.status === 'stopped' || event.payload.status === 'interrupted')) turn.outcome = event.payload.status;
     }
@@ -311,6 +316,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {turn.user && <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2">{turn.user}</p>}
           {turn.answer && <p>{turn.answer}</p>}
           {turn.question && <p>{turn.question}</p>}
+          {turn.cards.map(({ id, card }) => <ChatOutfitCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} />)}
           {active && latest?.id === turn.id && turn.tools.map((name, index) => (
             <p key={index} className="text-sm text-muted-foreground">{toolStatus(name)}</p>
           ))}

@@ -1,5 +1,5 @@
 import time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from uuid import uuid4
 
@@ -163,7 +163,8 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         assert chat_request(owner, "POST", CHATS, 409, json={"id": own_id}) == {
             "detail": "not_configured"
         }
-        piece = add_piece(owner, "shirt")
+        pieces = [add_piece(owner, item_type) for item_type in ("t-shirt", "jeans")]
+        day = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
         settings_path = "/api/v1/users/me/chat-connections/own_key"
         chat_request(
             owner,
@@ -176,7 +177,7 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             },
         )
         chat_request(owner, "POST", CHATS, 201, json={"id": own_id})
-        _, _, own_turn = send("what do I wear tomorrow?", f"{CHATS}/{own_id}")
+        _, _, own_turn = send(f"what do I wear on {day}?", f"{CHATS}/{own_id}")
         own_events_path = f"{CHATS}/{own_id}/events"
         page = wait_for_page(
             owner,
@@ -191,10 +192,16 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             "user_message",
             "tool_call",
             "tool_call",
+            "tool_call",
+            "card",
             "text",
             "turn_done",
         ]
-        assert piece["name"] in page["events"][-2]["payload"]["text"]
+        card = next(event for event in page["events"] if event["kind"] == "card")
+        assert set(card["payload"]["card"]["piece_ids"]) == {piece["id"] for piece in pieces}
+        plan = chat_request(owner, "POST", f"{CHATS}/cards/{card['id']}/plan", 201)
+        listed = chat_request(owner, "GET", "/api/v1/suggestions", params={"date": day})
+        assert any(row["id"] == plan["id"] and row["origin"] == "manual" for row in listed)
         chat_request(
             owner,
             "PUT",

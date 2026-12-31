@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
 from app.services.chat_connection import ErrorCode, History, SavedConversation, SavedTurn
+from app.services.chat_tools import OutfitOffer
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
 STALE_AFTER = timedelta(seconds=30)
@@ -371,19 +373,52 @@ class ChatStore:
                 .join(ChatTurn)
                 .where(
                     ChatTurn.chat_id == ref.chat_id,
-                    (ChatTurn.status == TurnStatus.FINISHED) | (ChatTurn.id == ref.turn_id),
-                    ChatEvent.kind.in_((EventKind.TEXT, EventKind.USER_MESSAGE)),
+                    (ChatTurn.status == TurnStatus.FINISHED)
+                    | (ChatTurn.id == ref.turn_id)
+                    | (
+                        (ChatTurn.status == TurnStatus.STOPPED)
+                        & ChatEvent.kind.in_((EventKind.USER_MESSAGE, EventKind.CARD))
+                        & ChatTurn.id.in_(
+                            select(ChatEvent.turn_id).where(ChatEvent.kind == EventKind.CARD)
+                        )
+                    ),
+                    ChatEvent.kind.in_((EventKind.TEXT, EventKind.USER_MESSAGE, EventKind.CARD)),
                 )
                 .order_by(ChatEvent.id)
             )
             history: History = []
             for kind, payload in rows:
-                if kind == EventKind.USER_MESSAGE:
-                    history.append(("user", payload["text"]))
-                elif history[-1][0] == "assistant":
-                    history[-1] = ("assistant", history[-1][1] + payload["text"])
+                if kind == EventKind.CARD:
+                    card = payload.get("card")
+                    if (
+                        not isinstance(card, dict)
+                        or card.get("kind") != "outfit"
+                        or card.get("version") != 1
+                    ):
+                        continue
+                    try:
+                        offer = OutfitOffer.model_validate(
+                            {
+                                key: card[key]
+                                for key in ("day", "name", "reason", "piece_ids")
+                                if key in card
+                            }
+                        )
+                    except ValidationError:
+                        continue
+                    text = (
+                        "\nOutfit: "
+                        + offer.model_dump_json(include={"day", "name", "piece_ids"})
+                        + "\n"
+                    )
                 else:
-                    history.append(("assistant", payload["text"]))
+                    text = payload["text"]
+                if kind == EventKind.USER_MESSAGE:
+                    history.append(("user", text))
+                elif history[-1][0] == "assistant":
+                    history[-1] = ("assistant", history[-1][1] + text)
+                else:
+                    history.append(("assistant", text))
             kind, saved = stop_snapshot(chat, turn)
             return kind, saved, history
 

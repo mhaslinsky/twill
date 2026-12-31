@@ -626,6 +626,8 @@ On a phone, chat fills the screen, including when held sideways. On a computer, 
 
 While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If a send cannot be confirmed, chat retries it. Select **Cancel** to return the text to the field, or use another chat while it retries. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
+Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.
+
 Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat. If the key is refused or the model is unavailable, check the connection in Settings.
 
 ### Chats through the API

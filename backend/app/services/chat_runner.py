@@ -280,7 +280,7 @@ class ChatRunner:
             )
             try:
                 async with deadline:
-                    tools = bind_tools(self.store.sessions, saved.user_id)
+                    tools = bind_tools(self.store.sessions, saved.user_id, output.emit)
                     job.model = asyncio.create_task(connection.run(context, tools))
                     await job.model
             except asyncio.CancelledError:

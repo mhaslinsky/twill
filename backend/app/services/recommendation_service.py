@@ -52,6 +52,7 @@ from app.services.item_scorer import (
     stays_above_hot_threshold,
     temperature_band,
 )
+from app.services.item_service import available_for_suggestion, suggestion_restriction
 from app.services.learning_service import LearningService, learned_weather_band, own_color_choices
 from app.services.outfit_notes import authored_note_lines, split_note_date, wearer_lines
 from app.services.outfit_read_service import identity_pieces
@@ -119,8 +120,6 @@ WEEKLY_ROTATION_ROLES = ("footwear", "bottom")
 # One rejected outfit marks every pair in it, including the innocent ones, so a pair has to be
 # rejected in two outfits, and never accepted or worn, before the AI is told to avoid it.
 REJECTED_PAIR_MIN_REJECTIONS = 2
-# Occasions where items flagged indoor_only (sweats, loungewear) may be suggested.
-INDOOR_OCCASIONS = frozenset({"lounge"})
 REJECTED_PAIR_PROMPT_LIMIT = 15
 NEVER_SUGGEST_PROMPT_LIMIT = 15
 REPAIRS_TRIED = 4
@@ -647,16 +646,13 @@ class RecommendationService:
             and item.type != "unknown"
             and is_suggestion_type(item.type, include_underwear=include_underwear)
         ]
-        if occasion.lower() not in INDOOR_OCCASIONS:
-            items = [item for item in items if not item.indoor_only]
-
-        if exclude_items:
-            exclude_set = set(exclude_items)
-            items = [i for i in items if i.id not in exclude_set]
-
-        if preferences and preferences.excluded_item_ids:
-            excluded = set(preferences.excluded_item_ids)
-            items = [i for i in items if i.id not in excluded]
+        exclude_set = set(exclude_items)
+        items = [
+            item
+            for item in items
+            if item.id not in exclude_set
+            and suggestion_restriction(item, preferences, occasion) == "allowed"
+        ]
 
         return items
 
@@ -1531,12 +1527,7 @@ class RecommendationService:
                     ClothingItem.formality,
                     ClothingItem.tags,
                     # Read again here: a pair can be washed or archived while the model runs.
-                    and_(
-                        ClothingItem.status == ItemStatus.ready,
-                        ClothingItem.is_archived.is_(False),
-                        ClothingItem.needs_wash.is_(False),
-                        owned_item(),
-                    ).label("usable"),
+                    available_for_suggestion().label("usable"),
                 ).where(
                     ClothingItem.id.in_({*valid_ids, *ranked_ids, *spare_ids, *(sock_ids or [])})
                 )

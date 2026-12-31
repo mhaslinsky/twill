@@ -29,6 +29,7 @@ from app.services import chat_connection, chat_runner, chat_store, chat_tools
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.services.own_key_connection import HISTORY_BYTES, history_messages, wire
 from app.services.weather_service import WeatherService
 from app.utils.piece_rules import leg_length
 from app.utils.rate_limit import build_key
@@ -40,8 +41,13 @@ from tests.test_wear_undo_feedback import record, worn
 HANG_TIMEOUT = 20
 
 
-def lookup(call_id, name, **arguments):
-    return {"kind": EventKind.TOOL_CALL, "call_id": call_id, "name": name, "arguments": arguments}
+def lookup(call_id, tool_name, **arguments):
+    return {
+        "kind": EventKind.TOOL_CALL,
+        "call_id": call_id,
+        "name": tool_name,
+        "arguments": arguments,
+    }
 
 
 async def run_script(
@@ -74,6 +80,173 @@ async def another_user(db):
     db.add(user)
     await db.commit()
     return user
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_reason"),
+    [
+        ("foreign", "piece_unavailable"),
+        ("missing", "piece_unavailable"),
+        ("dirty", "piece_unavailable"),
+        ("never", "never_outfit"),
+        ("two_tops", None),
+        ("two_tees", "incomplete_outfit"),
+        ("sweater_over_shirt", None),
+        ("overshirt_over_tee", None),
+        ("shirt_with_suit", None),
+        ("suit_and_jeans", "incomplete_outfit"),
+        ("dress_and_jeans", "incomplete_outfit"),
+        ("jeans_and_shorts", "incomplete_outfit"),
+        ("sneakers_and_boots", "incomplete_outfit"),
+        ("underwear", "incomplete_outfit"),
+        ("glasses", "incomplete_outfit"),
+        ("robe", "incomplete_outfit"),
+        ("dress_and_tights", None),
+        ("top_only", "incomplete_outfit"),
+        ("avoid", "avoided_color"),
+        ("indoor", "indoor_only"),
+        ("excluded", "excluded_piece"),
+        ("clash", "pieces_clash"),
+        ("past", "day_out_of_range"),
+        ("duplicate", "repeated_piece"),
+        ("bad_text", "bad_text"),
+        ("empty_text", "bad_text"),
+        ("long_text", "bad_text"),
+        ("answered", "already_answered"),
+        ("limit", "card_limit"),
+        ("full_body_limit", "card_limit"),
+    ],
+)
+async def test_chat_refuses_ineligible_outfit_offers(
+    db_session, session_maker, test_user, case, expected_reason
+):
+    pieces = await wardrobe(db_session, test_user.id, "t-shirt", "jeans", "shirt")
+    shirt, jeans, extra = pieces["t-shirt"], pieces["jeans"], pieces["shirt"]
+    offered = [shirt, jeans]
+    missing_id = None
+    day = get_user_today(test_user)
+    name = "A look"
+    if case == "foreign":
+        other = await another_user(db_session)
+        offered[1] = (await wardrobe(db_session, other.id, "jeans"))["jeans"]
+    elif case == "missing":
+        offered.pop()
+        missing_id = uuid4()
+    elif case == "dirty":
+        shirt.needs_wash = True
+    elif case == "never":
+        suggestion = await suggest(db_session, test_user, offered, get_user_today(test_user))
+        outfit = await db_session.get(Outfit, suggestion.outfit_id)
+        outfit.never_at = datetime.now(UTC)
+    elif case == "two_tops":
+        offered.append(extra)
+    elif case == "two_tees":
+        second_tee = ClothingItem(
+            id=uuid4(),
+            user_id=test_user.id,
+            type="t-shirt",
+            name="Second tee",
+            image_path="test/second-tee.jpg",
+            status=ItemStatus.ready,
+        )
+        db_session.add(second_tee)
+        offered.append(second_tee)
+    elif case == "sweater_over_shirt":
+        sweater = (await wardrobe(db_session, test_user.id, "sweater"))["sweater"]
+        offered = [extra, jeans, sweater]
+    elif case == "overshirt_over_tee":
+        extra.subtype = "overshirt"
+        offered.append(extra)
+    elif case == "shirt_with_suit":
+        suit = (await wardrobe(db_session, test_user.id, "suit"))["suit"]
+        offered = [extra, suit]
+    elif case in {
+        "suit_and_jeans",
+        "dress_and_jeans",
+        "jeans_and_shorts",
+        "sneakers_and_boots",
+        "underwear",
+        "glasses",
+        "robe",
+        "dress_and_tights",
+    }:
+        kinds = {
+            "suit_and_jeans": ("shirt", "suit", "jeans"),
+            "dress_and_jeans": ("dress", "jeans"),
+            "jeans_and_shorts": ("t-shirt", "jeans", "shorts"),
+            "sneakers_and_boots": ("t-shirt", "jeans", "sneakers", "boots"),
+            "underwear": ("t-shirt", "jeans", "underwear"),
+            "glasses": ("t-shirt", "jeans", "glasses"),
+            "robe": ("t-shirt", "jeans", "robe"),
+            "dress_and_tights": ("dress", "tights"),
+        }[case]
+        existing = {piece.type: piece for piece in (shirt, jeans, extra)}
+        missing = [kind for kind in kinds if kind not in existing]
+        existing.update(await wardrobe(db_session, test_user.id, *missing))
+        offered = [existing[kind] for kind in kinds]
+    elif case == "top_only":
+        offered.pop()
+    elif case == "avoid":
+        jeans.primary_color = "black"
+        db_session.add(UserPreference(user_id=test_user.id, color_avoid=["blue"], style_profile={}))
+    elif case == "indoor":
+        shirt.indoor_only = True
+    elif case == "excluded":
+        db_session.add(UserPreference(user_id=test_user.id, excluded_item_ids=[shirt.id]))
+    elif case == "clash":
+        offered.append((await wardrobe(db_session, test_user.id, "boots"))["boots"])
+        db_session.add(ItemRule(item_id=shirt.id, kind="never", target_item_id=jeans.id))
+    elif case == "past":
+        day -= timedelta(days=1)
+    elif case == "duplicate":
+        offered.append(shirt)
+    elif case == "bad_text":
+        name = "Bad\ntext"
+    elif case == "empty_text":
+        name = " "
+    elif case == "long_text":
+        name = "a" * 101
+    elif case == "answered":
+        suggestion = await suggest(db_session, test_user, offered, day)
+        suggestion.status = "not_today"
+    elif case == "full_body_limit":
+        offered = [(await wardrobe(db_session, test_user.id, "dress"))["dress"]]
+    await db_session.commit()
+    piece_ids = [str(piece.id) for piece in offered]
+    if missing_id is not None:
+        piece_ids.append(str(missing_id))
+    fault_ids = piece_ids
+    if case in ("foreign", "missing"):
+        fault_ids = [piece_ids[-1]]
+    elif case in ("dirty", "avoid", "indoor", "excluded"):
+        fault_ids = [str(shirt.id)]
+    elif case == "clash":
+        fault_ids = [str(shirt.id), str(jeans.id)]
+    calls = [
+        lookup(
+            f"offer-{index}",
+            "offer_outfit",
+            day=day.isoformat(),
+            piece_ids=piece_ids,
+            name="" if case == "limit" and index == 4 else name,
+            reason="For today",
+        )
+        for index in range(5 if case in ("limit", "full_body_limit") else 1)
+    ]
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        tuple(calls),
+    )
+    result = results["offer-4" if case in ("limit", "full_body_limit") else "offer-0"]
+    if expected_reason is None:
+        assert result["data"]["shown"]
+        return
+    assert result["error"] == "outfit_refused"
+    assert result["reason"] == expected_reason
+    assert set(result["piece_ids"]) == set(fault_ids)
+    if case in ("limit", "full_body_limit"):
+        assert all(results[f"offer-{index}"]["data"]["shown"] for index in range(4))
 
 
 def trip_for(user, outfit, day, **extra_day_data):
@@ -607,6 +780,51 @@ async def test_retry_runs_the_message_once(chat_lane):
     assert (latest.id, latest.status) == (first.turn_id, TurnStatus.FINISHED)
     assert connection.histories == [[("user", "Hello")]]
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Reply"]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_chat_remembers_offered_card_on_the_next_turn(
+    chat_lane, db_session, test_user, monkeypatch, stopped
+):
+    runner, connection, user_id, chat_id = chat_lane
+    pieces = await wardrobe(db_session, user_id, "t-shirt", "jeans")
+    ids = [str(item.id) for item in pieces.values()]
+    day = get_user_today(test_user).isoformat()
+    connection.events = (
+        lookup("offer", "offer_outfit", day=day, piece_ids=ids, name="A look", reason="Today"),
+    )
+    if stopped:
+        run = connection.run
+
+        async def stop_after_card(context, tools):
+            await run(context, tools)
+            if context.history[-1][1] == "Suggest an outfit":
+                await runner.store.request_stop(
+                    user_id, chat_store.TurnRef(chat_id, context.turn.turn_id)
+                )
+
+        monkeypatch.setattr(connection, "run", stop_after_card)
+    connection.release.set()
+    await runner.send(user_id, chat_id, uuid4(), "Suggest an outfit")
+    await runner.wait_idle()
+    latest, _events = await runner.store.poll(user_id, chat_id)
+    assert latest.status == (TurnStatus.STOPPED if stopped else TurnStatus.FINISHED)
+    connection.events = ()
+    await runner.send(user_id, chat_id, uuid4(), "Swap the shoes")
+    await runner.wait_idle()
+    history = connection.histories[-1]
+    assert [role for role, _ in history] == ["user", "assistant", "user"]
+    answers = [text for role, text in history if role == "assistant"]
+    assert len(answers) == 1
+    assert all(value in answers[0] for value in (day, "A look", *ids))
+    long_history = [
+        (role, text)
+        for _turn in range(250)
+        for role, text in (("user", "Suggest an outfit"), ("assistant", answers[0]))
+    ] + [("user", "Swap the shoes")]
+    bounded = history_messages(long_history)
+    assert len(bounded) < 500
+    assert len(wire(bounded)) <= HISTORY_BYTES
 
 
 @pytest.mark.parametrize("refusal", ["quota", "redis_unavailable", "redis_silent"])
