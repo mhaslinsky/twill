@@ -83,7 +83,11 @@ async def another_user(db):
         ("missing", "piece_unavailable"),
         ("dirty", "piece_unavailable"),
         ("never", "never_outfit"),
-        ("two_tops", "incomplete_outfit"),
+        ("two_tops", None),
+        ("two_tees", "incomplete_outfit"),
+        ("sweater_over_shirt", None),
+        ("overshirt_over_tee", None),
+        ("shirt_with_suit", None),
         ("top_only", "incomplete_outfit"),
         ("avoid", "avoided_color"),
         ("clash", "pieces_clash"),
@@ -120,6 +124,26 @@ async def test_chat_refuses_ineligible_outfit_offers(
         outfit.never_at = datetime.now(UTC)
     elif case == "two_tops":
         offered.append(extra)
+    elif case == "two_tees":
+        second_tee = ClothingItem(
+            id=uuid4(),
+            user_id=test_user.id,
+            type="t-shirt",
+            name="Second tee",
+            image_path="test/second-tee.jpg",
+            status=ItemStatus.ready,
+        )
+        db_session.add(second_tee)
+        offered.append(second_tee)
+    elif case == "sweater_over_shirt":
+        sweater = (await wardrobe(db_session, test_user.id, "sweater"))["sweater"]
+        offered = [extra, jeans, sweater]
+    elif case == "overshirt_over_tee":
+        extra.subtype = "overshirt"
+        offered.append(extra)
+    elif case == "shirt_with_suit":
+        suit = (await wardrobe(db_session, test_user.id, "suit"))["suit"]
+        offered = [extra, suit]
     elif case == "top_only":
         offered.pop()
     elif case == "avoid":
@@ -174,6 +198,9 @@ async def test_chat_refuses_ineligible_outfit_offers(
         tuple(calls),
     )
     result = results["offer-4" if case in ("limit", "full_body_limit") else "offer-0"]
+    if expected_reason is None:
+        assert result["data"]["shown"]
+        return
     assert result["error"] == "outfit_refused"
     assert result["reason"] == expected_reason
     assert set(result["piece_ids"]) == set(fault_ids)
