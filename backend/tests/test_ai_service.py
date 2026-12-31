@@ -335,9 +335,10 @@ class TestEmptyCompletion:
         [("unreachable", True), ("cut-off", False)],
     )
     async def test_cutoff_is_retryable_unless_every_endpoint_cut_off(
-        self, first_endpoint, retryable
+        self, first_endpoint, retryable, monkeypatch
     ):
         address = "http://127.0.0.1:9443"
+        monkeypatch.setattr(get_settings(), "ai_base_url", "http://server.test/v1")
         service = AIService(endpoints=[{"url": f"{address}/v1", "name": "custom"}])
         service.settings = service.settings.model_copy(
             update={"ai_max_retries": 1, "ai_allowed_addresses": address}
