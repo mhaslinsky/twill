@@ -398,9 +398,9 @@ async def test_a_trip_day_banned_while_planning_stays_empty(
     )
 
 
-@pytest.mark.parametrize("recalculate", [False, True], ids=["planned", "recalculated"])
+@pytest.mark.parametrize("stage", ["planned", "recalculated", "edited"])
 async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
-    client, db_session, test_user, auth_headers, recalculate
+    client, db_session, test_user, auth_headers, stage
 ):
     from app.services.trip_service import repack
 
@@ -435,10 +435,22 @@ async def test_two_trip_days_with_the_same_pieces_share_one_outfit(
     )
     assert str(record.id) == first["outfit_id"]
     packing = response.json()["packing"]
-    if recalculate:
+    if stage == "recalculated":
         trip = await db_session.get(Trip, UUID(response.json()["id"]))
         await repack(db_session, trip)
         packing = trip.packing
+    if stage == "edited":
+        edited = await client.patch(
+            f"/api/v1/outfits/{saved.outfit_id}",
+            headers=auth_headers,
+            json={"items": [str(pieces[kind].id) for kind in ("t-shirt", "jeans")]},
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["id"] == str(saved.outfit_id)
+        listed = await client.get("/api/v1/trips", headers=auth_headers)
+        assert listed.status_code == 200, listed.text
+        packing = listed.json()[0]["packing"]
+        del pieces["accessories"]
     assert {entry["item_id"]: entry["days_worn"] for entry in packing} == {
         str(piece.id): 2 for piece in pieces.values()
     }

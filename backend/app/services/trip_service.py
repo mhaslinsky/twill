@@ -72,10 +72,9 @@ def packing_list(outfits) -> list[dict]:
     return list(packing.values())
 
 
-async def repack(db: AsyncSession, trip: Trip) -> None:
-    """Work the packing list out again from the days that still hold an outfit."""
+async def packing_for_days(db: AsyncSession, days: list[dict]) -> list[dict]:
     planned = []
-    for day in trip.days:
+    for day in days:
         if not day.get("outfit_id"):
             continue
         ids = list(
@@ -91,7 +90,12 @@ async def repack(db: AsyncSession, trip: Trip) -> None:
         }
         entries = [SimpleNamespace(item_id=one, item=items[one]) for one in ids if one in items]
         planned.append(SimpleNamespace(items=entries))
-    trip.packing = packing_list(planned)
+    return packing_list(planned)
+
+
+async def repack(db: AsyncSession, trip: Trip) -> None:
+    """Work the packing list out again from the days that still hold an outfit."""
+    trip.packing = await packing_for_days(db, trip.days)
 
 
 class TripWeather:

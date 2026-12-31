@@ -82,6 +82,9 @@ export function usePatchOutfit() {
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: PatchOutfitPayload }) =>
       api.patch<Outfit>(`/outfits/${id}`, payload),
-    onSuccess: () => invalidateOutfitViews(qc),
+    onSuccess: () => {
+      invalidateOutfitViews(qc);
+      qc.invalidateQueries({ queryKey: queryKeys.trips.all });
+    },
   });
 }
