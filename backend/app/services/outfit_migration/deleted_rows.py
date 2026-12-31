@@ -7,9 +7,12 @@ from sqlalchemy import func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base
+from app.models.chat import Chat, ChatEvent, ChatTurn
+from app.models.chat_connection import ChatConnection
 
 # The rows as read, by table and then by primary key.
 Rows = dict[str, dict[str, dict]]
+CHAT_TABLES = {model.__tablename__ for model in (Chat, ChatTurn, ChatEvent, ChatConnection)}
 
 
 def _outfit_columns(table) -> list[str]:
@@ -20,6 +23,8 @@ async def read(session: AsyncSession, user_id: UUID | None = None) -> Rows:
     """Every row, or with a user only the tables and rows that belong to that user."""
     rows = {}
     for table in Base.metadata.sorted_tables:
+        if table.name in CHAT_TABLES:
+            continue
         primary = [column.name for column in table.primary_key.columns]
         query = select(func.to_jsonb(literal_column(f'"{table.name}"'))).select_from(table)
         if user_id is not None:

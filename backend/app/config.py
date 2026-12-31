@@ -33,7 +33,9 @@ class Settings(BaseSettings):
     debug: bool = False
     secret_key: str = Field(default=DEFAULT_SECRET_KEY)
     studio_disabled: bool = False
+    # Keep chat off when running multiple backend replicas.
     chat_enabled: bool = False
+    chat_scripted_test: bool = False
     chat_secrets_key: str = Field(default="", repr=False)
     chat_harborwall_owner_id: str = ""
     chat_harborwall_origin: str = ""
