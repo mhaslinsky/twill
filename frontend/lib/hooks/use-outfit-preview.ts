@@ -201,6 +201,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
   }, [client]);
   // Shared by every screen that shows this outfit.
   const drawKey = queryKeys.drawOutfitPreview(outfitId);
+  const beforeDraw = useRef<string | undefined>(undefined);
   const mutation = useMutation({
     mutationKey: drawKey,
     retry: false,
@@ -280,6 +281,7 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
     // Two screens can show one outfit, and each drawing is paid.
     if (active.current || removal.isPending || client.isMutating({ mutationKey: drawKey })) return false;
     removal.reset(); comparison.reset();
+    beforeDraw.current = client.getQueryData<PreviewState>(key)?.preview?.created_at;
     client.setQueryData<PreviewState>(key, (state) => (state?.failed ? { ...state, failed: false } : state));
     const controller = new AbortController();
     active.current = controller;
@@ -290,17 +292,21 @@ export function useOutfitPreview(outfitId: string, itemIds?: string[], onDrawing
     catch (error) { return previewErrorCode(error) === 'PREVIEW_REFUSED' ? null : false; }
     finally { controller.signal.removeEventListener('abort', cancelRead); if (active.current === controller) active.current = null; }
   };
-  const refused = mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
+  const drawingError = mutation.isError && (!query.data?.preview?.created_at || query.data.preview.created_at === beforeDraw.current);
+  const refused = drawingError && previewErrorCode(mutation.error) === 'PREVIEW_REFUSED';
+  useEffect(() => {
+    if (mutation.isError && query.data?.preview?.created_at && query.data.preview.created_at !== beforeDraw.current) mutation.reset();
+  }, [mutation.isError, mutation.reset, query.data?.preview?.created_at]);
   const serverDrawing = !!query.data?.drawing && !isFinal(query.error);
   const drawing = useIsMutating({ mutationKey: drawKey }) > 0 || serverDrawing;
-  useShowingPicture(outfitId, showing, { createdAt: query.data?.preview?.created_at ?? null, failed: !!query.data?.failed || mutation.isError });
-  return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || mutation.isError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
+  useShowingPicture(outfitId, showing, { createdAt: query.data?.preview?.created_at ?? null, failed: !!query.data?.failed || drawingError });
+  return { preview: query.data?.preview, drawing, serverDrawing, pending: drawing || mutation.isPending || removal.isPending || comparison.isPending, comparisonPending: comparison.isPending, comparisonError: comparison.isError, error: !drawing && (query.isError || !!query.data?.failed || drawingError) && !['NO_PREVIEW_PHOTO', 'PREVIEW_IN_PROGRESS', 'PREVIEW_REFUSED'].includes(previewErrorCode(mutation.error) ?? ''),
     /** The server said that a drawing this screen followed ended without a picture; lost contact does not count. */
     drawingFailed: !drawing && !refused && !!query.data?.failed && !query.data.missed,
     refused,
     resetDraw: mutation.reset,
     refreshPreview: query.refetch,
-    conflict: mutation.isError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
-    missingPhoto: previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
+    conflict: drawingError && previewErrorCode(mutation.error) === 'PREVIEW_IN_PROGRESS',
+    missingPhoto: drawingError && previewErrorCode(mutation.error) === 'NO_PREVIEW_PHOTO',
     piecesChanged: [query.error, mutation.error].some((error) => previewErrorCode(error) === 'PREVIEW_PIECES_CHANGED'), draw, remove, compare };
 }

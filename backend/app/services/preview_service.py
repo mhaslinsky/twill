@@ -830,7 +830,7 @@ class PreviewService:
                             PreviewRequest.user_id == user_id,
                             PreviewRequest.status == "running",
                         )
-                        .values(status="ready")
+                        .values(status="ready", finished_at=datetime.now(UTC))
                     )
                 await self.db.commit()
                 return result
@@ -1092,7 +1092,7 @@ class PreviewService:
                         PreviewRequest.user_id == user_id,
                         PreviewRequest.status == "running",
                     )
-                    .values(status="ready")
+                    .values(status="ready", finished_at=datetime.now(UTC))
                 )
             await self.db.commit()
         except BaseException as error:

@@ -35,6 +35,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   let destination = 'one';
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
+    if (String(url).includes('/requests/other')) return response({ status: 'running', outfit_id: 'two' });
     if (String(url).includes('/preview/requests/')) return response({ status, outfit_id: destination });
     return none(false);
   });
@@ -49,6 +50,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   );
   const view = render(tree('first', true));
   await wait();
+  localStorage.setItem('picture_requests_v1:first', JSON.stringify([{ id: 'other', outfitId: 'two', pieces: [], startedAt: Date.now(), previousCreatedAt: null }]));
   fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
   await wait();
   expect(posts()).toBe(1);
@@ -70,6 +72,7 @@ it('recovers a drawing after reload, keeps it from another account, and reports 
   await wait();
   expect(toast.success).toHaveBeenCalledTimes(1);
   expect(posts()).toBe(1);
+  expect(JSON.parse(localStorage.getItem('picture_requests_v1:first') ?? '[]').map((request: { id: string }) => request.id)).toEqual(['other']);
 });
 
 it('does not notify when the open screen already shows the new picture', async () => {
@@ -122,10 +125,10 @@ it('reports a failed drawing after leaving the screen', async () => {
 });
 
 it.each([
-  ['the server has not seen the request', () => response({ detail: 'PREVIEW_REQUEST_NOT_FOUND' }, 404), true],
-  ['the network is unavailable', () => { throw new TypeError('offline'); }, false],
-  ['the server response is malformed', () => response({ status: 'unknown' }), false],
-])('handles %s after a minute without sending another drawing', async (_name, statusResponse, reports) => {
+  ['the server has not seen the request', () => response({ detail: 'PREVIEW_REQUEST_NOT_FOUND' }, 404), false],
+  ['the network is unavailable', () => { throw new TypeError('offline'); }, true],
+  ['the server response is malformed', () => response({ status: 'unknown' }), true],
+])('handles %s after a minute without sending another drawing', async (_name, statusResponse, reportsLater) => {
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method === 'POST') return new Promise((resolve) => { finish = resolve; });
     if (String(url).includes('/preview/requests/')) return statusResponse();
@@ -144,18 +147,10 @@ it.each([
   expect(toast.error).not.toHaveBeenCalled();
   vi.setSystemTime(Date.now() + 60_001);
   await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
-  expect(toast.error).toHaveBeenCalledTimes(reports ? 1 : 0);
-  if (reports) {
-    const action = vi.mocked(toast.error).mock.calls[0][1]?.action as unknown as { onClick: () => void };
-    action.onClick();
-    expect(navigation.push).toHaveBeenCalledWith('/dashboard/outfits/one');
-    await wait(4001);
-    expect(toast.error).toHaveBeenCalledTimes(1);
-  } else {
-    vi.setSystemTime(Date.now() + 14 * 60 * 1000);
-    await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
-    expect(toast.error).toHaveBeenCalledTimes(1);
-  }
+  expect(toast.error).not.toHaveBeenCalled();
+  vi.setSystemTime(Date.now() + 14 * 60 * 1000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.error).toHaveBeenCalledTimes(reportsLater ? 1 : 0);
   expect(posts()).toBe(1);
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(1); });
 });
@@ -231,6 +226,29 @@ it('keeps a finished picture until the app is visible after the phone is locked'
   status = 'ready';
   await act(async () => { finish(response(saved)); await vi.advanceTimersByTimeAsync(2001); });
   expect(toast.success).not.toHaveBeenCalled();
+  visibility = 'visible';
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  visibilityState.mockRestore();
+});
+
+it('checks again after a long lock even if an earlier status read has not returned', async () => {
+  let visibility: DocumentVisibilityState = 'visible';
+  const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  let reads = 0;
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (String(url).includes('/preview/requests/')) {
+      reads += 1;
+      if (reads === 1) return new Promise(() => {});
+      return response({ status: 'ready', outfit_id: 'one' });
+    }
+    return none(false);
+  });
+  localStorage.setItem('picture_requests_v1:first', JSON.stringify([{ id: 'request', outfitId: 'one', pieces: [], previousCreatedAt: null, startedAt: Date.now() }]));
+  render(<QueryClientProvider client={client}><PictureFollower accountId="first">{null}</PictureFollower></QueryClientProvider>);
+  await wait();
+  visibility = 'hidden';
+  vi.setSystemTime(Date.now() + 16 * 60 * 1000);
   visibility = 'visible';
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(1); });
   expect(toast.success).toHaveBeenCalledTimes(1);
@@ -451,6 +469,13 @@ it('drops the failure when a new picture turns up', async () => {
   await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
   await wait();
   expect(result.current).toMatchObject({ preview: saved, error: false });
+  await act(async () => { void result.current.draw(true); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { finish(response({ detail: 'PREVIEW_FAILED' }, 502)); await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current.error).toBe(true);
+  answer = () => response({ ...saved, created_at: 'second' });
+  await act(async () => { await client.refetchQueries({ queryKey: ['outfit-preview', 'one'] }); });
+  await wait();
+  expect(result.current).toMatchObject({ preview: { ...saved, created_at: 'second' }, error: false });
 });
 
 it('says the drawing was refused, and not that it failed', async () => {

@@ -1,11 +1,11 @@
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2168,8 +2168,15 @@ async def create_outfit_preview(
     from app.services.preview_service import PreviewService
 
     service = PreviewService(db)
+    user_id = current_user.id
     request_id = body.request_id if body else None
     if request_id:
+        await db.execute(
+            delete(PreviewRequest).where(
+                PreviewRequest.user_id == user_id,
+                PreviewRequest.finished_at < datetime.now(UTC) - timedelta(hours=24),
+            )
+        )
         owned = await db.scalar(
             select(Outfit.id).where(Outfit.id == outfit_id, Outfit.user_id == current_user.id)
         )
@@ -2177,7 +2184,13 @@ async def create_outfit_preview(
             raise HTTPException(404, "Outfit not found")
         inserted = await db.scalar(
             insert(PreviewRequest)
-            .values(id=request_id, user_id=current_user.id, outfit_id=outfit_id, status="running")
+            .values(
+                id=request_id,
+                user_id=user_id,
+                outfit_id=outfit_id,
+                original_outfit_id=outfit_id,
+                status="running",
+            )
             .on_conflict_do_nothing()
             .returning(PreviewRequest.id)
         )
@@ -2187,7 +2200,7 @@ async def create_outfit_preview(
     try:
         result = await service.generate(
             outfit_id,
-            current_user.id,
+            user_id,
             regenerate,
             body.note if body else None,
             body.comparison_call_id if body else None,
@@ -2203,15 +2216,19 @@ async def create_outfit_preview(
                 if isinstance(error, HTTPException) and error.detail == "PREVIEW_REFUSED"
                 else "failed"
             )
-            await db.execute(
-                update(PreviewRequest)
-                .where(
-                    PreviewRequest.id == request_id,
-                    PreviewRequest.user_id == current_user.id,
-                    PreviewRequest.status == "running",
-                )
-                .values(status=outcome)
+            condition = (
+                PreviewRequest.id == request_id,
+                PreviewRequest.user_id == user_id,
+                PreviewRequest.status == "running",
             )
+            if isinstance(error, HTTPException) and error.detail == "PREVIEW_IN_PROGRESS":
+                await db.execute(delete(PreviewRequest).where(*condition))
+            else:
+                await db.execute(
+                    update(PreviewRequest)
+                    .where(*condition)
+                    .values(status=outcome, finished_at=datetime.now(UTC))
+                )
             await db.commit()
         raise
     if request_id:
@@ -2219,10 +2236,10 @@ async def create_outfit_preview(
             update(PreviewRequest)
             .where(
                 PreviewRequest.id == request_id,
-                PreviewRequest.user_id == current_user.id,
+                PreviewRequest.user_id == user_id,
                 PreviewRequest.status == "running",
             )
-            .values(status="ready")
+            .values(status="ready", finished_at=datetime.now(UTC))
         )
         await db.commit()
     return result
@@ -2245,6 +2262,7 @@ async def get_preview_request(
     )
     if request is None or (
         request.outfit_id != outfit_id
+        and request.original_outfit_id != outfit_id
         and await redirected_outfit_id(db, current_user.id, outfit_id) != request.outfit_id
     ):
         raise HTTPException(404, "PREVIEW_REQUEST_NOT_FOUND")
@@ -2258,7 +2276,7 @@ async def get_preview_request(
                 PreviewRequest.status == "running",
                 PreviewRequest.started_at <= cutoff,
             )
-            .values(status="failed")
+            .values(status="failed", finished_at=datetime.now(UTC))
         )
         await db.commit()
         await db.refresh(request)

@@ -61,8 +61,10 @@ class PreviewRequest(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     outfit_id: Mapped[UUID] = mapped_column(ForeignKey("outfits.id", ondelete="CASCADE"))
+    original_outfit_id: Mapped[UUID | None] = mapped_column()
     status: Mapped[Literal["running", "ready", "failed", "refused"]] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PreviewFeedback(Base):

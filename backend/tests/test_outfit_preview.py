@@ -702,6 +702,19 @@ async def test_a_request_id_cannot_draw_twice_after_the_claim_limit(
         preview_setup["url"] + "?regenerate=true", headers=auth_headers, json=body
     )
     assert again.status_code == 409 and provider.await_count == calls
+    url = preview_setup["url"] + f"/requests/{request_id}"
+    assert (await client.get(url, headers=auth_headers)).json()["status"] == "ready"
+    saved_request = await db_session.get(
+        PreviewRequest, (request_id, preview_setup["user"]), populate_existing=True
+    )
+    saved_request.finished_at = datetime.now(UTC) - timedelta(hours=25)
+    await db_session.commit()
+    assert (
+        await client.post(
+            preview_setup["url"], headers=auth_headers, json={"request_id": str(uuid4())}
+        )
+    ).status_code == 200
+    assert (await client.get(url, headers=auth_headers)).status_code == 404
 
 
 async def test_an_expired_running_picture_is_reported_as_failed(
@@ -881,6 +894,17 @@ async def test_inflight_across_sessions(
                     preview_setup["outfit"], preview_setup["user"], False
                 )
             assert error.value.status_code == 409 and error.value.detail == "PREVIEW_IN_PROGRESS"
+            request_id = uuid4()
+            duplicate = await client.post(
+                preview_setup["url"] + "?regenerate=true",
+                headers=auth_headers,
+                json={"request_id": str(request_id)},
+            )
+            assert duplicate.status_code == 409
+            state = await client.get(
+                preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+            )
+            assert state.status_code == 404
         finally:
             await second.rollback()
             release.set()

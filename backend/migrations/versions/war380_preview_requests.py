@@ -17,10 +17,12 @@ def upgrade():
         sa.Column(
             "outfit_id", sa.Uuid(), sa.ForeignKey("outfits.id", ondelete="CASCADE"), nullable=False
         ),
+        sa.Column("original_outfit_id", sa.Uuid(), nullable=True),
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column(
             "started_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
+        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("status IN ('running', 'ready', 'failed', 'refused')"),
     )
     op.create_index("ix_preview_requests_user_id", "preview_requests", ["user_id"])
