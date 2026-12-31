@@ -498,6 +498,7 @@
   },
   "photoRedraw": {
     "redraw": "Redraw photo",
+    "redrawAgain": "Redraw again",
     "retry": "Retry redraw",
     "useOriginal": "Use original",
     "useRedrawn": "Use redrawn",

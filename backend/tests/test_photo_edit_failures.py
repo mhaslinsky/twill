@@ -16,10 +16,23 @@ from tests.image_job_helpers import IMAGE_JOB_ID
 from tests.test_compressed_cutouts import paths_of, persisted_cutout, snapshot
 
 
-@pytest.mark.parametrize("worker", ["rotation", "background_removal"])
-@pytest.mark.parametrize("failure", ["operation", "commit"])
-async def test_failed_worker_preserves_committed_photos(db_session, test_user, worker, failure):
+@pytest.mark.parametrize(
+    "worker,failure,selected",
+    [
+        ("rotation", "operation", "original"),
+        ("rotation", "commit", "original"),
+        ("background_removal", "operation", "original"),
+        ("background_removal", "commit", "original"),
+        ("rotation", "commit", "redrawn"),
+    ],
+)
+async def test_failed_worker_preserves_committed_photos(
+    db_session, test_user, worker, failure, selected
+):
     service, item = await persisted_cutout(db_session, test_user, metadata=True)
+    if selected == "redrawn":
+        photos.select_photo(item, "redrawn")
+        await db_session.commit()
     item_id, paths, metadata = item.id, paths_of(item), dict(item.photo_redraw)
     item.status = ItemStatus.processing
     item.processing_kind = "rotate" if worker == "rotation" else worker
@@ -40,6 +53,8 @@ async def test_failed_worker_preserves_committed_photos(db_session, test_user, w
         self.get_image_path(image_path).write_bytes(b"edited working copy")
         if failure == "operation":
             raise OSError("edit failed")
+        if worker == "rotation":
+            return {}
         backup = image_path.rsplit(".", 1)[0] + "_orig.jpg"
         self.get_image_path(backup).write_bytes(b"working backup")
         return {"original_backup_path": backup}
