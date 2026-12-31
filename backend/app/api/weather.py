@@ -11,7 +11,6 @@ from app.services.weather_service import (
     GeocodingServiceError,
     WeatherService,
     WeatherServiceError,
-    wearing_hours,
 )
 from app.utils.auth import get_current_user
 
@@ -89,9 +88,10 @@ async def get_current_weather(
         )
 
     try:
-        preferences = await PreferenceService(db).get_preferences(current_user.id)
         weather = await weather_service.get_current_weather(
-            float(lat), float(lon), active_hours=wearing_hours(preferences)
+            float(lat),
+            float(lon),
+            active_hours=await PreferenceService(db).active_hours(current_user.id),
         )
     except WeatherServiceError as e:
         logger.error(f"Weather service error: {e}")

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from app.models.item import ClothingItem, ItemHistory
 from app.models.outfit import FamilyOutfitRating, Outfit, OutfitItem
@@ -75,8 +75,13 @@ class WearListService:
         timezone: str | None,
         page: int,
         page_size: int,
+        wear_id: UUID | None = None,
+        include_details: bool = True,
+        offset: int | None = None,
     ) -> tuple[list[WearEntry], int]:
         conditions = [OutfitWear.user_id == user_id]
+        if wear_id is not None:
+            conditions.append(OutfitWear.id == wear_id)
         if date_from is not None:
             conditions.append(OutfitWear.local_date >= date_from)
         if date_to is not None:
@@ -91,33 +96,37 @@ class WearListService:
                 select(OutfitWear)
                 .where(*conditions)
                 .order_by(OutfitWear.local_date.desc(), OutfitWear.id.desc())
-                .offset((page - 1) * page_size)
+                .offset((page - 1) * page_size if offset is None else offset)
                 .limit(page_size)
             )
         )
-        return await self._load(user_id, timezone, wears), total or 0
+        return await self._load(user_id, timezone, wears, include_details), total or 0
 
     async def _load(
-        self, user_id: UUID, timezone: str | None, wears: list[OutfitWear]
+        self, user_id: UUID, timezone: str | None, wears: list[OutfitWear], include_details: bool
     ) -> list[WearEntry]:
         if not wears:
             return []
         outfit_ids = {wear.outfit_id for wear in wears}
         wear_ids = [wear.id for wear in wears]
+        links = selectinload(Outfit.items)
+        options = (
+            (
+                links.selectinload(OutfitItem.item),
+                selectinload(Outfit.feedback),
+                selectinload(Outfit.family_ratings).selectinload(FamilyOutfitRating.user),
+            )
+            if include_details
+            else (load_only(Outfit.id, Outfit.occasion), links)
+        )
         outfits = {
             outfit.id: outfit
             for outfit in await self.db.scalars(
-                select(Outfit)
-                .where(Outfit.id.in_(outfit_ids))
-                .options(
-                    selectinload(Outfit.items).selectinload(OutfitItem.item),
-                    selectinload(Outfit.feedback),
-                    selectinload(Outfit.family_ratings).selectinload(FamilyOutfitRating.user),
-                )
+                select(Outfit).where(Outfit.id.in_(outfit_ids)).options(*options)
             )
         }
         worn: dict[UUID, dict[UUID, ClothingItem]] = defaultdict(dict)
-        occasions = await wear_occasions(self.db, wear_ids)
+        occasions = await wear_occasions(self.db, wear_ids) if include_details else {}
         for wear_id, item in await self.db.execute(
             select(ItemHistory.outfit_wear_id, ClothingItem)
             .join(ClothingItem, ClothingItem.id == ItemHistory.item_id)
@@ -125,15 +134,21 @@ class WearListService:
             .order_by(ItemHistory.created_at.desc(), ItemHistory.id.desc())
         ):
             worn[wear_id][item.id] = item
-        photos = list(
-            await self.db.scalars(
-                select(OutfitPhoto)
-                .where(
-                    OutfitPhoto.user_id == user_id,
-                    or_(OutfitPhoto.wear_id.in_(wear_ids), OutfitPhoto.outfit_id.in_(outfit_ids)),
+        photos = (
+            list(
+                await self.db.scalars(
+                    select(OutfitPhoto)
+                    .where(
+                        OutfitPhoto.user_id == user_id,
+                        or_(
+                            OutfitPhoto.wear_id.in_(wear_ids), OutfitPhoto.outfit_id.in_(outfit_ids)
+                        ),
+                    )
+                    .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
                 )
-                .order_by(OutfitPhoto.created_at.desc(), OutfitPhoto.id.desc())
             )
+            if include_details
+            else []
         )
         day_photos = wear_photo_paths(wears, photos, resolve_timezone(timezone))
         newest_photos: dict[UUID, dict] = {}
@@ -142,7 +157,8 @@ class WearListService:
         preview_ids = {
             wear.outfit_id
             for wear in wears
-            if shows_preview(outfits[wear.outfit_id].card_image_choice, day_photos[wear.id])
+            if include_details
+            and shows_preview(outfits[wear.outfit_id].card_image_choice, day_photos[wear.id])
         }
         previews = dict(
             (
@@ -179,7 +195,11 @@ class WearListService:
                     ],
                     occasion=occasions.get(wear.id) or outfit.occasion,
                     photo_paths=day_photos[wear.id],
-                    other_day_paths=(outfit.selfie_paths if outfit.user_id == user_id else None)
+                    other_day_paths=(
+                        outfit.selfie_paths
+                        if include_details and outfit.user_id == user_id
+                        else None
+                    )
                     or newest_photos.get(outfit.id),
                     preview_paths=previews.get(outfit.id),
                 )

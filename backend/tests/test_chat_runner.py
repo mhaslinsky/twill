@@ -1,9 +1,14 @@
 import asyncio
+import json
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from itertools import count
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -12,13 +17,539 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
-from app.services import chat_connection, chat_runner, chat_store
+from app.models.chat_connection import ChatConnection as SavedConnection
+from app.models.considering import ItemPurchase
+from app.models.item import ClothingItem, ItemStatus
+from app.models.item_rule import ItemRule
+from app.models.outfit import Outfit
+from app.models.preference import UserPreference
+from app.models.trip import Trip
+from app.models.user import User
+from app.services import chat_connection, chat_runner, chat_store, chat_tools
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.services.weather_service import WeatherService
+from app.utils.piece_rules import leg_length
 from app.utils.rate_limit import build_key
+from app.utils.timezone import get_user_today
+from tests.test_outfit_read_api import suggest, wardrobe
+from tests.test_trips import capture
+from tests.test_wear_undo_feedback import record, worn
 
 HANG_TIMEOUT = 20
+
+
+def lookup(call_id, name, **arguments):
+    return {"kind": EventKind.TOOL_CALL, "call_id": call_id, "name": name, "arguments": arguments}
+
+
+async def run_script(
+    session_maker, user, events, *, message="Look it up", connection_type=ScriptedConnection
+):
+    store = ChatStore(session_maker)
+    connection = connection_type(enabled=True, events=events)
+    runner = ChatRunner(store, {ConnectionKind.SCRIPTED: connection})
+    await runner.start()
+    try:
+        chat = await store.create(user.id, ConnectionKind.SCRIPTED)
+        turn = await runner.send(user.id, chat, uuid4(), message)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        latest, events = await store.poll(user.id, chat)
+        assert latest is not None
+        assert (latest.id, latest.status) == (turn.turn_id, TurnStatus.FINISHED)
+        results = {
+            event.payload["call_id"]: event.payload["result"]
+            for event in events
+            if event.kind == EventKind.TOOL_RESULT
+        }
+        return results, [event.payload["text"] for event in events if event.kind == EventKind.TEXT]
+    finally:
+        await runner.close()
+
+
+async def another_user(db):
+    user = User(email=f"{uuid4()}@example.com", display_name="Other")
+    db.add(user)
+    await db.commit()
+    return user
+
+
+def trip_for(user, outfit, day, **extra_day_data):
+    return Trip(
+        user_id=user.id,
+        destination="Paris",
+        start_date=day,
+        end_date=day,
+        occasions=["casual"],
+        days=[{"date": day.isoformat(), "outfit_id": str(outfit.id), **extra_day_data}],
+        packing=[],
+    )
+
+
+async def test_chat_searches_own_clean_blue_closet(db_session, session_maker, test_user):
+    class ClosetAnswer(ScriptedConnection):
+        async def run(self, context, tools):
+            async def answer(event, state=None):
+                await context.emit(event, state)
+                if event["kind"] == EventKind.TOOL_RESULT and event["call_id"] == "clean":
+                    pieces = event["result"].get("data", {}).get("pieces", [])
+                    names = [item["untrusted_text"]["name"] for item in pieces]
+                    await context.emit({"kind": EventKind.TEXT, "text": ", ".join(names)}, None)
+
+            await super().run(replace(context, emit=answer), tools)
+
+    person = await another_user(db_session)
+    await wardrobe(db_session, person.id, "t-shirt")
+    items = await wardrobe(db_session, test_user.id, "jeans", "t-shirt", "jacket", "socks")
+    jeans, shirt, jacket, socks = items.values()
+    jeans.primary_color = "navy"
+    jeans.quantity = 3
+    jeans.clean_count = 1
+    shirt.needs_wash = True
+    jacket.primary_color = "red"
+    jacket.notes = "blue hiddenword"
+    db_session.add(ItemPurchase(item_id=socks.id, state="considering"))
+    await db_session.commit()
+
+    results, answer = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("clean", "search_closet", words="blue", wash="clean"),
+            lookup("wash", "search_closet", words="blue", wash="in_wash"),
+            lookup("notes", "search_closet", words="hiddenword"),
+            lookup("end", "search_closet", words="blue", wash="clean", offset=1),
+        ),
+        message="What is clean and blue?",
+        connection_type=ClosetAnswer,
+    )
+    assert answer == ["jeans"]
+    clean = results["clean"]["data"]
+    assert clean["total"] == 1
+    assert [(item["id"], item["color"]) for item in clean["pieces"]] == [(str(jeans.id), "navy")]
+    assert {item["id"] for item in results["wash"]["data"]["pieces"]} == {
+        str(jeans.id),
+        str(shirt.id),
+    }
+    assert results["notes"] == {"data": {"pieces": [], "total": 0}}
+    assert results["end"] == {"data": {"pieces": [], "total": 1}}
+
+
+async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):
+    person = await another_user(db_session)
+    pieces = list((await wardrobe(db_session, person.id, "jeans")).values())
+    day = get_user_today(person)
+    suggestion = await suggest(db_session, person, pieces, day)
+    outfit = await db_session.get(Outfit, suggestion.outfit_id)
+    wear = await worn(db_session, outfit, day, pieces)
+    trip = trip_for(person, outfit, day)
+    db_session.add(trip)
+    await db_session.commit()
+
+    foreign_ids = (
+        ("recent_wears", "wear_id", wear.id),
+        ("suggestions_for_day", "suggestion_id", suggestion.id),
+        ("trips", "trip_id", trip.id),
+    )
+    calls = [
+        lookup(f"{name}-{suffix}", name, **{field: str(value)})
+        for name, field, foreign_id in foreign_ids
+        for suffix, value in (("foreign", foreign_id), ("missing", uuid4()))
+    ]
+    calls.append(lookup("user", "search_closet", user_id=str(person.id)))
+    results, _answer = await run_script(session_maker, test_user, tuple(calls))
+    for name, _, _ in foreign_ids:
+        assert results[f"{name}-foreign"] == results[f"{name}-missing"] == {"error": "not_found"}
+    assert results["user"] == {"error": "invalid_arguments"}
+    own, _answer = await run_script(
+        session_maker,
+        person,
+        (
+            *(lookup(name, name, **{field: str(value)}) for name, field, value in foreign_ids),
+            lookup("defaults", "my_rules"),
+        ),
+    )
+    assert all("data" in result for result in own.values())
+    assert await db_session.get(UserPreference, person.id) is None
+
+
+async def test_chat_lookup_results_omit_private_data(
+    db_session, session_maker, test_user, monkeypatch
+):
+    marker = "private-field-marker"
+    day = get_user_today(test_user)
+    test_user.body_measurements = {"inseam": 109.876, "note": marker}
+    test_user.location_lat, test_user.location_lon = Decimal("45.67891234"), Decimal("12.34567891")
+    jeans, shirt, boots = (
+        await wardrobe(db_session, test_user.id, "jeans", "shirt", "boots")
+    ).values()
+    jeans.tags = {"size": f"W32 L30 {marker}"}
+    jeans.notes = marker
+    jeans.purchase_price = Decimal("54321.89")
+    jeans.image_path = f"images/{marker}.jpg"
+    jeans.ai_description = marker
+    jeans.brand = "Test brand"
+    jeans.colors = ["blue", "white"]
+    jeans.pattern = "striped"
+    jeans.material = "cotton"
+    jeans.formality = "casual"
+    jeans.season = ["spring"]
+    jeans.indoor_only = True
+    jeans.ai_raw_response = {"reasoning": marker}
+    db_session.add(
+        ItemPurchase(item_id=jeans.id, state="bought", source_url=f"https://{marker}.invalid")
+    )
+    suggestion = await suggest(db_session, test_user, [jeans], day, origin="manual")
+    suggestion.reasoning = suggestion.dismiss_comment = marker
+    suggestion.ai_raw_response = {"reasoning": marker}
+    outfit = await record(db_session, test_user, [jeans])
+    outfit.notes = outfit.reasoning = outfit.style_notes = marker
+    outfit.selfie_paths = {"medium": f"photos/{marker}.jpg"}
+    outfit.never_at = datetime.now(UTC)
+    wear = await worn(db_session, outfit, day, [jeans])
+    wear.note = wear.modification_notes = marker
+    await worn(db_session, outfit, day - timedelta(days=1), [boots])
+    boots.is_archived = True
+    trip = trip_for(test_user, outfit, day, notes=marker, latitude=45.67891234)
+    trip.packing = [{"name": marker, "size": marker}]
+    db_session.add_all(
+        [
+            trip,
+            UserPreference(
+                user_id=test_user.id,
+                active_start_hour=10,
+                active_end_hour=18,
+                standing_rules=["Wear warm layers"],
+                color_favorites=["navy"],
+                color_avoid=["green"],
+                style_profile={"color_avoid_near_face": ["green"], "private_notes": marker},
+                excluded_item_ids=[jeans.id],
+                ai_endpoints=[{"url": f"https://{marker}.invalid"}],
+            ),
+            ItemRule(item_id=jeans.id, kind="with", target_item_id=shirt.id),
+            SavedConnection(
+                user_id=test_user.id,
+                kind="own_key",
+                address=f"https://{marker}.invalid",
+                model="sample",
+                revision=uuid4(),
+            ),
+        ]
+    )
+    await db_session.commit()
+    assert leg_length(jeans, test_user.body_measurements["inseam"]).value == "cropped"
+
+    replies = capture()
+    client_type = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            json=replies["climate" if "archive" in request.url.host else "forecast"]
+            | {"latitude": 45.67891234, "longitude": 12.34567891, "address": marker},
+        )
+    )
+    monkeypatch.setattr(
+        "app.services.trip_service.httpx.AsyncClient",
+        lambda **options: client_type(transport=transport),
+    )
+    monkeypatch.setattr(
+        WeatherService,
+        "geocode_location_name",
+        AsyncMock(return_value=(45.67891234, 12.34567891, marker)),
+    )
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("search", "search_closet"),
+            lookup("weather", "weather", place="Paris", start_date="2026-10-24"),
+            lookup("climate", "weather", place="Paris", start_date="2030-10-24"),
+            lookup("wears", "recent_wears"),
+            lookup("suggestions", "suggestions_for_day"),
+            lookup("trips", "trips"),
+            lookup("rules", "my_rules"),
+        ),
+    )
+    data = {name: result["data"] for name, result in results.items()}
+    for forbidden in (marker, "109.876", "54321.89", "cropped", "45.67891234", "12.34567891"):
+        assert forbidden not in str(data)
+    basic_piece = {
+        "id": str(jeans.id),
+        "type": "jeans",
+        "color": "blue",
+        "untrusted_text": {"name": "jeans"},
+    }
+    closet_jeans, closet_shirt = (
+        next(item for item in data["search"]["pieces"] if item["id"] == str(piece.id))
+        for piece in (jeans, shirt)
+    )
+    assert closet_jeans == basic_piece | {
+        "colors": ["blue", "white"],
+        "pattern": "striped",
+        "material": "cotton",
+        "formality": "casual",
+        "seasons": ["spring"],
+        "needs_wash": False,
+        "in_wash": False,
+        "indoor_only": True,
+        "excluded": True,
+        "untrusted_text": {"name": "jeans", "brand": "Test brand"},
+    }
+    assert "pattern" not in closet_shirt and "seasons" not in closet_shirt
+    jeans_card = basic_piece | {"archived": False}
+    assert data["wears"]["wears"][1]["pieces"][0]["archived"] is True
+    assert all(item["id"] != str(boots.id) for item in data["search"]["pieces"])
+    assert data["wears"]["wears"][0]["pieces"] == [jeans_card]
+    assert data["suggestions"]["suggestions"] == [
+        {"id": str(suggestion.id), "is_plan": True, "pieces": [jeans_card]}
+    ]
+    assert data["trips"]["trips"][0]["pieces"] == [jeans_card]
+    assert data["trips"]["trips"][0]["days"][0]["piece_ids"] == [str(jeans.id)]
+    rules = data["rules"]
+    assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [jeans_card]
+    assert rules["favorite_colors"] == [{"color": "navy", "scope": "everywhere"}]
+    assert rules["avoided_colors"] == [{"color": "green", "scope": "near_face"}]
+    assert rules["pairing_rules"] == [
+        {
+            "kind": "with",
+            "piece": jeans_card,
+            "target_piece": {
+                "id": str(shirt.id),
+                "type": "shirt",
+                "color": "blue",
+                "archived": False,
+                "untrusted_text": {"name": "shirt"},
+            },
+        }
+    ]
+    assert rules["untrusted_text"]["standing_rules"] == ["Wear warm layers"]
+    (forecast,) = data["weather"]["days"]
+    (climate,) = data["climate"]["days"]
+    assert forecast["source"] == "forecast"
+    assert climate["source"] == "climate"
+    assert set(climate) == {"source", "date", "low_c", "high_c"}
+    await db_session.refresh(suggestion)
+    assert suggestion.viewed_at is None
+
+
+async def test_chat_weather_uses_saved_home_and_hours(
+    db_session, session_maker, test_user, monkeypatch
+):
+    other = await another_user(db_session)
+    test_user.location_lat = Decimal("48.8566")
+    test_user.location_lon = Decimal("2.3522")
+    db_session.add(UserPreference(user_id=test_user.id, active_start_hour=12, active_end_hour=15))
+    await db_session.commit()
+    forecast = capture()["forecast"]
+    requested = []
+
+    def weather_reply(request):
+        requested.append(dict(request.url.params))
+        return httpx.Response(200, json=forecast)
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.services.trip_service.httpx.AsyncClient",
+        lambda **options: client_type(transport=httpx.MockTransport(weather_reply)),
+    )
+    calls = (lookup("home", "weather", start_date="2026-10-24"),)
+    results, _answer = await run_script(session_maker, test_user, calls)
+    no_home, _answer = await run_script(session_maker, other, calls)
+
+    assert no_home == {"home": {"error": "no_home_place"}}
+    (request,) = requested
+    assert (request["latitude"], request["longitude"]) == ("48.8566", "2.3522")
+    assert request["past_days"] == "1"
+    (day,) = results["home"]["data"]["days"]
+    hourly = forecast["hourly"]
+    temps = [
+        temp
+        for slot, temp in zip(hourly["time"], hourly["temperature_2m"], strict=True)
+        if slot[:10] == "2026-10-24" and 12 <= int(slot[11:13]) <= 15
+    ]
+    assert (day["low_c"], day["high_c"]) == (min(temps), max(temps))
+    assert "48.8566" not in str(results) and "2.3522" not in str(results)
+
+
+async def test_chat_closet_continues_at_the_byte_budget(db_session, session_maker, test_user):
+    items = [
+        ClothingItem(
+            id=uuid4(),
+            user_id=test_user.id,
+            name=f"{index:02d} " + "衣" * 97,
+            brand="衣" * 100,
+            type="shirt",
+            primary_color="navy",
+            image_path="test/shirt.jpg",
+            status=ItemStatus.ready,
+        )
+        for index in range(60)
+    ]
+    db_session.add_all(items)
+    await db_session.commit()
+
+    seen = []
+    offset = 0
+    for _page in range(len(items)):
+        results, _answer = await run_script(
+            session_maker, test_user, (lookup("closet", "search_closet", offset=offset),)
+        )
+        result = results["closet"]
+        assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
+        page = result["data"]
+        assert page["total"] == 60
+        assert 0 < len(page["pieces"]) <= 30
+        seen.extend(piece["id"] for piece in page["pieces"])
+        if "next_offset" not in page:
+            break
+        assert page["next_offset"] == len(seen)
+        offset = page["next_offset"]
+    assert seen == sorted(str(item.id) for item in items)
+
+
+async def test_chat_never_outfits_keep_rules_within_budget(db_session, session_maker, test_user):
+    items = list((await wardrobe(db_session, test_user.id, "jeans", "shirt", "boots")).values())
+    for item in items:
+        item.name = "衣" * 100
+    for _index in range(31):
+        outfit = await record(db_session, test_user, items)
+        outfit.never_at = datetime.now(UTC)
+    db_session.add(
+        UserPreference(
+            user_id=test_user.id,
+            standing_rules=["Wear warm layers"],
+            color_avoid=["green"],
+        )
+    )
+    await db_session.commit()
+
+    results, _answer = await run_script(session_maker, test_user, (lookup("rules", "my_rules"),))
+    result = results["rules"]
+    assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
+    rules = result["data"]
+    assert 0 < rules["left_out"] < 30
+    assert len(rules["never_outfits"]) + rules["left_out"] == 31
+    assert rules["untrusted_text"]["standing_rules"] == ["Wear warm layers"]
+    assert rules["avoided_colors"] == [{"color": "green", "scope": "everywhere"}]
+
+
+@pytest.mark.parametrize(
+    ("tool", "field", "limit"), [("trips", "trips", 5), ("my_rules", "never_outfits", 30)]
+)
+async def test_chat_counts_rows_over_lookup_limit(
+    db_session, session_maker, test_user, tool, field, limit
+):
+    day = get_user_today(test_user)
+    items = list((await wardrobe(db_session, test_user.id, "jeans")).values())
+    for offset in range(limit + 2):
+        outfit = await record(db_session, test_user, items)
+        if tool == "trips":
+            db_session.add(trip_for(test_user, outfit, day + timedelta(days=offset)))
+        else:
+            outfit.never_at = datetime.now(UTC)
+    await db_session.commit()
+    results, _answer = await run_script(session_maker, test_user, (lookup("lookup", tool),))
+    data = results["lookup"]["data"]
+    assert len(data[field]) == limit
+    assert data["left_out"] == 2
+
+
+async def test_chat_omits_past_day_suggestions(db_session, session_maker, test_user):
+    yesterday = get_user_today(test_user) - timedelta(days=1)
+    pieces = list((await wardrobe(db_session, test_user.id, "jeans")).values())
+    await suggest(db_session, test_user, pieces, yesterday, origin="manual")
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (lookup("past", "suggestions_for_day", day=yesterday.isoformat()),),
+    )
+    assert results["past"]["data"]["suggestions"] == []
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["full-outfits", "oversized"])
+async def test_chat_shows_two_week_trip(db_session, session_maker, test_user, large):
+    today = get_user_today(test_user)
+    items = list(
+        (
+            await wardrobe(
+                db_session,
+                test_user.id,
+                "jeans",
+                "shirt",
+                "socks",
+                "boots",
+                "jacket",
+                "hat",
+                "sweater",
+            )
+        ).values()
+    )
+    for item in items:
+        item.name = "衣" * 100
+    outfit = await record(db_session, test_user, items)
+    trip = trip_for(test_user, outfit, today)
+    trip.end_date = today + timedelta(days=13)
+    pieces_by_day = []
+    days = []
+    for offset in range(14):
+        day = today + timedelta(days=offset)
+        if large:
+            changed = await wardrobe(db_session, test_user.id, "socks", "jacket")
+            for item in changed.values():
+                item.name = "衣" * 100
+            outfit = await record(db_session, test_user, [*items[:-3], *changed.values()])
+        days.append({"date": day.isoformat(), "outfit_id": str(outfit.id)})
+        pieces_by_day.append(
+            {"date": day.isoformat(), "piece_ids": [str(item.id) for item in items]}
+        )
+    trip.days = days
+    db_session.add(trip)
+    await db_session.commit()
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (lookup("trip", "trips", trip_id=str(trip.id)),),
+    )
+    (shown,) = results["trip"]["data"]["trips"]
+    assert shown["untrusted_text"]["destination"] == "Paris"
+    assert (shown["start_date"], shown["end_date"]) == (
+        today.isoformat(),
+        trip.end_date.isoformat(),
+    )
+    if large:
+        assert shown["too_long_to_show"] is True and "days" not in shown
+    else:
+        assert shown["days"] == pieces_by_day
+        assert [piece["id"] for piece in shown["pieces"]] == pieces_by_day[0]["piece_ids"]
+
+
+async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
+    session_maker, test_user, monkeypatch
+):
+    async def timed_out(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(chat_tools.TripWeather, "for_dates", timed_out)
+    async with session_maker.begin() as db:
+        db.add(UserPreference(user_id=test_user.id, standing_rules=["x" * 300] * 30))
+    results, _answer = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("invalid", "weather", place=" ", days=15),
+            lookup("over", "my_rules"),
+            lookup("timeout", "weather", place="Paris"),
+            lookup("after", "search_closet"),
+        ),
+    )
+    assert results == {
+        "invalid": {"error": "invalid_arguments"},
+        "over": {"error": "result_too_large"},
+        "timeout": {"error": "timed_out"},
+        "after": {"data": {"pieces": [], "total": 0}},
+    }
 
 
 class PausedConnection(ScriptedConnection):

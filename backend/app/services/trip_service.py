@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -98,6 +98,10 @@ async def repack(db: AsyncSession, trip: Trip) -> None:
     trip.packing = await packing_for_days(db, trip.days)
 
 
+class DestinationNotFound(ValueError):
+    pass
+
+
 class TripWeather:
     def __init__(self):
         self.weather = WeatherService()
@@ -107,14 +111,24 @@ class TripWeather:
     ) -> list[tuple[WeatherData, str]]:
         location = await self.weather.geocode_location_name(destination)
         if location is None:
-            raise ValueError("Destination not found")
+            raise DestinationNotFound("Destination not found")
+        latitude, longitude, _name = location
+        return await self.for_coordinates(latitude, longitude, dates, active_hours=active_hours)
+
+    async def for_coordinates(
+        self,
+        latitude: float,
+        longitude: float,
+        dates: list[date],
+        *,
+        active_hours: tuple[int, int],
+    ) -> list[tuple[WeatherData, str]]:
         try:
-            return await self._for_location(location, dates, active_hours)
+            return await self._for_location(latitude, longitude, dates, active_hours)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
             raise WeatherServiceError("Invalid trip weather response") from error
 
-    async def _for_location(self, location, dates, active_hours):
-        latitude, longitude, _ = location
+    async def _for_location(self, latitude, longitude, dates, active_hours):
         start_hour, end_hour = active_hours
         async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
             response = await client.get(
@@ -124,6 +138,7 @@ class TripWeather:
                     "longitude": longitude,
                     "timezone": "auto",
                     "forecast_days": 16,
+                    "past_days": 1,
                     "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,wind_speed_10m,weather_code",
                 },
             )
@@ -270,6 +285,21 @@ class TripOverlapError(ValueError):
 class TripService:
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def listed(self, user_id: UUID) -> list[Trip]:
+        query = select(Trip).where(Trip.user_id == user_id).order_by(Trip.start_date.desc())
+        return list(await self.db.scalars(query))
+
+    async def upcoming(
+        self, user_id: UUID, from_day: date, *, trip_id: UUID | None = None
+    ) -> tuple[list[Trip], int]:
+        query = select(Trip, func.count().over()).where(
+            Trip.user_id == user_id, Trip.end_date >= from_day
+        )
+        if trip_id is not None:
+            query = query.where(Trip.id == trip_id)
+        rows = (await self.db.execute(query.order_by(Trip.start_date, Trip.id).limit(5))).all()
+        return [trip for trip, _total in rows], rows[0][1] if rows else 0
 
     async def delete(self, user: User, trip_id: UUID) -> bool:
         """Remove this trip's suggestions and unused outfits in one transaction."""

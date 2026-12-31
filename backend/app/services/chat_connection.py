@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol, TypeVar
 from uuid import UUID
 
-from pydantic import Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from typing_extensions import TypedDict
 
 from app.models.chat import EventKind
@@ -81,7 +81,16 @@ ChatEventData = Annotated[
     Field(discriminator="kind"),
 ]
 connection_event = TypeAdapter(ConnectionEvent)
-Tools = dict[str, Callable[..., Awaitable[dict]]]
+
+
+@dataclass(frozen=True)
+class BoundTool:
+    description: str
+    arguments: type[BaseModel]
+    run: Callable[[dict], Awaitable[dict]]
+
+
+Tools = dict[str, BoundTool]
 
 
 @dataclass
@@ -132,7 +141,7 @@ class ChatConnection(Protocol):
 
 
 class ScriptedConnection:
-    time_limit = 10.0
+    time_limit = 60.0
 
     def __init__(self, *, enabled: bool, events: tuple[ConnectionEvent, ...] = ()) -> None:
         if not enabled:
@@ -144,6 +153,15 @@ class ScriptedConnection:
             if context.stop.is_set():
                 return
             await context.emit(event, None)
+            if event["kind"] == EventKind.TOOL_CALL:
+                tool = tools.get(event["name"])
+                result = await tool.run(event["arguments"]) if tool else {"error": "unknown_tool"}
+                if context.stop.is_set():
+                    return
+                await context.emit(
+                    {"kind": EventKind.TOOL_RESULT, "call_id": event["call_id"], "result": result},
+                    None,
+                )
 
     async def stop(self, turn: SavedTurn) -> None:
         pass

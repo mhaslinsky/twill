@@ -1,0 +1,757 @@
+import asyncio
+import json
+import logging
+from collections import defaultdict
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Annotated, ClassVar, Generic, Literal, TypeVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.considering import owned_item, owned_outfit
+from app.models.item import ClothingItem, ItemStatus
+from app.models.outfit import Outfit, OutfitItem
+from app.models.user import User
+from app.schemas.color import AvoidScope
+from app.schemas.item import ItemFilter
+from app.services.chat_connection import BoundTool, Tools
+from app.services.color_preferences import avoid_scopes
+from app.services.item_rule_service import rules_in_force
+from app.services.item_service import ItemService
+from app.services.outfit_references import trip_day_ids
+from app.services.preference_service import PreferenceService
+from app.services.suggestion_service import SuggestionService
+from app.services.trip_service import DestinationNotFound, TripService, TripWeather
+from app.services.wear_list_service import WearListService
+from app.utils.garment_vocabulary import SEASONS
+from app.utils.item_search import GROUPS
+from app.utils.piece_rules import NEVER, WITH
+from app.utils.timezone import get_user_today
+
+logger = logging.getLogger(__name__)
+TOOL_TIMEOUT = 20
+MAX_RESULT_BYTES = 8 * 1024
+TEXT_LIMIT = 300
+PAGE_LIMIT = 30
+NEVER_LIMIT = 30
+RESULT_ENCODER = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+
+ToolError = Literal[
+    "invalid_arguments",
+    "not_found",
+    "no_home_place",
+    "timed_out",
+    "result_too_large",
+    "unavailable",
+]
+
+
+class Arguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class OffsetQuery(Arguments):
+    offset: int = Field(
+        default=0,
+        strict=True,
+        ge=0,
+        le=2**63 - 1,
+        description="Skip this many rows. Start at zero, then pass next_offset from the last result.",
+    )
+
+
+class ClosetSearch(OffsetQuery):
+    words: str | None = Field(default=None, max_length=TEXT_LIMIT)
+    type: str | None = Field(default=None, min_length=1, max_length=50)
+    group: Literal[GROUPS] | None = Field(
+        default=None,
+        description="A closet section, such as layers, tops, bottoms, shoes or extras.",
+    )
+    season: Literal[SEASONS] | None = None
+    wash: Literal["clean", "in_wash"] | None = Field(
+        default=None,
+        description="Clean means a copy can be worn. In wash means at least one copy needs washing.",
+    )
+
+
+class WeatherQuery(Arguments):
+    place: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="Defaults to the person's saved home.",
+    )
+    start_date: date | None = Field(
+        default=None, description="First day in YYYY-MM-DD. Defaults to today."
+    )
+    days: int = Field(default=1, strict=True, ge=1, le=14)
+
+
+class RecentWears(OffsetQuery):
+    wear_id: UUID | None = None
+
+
+class DaySuggestions(Arguments):
+    day: date | None = None
+    suggestion_id: UUID | None = None
+
+
+class TripsQuery(Arguments):
+    trip_id: UUID | None = None
+
+
+ShortText = Annotated[str, StringConstraints(max_length=TEXT_LIMIT)]
+
+
+def untrusted(value: str | None) -> str | None:
+    return value.replace("\x00", "")[:TEXT_LIMIT] if value is not None else None
+
+
+class PieceText(BaseModel):
+    name: ShortText | None
+
+
+class ClosetText(PieceText):
+    brand: ShortText | None
+
+
+class Piece(BaseModel):
+    id: UUID
+    type: str
+    color: str | None
+    untrusted_text: PieceText | None
+
+
+class OutfitPiece(Piece):
+    archived: bool
+
+
+class ClosetPiece(Piece):
+    colors: list[str] | None
+    pattern: str | None
+    material: str | None
+    formality: str | None
+    seasons: list[str] | None
+    needs_wash: bool
+    in_wash: bool
+    indoor_only: bool
+    excluded: bool
+    untrusted_text: ClosetText | None
+
+
+class PagedResult(BaseModel):
+    rows_field: ClassVar[str]
+    offset: int = Field(exclude=True)
+    total: int
+    next_offset: int | None = None
+
+
+class TrimmedResult(BaseModel):
+    trimmable_fields: ClassVar[tuple[str, ...]]
+    left_out: int = 0
+
+
+class ClosetResult(PagedResult):
+    rows_field = "pieces"
+    pieces: list[ClosetPiece]
+
+
+class WeatherDay(BaseModel):
+    date: date
+    low_c: float
+    high_c: float
+
+
+class ClimateDay(WeatherDay):
+    source: Literal["climate"] = "climate"
+
+
+class ForecastDay(WeatherDay):
+    source: Literal["forecast"] = "forecast"
+    condition: str
+    precipitation_chance: int
+
+
+class WeatherResult(BaseModel):
+    days: list[Annotated[ClimateDay | ForecastDay, Field(discriminator="source")]]
+
+
+class Wear(BaseModel):
+    id: UUID
+    date: date
+    pieces: list[OutfitPiece]
+
+
+class WearsResult(PagedResult):
+    rows_field = "wears"
+    wears: list[Wear]
+
+
+class Suggestion(BaseModel):
+    id: UUID
+    is_plan: bool
+    pieces: list[OutfitPiece]
+
+
+class SuggestionsResult(TrimmedResult):
+    trimmable_fields = ("suggestions",)
+    date: date
+    suggestions: list[Suggestion]
+
+
+class TripText(BaseModel):
+    destination: ShortText
+
+
+class TripDay(BaseModel):
+    date: date
+    piece_ids: list[UUID]
+
+
+class TripSummary(BaseModel):
+    id: UUID
+    start_date: date
+    end_date: date
+    untrusted_text: TripText
+
+
+class UpcomingTrip(TripSummary):
+    days: list[TripDay]
+    pieces: list[OutfitPiece]
+
+    def summary(self) -> "LongTrip":
+        return LongTrip(
+            id=self.id,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            untrusted_text=self.untrusted_text,
+        )
+
+
+class LongTrip(TripSummary):
+    too_long_to_show: Literal[True] = True
+
+
+class TripsResult(BaseModel):
+    trips: list[UpcomingTrip]
+    left_out: int
+
+
+class ColorPreference(BaseModel):
+    color: str
+    scope: AvoidScope
+
+
+class PairingRule(BaseModel):
+    kind: Literal[WITH, NEVER]
+    piece: OutfitPiece
+    target_piece: OutfitPiece | None
+    target_type: str | None
+
+
+class NeverOutfit(BaseModel):
+    id: UUID
+    pieces: list[OutfitPiece]
+
+
+class RulesText(BaseModel):
+    standing_rules: list[ShortText]
+
+
+class RulesResult(TrimmedResult):
+    trimmable_fields = ("favorite_colors", "pairing_rules", "excluded_pieces", "never_outfits")
+    favorite_colors: list[ColorPreference]
+    avoided_colors: list[ColorPreference]
+    pairing_rules: list[PairingRule]
+    excluded_pieces: list[OutfitPiece]
+    never_outfits: list[NeverOutfit]
+    layering_preference: str
+    temperature_unit: str
+    temperature_sensitivity: str
+    cold_threshold: int
+    hot_threshold: int
+    avoid_repeat_days: int
+    prefer_underused_items: bool
+    variety_level: str
+    untrusted_text: RulesText
+
+
+class NotFound(Exception):
+    pass
+
+
+class NoHomePlace(Exception):
+    pass
+
+
+def piece(item: ClothingItem) -> OutfitPiece:
+    return OutfitPiece(
+        id=item.id,
+        type=item.type,
+        color=item.primary_color or next(iter(item.colors or []), None),
+        untrusted_text=PieceText(name=untrusted(item.name)),
+        archived=item.is_archived,
+    )
+
+
+class Lookups:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], user_id: UUID):
+        self.sessions = sessions
+        self.user_id = user_id
+
+    @asynccontextmanager
+    async def read(self) -> AsyncIterator[AsyncSession]:
+        async with self.sessions.begin() as db:
+            await db.execute(text("SET TRANSACTION READ ONLY"))
+            yield db
+
+    async def user(self, db: AsyncSession) -> User:
+        user = await db.get(User, self.user_id)
+        if user is None:
+            raise NotFound
+        return user
+
+    async def pieces(self, db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, OutfitPiece]:
+        if not ids:
+            return {}
+        return {
+            item.id: piece(item)
+            for item in await db.scalars(
+                select(ClothingItem).where(
+                    ClothingItem.user_id == self.user_id, ClothingItem.id.in_(ids), owned_item()
+                )
+            )
+        }
+
+    async def outfit_pieces(
+        self, db: AsyncSession, ids: Collection[UUID]
+    ) -> dict[UUID, list[OutfitPiece]]:
+        pieces = defaultdict(list)
+        if ids:
+            rows = await db.execute(
+                select(OutfitItem.outfit_id, ClothingItem)
+                .join(Outfit, Outfit.id == OutfitItem.outfit_id)
+                .join(ClothingItem, ClothingItem.id == OutfitItem.item_id)
+                .where(
+                    OutfitItem.outfit_id.in_(ids),
+                    Outfit.user_id == self.user_id,
+                    ClothingItem.user_id == self.user_id,
+                    owned_item(),
+                )
+                .order_by(OutfitItem.position)
+            )
+            for outfit_id, item in rows:
+                pieces[outfit_id].append(piece(item))
+        return pieces
+
+    async def search_closet(self, args: ClosetSearch) -> ClosetResult:
+        filters = ItemFilter(
+            search=args.words,
+            type=args.type,
+            group=args.group,
+            seasons=[args.season] if args.season else None,
+            needs_wash=False if args.wash == "clean" else None,
+            in_wash=args.wash == "in_wash",
+            status=ItemStatus.ready,
+        )
+        async with self.read() as db:
+            items, total = await ItemService(db).get_list(
+                self.user_id, filters, page_size=PAGE_LIMIT, include_notes=False, offset=args.offset
+            )
+            preferences = await PreferenceService(db).get_preferences(self.user_id)
+            excluded = set(preferences.excluded_item_ids or ()) if preferences else set()
+            return ClosetResult(
+                pieces=[
+                    ClosetPiece(
+                        id=item.id,
+                        type=item.type,
+                        color=item.primary_color or next(iter(item.colors or []), None),
+                        colors=list(
+                            dict.fromkeys(
+                                color
+                                for color in (item.primary_color, *(item.colors or []))
+                                if color
+                            )
+                        )
+                        or None,
+                        pattern=item.pattern or None,
+                        material=item.material or None,
+                        formality=item.formality or None,
+                        seasons=item.season or None,
+                        needs_wash=item.needs_wash,
+                        in_wash=item.needs_wash or item.clean_count < item.quantity,
+                        indoor_only=item.indoor_only,
+                        excluded=item.id in excluded,
+                        untrusted_text=ClosetText(
+                            name=untrusted(item.name or None),
+                            brand=untrusted(item.brand or None),
+                        )
+                        if item.name or item.brand
+                        else None,
+                    )
+                    for item in items
+                ],
+                total=total,
+                offset=args.offset,
+            )
+
+    async def weather(self, args: WeatherQuery) -> WeatherResult:
+        place = args.place
+        coordinates = None
+        async with self.read() as db:
+            user = await self.user(db)
+            start = args.start_date or get_user_today(user)
+            if place is None:
+                if user.location_lat is not None and user.location_lon is not None:
+                    coordinates = (float(user.location_lat), float(user.location_lon))
+                else:
+                    place = (user.location_name or "").strip()
+                    if not place:
+                        raise NoHomePlace
+            hours = await PreferenceService(db).active_hours(self.user_id)
+        try:
+            dates = [start + timedelta(days=offset) for offset in range(args.days)]
+        except OverflowError as error:
+            raise InvalidArguments from error
+        trip_weather = TripWeather()
+        if coordinates is not None:
+            days = await trip_weather.for_coordinates(*coordinates, dates, active_hours=hours)
+        else:
+            days = await trip_weather.for_dates(place, dates, active_hours=hours)
+        result: list[ClimateDay | ForecastDay] = []
+        for day, (weather, source) in zip(dates, days, strict=True):
+            if source == "climate":
+                result.append(
+                    ClimateDay(date=day, low_c=weather.window_min, high_c=weather.window_max)
+                )
+            else:
+                result.append(
+                    ForecastDay(
+                        date=day,
+                        low_c=weather.window_min,
+                        high_c=weather.window_max,
+                        condition=weather.condition,
+                        precipitation_chance=weather.precipitation_chance,
+                    )
+                )
+        return WeatherResult(days=result)
+
+    async def recent_wears(self, args: RecentWears) -> WearsResult:
+        offset = 0 if args.wear_id else args.offset
+        async with self.read() as db:
+            user = await self.user(db)
+            entries, total = await WearListService(db).get_page(
+                self.user_id,
+                date_from=None,
+                date_to=get_user_today(user),
+                before=None,
+                timezone=user.timezone,
+                page=1,
+                page_size=PAGE_LIMIT,
+                wear_id=args.wear_id,
+                include_details=False,
+                offset=offset,
+            )
+            if args.wear_id and not entries:
+                raise NotFound
+            pieces = await self.pieces(
+                db, {worn.item.id for entry in entries for worn in entry.pieces}
+            )
+            return WearsResult(
+                wears=[
+                    Wear(
+                        id=entry.wear.id,
+                        date=entry.wear.local_date,
+                        pieces=[
+                            pieces[worn.item.id] for worn in entry.pieces if worn.item.id in pieces
+                        ],
+                    )
+                    for entry in entries
+                ],
+                total=total,
+                offset=offset,
+            )
+
+    async def suggestions_for_day(self, args: DaySuggestions) -> SuggestionsResult:
+        async with self.read() as db:
+            user = await self.user(db)
+            day = args.day or get_user_today(user)
+            suggestions = await SuggestionService(db).listed_for_day(user, day)
+            if args.suggestion_id:
+                suggestions = [row for row in suggestions if row.id == args.suggestion_id]
+                if not suggestions:
+                    raise NotFound
+            ids = {
+                row.id: [
+                    UUID(item["item_id"])
+                    for item in sorted(row.proposed_items, key=lambda item: item["position"])
+                ]
+                for row in suggestions
+            }
+            pieces = await self.pieces(
+                db, {item_id for values in ids.values() for item_id in values}
+            )
+            return SuggestionsResult(
+                date=day,
+                suggestions=[
+                    Suggestion(
+                        id=row.id,
+                        is_plan=row.is_plan,
+                        pieces=[pieces[item_id] for item_id in ids[row.id] if item_id in pieces],
+                    )
+                    for row in suggestions
+                ],
+            )
+
+    async def trips(self, args: TripsQuery) -> TripsResult:
+        async with self.read() as db:
+            today = get_user_today(await self.user(db))
+            trips, total = await TripService(db).upcoming(self.user_id, today, trip_id=args.trip_id)
+            if args.trip_id and not trips:
+                raise NotFound
+            pieces = await self.outfit_pieces(
+                db,
+                {outfit_id for trip in trips for outfit_id in trip_day_ids(trip.days, "outfit_id")},
+            )
+            planned = []
+            for trip in trips:
+                days = []
+                trip_pieces = {}
+                for day in trip.days:
+                    day_pieces = [
+                        item
+                        for outfit_id in trip_day_ids([day], "outfit_id")
+                        for item in pieces.get(outfit_id, [])
+                    ]
+                    days.append(
+                        TripDay(date=day["date"], piece_ids=[item.id for item in day_pieces])
+                    )
+                    trip_pieces.update((item.id, item) for item in day_pieces)
+                planned.append(
+                    UpcomingTrip(
+                        id=trip.id,
+                        start_date=trip.start_date,
+                        end_date=trip.end_date,
+                        untrusted_text=TripText(destination=untrusted(trip.destination)),
+                        days=days,
+                        pieces=list(trip_pieces.values()),
+                    )
+                )
+            return TripsResult(trips=planned, left_out=total - len(trips))
+
+    async def my_rules(self, args: Arguments) -> RulesResult:
+        async with self.read() as db:
+            preferences = await PreferenceService(db).get_preferences(self.user_id)
+            if preferences is None:
+                preferences = PreferenceService.default_preferences(self.user_id)
+            rules = await rules_in_force(db, self.user_id)
+            excluded = preferences.excluded_item_ids or []
+            pieces = await self.pieces(
+                db,
+                {
+                    *excluded,
+                    *(rule.asked_by for rule in rules),
+                    *(rule.target_id for rule in rules if rule.target_id is not None),
+                },
+            )
+            never_rows = (
+                await db.execute(
+                    select(Outfit.id, func.count().over())
+                    .where(
+                        Outfit.user_id == self.user_id, Outfit.never_at.is_not(None), owned_outfit()
+                    )
+                    .order_by(Outfit.never_at.desc(), Outfit.id)
+                    .limit(NEVER_LIMIT)
+                )
+            ).all()
+            never_ids = [outfit_id for outfit_id, _total in never_rows]
+            never_total = never_rows[0][1] if never_rows else 0
+            never_pieces = await self.outfit_pieces(db, never_ids)
+            return RulesResult(
+                left_out=never_total - len(never_ids),
+                favorite_colors=[
+                    ColorPreference(color=color, scope="everywhere")
+                    for color in preferences.color_favorites or []
+                ],
+                avoided_colors=[
+                    ColorPreference(color=color, scope=scope)
+                    for color, scope in avoid_scopes(preferences).items()
+                ],
+                pairing_rules=[
+                    PairingRule(
+                        kind=rule.kind,
+                        piece=pieces[rule.asked_by],
+                        target_piece=pieces.get(rule.target_id)
+                        if rule.target_id is not None
+                        else None,
+                        target_type=rule.target_type if rule.target_id is None else None,
+                    )
+                    for rule in rules
+                    if rule.asked_by in pieces
+                    and (rule.target_id is None or rule.target_id in pieces)
+                ],
+                excluded_pieces=[pieces[item_id] for item_id in excluded if item_id in pieces],
+                never_outfits=[
+                    NeverOutfit(id=outfit_id, pieces=never_pieces.get(outfit_id, []))
+                    for outfit_id in never_ids
+                ],
+                layering_preference=preferences.layering_preference,
+                temperature_unit=preferences.temperature_unit,
+                temperature_sensitivity=preferences.temperature_sensitivity,
+                cold_threshold=preferences.cold_threshold,
+                hot_threshold=preferences.hot_threshold,
+                avoid_repeat_days=preferences.avoid_repeat_days,
+                prefer_underused_items=preferences.prefer_underused_items,
+                variety_level=preferences.variety_level,
+                untrusted_text=RulesText(
+                    standing_rules=[untrusted(rule) for rule in preferences.standing_rules or []]
+                ),
+            )
+
+
+class InvalidArguments(Exception):
+    pass
+
+
+Args = TypeVar("Args", bound=Arguments)
+
+
+def failure(code: ToolError) -> dict:
+    return {"error": code}
+
+
+def encoded_size(value: object) -> int:
+    return len(RESULT_ENCODER.encode(value).encode())
+
+
+def fit_result(result: BaseModel) -> dict:
+    data = result.model_dump(mode="json", exclude_none=True)
+    payload = {"data": data}
+    if isinstance(result, PagedResult):
+        rows = data[result.rows_field]
+        if rows and result.offset + len(rows) < result.total:
+            data["next_offset"] = result.offset + len(rows)
+        while len(rows) > 1 and encoded_size(payload) > MAX_RESULT_BYTES:
+            rows.pop()
+            data["next_offset"] = result.offset + len(rows)
+    elif isinstance(result, TrimmedResult):
+        trim_lists(payload, result.trimmable_fields)
+    elif isinstance(result, TripsResult) and encoded_size(payload) > MAX_RESULT_BYTES:
+        full_trips = data["trips"]
+        summaries = [trip.summary().model_dump(mode="json") for trip in result.trips]
+        data["trips"] = summaries
+        for index, full_trip in enumerate(full_trips):
+            summary = summaries[index]
+            summaries[index] = full_trip
+            if encoded_size(payload) > MAX_RESULT_BYTES:
+                summaries[index] = summary
+    return payload if encoded_size(payload) <= MAX_RESULT_BYTES else failure("result_too_large")
+
+
+def trim_lists(payload: dict, fields: tuple[str, ...]) -> None:
+    size = encoded_size(payload)
+    if size <= MAX_RESULT_BYTES:
+        return
+    data = payload["data"]
+    rows_by_field = {field: [encoded_size(row) for row in data[field]] for field in fields}
+    separator_size = len(RESULT_ENCODER.item_separator.encode())
+    list_sizes = {
+        field: sum(row_sizes) + separator_size * max(0, len(row_sizes) - 1)
+        for field, row_sizes in rows_by_field.items()
+    }
+    while size > MAX_RESULT_BYTES:
+        field = max(list_sizes, key=list_sizes.__getitem__)
+        row_sizes = rows_by_field[field]
+        if not row_sizes:
+            break
+        removed_size = row_sizes.pop() + (separator_size if row_sizes else 0)
+        list_sizes[field] -= removed_size
+        data[field].pop()
+        before = data["left_out"]
+        data["left_out"] += 1
+        size += len(str(data["left_out"])) - len(str(before)) - removed_size
+
+
+@dataclass(frozen=True)
+class Tool(Generic[Args]):
+    name: str
+    description: str
+    arguments: type[Args]
+    function: Callable[[Lookups, Args], Awaitable[BaseModel]]
+
+    def bind(self, lookups: Lookups) -> BoundTool:
+        async def run(arguments: dict) -> dict:
+            try:
+                args = self.arguments.model_validate(arguments)
+            except ValidationError:
+                return failure("invalid_arguments")
+            try:
+                async with asyncio.timeout(TOOL_TIMEOUT):
+                    return fit_result(await self.function(lookups, args))
+            except (NotFound, DestinationNotFound):
+                return failure("not_found")
+            except NoHomePlace:
+                return failure("no_home_place")
+            except InvalidArguments:
+                return failure("invalid_arguments")
+            except TimeoutError:
+                return failure("timed_out")
+            except Exception:
+                logger.warning("Chat lookup failed: %s", self.name)
+                return failure("unavailable")
+
+        return BoundTool(self.description, self.arguments, run)
+
+
+REGISTRY = (
+    Tool(
+        "search_closet",
+        "Find owned clothes by words like blue, or filter by type, closet group, season or wash status. "
+        "To see more, pass next_offset as offset.",
+        ClosetSearch,
+        Lookups.search_closet,
+    ),
+    Tool(
+        "weather",
+        "Check weather for the hours the person is out. Without a place, use home. "
+        "The start date defaults to today. Distant days use whole-day climate average lows and highs.",
+        WeatherQuery,
+        Lookups.weather,
+    ),
+    Tool(
+        "recent_wears",
+        "See what the person wore recently, newest first, to check repeats or find a previous outfit. "
+        "To see more, pass next_offset as offset.",
+        RecentWears,
+        Lookups.recent_wears,
+    ),
+    Tool(
+        "suggestions_for_day",
+        "See open outfit suggestions and the person's plan for a day. Omit the day for today.",
+        DaySuggestions,
+        Lookups.suggestions_for_day,
+    ),
+    Tool(
+        "trips",
+        "Check upcoming or ongoing travel and the clothes planned for each day before giving trip or packing advice.",
+        TripsQuery,
+        Lookups.trips,
+    ),
+    Tool(
+        "my_rules",
+        "Read clothing rules and preferences before choosing an outfit. "
+        "Includes color scopes, pairings, exclusions, Never outfits, layering, temperature and repeats.",
+        Arguments,
+        Lookups.my_rules,
+    ),
+)
+
+
+def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID) -> Tools:
+    lookups = Lookups(sessions, user_id)
+    return {tool.name: tool.bind(lookups) for tool in REGISTRY}
