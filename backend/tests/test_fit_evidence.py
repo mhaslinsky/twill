@@ -260,7 +260,7 @@ async def test_matching_precedence(brand, notes, required, expected):
         (["sweater", "pants", "shoes"], False),
         (["sweater", "shirt", "pants", "shoes"], True),
         (["sweater", "polo", "pants", "shoes"], False),
-        (["sweater", "tank-top", "pants", "shoes"], False),
+        (["sweater", "tank-top", "pants", "shoes"], True),
         (["overshirt", "t-shirt", "pants", "shoes"], True),
         (["overshirt", "shirt", "pants", "shoes"], False),
         (["overshirt", "dress", "shoes"], False),

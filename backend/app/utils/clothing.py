@@ -1,9 +1,10 @@
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
 from app.utils.garment_vocabulary import (
+    BASE_FALLBACK_LAST_TYPES,
     BASE_UNDER_LAYER_TYPES,
     CAN_BE_MID_LAYER_TYPES,
     ITEM_ROLE,
@@ -102,6 +103,12 @@ def _item_role(item_id: UUID, item_type_map: dict[UUID, str]) -> str | None:
     return ITEM_ROLE.get(item_type_map.get(item_id, ""))
 
 
+def rank_layer_bases(item_ids: Sequence[UUID], item_type_map: Mapping[UUID, str]) -> list[UUID]:
+    return sorted(
+        item_ids, key=lambda item_id: item_type_map.get(item_id) in BASE_FALLBACK_LAST_TYPES
+    )
+
+
 def prefer_ranked_layers(
     item_ids: list[UUID],
     ranked_ids: list[UUID],
@@ -155,7 +162,8 @@ class _LayerRepair:
         )
 
     def best_base(self, thin: bool = False) -> UUID | None:
-        return next((item_id for item_id in self.ranked_ids if self.is_base(item_id, thin)), None)
+        ranked = rank_layer_bases(self.ranked_ids, self.item_type_map)
+        return next((item_id for item_id in ranked if self.is_base(item_id, thin)), None)
 
     def can_add_base(self) -> bool:
         pinned_upper = [
