@@ -187,7 +187,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
 
   return <Dialog open={open} onOpenChange={onOpenChange} modal={mobile}>
     <DialogContent
-      className="left-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:left-auto sm:right-0 sm:w-[28rem] [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"
+      className="left-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:left-auto sm:right-0 sm:w-[28rem] [&>button]:top-[max(1rem,env(safe-area-inset-top))] [&>button]:flex [&>button]:h-11 [&>button]:w-11 [&>button]:items-center [&>button]:justify-center"
       style={mobile && viewport ? { top: viewport.top, height: viewport.height } : undefined}
       onInteractOutside={(event) => { if (!mobile) event.preventDefault(); }}
       aria-describedby={undefined}
