@@ -1776,14 +1776,18 @@ async def log_outfit_worn(
     )
     outfit = require_wear(result)
     await db.commit()
-    if not isinstance(result, AlreadyThis):
-        await _run_learning_safely(db, outfit.id, current_user.id)
-    await clear_suggestions(current_user.id, outfit.occasion)
+    await after_wore(db, current_user, outfit, isinstance(result, AlreadyThis))
     full = await StudioService(db).get_full_outfit(outfit.id)
     return WearOutfitResponse(
         **(await wear_response(db, full, result.wear_id, current_user.id)).model_dump(),
         already_logged=isinstance(result, AlreadyThis),
     )
+
+
+async def after_wore(db: AsyncSession, user: User, outfit: Outfit, already_logged: bool) -> None:
+    if not already_logged:
+        await _run_learning_safely(db, outfit.id, user.id)
+    await clear_suggestions(user.id, outfit.occasion)
 
 
 class UndoWearRequest(BaseModel):

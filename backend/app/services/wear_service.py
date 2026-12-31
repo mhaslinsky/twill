@@ -45,6 +45,10 @@ class DayLogged:
     existing_ids: list[UUID]
 
 
+async def wear_was_undone(db: AsyncSession, wear_id: UUID) -> bool:
+    return await db.get(OutfitWear, wear_id) is None
+
+
 def map_wear_error(
     error: DayLogged | HTTPException | ItemOwnershipError | LookupError | FutureWearDateError,
     *,
@@ -397,6 +401,7 @@ class WearService:
         source_suggestion_id: UUID | None = None,
         baseline_item_ids: list[UUID] | None = None,
         occasion: str | None = None,
+        allow_owned: bool = False,
     ) -> Created | AlreadyThis | DayLogged:
         """Return Created, unchanged AlreadyThis, or DayLogged; the caller commits.
 
@@ -420,7 +425,20 @@ class WearService:
         result = await self._logged_day(user.id, worn_on, keyed, effective_ids)
         if result is not None:
             return result
-        await self._validate(user, source, effective_ids, outfit_status=outfit_status)
+        if allow_owned:
+            owned_ids = set(
+                await self.db.scalars(
+                    select(ClothingItem.id).where(
+                        ClothingItem.id.in_(effective_ids),
+                        ClothingItem.user_id == user.id,
+                        owned_item(),
+                    )
+                )
+            )
+            if owned_ids != set(effective_ids):
+                raise ItemOwnershipError("Items are unavailable")
+        else:
+            await self._validate(user, source, effective_ids, outfit_status=outfit_status)
         if keyed is None:
             keyed = await self._keyed_for(user.id, source, effective_ids, worn_key)
         await clear_try_mark(self.db, keyed)

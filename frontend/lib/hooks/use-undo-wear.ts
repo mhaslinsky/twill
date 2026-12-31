@@ -18,12 +18,11 @@ function washedItems(error: unknown): WashedItem[] | null {
 
 const UNDO_WEAR = ['undo-wear'];
 
-/** Whether this wear is being undone, or has been: true before the wears are read again. */
-export function useWearUndone(wearId: string) {
+export function useWearUndone(wearId: string, include: 'pending-and-complete' | 'complete' = 'pending-and-complete') {
   const undos = useMutationState({
     filters: { mutationKey: UNDO_WEAR },
     select: ({ state: { status, variables, data } }) => (variables as { wearId: string } | undefined)?.wearId === wearId
-      && (status === 'pending' || (status === 'success' && !('washedItems' in (data as object)))),
+      && ((include === 'pending-and-complete' && status === 'pending') || (status === 'success' && !('washedItems' in (data as object)))),
   });
   return undos.includes(true);
 }

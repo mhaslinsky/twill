@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlanPage from '@/app/dashboard/plan/page'
 import { ChatOutfitCard } from '@/components/chat-outfit-card'
+import { ChatLogCard } from '@/components/chat-log-card'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { useBulkDeleteItems, useDeleteItem } from '@/lib/hooks/use-items'
@@ -20,6 +21,7 @@ const state = vi.hoisted(() => ({
   perDay: undefined as number | undefined,
   profile: null as Promise<void> | null,
   preferences: null as Promise<void> | null,
+  cardResult: null as Record<string, unknown> | null,
   // Keeps the next read of a day waiting, with the rows of when it was asked.
   hold: null as Promise<void> | null,
   get: vi.fn(),
@@ -60,6 +62,7 @@ vi.mock('@/lib/api', async (original) => {
     api: {
       get: async (path: string, options: { params: Record<string, string> }) => {
         state.get(path, options?.params)
+        if (path.startsWith('/chats/cards/') && path.endsWith('/result')) return state.cardResult
         if (path === '/users/me') {
           await state.profile
           return { timezone: 'America/New_York' }
@@ -174,6 +177,7 @@ beforeEach(() => {
   state.deleted = false
   state.profile = null
   state.preferences = null
+  state.cardResult = null
   state.hold = null
   state.get.mockReset()
   state.toast.mockReset()
@@ -182,6 +186,55 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   sessionMock.status = 'unauthenticated'
+})
+
+it('keeps the washed question open during undo and does not undo an earlier wear', async () => {
+  const pending = later()
+  state.cardResult = { kind: 'wear', outfit_id: 'outfit', wear_id: 'wear', day: TOMORROW, undone: false, already_logged: false }
+  state.post.mockImplementationOnce(async () => {
+    await pending.wait
+    throw new ApiError('Washed', 409, { detail: { error_code: 'WASH_SINCE_WEAR', items: [{ id: 'card-shirt', name: 'card shirt', washed_at: TOMORROW }] } })
+  })
+  state.post.mockImplementationOnce(async () => {
+    state.cardResult = { ...state.cardResult, undone: true }
+    return { learning_stale: false }
+  })
+  const card = { version: 1 as const, kind: 'wear' as const, day: TOMORROW, piece_ids: ['card-shirt'] }
+  const client = createQueryClient()
+  const view = render(<QueryClientProvider client={client}><ChatLogCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  const undo = await screen.findByRole('button', { name: /undoWearOn/ })
+  fireEvent.click(undo)
+  await waitFor(() => expect(client.isMutating()).toBe(1))
+  view.rerender(<QueryClientProvider client={client}><ChatLogCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await act(async () => pending.open())
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(screen.getByRole('dialog')).toHaveTextContent('card shirt')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'confirm' }))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(await screen.findByText('wearUndone')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /undoWearOn/ })).not.toBeInTheDocument()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  view.unmount()
+  client.getMutationCache().clear()
+  const reopened = render(<QueryClientProvider client={client}><ChatLogCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  expect(screen.getByText('wearUndone')).toBeInTheDocument()
+  reopened.unmount()
+  state.cardResult = { kind: 'wear', outfit_id: 'outfit', wear_id: 'earlier', day: TOMORROW, undone: false, already_logged: true }
+  render(<QueryClientProvider client={createQueryClient()}><ChatLogCard id={43} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await screen.findByRole('link', { name: 'wearLogged' })
+  expect(screen.queryByRole('button', { name: /undoWearOn/ })).not.toBeInTheDocument()
+})
+
+it('does not offer to log a card with a deleted piece', async () => {
+  state.deleted = true
+  state.cardResult = { result: null, day_logged: false }
+  const card = { version: 1 as const, kind: 'wash' as const, piece_ids: ['card-shirt'] }
+  const client = createQueryClient()
+  render(<QueryClientProvider client={client}><ChatLogCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith('/items/card-shirt', undefined))
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.getByText('pieceGone')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'logWash' })).toBeDisabled()
 })
 
 it('keeps a chat card planned after reopening and enables it when the plan changes', async () => {

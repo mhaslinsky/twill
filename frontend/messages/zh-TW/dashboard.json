@@ -1,5 +1,17 @@
 {
   "chat": {
+    "outfitCannotBeWorn": "無法穿著這套搭配。",
+    "wearDateInFuture": "穿著日期不能是未來。",
+    "couldNotLogPieces": "無法記錄：{pieces}",
+    "offerWear": "記錄這次穿著？",
+    "offerWash": "記錄這次洗滌？",
+    "logWear": "記錄穿著",
+    "logWash": "記錄洗滌",
+    "wearLogged": "已穿。查看日期",
+    "washLogged": "已洗。查看洗衣",
+    "wearUndone": "已撤銷穿著記錄。",
+    "dayAlreadyLogged": "這一天已有穿著記錄。",
+    "nothingToWash": "沒有需要洗滌的衣物：{pieces}",
     "planFor": "計劃在{day}穿",
     "planned": "已計劃。查看當天",
     "replacesPlan": "這會取代當天的計劃。",
