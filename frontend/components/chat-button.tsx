@@ -72,7 +72,7 @@ export function ChatButton({ onOpen }: { onOpen: () => void }) {
         <button
           type="button"
           aria-label={translate('open')}
-          className="flex h-14 w-14 touch-none items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="flex h-14 w-14 touch-none items-center justify-center rounded-full bg-highlight text-highlight-foreground shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             suppressClick.current = false;
