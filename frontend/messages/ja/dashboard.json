@@ -29,7 +29,13 @@
       "timed_out": "回答に時間がかかりすぎました。",
       "person_wait_expired": "返信の待機時間が長すぎました。",
       "connection_failed": "チャットサービスに接続できません。",
-      "limit_exceeded": "回答が制限を超えました。"
+      "limit_exceeded": "回答が制限を超えました。",
+      "key_refused": "キーが拒否されました。",
+      "quota_reached": "サービスの利用枠に達しました。",
+      "model_unavailable": "モデルを利用できません。",
+      "service_down": "サービスを利用できません。",
+      "bad_reply": "サービスから無効な応答がありました。",
+      "unknown": "回答に失敗しました。"
     }
   },
   "layout": {

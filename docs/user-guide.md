@@ -620,7 +620,7 @@ On a phone, chat fills the screen. On a computer, it opens beside the page. Writ
 
 While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
-Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat.
+Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat. If the key is refused or the model is unavailable, check the connection in Settings.
 
 ### Chats through the API
 

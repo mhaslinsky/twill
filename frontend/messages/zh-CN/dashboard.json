@@ -29,7 +29,13 @@
       "timed_out": "回答耗时过长。",
       "person_wait_expired": "等待回复的时间过长。",
       "connection_failed": "无法连接聊天服务。",
-      "limit_exceeded": "回答超过了限制。"
+      "limit_exceeded": "回答超过了限制。",
+      "key_refused": "密钥被拒绝。",
+      "quota_reached": "服务额度已用完。",
+      "model_unavailable": "模型不可用。",
+      "service_down": "服务不可用。",
+      "bad_reply": "服务返回了无效回复。",
+      "unknown": "回答失败。"
     }
   },
   "layout": {

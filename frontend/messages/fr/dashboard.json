@@ -29,7 +29,13 @@
       "timed_out": "La réponse a pris trop de temps.",
       "person_wait_expired": "La réponse a attendu trop longtemps.",
       "connection_failed": "Impossible de joindre le service de chat.",
-      "limit_exceeded": "La réponse a dépassé sa limite."
+      "limit_exceeded": "La réponse a dépassé sa limite.",
+      "key_refused": "La clé a été refusée.",
+      "quota_reached": "Le quota du service est atteint.",
+      "model_unavailable": "Le modèle est indisponible.",
+      "service_down": "Le service est indisponible.",
+      "bad_reply": "Le service a envoyé une réponse invalide.",
+      "unknown": "La réponse a échoué."
     }
   },
   "layout": {

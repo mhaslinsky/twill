@@ -29,7 +29,13 @@
       "timed_out": "Die Antwort hat zu lange gedauert.",
       "person_wait_expired": "Die Antwort hat zu lange gewartet.",
       "connection_failed": "Der Chatdienst ist nicht erreichbar.",
-      "limit_exceeded": "Die Antwort hat das Limit überschritten."
+      "limit_exceeded": "Die Antwort hat das Limit überschritten.",
+      "key_refused": "Der Schlüssel wurde abgelehnt.",
+      "quota_reached": "Das Kontingent des Dienstes ist aufgebraucht.",
+      "model_unavailable": "Das Modell ist nicht verfügbar.",
+      "service_down": "Der Dienst ist nicht verfügbar.",
+      "bad_reply": "Der Dienst hat eine ungültige Antwort gesendet.",
+      "unknown": "Die Antwort ist fehlgeschlagen."
     }
   },
   "layout": {

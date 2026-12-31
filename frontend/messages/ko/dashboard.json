@@ -29,7 +29,13 @@
       "timed_out": "답변에 시간이 너무 오래 걸렸습니다.",
       "person_wait_expired": "답변을 너무 오래 기다렸습니다.",
       "connection_failed": "채팅 서비스에 연결할 수 없습니다.",
-      "limit_exceeded": "답변이 제한을 초과했습니다."
+      "limit_exceeded": "답변이 제한을 초과했습니다.",
+      "key_refused": "키가 거부되었습니다.",
+      "quota_reached": "서비스 사용량 한도에 도달했습니다.",
+      "model_unavailable": "모델을 사용할 수 없습니다.",
+      "service_down": "서비스를 사용할 수 없습니다.",
+      "bad_reply": "서비스에서 잘못된 응답을 보냈습니다.",
+      "unknown": "답변에 실패했습니다."
     }
   },
   "layout": {

@@ -29,7 +29,13 @@
       "timed_out": "La risposta ha richiesto troppo tempo.",
       "person_wait_expired": "La risposta ha atteso troppo a lungo.",
       "connection_failed": "Impossibile contattare il servizio chat.",
-      "limit_exceeded": "La risposta ha superato il limite."
+      "limit_exceeded": "La risposta ha superato il limite.",
+      "key_refused": "La chiave è stata rifiutata.",
+      "quota_reached": "La quota del servizio è esaurita.",
+      "model_unavailable": "Il modello non è disponibile.",
+      "service_down": "Il servizio non è disponibile.",
+      "bad_reply": "Il servizio ha inviato una risposta non valida.",
+      "unknown": "La risposta non è riuscita."
     }
   },
   "layout": {

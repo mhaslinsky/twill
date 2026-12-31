@@ -45,8 +45,14 @@ beforeEach(() => {
       events: [
         { id: 5, turn_id: 'old-turn', kind: 'user_message', payload: { text: 'Old connection' } },
         { id: 6, turn_id: 'old-turn', kind: 'error', payload: { code: 'not_configured' } },
+        { id: 7, turn_id: 'key-turn', kind: 'user_message', payload: { text: 'Key question' } },
+        { id: 8, turn_id: 'key-turn', kind: 'error', payload: { code: 'key_refused' } },
+        { id: 9, turn_id: 'model-turn', kind: 'user_message', payload: { text: 'Model question' } },
+        { id: 10, turn_id: 'model-turn', kind: 'error', payload: { code: 'model_unavailable' } },
+        { id: 11, turn_id: 'unknown-turn', kind: 'user_message', payload: { text: 'Unknown question' } },
+        { id: 12, turn_id: 'unknown-turn', kind: 'error', payload: { code: 'future_error_code' } },
       ],
-      next_after: 6,
+      next_after: 12,
       has_more: false,
     } as never;
     if (path.endsWith('/events')) return (options?.params?.after === '0' ? firstPage : lastPage) as never;
@@ -74,8 +80,14 @@ it('joins paged answer pieces once and restores them when reopening the chat', a
   expect(screen.getAllByText('Scripted reply')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'history' }));
   fireEvent.click(screen.getByRole('button', { name: /Old connection/ }));
-  await screen.findByRole('alert');
-  expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/dashboard/settings/account');
+  await screen.findByText('Unknown question');
+  const links = screen.getAllByRole('link', { name: 'settings' });
+  expect(links).toHaveLength(3);
+  for (const link of links) expect(link).toHaveAttribute('href', '/dashboard/settings/account');
+  const alerts = screen.getAllByRole('alert');
+  expect(alerts).toHaveLength(4);
+  expect(alerts[3]).not.toBeEmptyDOMElement();
+  expect(alerts[3]).not.toHaveTextContent('future_error_code');
   expect(screen.getAllByRole('button', { name: 'new' })).toHaveLength(2);
 });
 
@@ -110,9 +122,11 @@ it('reuses the message ID when a dropped connection is retried', async () => {
 
 it('returns a refused message to the field so it can be sent again', async () => {
   let messages = 0;
+  let connectionRemoved = false;
   let refuse: (error: ApiError) => void = () => {};
   const firstSend = new Promise<never>((_resolve, reject) => { refuse = reject; });
   const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
+    if (path === '/chats' && connectionRemoved) throw new ApiError('not_configured', 409, { detail: 'not_configured' });
     if (path.endsWith('/messages') && ++messages === 1) return firstSend;
     return {} as never;
   });
@@ -133,6 +147,15 @@ it('returns a refused message to the field so it can be sent again', async () =>
   const paths = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([path]) => path);
   expect(paths[1]).toBe(paths[0]);
   await waitFor(() => expect(input).toHaveValue(''));
+  fireEvent.click(screen.getByRole('button', { name: 'new' }));
+  connectionRemoved = true;
+  fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Another message' } });
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'message' })).toHaveValue('Another message'));
+  expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/dashboard/settings/account');
+  expect(screen.getByRole('textbox', { name: 'message' })).toHaveValue('Another message');
+  expect(screen.getByRole('textbox', { name: 'message' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'send' })).toBeDisabled();
 });
 
 it('shows stopped and interrupted earlier turns and retries the interrupted message', async () => {

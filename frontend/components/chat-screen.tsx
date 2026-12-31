@@ -9,11 +9,15 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 
 type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted';
-type ErrorCode = 'not_configured' | 'timed_out' | 'person_wait_expired' | 'connection_failed' | 'limit_exceeded';
+const ERROR_CODES = [
+  'not_configured', 'timed_out', 'person_wait_expired', 'connection_failed', 'limit_exceeded',
+  'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply',
+] as const;
+type ErrorCode = typeof ERROR_CODES[number] | 'unknown';
 type Event = { id: number; turn_id: string } & (
   | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string } }
   | { kind: 'tool_call'; payload: { name: string; call_id: string } }
-  | { kind: 'error'; payload: { code: ErrorCode } }
+  | { kind: 'error'; payload: { code: string } }
   | { kind: 'turn_done'; payload: { status: Status } }
   | { kind: 'card'; payload: { card: Record<string, unknown> } }
 );
@@ -56,6 +60,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [deleting, setDeleting] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const currentChat = useRef<string | null>(null);
+  const connectionRevision = useRef(0);
   const createdChats = useRef(new Set<string>());
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -85,11 +90,12 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   }, []);
 
   async function loadLists() {
+    const revision = connectionRevision.current;
     try {
       const [saved, earlier] = await Promise.all([
         api.get<Connection[]>('/users/me/chat-connections'), api.get<Chat[]>('/chats'),
       ]);
-      setConnections(saved);
+      if (revision === connectionRevision.current) setConnections(saved);
       setChats(earlier);
       setError(false);
     } catch { setError(true); }
@@ -211,7 +217,13 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           setDraft(pending.text);
           setPending(null);
           setError(false);
-          setSendError(failure instanceof ApiError && failure.status === 429 && sendingMessage ? 'dailyLimit' : 'sendLater');
+          if (!sendingMessage && failure instanceof ApiError && failure.status === 409 && failure.message === 'not_configured') {
+            connectionRevision.current += 1;
+            setConnections((previous) => previous?.filter((connection) => connection.kind !== 'own_key') ?? previous);
+            setSendError(null);
+          } else {
+            setSendError(failure instanceof ApiError && failure.status === 429 && sendingMessage ? 'dailyLimit' : 'sendLater');
+          }
         }
       }
     };
@@ -241,7 +253,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       if (event.kind === 'text') turn.answer += event.payload.text;
       if (event.kind === 'question') turn.question += event.payload.text;
       if (event.kind === 'tool_call' && turn.tools.at(-1) !== event.payload.name) turn.tools.push(event.payload.name);
-      if (event.kind === 'error') turn.error = event.payload.code;
+      if (event.kind === 'error') turn.error = ERROR_CODES.find((code) => code === event.payload.code) ?? 'unknown';
       if (event.kind === 'turn_done' && (event.payload.status === 'stopped' || event.payload.status === 'interrupted')) turn.outcome = event.payload.status;
     }
     return result;
@@ -310,13 +322,11 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
+            {(turn.error === 'not_configured' || turn.error === 'key_refused' || turn.error === 'model_unavailable') && <p>{translate.rich('configure', {
+              settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
+            })}</p>}
             {turn.error === 'not_configured' ? (
-              <>
-                <p>{translate.rich('configure', {
-                  settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
-                })}</p>
-                <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
-              </>
+              <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
             ) : (
               <Button variant="link" disabled={!configured || !!active || !!pending} onClick={() => send(turn.user)}>{common('tryAgain')}</Button>
             )}
@@ -344,13 +354,14 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       {error && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
       {sendError && <p role="alert" className="px-4 text-sm text-danger">{translate(sendError)}</p>}
       {error && !connections && <Button variant="link" onClick={() => void loadLists()}>{common('tryAgain')}</Button>}
-      {connections && !configured ? (
+      {connections && !configured && (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {translate.rich('configure', {
             settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
           })}
         </p>
-      ) : <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
+      )}
+      {(!connections || configured || draft !== '') && <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
         <Textarea
           ref={inputRef}
           rows={1}
@@ -376,7 +387,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             try { await api.post(`/chats/${chatId}/turns/${latest.id}/stop`); }
             catch { setError(true); }
           }}>{translate('stop')}</Button>
-        ) : <Button type="submit" disabled={!connections || !!pending || !draft.trim()}>{translate('send')}</Button>}
+        ) : <Button type="submit" disabled={!configured || !!pending || !draft.trim()}>{translate('send')}</Button>}
       </form>}
     </DialogContent>
   </Dialog>;
