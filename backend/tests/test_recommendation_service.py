@@ -869,6 +869,7 @@ class TestOvershirtNeedsATopUnderIt:
                 single_outfit=single_outfit,
                 include_items=[items[index - 1].id for index in pinned] or None,
             )
+        self.generated = outfits
         return items, [{oi.item_id for oi in o.items} for o in outfits]
 
     @pytest.mark.parametrize(
@@ -1003,7 +1004,7 @@ class TestOvershirtNeedsATopUnderIt:
 
     @pytest.mark.parametrize(
         ("base", "pinned"),
-        [("polo", False), ("tank-top", False), ("blouse", False), ("polo", True)],
+        [("polo", False), ("polo", True)],
     )
     async def test_sweater_replaces_only_unpinned_non_qualifying_base_top(
         self, db_session, test_user, base, pinned
@@ -1023,6 +1024,44 @@ class TestOvershirtNeedsATopUnderIt:
         )
         expected = [0, 1, 2, 3] if pinned else [0, 2, 3, 4, 5]
         assert outfits == [{items[index].id for index in expected}]
+
+    @pytest.mark.parametrize("layer", ["cardigan", "sweater"])
+    @pytest.mark.parametrize("base", ["blouse", "camisole", "bodysuit", "tank-top", "t-shirt"])
+    async def test_selected_base_stays_under_layer(self, db_session, test_user, layer, base):
+        items, outfits = await self._outfits(
+            db_session,
+            test_user,
+            {"outfits": [{"items": [1, 3, 4, 5]}]},
+            kinds=[
+                (layer, None),
+                (base, None),
+                ("blouse" if base == "t-shirt" else "t-shirt", None),
+                ("pants", None),
+                ("shoes", None),
+            ],
+            number_map={1: 0, 2: 2, 3: 1, 4: 3, 5: 4},
+        )
+        assert outfits == [{items[index].id for index in [0, 1, 3, 4]}]
+
+    @pytest.mark.parametrize(
+        ("kinds", "text"),
+        [
+            ([("sweater", None), ("polo", None), ("t-shirt", None)], "Wear the polo."),
+            ([("cardigan", None), ("sweater", None), ("t-shirt", None)], "Wear the sweater."),
+        ],
+    )
+    async def test_removed_piece_does_not_remain_in_suggestion_text(
+        self, db_session, test_user, kinds, text
+    ):
+        items, outfits = await self._outfits(
+            db_session,
+            test_user,
+            {"outfits": [{"items": [1, 2, 4, 5], "headline": text, "styling_tip": text}]},
+            kinds=[*kinds, ("pants", None), ("shoes", None)],
+        )
+        assert items[1].id not in outfits[0]
+        assert self.generated[0].reasoning is None
+        assert self.generated[0].style_notes is None
 
     @pytest.mark.parametrize("pinned", [(1,), (2,), (1, 2)])
     async def test_layer_repair_preserves_pinned_items(self, db_session, test_user, pinned, caplog):

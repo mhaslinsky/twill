@@ -1451,6 +1451,7 @@ class RecommendationService:
                 seen.add(item_id)
                 unique_ids.append(item_id)
         valid_ids = unique_ids
+        picked_ids = set(valid_ids)
         if considering_anchor_id is not None and not valid_ids:
             raise EmptyOutfitError("AI did not select any valid items")
 
@@ -1575,6 +1576,11 @@ class RecommendationService:
                 [row.name for row in items_result if row.id in set(valid_ids) - set(with_socks)],
             )
             valid_ids = with_socks
+        gone = [pieces[item_id] for item_id in picked_ids - set(valid_ids) if item_id in pieces]
+        if gone:
+            outfit_data = _without_text(
+                outfit_data, lambda text: any(mentions_piece(text, piece) for piece in gone)
+            )
         # The AI was told what is open that day, but a repair can end on one of those.
         if (
             repaired is not None
