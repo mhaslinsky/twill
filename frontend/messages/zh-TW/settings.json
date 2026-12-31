@@ -316,5 +316,35 @@
       "pink": "粉紅色",
       "mono": "黑白"
     }
+  },
+  "chat": {
+    "title": "聊天",
+    "address": "位址",
+    "model": "模型",
+    "key": "金鑰",
+    "save": "儲存",
+    "test": "測試",
+    "removeKey": "移除金鑰",
+    "removeAll": "全部移除",
+    "loading": "載入中",
+    "retry": "重試",
+    "failed": "操作失敗",
+    "keyStatus": {
+      "saved": "金鑰已儲存",
+      "no_key": "未儲存金鑰",
+      "enter_key_again": "請重新輸入金鑰"
+    },
+    "results": {
+      "address_works_key_not_checked": "位址可用，金鑰未檢查。",
+      "key_works": "金鑰可用",
+      "key_rejected": "金鑰遭拒",
+      "address_not_allowed": "不允許此位址",
+      "connection_failed": "連線失敗",
+      "invalid_models": "模型清單無效",
+      "timeout": "連線逾時",
+      "no_key": "未儲存金鑰",
+      "enter_key_again": "請重新輸入金鑰"
+    },
+    "modelMissing": "找不到模型"
   }
 }

@@ -316,5 +316,35 @@
       "pink": "Pink",
       "mono": "Mono"
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "address": "Address",
+    "model": "Model",
+    "key": "Key",
+    "save": "Save",
+    "test": "Test",
+    "removeKey": "Remove key",
+    "removeAll": "Remove all",
+    "loading": "Loading",
+    "retry": "Retry",
+    "failed": "Action failed",
+    "keyStatus": {
+      "saved": "Key saved",
+      "no_key": "No key saved",
+      "enter_key_again": "Enter your key again"
+    },
+    "results": {
+      "address_works_key_not_checked": "Address works. Key not checked.",
+      "key_works": "Key works",
+      "key_rejected": "Key rejected",
+      "address_not_allowed": "Address not allowed",
+      "connection_failed": "Connection failed",
+      "invalid_models": "Invalid model list",
+      "timeout": "Connection timed out",
+      "no_key": "No key saved",
+      "enter_key_again": "Enter your key again"
+    },
+    "modelMissing": "Model not found"
   }
 }

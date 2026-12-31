@@ -316,5 +316,35 @@
       "pink": "粉色",
       "mono": "黑白"
     }
+  },
+  "chat": {
+    "title": "聊天",
+    "address": "地址",
+    "model": "模型",
+    "key": "密钥",
+    "save": "保存",
+    "test": "测试",
+    "removeKey": "移除密钥",
+    "removeAll": "全部移除",
+    "loading": "加载中",
+    "retry": "重试",
+    "failed": "操作失败",
+    "keyStatus": {
+      "saved": "密钥已保存",
+      "no_key": "未保存密钥",
+      "enter_key_again": "请重新输入密钥"
+    },
+    "results": {
+      "address_works_key_not_checked": "地址可用，密钥未检查。",
+      "key_works": "密钥可用",
+      "key_rejected": "密钥被拒绝",
+      "address_not_allowed": "地址不被允许",
+      "connection_failed": "连接失败",
+      "invalid_models": "模型列表无效",
+      "timeout": "连接超时",
+      "no_key": "未保存密钥",
+      "enter_key_again": "请重新输入密钥"
+    },
+    "modelMissing": "未找到模型"
   }
 }

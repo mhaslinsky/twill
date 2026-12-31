@@ -316,5 +316,35 @@
       "pink": "ピンク",
       "mono": "モノ"
     }
+  },
+  "chat": {
+    "title": "チャット",
+    "address": "アドレス",
+    "model": "モデル",
+    "key": "キー",
+    "save": "保存",
+    "test": "テスト",
+    "removeKey": "キーを削除",
+    "removeAll": "すべて削除",
+    "loading": "読み込み中",
+    "retry": "再試行",
+    "failed": "操作に失敗しました",
+    "keyStatus": {
+      "saved": "キーを保存済み",
+      "no_key": "キーは未保存",
+      "enter_key_again": "キーを再入力してください"
+    },
+    "results": {
+      "address_works_key_not_checked": "アドレスは有効です。キーは未確認です。",
+      "key_works": "キーは有効です",
+      "key_rejected": "キーが拒否されました",
+      "address_not_allowed": "許可されていないアドレスです",
+      "connection_failed": "接続に失敗しました",
+      "invalid_models": "モデル一覧が無効です",
+      "timeout": "接続がタイムアウトしました",
+      "no_key": "キーは未保存",
+      "enter_key_again": "キーを再入力してください"
+    },
+    "modelMissing": "モデルが見つかりません"
   }
 }

@@ -316,5 +316,35 @@
       "pink": "Rose",
       "mono": "Monochrome"
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "address": "Adresse",
+    "model": "Modèle",
+    "key": "Clé",
+    "save": "Enregistrer",
+    "test": "Tester",
+    "removeKey": "Supprimer la clé",
+    "removeAll": "Tout supprimer",
+    "loading": "Chargement",
+    "retry": "Réessayer",
+    "failed": "Échec de l’action",
+    "keyStatus": {
+      "saved": "Clé enregistrée",
+      "no_key": "Aucune clé enregistrée",
+      "enter_key_again": "Saisissez à nouveau votre clé"
+    },
+    "results": {
+      "address_works_key_not_checked": "Adresse valide. Clé non vérifiée.",
+      "key_works": "Clé valide",
+      "key_rejected": "Clé refusée",
+      "address_not_allowed": "Adresse non autorisée",
+      "connection_failed": "Échec de connexion",
+      "invalid_models": "Liste de modèles invalide",
+      "timeout": "Délai de connexion dépassé",
+      "no_key": "Aucune clé enregistrée",
+      "enter_key_again": "Saisissez à nouveau votre clé"
+    },
+    "modelMissing": "Modèle introuvable"
   }
 }
