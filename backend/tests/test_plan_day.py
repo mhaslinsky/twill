@@ -918,6 +918,24 @@ async def test_piece_edit_card_changes_only_shown_fields_once(
     await db_session.commit()
     assert (await api.post(f"/api/v1/chats/cards/{third_id}/log")).status_code == 200
     assert (await api.get(f"/api/v1/items/{shirt.id}")).json()["tags"]["material"] == "wool"
+    jeans = closet["jeans"]
+    await tools["search_closet"].run({"type": "jeans"})
+    result = await tools["offer_piece_action"].run(
+        {
+            "action": {
+                "kind": "edit",
+                "piece_id": str(jeans.id),
+                "changes": {"tags": {"leg_length": "short"}},
+            }
+        }
+    )
+    assert result["data"]["shown"]
+    fourth_id = await log_card(db_session, test_user, "wear", [])
+    fourth_event = await db_session.get(ChatEvent, fourth_id)
+    fourth_event.payload = {"card": offered[-1]["card"]}
+    jeans.type = "t-shirt"
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{fourth_id}/log")).status_code == 409
 
 
 @pytest.mark.parametrize(

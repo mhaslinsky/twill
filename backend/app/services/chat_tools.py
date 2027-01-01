@@ -28,6 +28,7 @@ from app.services.chat_piece_actions import (
     PieceActionOffer,
     action_values,
     edit_effects,
+    edit_fields_available,
     manual_piece_wash,
     prepare_type_edit,
 )
@@ -115,6 +116,7 @@ OfferReason = Literal[
     "rule_on_itself",
     "invalid_tag_value",
     "never_washed",
+    "field_unavailable",
 ]
 
 
@@ -1739,6 +1741,11 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 item = await ItemService(db).get_by_id(args.action.piece_id, user_id)
                 if item is None:
                     return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+                if not edit_fields_available(item, args.action):
+                    return {
+                        **offer_refusal(OfferRefused("field_unavailable", [item.id])),
+                        "instruction": "This field is unavailable for this piece's type.",
+                    }
                 if args.action.kind in ("in_the_wash", "still_clean") and never_washed(item):
                     return offer_refusal(OfferRefused("never_washed", [item.id]))
                 if args.action.kind == "edit":

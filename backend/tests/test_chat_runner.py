@@ -469,6 +469,39 @@ async def test_chat_does_not_offer_washing_for_glasses(db_session, session_maker
     assert results["offer"]["reason"] == "never_washed"
 
 
+@pytest.mark.parametrize(
+    ("piece_type", "changes", "allowed"),
+    [
+        ("glasses", {"quantity": 2}, False),
+        ("glasses", {"wash_interval": 3}, False),
+        ("t-shirt", {"always_in_preview": False}, False),
+        ("t-shirt", {"tags": {"leg_length": "short"}}, False),
+        ("t-shirt", {"tags": {"sock_height": "crew"}}, False),
+        ("jeans", {"tags": {"leg_length": "short"}}, True),
+    ],
+)
+async def test_chat_offers_only_fields_the_piece_page_can_edit(
+    db_session, session_maker, test_user, piece_type, changes, allowed
+):
+    piece = (await wardrobe(db_session, test_user.id, piece_type))[piece_type]
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("find", "search_closet", type=piece_type),
+            lookup(
+                "offer",
+                "offer_piece_action",
+                action={"kind": "edit", "piece_id": str(piece.id), "changes": changes},
+            ),
+        ),
+    )
+    if allowed:
+        assert results["offer"]["data"]["shown"]
+    else:
+        assert results["offer"]["reason"] == "field_unavailable"
+
+
 async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):
     person = await another_user(db_session)
     pieces = list((await wardrobe(db_session, person.id, "jeans")).values())

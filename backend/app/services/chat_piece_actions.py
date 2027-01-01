@@ -26,7 +26,7 @@ from app.services.item_type_regroup import combined_and_split, regroup_after_typ
 from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked
 from app.services.preference_service import PreferenceService
 from app.services.wear_service import WearService
-from app.utils.garment_vocabulary import SUBTYPES, TYPES
+from app.utils.garment_vocabulary import ITEM_ROLE, LEG_LENGTH_TYPES, SUBTYPES, TYPES
 from app.utils.washing import manual_laundry_mode, never_washed
 
 
@@ -166,6 +166,26 @@ def prepare_type_edit(item, changes):
         changes.subtype = subtype
 
 
+def edit_fields_available(item, action):
+    if action.kind != "edit":
+        return True
+    changes = action.changes
+    piece_type = changes.type if "type" in changes.model_fields_set else item.type
+    piece_type = (piece_type or "").strip().lower()
+    fields = changes.model_fields_set
+    if piece_type == "glasses" and fields.intersection({"quantity", "wash_interval"}):
+        return False
+    if piece_type != "glasses" and "always_in_preview" in fields:
+        return False
+    tags = changes.tags
+    tag_fields = tags.model_fields_set if tags is not None else set()
+    if "leg_length" in tag_fields and piece_type not in LEG_LENGTH_TYPES:
+        return False
+    if "sock_height" in tag_fields and ITEM_ROLE.get(piece_type) != "socks":
+        return False
+    return True
+
+
 def edit_values(item, changes):
     values = changes.model_dump(exclude_unset=True, mode="json")
     current = {name: getattr(item, name) for name in values if name != "tags"}
@@ -285,6 +305,8 @@ async def _apply_piece_card(db, user, offer, card):
     item = next((piece for piece in locked if piece.id == action.piece_id), None)
     if item is None:
         raise HTTPException(404, "Item not found")
+    if not edit_fields_available(item, action):
+        raise HTTPException(409, "This has changed. Ask again.")
     if await manual_piece_wash(db, user.id, item, action):
         raise HTTPException(409, "This has changed. Ask again.")
     if await action_values(db, user.id, item, action) != card["old_values"]:
