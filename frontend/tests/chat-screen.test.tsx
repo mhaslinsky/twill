@@ -30,9 +30,12 @@ function render(element: React.ReactElement) {
   return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
 
-it('opens a piece saved when the card response was lost', async () => {
+it.each([
+  ['created', '/dashboard/wardrobe?item=piece'],
+  ['wishlist_duplicate', '/dashboard/considering/piece'],
+] as const)('opens the %s result when the card response was lost', async (status, href) => {
   let reading = 0;
-  vi.mocked(api.get).mockImplementation(async () => (++reading === 1 ? { result: null } : { kind: 'piece_photo_create', status: 'created', item_id: 'piece' }) as never);
+  vi.mocked(api.get).mockImplementation(async () => (++reading === 1 ? { result: null } : { kind: 'piece_photo_create', status, item_id: 'piece' }) as never);
   vi.spyOn(api, 'post').mockRejectedValue(new Error('connection lost'));
   const close = vi.fn();
   render(<ChatPiecePhotoCard id={7} card={{ version: 1, kind: 'piece_photo_create', photo_id: 'photo' }} photo={null} onClose={close} />);
@@ -40,7 +43,7 @@ it('opens a piece saved when the card response was lost', async () => {
   await waitFor(() => expect(confirm).toBeEnabled());
   fireEvent.click(confirm);
   const link = await screen.findByRole('link');
-  expect(link).toHaveAttribute('href', '/dashboard/wardrobe?item=piece');
+  expect(link).toHaveAttribute('href', href);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   link.addEventListener('click', (event) => event.preventDefault());
   fireEvent.click(link);

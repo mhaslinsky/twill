@@ -1,51 +1,48 @@
 import asyncio
+import json
 import logging
-from io import BytesIO
 from uuid import UUID
 
-from fastapi import UploadFile
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import Text, cast, or_, select
-from starlette.datastructures import Headers
 
 from app import database
 from app.api.items import (
     DuplicateUpload,
     create_uploaded_row,
     enqueue_uploaded_item,
-    store_uploaded_image,
 )
 from app.config import get_settings
 from app.models.chat import ChatEvent, ChatPhoto, ConnectionKind, EventKind
+from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemImage
 from app.models.user import User
 from app.schemas.item import ItemCreate
 from app.services.chat_connection import BoundTool
 from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
-from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
 from app.services.image_service import ImageService
 from app.services.item_service import ItemService
 from app.services.preview_service import finish_before_cancel
 from app.services.wear_service import WearService
+from app.utils.garment_vocabulary import COLORS, TYPES, canonical_color
 
 logger = logging.getLogger(__name__)
 
 
 class PiecePhotoOffer(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
     photo_id: UUID
     name: str | None = Field(None, max_length=100)
     type: str | None = Field(None, max_length=50)
     color: str | None = Field(None, max_length=50)
     brand: str | None = Field(None, max_length=100)
-    notes: str | None = Field(None, max_length=CARD_PREVIEW_LENGTH)
+    notes: str | None = None
 
-    @field_validator("notes", mode="before")
+    @field_validator("name", "type", "color", "brand", mode="before")
     @classmethod
-    def shorten_notes(cls, value):
-        if isinstance(value, str) and len(value) > CARD_PREVIEW_LENGTH:
-            return value[: CARD_PREVIEW_LENGTH - 1] + "…"
-        return value
+    def strip_details(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 def bind_piece_photo_tools(
@@ -65,6 +62,12 @@ def bind_piece_photo_tools(
             ItemCreate(type=args.type or "unknown", primary_color=args.color)
         except ValidationError:
             return failure("invalid_arguments")
+        if args.type and args.type not in TYPES:
+            return {**offer_refusal(OfferRefused("invalid_piece_type", [])), "valid_types": TYPES}
+        if args.color:
+            args.color = canonical_color(args.color)
+            if args.color not in COLORS:
+                return {**offer_refusal(OfferRefused("invalid_color", [])), "valid_colors": COLORS}
         if args.photo_id in offered:
             return offer_refusal(OfferRefused("already_answered", []))
         try:
@@ -86,6 +89,18 @@ def bind_piece_photo_tools(
             "kind": "piece_photo_create",
             **args.model_dump(mode="json", exclude_none=True),
         }
+        from app.services.chat_store import MAX_EVENT_BYTES
+
+        largest_result = {
+            "kind": "piece_photo_create",
+            "status": "wishlist_duplicate",
+            "item_id": str(UUID(int=0)),
+        }
+        if (
+            len(json.dumps({"card": card, "result": largest_result}, ensure_ascii=False).encode())
+            > MAX_EVENT_BYTES
+        ):
+            return offer_refusal(OfferRefused("bad_text", []))
         await emit({"kind": EventKind.CARD, "card": card}, None)
         card_added()
         offered.add(args.photo_id)
@@ -108,6 +123,7 @@ async def recover_photo_commit(db, user_id, event_id, paths):
         await db.rollback()
     except Exception:
         logger.warning("Could not roll back chat photo transaction")
+        return None
     if not paths:
         return None
     try:
@@ -151,22 +167,40 @@ async def recover_photo_commit(db, user_id, event_id, paths):
     return None
 
 
-async def create_piece_photo_card(db, user, event, offer):
+async def prepare_piece_photo_card(db, user_id, event, offer):
+    data = await chat_photo_data(db, user_id, event, offer.photo_id)
+
+    def prepare():
+        images = ImageService()
+        if not images.validate_image(data, "image/jpeg"):
+            raise HTTPException(400, "Invalid image file")
+        return images.prepare_variants(data, "chat.jpg")
+
+    prepared = await asyncio.to_thread(prepare)
+    return data, prepared
+
+
+async def create_piece_photo_card(db, user, event, offer, prepared):
     user_id, event_id = user.id, event.id
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
+    if data != prepared[0]:
+        raise HTTPException(409, "Photo changed")
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
-    image = UploadFile(
-        file=BytesIO(data), filename="chat.jpg", headers=Headers({"content-type": "image/jpeg"})
-    )
     paths = {}
     try:
         try:
-            paths = await store_uploaded_image(db, user, image)
+            existing = await ItemService(db).find_duplicate_by_hash(user_id, prepared[1][0])
+            if existing:
+                raise DuplicateUpload(existing.id)
+            paths = ImageService().store_variants(user_id, prepared[1])
         except DuplicateUpload as duplicate:
+            purchase = await db.get(ItemPurchase, duplicate.item_id)
             result = {
                 "kind": "piece_photo_create",
-                "status": "duplicate",
+                "status": "wishlist_duplicate"
+                if purchase and purchase.state in ("considering", "passed")
+                else "duplicate",
                 "item_id": str(duplicate.item_id),
             }
             event.payload = {**event.payload, "result": result}

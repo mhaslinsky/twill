@@ -136,6 +136,7 @@ OfferReason = Literal[
     "already_archived",
     "not_archived",
     "invalid_piece_type",
+    "invalid_color",
     "archive_only_worn",
     "archive_only_rated",
     "delete_limit",

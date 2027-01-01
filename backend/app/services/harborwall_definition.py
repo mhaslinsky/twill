@@ -28,13 +28,16 @@ NOTES_PROMPT = (
 
 def build_definition() -> dict:
     tools = bind_tools(async_sessionmaker(), UUID(int=0))
+    prompt = "\n".join(
+        line for line in load_prompt("chat").splitlines() if "offer_piece_from_photo" not in line
+    )
     content = {
         "appId": APP_ID,
         "name": "Twill",
         "kind": "claude",
         "model": MODEL,
         "effort": "medium",
-        "systemPrompt": f"{load_prompt('chat')}\n\n{NOTES_PROMPT}",
+        "systemPrompt": f"{prompt}\n\n{NOTES_PROMPT}",
         "tools": [
             {
                 "name": name,

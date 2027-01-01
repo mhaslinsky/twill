@@ -154,6 +154,34 @@ class ImageService:
         image.save(output, format="JPEG", quality=variant.quality, optimize=True)
         return output.getvalue()
 
+    def prepare_variants(self, image_data: bytes, filename: str) -> tuple[str, dict[str, bytes]]:
+        ext = Path(filename).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise ValueError(f"Unsupported file type: {ext}")
+        image = ImageOps.exif_transpose(self._open_bounded(image_data, ext))
+        return self._phash_of(image), {
+            variant.path_field: self.encode_variant(image, variant) for variant in VARIANTS
+        }
+
+    def store_variants(
+        self, user_id: uuid.UUID, prepared: tuple[str, dict[str, bytes]]
+    ) -> dict[str, str]:
+        image_hash, variants = prepared
+        base_name = self._generate_filename(".jpg").rsplit(".", 1)[0]
+        user_path = self._get_user_path(user_id)
+        paths = {}
+        try:
+            for variant in VARIANTS:
+                filename = f"{base_name}{variant.suffix}.jpg"
+                with (user_path / filename).open("xb") as output:
+                    paths[variant.path_field] = f"{user_id}/{filename}"
+                    output.write(variants[variant.path_field])
+            paths["image_hash"] = image_hash
+        except BaseException:
+            self.delete_images(paths)
+            raise
+        return paths
+
     async def process_and_store(
         self,
         user_id: uuid.UUID,
@@ -171,34 +199,7 @@ class ImageService:
             "image_hash": "c3d4...",
         }
         """
-        # Validate file extension
-        ext = Path(original_filename).suffix.lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            raise ValueError(f"Unsupported file type: {ext}")
-
-        image = self._open_bounded(image_data, ext)
-
-        # iPhones (and some Android cameras) store a raw sensor image plus an EXIF
-        # orientation tag instead of rotating pixels, so portrait photos must be
-        # transposed here or they end up sideways in storage and in AI tagging.
-        image = ImageOps.exif_transpose(image)
-
-        base_name = self._generate_filename(".jpg").rsplit(".", 1)[0]
-        user_path = self._get_user_path(user_id)
-        paths = {}
-
-        try:
-            for variant in VARIANTS:
-                filename = f"{base_name}{variant.suffix}.jpg"
-                encoded = self.encode_variant(image, variant)
-                with (user_path / filename).open("xb") as output:
-                    paths[variant.path_field] = f"{user_id}/{filename}"
-                    output.write(encoded)
-            paths["image_hash"] = self._phash_of(image)
-        except BaseException:
-            self.delete_images(paths)
-            raise
-        return paths
+        return self.store_variants(user_id, self.prepare_variants(image_data, original_filename))
 
     def crop_to_jpeg(
         self, image_path: str, left: float, top: float, width: float, height: float

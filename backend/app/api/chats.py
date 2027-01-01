@@ -45,8 +45,12 @@ from app.services.chat_inspiration import (
 )
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
-from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
-from app.services.chat_piece_photo import PiecePhotoOffer, create_piece_photo_card
+from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH, PieceActionOffer, apply_piece_card
+from app.services.chat_piece_photo import (
+    PiecePhotoOffer,
+    create_piece_photo_card,
+    prepare_piece_photo_card,
+)
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
@@ -171,6 +175,11 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
                 card = {key: value for key, value in card.items() if key != "cached_image_path"}
             elif card.get("kind") == "day_suggestions":
                 card = {key: value for key, value in card.items() if key != "revision"}
+            elif (
+                card.get("kind") == "piece_photo_create"
+                and len(card.get("notes", "")) > CARD_PREVIEW_LENGTH
+            ):
+                card = {**card, "notes": card["notes"][: CARD_PREVIEW_LENGTH - 1] + "…"}
             payload = {"card": card}
         case EventKind.TURN_DONE:
             payload = {"status": event.payload["status"]}
@@ -619,6 +628,9 @@ CARD_HANDLERS = {
 @wear_http()
 async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Request) -> dict:
     candidate, picture = await log_card_event(db, user.id, event_id)
+    prepared_photo = None
+    if isinstance(picture, PiecePhotoOffer) and not candidate.payload.get("result"):
+        prepared_photo = await prepare_piece_photo_card(db, user.id, candidate, picture)
     if (
         isinstance(picture, PictureCard)
         and not candidate.payload.get("result")
@@ -642,7 +654,9 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
     if isinstance(offer, InspirationAddOffer):
         return await add_inspiration_card(db, user, event, offer)
     if isinstance(offer, PiecePhotoOffer):
-        return await finish_before_cancel(create_piece_photo_card(db, user, event, offer))
+        return await finish_before_cancel(
+            create_piece_photo_card(db, user, event, offer, prepared_photo)
+        )
     card = event.payload["card"]
     _model, handler = CARD_HANDLERS[card["kind"]]
     result, worn_outfit = await handler(db, user, offer, card)

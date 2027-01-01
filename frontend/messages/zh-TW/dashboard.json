@@ -2,6 +2,7 @@
   "chat": {
     "piecePhotoTitle": "新增這件衣物？",
     "piecePhotoDuplicate": "衣櫥中已有這件衣物。",
+    "piecePhotoWishlistDuplicate": "願望清單中已有這件衣物。",
     "piecePhotoAdded": "已新增至衣櫥。",
     "piecePhotoOpen": "開啟衣物",
     "picture": {

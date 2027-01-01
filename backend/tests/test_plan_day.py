@@ -10,10 +10,11 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import httpx
+import numpy as np
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -619,12 +620,50 @@ async def log_card(db, user, kind, piece_ids, day=None):
     return event.id
 
 
+async def test_chat_photo_keeps_files_when_rollback_fails(monkeypatch):
+    from app.services.chat_piece_photo import recover_photo_commit
+
+    db = AsyncMock()
+    db.rollback.side_effect = RuntimeError("rollback failed")
+    fresh = AsyncMock()
+    monkeypatch.setattr("app.services.chat_piece_photo.database.async_session_maker", fresh)
+    assert await recover_photo_commit(db, uuid4(), 1, {"image_path": "test.jpg"}) is None
+    fresh.assert_not_called()
+
+
+async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
+    from app.services.chat_photos import prepare_photo
+    from app.services.image_service import ImageService
+
+    generator = np.random.default_rng(417)
+    image = Image.fromarray(generator.integers(0, 256, (1800, 2200, 3), dtype=np.uint8), "RGB")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((220, 170, 1350, 1100), fill=(40, 150, 210))
+    draw.ellipse((1000, 400, 1950, 1600), fill=(210, 70, 90))
+    source = BytesIO()
+    image.save(source, format="JPEG")
+    content = source.getvalue()
+    response = await api.post(
+        "/api/v1/items",
+        files={"image": ("photo.jpg", content, "image/jpeg")},
+        data={"skip_ai": "true"},
+    )
+    assert response.status_code == 201, response.text
+    item = await db_session.get(ClothingItem, UUID(response.json()["id"]))
+    assert item.image_hash == ImageService().compute_phash(
+        prepare_photo(content, "photo.jpg"), "chat.jpg"
+    )
+
+
 @pytest.mark.parametrize(
     "scenario",
     [
         "create",
         "two_taps",
         "duplicate",
+        "wishlist_duplicate",
+        "multiple_duplicates",
+        "long_notes",
         "chat_deleted_before",
         "chat_deleted_after",
         "rollback",
@@ -658,12 +697,20 @@ async def test_chat_photo_creates_piece_once(
         chat_id=turn.chat_id,
         connection_kind=ConnectionKind.OWN_KEY,
     )
-    assert (
-        await tools["offer_piece_from_photo"].run({"photo_id": str(photo.id), "name": "Blue shirt"})
-    )["data"]["shown"]
+    details = {"photo_id": str(photo.id), "name": "Blue shirt"}
+    if scenario == "long_notes":
+        details["notes"] = "Remember this detail. " * 40
+    assert (await tools["offer_piece_from_photo"].run(details))["data"]["shown"]
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
-    if scenario == "duplicate":
+    if scenario == "long_notes":
+        from app.api.chats import browser_event
+        from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
+
+        visible_notes = browser_event(event).payload["card"]["notes"]
+        assert len(visible_notes) <= CARD_PREVIEW_LENGTH
+        assert details["notes"].startswith(visible_notes[:-1])
+    if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
         response = await api.post(
             "/api/v1/items",
             files={"image": ("blue.jpg", buffer.getvalue(), "image/jpeg")},
@@ -671,6 +718,26 @@ async def test_chat_photo_creates_piece_once(
         )
         assert response.status_code == 201
         existing_id = response.json()["id"]
+        if scenario == "wishlist_duplicate":
+            db_session.add(ItemPurchase(item_id=UUID(existing_id), state="considering"))
+            await db_session.commit()
+        if scenario == "multiple_duplicates":
+            existing = await db_session.get(ClothingItem, UUID(existing_id))
+            db_session.add(
+                ClothingItem(
+                    user_id=test_user.id,
+                    type="shirt",
+                    image_path="other.jpg",
+                    image_hash=existing.image_hash,
+                )
+            )
+            await db_session.commit()
+            duplicate_upload = await api.post(
+                "/api/v1/items",
+                files={"image": ("blue.jpg", buffer.getvalue(), "image/jpeg")},
+                data={"skip_ai": "true"},
+            )
+            assert duplicate_upload.status_code == 409
         monkeypatch.setattr(get_settings(), "ai_vision_enabled", True)
         duplicate_pool = AsyncMock()
         monkeypatch.setattr("app.api.items.create_pool", duplicate_pool)
@@ -722,14 +789,23 @@ async def test_chat_photo_creates_piece_once(
         return
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result["status"] == ("duplicate" if scenario == "duplicate" else "created")
-    if scenario == "duplicate":
-        assert result["item_id"] == existing_id
+    assert result["status"] == (
+        "wishlist_duplicate"
+        if scenario == "wishlist_duplicate"
+        else "duplicate"
+        if scenario in ("duplicate", "multiple_duplicates")
+        else "created"
+    )
+    if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
+        if scenario != "multiple_duplicates":
+            assert result["item_id"] == existing_id
         duplicate_pool.assert_not_awaited()
     assert (await api.post(path)).json() == result
     assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == result
     db_session.expire_all()
     piece = await db_session.get(ClothingItem, UUID(result["item_id"]))
+    if scenario == "long_notes":
+        assert piece.notes == details["notes"]
     if scenario in ("queue", "queue_down"):
         assert piece.ai_job_id == ("chat-photo-job" if scenario == "queue" else None)
         assert pool.await_count == 1

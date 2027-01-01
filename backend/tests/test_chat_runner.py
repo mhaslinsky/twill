@@ -362,6 +362,50 @@ async def test_piece_photo_offers_share_the_card_limit(session_maker, test_user)
     assert len(cards) == 4
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "reason", "list_key"),
+    [
+        ("type", "trainers", "invalid_piece_type", "valid_types"),
+        ("color", "ultraviolet", "invalid_color", "valid_colors"),
+    ],
+)
+async def test_piece_photo_refuses_unknown_details(
+    session_maker, test_user, field, value, reason, list_key
+):
+    store = ChatStore(session_maker)
+    chat_id = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    await store.accept(test_user.id, chat_id, uuid4(), "Photo", (b"photo",))
+    _, events = await store.poll(test_user.id, chat_id)
+    tools = chat_tools.bind_tools(
+        session_maker,
+        test_user.id,
+        AsyncMock(),
+        chat_id=chat_id,
+        connection_kind=ConnectionKind.OWN_KEY,
+    )
+    result = await tools["offer_piece_from_photo"].run(
+        {"photo_id": events[0].payload["photo_ids"][0], field: value}
+    )
+    assert result["reason"] == reason
+    assert result[list_key]
+
+
+async def test_piece_photo_refuses_an_oversized_card(session_maker, test_user):
+    store = ChatStore(session_maker)
+    chat_id = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    await store.accept(test_user.id, chat_id, uuid4(), "Photo", (b"photo",))
+    _, events = await store.poll(test_user.id, chat_id)
+    emit = AsyncMock()
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=chat_id, connection_kind=ConnectionKind.OWN_KEY
+    )
+    result = await tools["offer_piece_from_photo"].run(
+        {"photo_id": events[0].payload["photo_ids"][0], "notes": "é" * 9000}
+    )
+    assert result["reason"] == "bad_text"
+    emit.assert_not_awaited()
+
+
 async def test_chat_photos_are_private_deleted_and_not_duplicated(
     session_maker, db_session, test_user
 ):

@@ -2,6 +2,7 @@
   "chat": {
     "piecePhotoTitle": "Add this piece?",
     "piecePhotoDuplicate": "Already in your closet.",
+    "piecePhotoWishlistDuplicate": "Already on your wishlist.",
     "piecePhotoAdded": "Added to your closet.",
     "piecePhotoOpen": "Open piece",
     "picture": {
