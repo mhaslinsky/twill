@@ -1,5 +1,6 @@
 {
   "chat": {
+    "earlierAnswer": "Risposta precedente: {answer}",
     "preferenceTitle": "Modificare la preferenza?",
     "preferenceBefore": "Prima: {value}",
     "preferenceAfter": "Dopo: {value}",

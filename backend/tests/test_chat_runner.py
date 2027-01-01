@@ -20,6 +20,7 @@ from app.models.chat import ChatEvent, ChatPhoto, ChatTurn, ConnectionKind, Even
 from app.models.chat_connection import ChatConnection as SavedConnection
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemStatus
+from app.models.item_review import ReviewOutcome
 from app.models.item_rule import ItemRule
 from app.models.outfit import Outfit
 from app.models.preference import UserPreference
@@ -29,6 +30,8 @@ from app.services import chat_connection, chat_runner, chat_store, chat_tools
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.services.clear_out_service import ClearOutService
+from app.services.item_service import ItemService
 from app.services.own_key_connection import HISTORY_BYTES, history_messages, wire
 from app.services.weather_service import WeatherService
 from app.utils.piece_rules import leg_length
@@ -313,6 +316,10 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
+        ("offer_clear_out", "limit", "card_limit"),
+        ("offer_clear_out", "manual_archived", "piece_unavailable"),
+        ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
+        ("offer_clear_out", "answer_archived", None),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -324,6 +331,11 @@ async def test_chat_refuses_ineligible_log_offers(
         shirt = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
     if case == "archived":
         shirt.is_archived = True
+    if case in ("manual_archived_answered", "answer_archived"):
+        outcome = ReviewOutcome.keep if case == "manual_archived_answered" else ReviewOutcome.sell
+        await ClearOutService(db_session).answer(test_user, shirt.id, outcome, None)
+    if case in ("manual_archived", "manual_archived_answered"):
+        await ItemService(db_session).archive(shirt, "sell")
     if case in ("dirty", "limit"):
         shirt.needs_wash = True
     await db_session.commit()
@@ -339,6 +351,8 @@ async def test_chat_refuses_ineligible_log_offers(
         )
     if tool == "offer_preference_change":
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
+    if tool == "offer_clear_out":
+        arguments = {"item_id": str(shirt.id), "outcome": "keep"}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -361,8 +375,42 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["error"] == "outfit_refused"
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
-            set() if tool in ("offer_outfit_action", "offer_preference_change") else set(piece_ids)
+            set()
+            if tool in ("offer_outfit_action", "offer_preference_change")
+            or (tool == "offer_clear_out" and case == "limit")
+            else set(piece_ids)
         )
+
+
+async def test_clear_out_lookup_pages_through_screen_pieces(
+    db_session, session_maker, test_user, monkeypatch
+):
+    now = datetime(2026, 7, 15, 12, tzinfo=UTC)
+    monkeypatch.setattr("app.services.clear_out_service.get_user_now", lambda user: now)
+    added = now - timedelta(days=60)
+    db_session.add_all(
+        [
+            ClothingItem(
+                id=uuid4(),
+                user_id=test_user.id,
+                type="shirt",
+                image_path="test/shirt.jpg",
+                status=ItemStatus.ready,
+                created_at=added,
+                colors=["blue"],
+            )
+            for index in range(31)
+        ]
+    )
+    await db_session.commit()
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    first = (await tools["clear_out"].run({}))["data"]
+    second = (await tools["clear_out"].run({"offset": first["next_offset"]}))["data"]
+    pieces = first["pieces"] + second["pieces"]
+    assert len(pieces) == 31
+    assert len({piece["piece"]["id"] for piece in pieces}) == 31
+    assert {piece["no_wear_since"] for piece in pieces} == {added.date().isoformat()}
+    assert {piece["piece"]["color"] for piece in pieces} == {"blue"}
 
 
 def trip_for(user, outfit, day, **extra_day_data):
@@ -874,6 +922,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
         raise TimeoutError
 
     monkeypatch.setattr(chat_tools.TripWeather, "for_dates", timed_out)
+    monkeypatch.setattr(chat_tools, "offer_snapshot", timed_out)
     async with session_maker.begin() as db:
         db.add(UserPreference(user_id=test_user.id, standing_rules=["x" * 300] * 30))
     results, _answer = await run_script(
@@ -883,6 +932,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
             lookup("invalid", "weather", place=" ", days=15),
             lookup("over", "my_rules"),
             lookup("timeout", "weather", place="Paris"),
+            lookup("timeout-offer", "offer_clear_out", item_id=str(uuid4()), outcome="keep"),
             lookup("after", "search_closet"),
         ),
     )
@@ -890,6 +940,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
         "invalid": {"error": "invalid_arguments"},
         "over": {"error": "result_too_large"},
         "timeout": {"error": "timed_out"},
+        "timeout-offer": {"error": "timed_out"},
         "after": {"data": {"pieces": [], "total": 0}},
     }
 

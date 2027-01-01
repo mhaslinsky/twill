@@ -77,11 +77,18 @@ def _qualifies(user: User, now: datetime) -> list[ColumnElement[bool]]:
     ]
 
 
+def answerable(item: ClothingItem, answered_at: datetime | None) -> bool:
+    # Compared by time, since anyone can archive a piece with the reason "sell".
+    return not item.is_archived or item.archived_at == answered_at
+
+
 class ClearOutService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def deck(self, user: User) -> ClearOutResponse:
+    async def deck(
+        self, user: User, *, offset: int = 0, limit: int = DECK_SIZE
+    ) -> ClearOutResponse:
         turned_down = _turned_down(user)
         times = func.coalesce(turned_down.c.times, 0)
         rows = (
@@ -90,7 +97,8 @@ class ClearOutService:
                 .outerjoin(turned_down, turned_down.c.item_id == cast(ClothingItem.id, Text))
                 .where(*_qualifies(user, get_user_now(user)))
                 .order_by(times.desc(), ADDED_AT, ClothingItem.id)
-                .limit(DECK_SIZE)
+                .offset(offset)
+                .limit(limit)
                 .options(selectinload(ClothingItem.additional_images))
             )
         ).all()
@@ -111,7 +119,13 @@ class ClearOutService:
                 )
                 for item, added_at, count, _ in rows
             ],
-            total=rows[0][3] if rows else 0,
+            total=rows[0][3]
+            if rows
+            else await self.db.scalar(
+                select(func.count())
+                .select_from(ClothingItem)
+                .where(*_qualifies(user, get_user_now(user)))
+            ),
             log_since=log_since,
             days_logged=days_logged,
         )
@@ -119,8 +133,8 @@ class ClearOutService:
     async def answer(
         self, user: User, item_id: UUID, outcome: ReviewOutcome, reason: ReviewReason | None
     ) -> ItemReview:
-        item, archived_by_answer = await self._locked(user, item_id)
-        if item.is_archived and not archived_by_answer:
+        item, previous_answered_at = await self._locked(user, item_id)
+        if not answerable(item, previous_answered_at):
             raise HTTPException(status.HTTP_409_CONFLICT, "Item is archived")
 
         items = ItemService(self.db)
@@ -128,7 +142,7 @@ class ClearOutService:
         ask_again_on = None
         if outcome in ASK_AGAIN_DAYS:
             ask_again_on = get_user_now(user).date() + timedelta(days=ASK_AGAIN_DAYS[outcome])
-            if archived_by_answer:
+            if item.is_archived:
                 await items.restore(item)
         else:
             item = await items.archive(item, outcome.value)
@@ -147,14 +161,17 @@ class ClearOutService:
         await self.db.flush()
         return review
 
-    async def undo(self, user: User, item_id: UUID) -> None:
-        item, archived_by_answer = await self._locked(user, item_id)
-        if archived_by_answer:
+    async def undo(
+        self, user: User, item_id: UUID, *, expected_answered_at: datetime | None = None
+    ) -> None:
+        item, answered_at = await self._locked(user, item_id)
+        if expected_answered_at is not None and answered_at != expected_answered_at:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This has changed. Ask again.")
+        if item.is_archived and answerable(item, answered_at):
             await ItemService(self.db).restore(item)
         await self._forget(item_id)
 
-    async def _locked(self, user: User, item_id: UUID) -> tuple[ClothingItem, bool]:
-        """The person's piece, locked, and whether its answer is what archived it."""
+    async def _locked(self, user: User, item_id: UUID) -> tuple[ClothingItem, datetime | None]:
         item = await self.db.scalar(
             select(ClothingItem)
             .where(ClothingItem.id == item_id, ClothingItem.user_id == user.id, owned_item())
@@ -166,8 +183,7 @@ class ClearOutService:
         answered_at = await self.db.scalar(
             select(ItemReview.answered_at).where(ItemReview.item_id == item_id)
         )
-        # Compared by time, since anyone can archive a piece with the reason "sell".
-        return item, item.is_archived and item.archived_at == answered_at
+        return item, answered_at
 
     async def _forget(self, item_id: UUID) -> None:
         await self.db.execute(delete(ItemReview).where(ItemReview.item_id == item_id))

@@ -13,6 +13,8 @@ vi.unmock('next-intl')
 
 const NAMESPACES = ['common', 'nav', 'outfits', 'wardrobe', 'settings', 'constants']
 const messages = Object.fromEntries(NAMESPACES.map((name) => [name, JSON.parse(readFileSync(resolve(process.cwd(), `messages/en/${name}.json`), 'utf8'))]))
+const ANSWERED_AT = '2026-03-04T12:00:00Z'
+const undoPath = (id: string) => `/clear-out/${id}?answered_at=${encodeURIComponent(ANSWERED_AT)}`
 
 const piece = (id: string, added = '2026-03-04') => ({
   item: { id, name: `Piece ${id}`, type: 'shirt', image_url: `/${id}.webp` }, added_on: added, turned_down: 7,
@@ -42,7 +44,7 @@ beforeEach(() => {
     await server.hold
     const refused = server.refuse.shift()
     if (refused) return Response.json({ detail: 'Refused' }, { status: refused })
-    return method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({})
+    return method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({ item_id: path.split('/').at(-1), answered_at: ANSWERED_AT })
   })
 })
 
@@ -284,19 +286,22 @@ describe('failed saves', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
   })
 })
-it('passes over a deleted piece on Undo and reaches the one before', async () => {
-  show()
+it.each([404, 409])('passes over an unavailable answer on Undo and reaches the one before (%i)', async (status) => {
+  const { client } = show()
   await card('a')
   press('Keep')
   await card('b')
   press('Keep')
   await screen.findByText('That is all for now')
-  server.refuse = [404]
+  server.refuse = [status]
   press('Undo')
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No longer in your closet: Piece b'))
+  await waitFor(() => expect(saved()).toHaveLength(3))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  if (status === 404) await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No longer in your closet: Piece b'))
+  else expect(reads('/clear-out')).toBe(2)
   press('Undo')
   await card('a')
-  expect(saved().slice(2)).toEqual([['DELETE', '/clear-out/b'], ['DELETE', '/clear-out/a']])
+  expect(saved().slice(2)).toEqual([['DELETE', undoPath('b')], ['DELETE', undoPath('a')]])
 })
 it('takes one answer while a save runs', async () => {
   let release = () => {}
@@ -321,7 +326,7 @@ it('brings the last card back and refreshes the closet after answering and Undo'
   press('Undo')
   await waitFor(() => expect(reads('/items')).toBe(3))
   await card('a')
-  expect(saved().at(-1)).toEqual(['DELETE', '/clear-out/a'])
+  expect(saved().at(-1)).toEqual(['DELETE', undoPath('a')])
   expect(screen.getByRole('status')).toHaveTextContent('Undone')
   expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
 })
