@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
-import { api, ApiError } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { useEachById } from '@/lib/hooks/use-trips';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { useWearUndone } from '@/lib/hooks/use-undo-wear';
-import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import type { Item } from '@/lib/types';
 import { isDay } from '@/components/look/plan/plan-day';
 import { usePlanProblem } from '@/components/look/plan/use-plan-problem';
@@ -16,6 +15,7 @@ import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
 import { UndoSingleWear } from '@/components/undo-single-wear';
 import { Button } from '@/components/ui/button';
 import { LAUNDRY } from '@/lib/places';
+import { useChatCardResult } from '@/components/use-chat-card-result';
 
 export type LogCard = { version: 1; kind: 'wear' | 'wash'; piece_ids: string[]; day?: string };
 type Result = { result: null; day_logged: boolean } | { kind: 'wash' } | {
@@ -46,28 +46,16 @@ function LoggedWear({ id, result, onClose }: { id: number; result: Extract<Resul
 export function ChatLogCard({ id, card, onClose }: { id: number; card: LogCard; onClose: () => void }) {
   const translate = useTranslations('dashboard.chat');
   const locale = useLocale();
-  useSetTokenIfAvailable();
   const problem = usePlanProblem();
-  const client = useQueryClient();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
   const missing = pieces.settled && !pieces.failed && pieces.found.size !== card.piece_ids.length;
-  const key = ['chat-card-result', id];
-  const result = useQuery({ queryKey: key, queryFn: () => api.get<Result>(`/chats/cards/${id}/result`), meta: { toastsOwnErrors: true } });
+  const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
-  const sending = useRef(false);
   const dayLabel = card.day && new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${card.day}T12:00:00Z`));
 
   async function log() {
-    if (sending.current) return;
-    sending.current = true;
-    setPending(true);
     setError('');
-    try {
-      const saved = await api.post<Result>(`/chats/cards/${id}/log`);
-      client.setQueryData(key, saved);
-      void client.invalidateQueries();
-    } catch (failure) {
+    await send('log', (failure) => {
       const detail = failure instanceof ApiError ? (failure.data as { detail?: string | { error_code?: string; pieces?: string[] } })?.detail : undefined;
       const names = Array.from(pieces.found.values()).map((piece) => piece.name || piece.type).join(', ');
       const reason = detail === 'Outfit cannot be worn' ? translate('outfitCannotBeWorn')
@@ -75,10 +63,7 @@ export function ChatLogCard({ id, card, onClose }: { id: number; card: LogCard; 
       setError(typeof detail === 'object' && detail?.error_code === 'NOTHING_TO_WASH'
         ? translate('nothingToWash', { pieces: detail.pieces?.join(', ') || names })
         : `${reason} ${translate('couldNotLogPieces', { pieces: names })}`);
-    } finally {
-      sending.current = false;
-      setPending(false);
-    }
+    });
   }
 
   return <ChatCardFrame>

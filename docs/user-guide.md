@@ -648,6 +648,8 @@ While an answer is in progress, chat shows what it is checking. Select **Stop** 
 
 Ask chat to log an outfit you wore or pieces you washed. Check the pieces and date on the card, then select **Log wear** or **Log wash**. Washes are recorded for today. Once saved, the card links to the day or Laundry. A wear card also offers **Undo wear**. If prompted, select the pieces washed since that wear before confirming the undo.
 
+You can also ask chat to rate an outfit, save a note, set a suggestion aside, mark it Never, or remove a day's plan. Check the card and select **Confirm**. For a note or rating, the card shows the previous value if there is one. Select **Undo** on a set-aside card to bring the suggestion back. A Never card links to the outfit page, where rating it 4 or 5 stars allows suggestions again.
+
 Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.
 
 Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat. If the key is refused or the model is unavailable, check the connection in Settings.
