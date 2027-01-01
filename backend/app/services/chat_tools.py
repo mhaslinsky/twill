@@ -124,6 +124,9 @@ OfferReason = Literal[
     "already_archived",
     "not_archived",
     "invalid_piece_type",
+    "archive_only_worn",
+    "archive_only_rated",
+    "delete_limit",
 ]
 
 
@@ -1423,6 +1426,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     seen_rules: set[str] = set()
     offered_piece_fields: dict[UUID, set[str]] = {}
     offered_rule_pairs: set[tuple[str, str]] = set()
+    offered_delete = False
 
     original_closet = tools["search_closet"]
 
@@ -1746,7 +1750,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     )
 
     async def offer_piece(arguments: dict) -> dict:
-        nonlocal offered
+        nonlocal offered, offered_delete
         if offered >= MAX_CARDS_PER_TURN:
             return offer_refusal(OfferRefused("card_limit", []))
         try:
@@ -1754,6 +1758,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         except ValidationError:
             return failure("invalid_arguments")
         action = args.action
+        if action.kind == "delete" and offered_delete:
+            return offer_refusal(OfferRefused("delete_limit", [action.piece_id]))
         if (
             action.kind == "edit"
             and "type" in action.changes.model_fields_set
@@ -1863,6 +1869,19 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                             "instruction": refusal.detail["message"],
                         }
                 old_values = await action_values(db, user_id, item, args.action)
+                if args.action.kind == "delete" and old_values["archive_reasons"]:
+                    reason = (
+                        "archive_only_worn"
+                        if "worn" in old_values["archive_reasons"]
+                        else "archive_only_rated"
+                    )
+                    instruction = "This piece can only be archived."
+                    if not item.is_archived:
+                        instruction += " Offer the archive card."
+                    return {
+                        **offer_refusal(OfferRefused(reason, [item.id])),
+                        "instruction": instruction,
+                    }
                 old_values, old_hashes = bounded_values(old_values)
                 effects = (
                     edit_effects(item, args.action.changes) if args.action.kind == "edit" else {}
@@ -1890,6 +1909,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 if rule_pair in offered_rule_pairs:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 previous_fields = offered_piece_fields.get(item.id, set())
+                if (action.kind == "delete" and previous_fields) or "delete" in previous_fields:
+                    return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 if ("quantity" in fields and "wash_status" in previous_fields) or (
                     "wash_status" in fields and "quantity" in previous_fields
                 ):
@@ -1929,6 +1950,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             None,
         )
         offered += 1
+        if action.kind == "delete":
+            offered_delete = True
         offered_piece_fields.setdefault(args.action.piece_id, set()).update(fields)
         if rule_pair is not None:
             offered_rule_pairs.add(rule_pair)

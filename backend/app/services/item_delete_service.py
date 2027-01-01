@@ -42,13 +42,19 @@ class ItemArchiveOnly(Exception):
         self.reasons = reasons
 
 
+class ItemDeletionChanged(Exception):
+    pass
+
+
 @dataclass
 class ItemDeletion:
     # Pairs the changed outfits had taught, to relearn after the commit.
     pairs: set[tuple[UUID, UUID]] = field(default_factory=set)
 
 
-async def delete_item(db: AsyncSession, user: User, item_id: UUID) -> ItemDeletion | None:
+async def delete_item(
+    db: AsyncSession, user: User, item_id: UUID, snapshot: str | None = None
+) -> ItemDeletion | None:
     """Delete the user's item, or raise ItemArchiveOnly; None when it is not theirs.
 
     The caller commits, which is also what removes the files, and rolls back on any error.
@@ -56,6 +62,7 @@ async def delete_item(db: AsyncSession, user: User, item_id: UUID) -> ItemDeleti
     """
     async with busy_if_locked(db, LOCK_TIMEOUT):
         await WearService(db).begin(user)
+        await db.scalar(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
         item = await ItemService(db).get_by_id(item_id, user.id)
         if item is None:
             return None
@@ -64,7 +71,11 @@ async def delete_item(db: AsyncSession, user: User, item_id: UUID) -> ItemDeleti
         await _lock_rows(db, user.id)
         if reasons := await _archive_reasons(db, item_id):
             raise ItemArchiveOnly(reasons)
+        if snapshot is not None:
+            from app.services.item_delete_preview import deletion_snapshot, snapshot_token
 
+            if snapshot_token(await deletion_snapshot(db, item)) != snapshot:
+                raise ItemDeletionChanged
         paths = [*photos.retained_paths(item).values()]
         for image in item.additional_images:
             paths += [image.image_path, image.medium_path, image.thumbnail_path]

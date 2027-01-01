@@ -1150,6 +1150,7 @@ async def test_piece_edit_card_changes_only_shown_fields_once(
         "still_clean",
         "add_rule",
         "remove_rule",
+        "delete",
     ],
 )
 async def test_piece_action_card_applies_once(
@@ -1205,11 +1206,34 @@ async def test_piece_action_card_applies_once(
         assert (await api.post(path)).status_code == 409
         shirt.type = "t-shirt"
         await db_session.commit()
-    first = await api.post(path)
+    if kind == "delete":
+        async with session_maker() as holder:
+            await WearService(holder).begin(test_user)
+            requests = [asyncio.create_task(api.post(path)) for _ in range(2)]
+            async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+                while True:
+                    async with session_maker() as probe:
+                        blocked = await probe.scalar(
+                            text(
+                                "SELECT count(*) FROM pg_stat_activity "
+                                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                            )
+                        )
+                    if blocked >= 2:
+                        break
+                    await asyncio.sleep(0)
+            await holder.rollback()
+            first, simultaneous = await asyncio.gather(*requests)
+        assert simultaneous.status_code == 200
+        assert simultaneous.json() == first.json()
+    else:
+        first = await api.post(path)
     assert first.status_code == 200, first.text
     assert (await api.post(path)).json() == first.json()
     saved = await api.get(f"/api/v1/items/{shirt.id}")
-    if kind == "favorite":
+    if kind == "delete":
+        assert saved.status_code == 404
+    elif kind == "favorite":
         assert saved.json()["favorite"] is True
     elif kind in ("archive", "restore"):
         assert saved.json()["is_archived"] is (kind == "archive")
@@ -1220,8 +1244,9 @@ async def test_piece_action_card_applies_once(
         assert len(rules) == (1 if kind == "add_rule" else 0)
 
 
+@pytest.mark.parametrize("kind", ["favorite", "delete"])
 async def test_piece_card_cannot_change_another_persons_piece(
-    api, db_session, test_user, monkeypatch
+    api, db_session, test_user, monkeypatch, kind
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     other = User(email=f"{uuid4()}@example.com", display_name="Other")
@@ -1238,7 +1263,11 @@ async def test_piece_card_cannot_change_another_persons_piece(
         "card": {
             "version": 1,
             "kind": "piece_action",
-            "action": {"kind": "favorite", "piece_id": str(piece.id), "value": True},
+            "action": {
+                "kind": kind,
+                "piece_id": str(piece.id),
+                **({"value": True} if kind == "favorite" else {}),
+            },
             "old_values": {"favorite": False},
         }
     }
@@ -1247,6 +1276,57 @@ async def test_piece_card_cannot_change_another_persons_piece(
     assert response.status_code == 404
     await db_session.refresh(piece)
     assert piece.favorite is False
+
+
+@pytest.mark.parametrize("when", ["before_offer", "before_tap"])
+async def test_delete_card_keeps_a_worn_piece(
+    api, db_session, session_maker, test_user, closet, monkeypatch, when
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    async def wear_piece():
+        db_session.add(ItemHistory(item_id=shirt.id, worn_at=get_user_today(test_user)))
+        await db_session.commit()
+
+    if when == "before_offer":
+        await wear_piece()
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "delete", "piece_id": str(shirt.id)}}
+    )
+    if when == "before_offer":
+        assert result["reason"] == "archive_only_worn"
+        assert not offered
+    else:
+        assert result["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[0]["card"]}
+        await db_session.commit()
+        await wear_piece()
+        response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "This has changed. Ask again."
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).status_code == 200
+
+
+async def test_page_delete_keeps_a_piece_changed_after_preview(api, db_session, closet):
+    shirt = closet["shirt"]
+    preview = await api.get(f"/api/v1/items/{shirt.id}/delete-preview")
+    assert preview.status_code == 200
+    shirt.name = "Changed after preview"
+    await db_session.commit()
+    response = await api.delete(
+        f"/api/v1/items/{shirt.id}", params={"snapshot": preview.json()["token"]}
+    )
+    assert response.status_code == 409
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).json()["name"] == shirt.name
 
 
 @pytest.mark.parametrize(

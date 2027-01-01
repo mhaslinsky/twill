@@ -592,6 +592,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result, worn_outfit = await handler(db, user, offer, card)
     event.payload = {**event.payload, "result": result}
     await db.commit()
+    piece_delete = db.info.pop("chat_piece_delete", None)
+    if piece_delete:
+        from app.api.items import _relearn_after_delete
+
+        await _relearn_after_delete(db, *piece_delete)
     piece_relearn = db.info.pop("chat_piece_relearn", None)
     if piece_relearn:
         from app.api.items import relearn_after_type_change

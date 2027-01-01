@@ -86,7 +86,7 @@ from app.schemas.item import (
 from app.services import photo_redraw_service as photos
 from app.services.export_service import ExportService, ExportTooLargeError
 from app.services.image_service import ImageService, owned_backup
-from app.services.item_delete_service import ItemArchiveOnly
+from app.services.item_delete_service import ItemArchiveOnly, ItemDeletionChanged
 from app.services.item_delete_service import delete_item as delete_item_and_settle
 from app.services.item_service import ImageJobClaim, ItemService, TagVocabularyError
 from app.services.item_type_regroup import combined_and_split, regroup_after_type_change
@@ -1625,24 +1625,47 @@ async def _apply_edit(
         ) from error
 
 
+def archive_only_error(refusal: ItemArchiveOnly) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error_code": "ITEM_ARCHIVE_ONLY",
+            "message": "This item can only be archived",
+            "reasons": refusal.reasons,
+        },
+    )
+
+
+@router.get("/{item_id}/delete-preview")
+async def item_delete_preview(
+    item_id: UUID, db: DbSession, current_user: Annotated[User, Depends(get_current_user)]
+) -> dict:
+    from app.services.item_delete_preview import deletion_snapshot, snapshot_token
+
+    item = await ItemService(db).get_by_id(item_id, current_user.id)
+    if item is None:
+        raise HTTPException(404, "Item not found")
+    snapshot = await deletion_snapshot(db, item)
+    return {**snapshot, "token": snapshot_token(snapshot)}
+
+
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_item(
     item_id: UUID,
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
+    snapshot: str | None = None,
 ) -> None:
     user_id = current_user.id
     try:
-        deletion = await delete_item_and_settle(db, current_user, item_id)
+        if snapshot is None:
+            deletion = await delete_item_and_settle(db, current_user, item_id)
+        else:
+            deletion = await delete_item_and_settle(db, current_user, item_id, snapshot)
+    except ItemDeletionChanged:
+        raise HTTPException(409, "This has changed. Ask again.") from None
     except ItemArchiveOnly as refusal:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "ITEM_ARCHIVE_ONLY",
-                "message": "This item can only be archived",
-                "reasons": refusal.reasons,
-            },
-        ) from None
+        raise archive_only_error(refusal) from None
     except RegroupBusy:
         await db.rollback()
         raise HTTPException(
