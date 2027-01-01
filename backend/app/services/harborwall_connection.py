@@ -49,6 +49,8 @@ def harborwall_owner(settings: Settings, user_id: UUID) -> bool:
 
 
 def harborwall_origin(settings: Settings) -> httpx.URL:
+    if bool(settings.chat_harborwall_access_id) != bool(settings.chat_harborwall_access_secret):
+        raise ValueError("Harborwall Access token is incomplete")
     base = normalize_address(settings.chat_harborwall_origin, allow_http=True)
     if base.raw_path != b"/":
         raise ValueError("Harborwall requires an origin")
@@ -61,13 +63,17 @@ async def harborwall_client(settings: Settings, base: httpx.URL) -> PinnedClient
     return await PinnedClient.connect(base, private=True, timeout=REQUEST_TIMEOUT, verify=verify)
 
 
-def harborwall_headers(user_id: UUID, key: str) -> dict[str, str]:
-    return {
+def harborwall_headers(settings: Settings, user_id: UUID, key: str) -> dict[str, str]:
+    headers = {
         "Authorization": f"Bearer {key}",
         "X-Harborwall-App-User-Id": str(user_id),
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
+    if settings.chat_harborwall_access_id and settings.chat_harborwall_access_secret:
+        headers["CF-Access-Client-Id"] = settings.chat_harborwall_access_id
+        headers["CF-Access-Client-Secret"] = settings.chat_harborwall_access_secret
+    return headers
 
 
 class ConversationMissing(ProviderError):
@@ -179,6 +185,11 @@ class HarborwallAPI:
         except httpx.RequestError:
             raise ProviderError("service_down") from None
         status = response.status_code
+        if response.is_redirect or (
+            status == 403
+            and response.headers.get("content-type", "").lower().startswith("text/html")
+        ):
+            raise ProviderError("service_down")
         if status == 404:
             if missing_ok:
                 return None
@@ -315,7 +326,7 @@ class HarborwallConnection:
         zone = resolve_timezone(timezone)
         today = datetime.now(UTC).astimezone(zone)
         note = f"Date: {today.date()}\nWeekday: {today:%A}\nTime zone: {zone.key}\nLanguage: {language_name(locale)}"
-        headers = harborwall_headers(saved.user_id, key)
+        headers = harborwall_headers(self.settings, saved.user_id, key)
         async with client:
             yield HarborwallAPI(base, client, headers, row.model, note)
 

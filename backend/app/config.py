@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     chat_harborwall_owner_id: str = ""
     chat_harborwall_origin: str = ""
     chat_harborwall_ca_file: str | None = None
+    chat_harborwall_access_id: str = ""
+    chat_harborwall_access_secret: str = Field(default="", repr=False)
     app_url: str = Field(default="http://localhost:3000")
     public_hosts: str = ""
     public_host_by_email: dict[str, str] = Field(default_factory=dict)

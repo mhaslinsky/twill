@@ -245,10 +245,18 @@ async def test_harborwall_setup_and_test(
         ):
             stand_in.scenario = scenario
             assert (await session_client.post(test_path)).json()["test_status"] == result
+        assert all("cf-access-client-id" not in headers for headers in stand_in.request_headers)
+        assert all("cf-access-client-secret" not in headers for headers in stand_in.request_headers)
+        monkeypatch.setattr(settings, "chat_harborwall_access_id", "test-id")
+        monkeypatch.setattr(settings, "chat_harborwall_access_secret", "test-secret")
         source_hash = local["sourceHash"]
-        assert (await session_client.post(test_path)).json()["test_status"] == "key_works"
+        result = await session_client.post(test_path)
+        assert result.json()["test_status"] == "key_works"
+        assert "test-secret" not in result.text
         assert stand_in.requests == [("GET", "/api/app/v1/capabilities", b"")] * 4
         assert sni_names == [HOST] * 4
+        assert stand_in.request_headers[-1]["cf-access-client-id"] == "test-id"
+        assert stand_in.request_headers[-1]["cf-access-client-secret"] == "test-secret"
 
         paused = True
         async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
