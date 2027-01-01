@@ -25,6 +25,7 @@ type AttachCard = {
 export type PiecePhotoCard = CreateCard | AttachCard;
 type Result = { result: null } | { kind: 'piece_photo_create'; status: 'created' | 'duplicate' | 'wishlist_duplicate'; item_id: string }
   | { kind: 'piece_photo_attach'; purpose: 'extra' | 'primary'; item_id: string };
+type CardError = 'changed' | 'action' | 'job' | 'limit' | 'network' | null;
 
 export function isPiecePhotoCard(value: unknown): value is PiecePhotoCard {
   if (!value || typeof value !== 'object') return false;
@@ -45,34 +46,38 @@ export function ChatPiecePhotoCard({ id, card, photo, onClose }: { id: number; c
   const typeLabel = useTypeLabel();
   const pieces = useEachById<Item>(card.kind === 'piece_photo_attach' ? [card.item_id] : [], queryKeys.item, '/items', true);
   const { result, pending, send } = useChatCardResult<Result>(id);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<CardError>(null);
   const done = result.data && 'kind' in result.data ? result.data : null;
   const fields = card.kind === 'piece_photo_create' ? [
     [detail('name'), card.name], [detail('type'), card.type], [detail('colors'), card.color],
     [detail('brand'), card.brand], [detail('notes'), card.notes],
   ] : [];
   const missing = card.kind === 'piece_photo_attach' && pieces.settled && !pieces.failed && !pieces.found.has(card.item_id);
+  const imageUrl = card.kind === 'piece_photo_attach' && (card.purpose === 'extra' ? pieces.found.get(card.item_id)?.image_url : card.piece_image_url);
   const run = async () => {
-    setError('');
-    await send('log', (failure) => setError(failure instanceof ApiError && failure.status === 409 && card.kind === 'piece_photo_attach' && card.purpose === 'primary'
-      ? detail('actions.imageReplaceError') : failure instanceof ApiError && [404, 409].includes(failure.status)
-      ? chat('actionChanged') : failure instanceof ApiError && failure.status === 400 && card.kind === 'piece_photo_attach'
-        ? detail('titles.photoLimit') : chat('networkError')));
+    setError(null);
+    await send('log', (failure) => {
+      const reason = failure instanceof ApiError && failure.data && typeof failure.data === 'object' && 'detail' in failure.data ? failure.data.detail : null;
+      setError(failure instanceof ApiError && failure.status === 409 && reason === 'This has changed. Ask again.' ? 'changed'
+        : failure instanceof ApiError && failure.status === 409 && card.kind === 'piece_photo_attach' && card.purpose === 'primary' ? 'job'
+          : failure instanceof ApiError && [404, 409].includes(failure.status) ? 'action'
+            : failure instanceof ApiError && failure.status === 400 && card.kind === 'piece_photo_attach' ? 'limit' : 'network');
+    });
   };
   return <ChatCardFrame>
     <p>{chat(card.kind === 'piece_photo_create' ? 'piecePhotoTitle' : card.purpose === 'primary' ? 'piecePhotoPrimaryTitle' : 'piecePhotoExtraTitle')}</p>
     {photo}
     {card.kind === 'piece_photo_attach' && <><div className="w-36 text-center">
-      <div className="relative h-28"><Image src={card.piece_image_url} alt="" fill className="object-contain" sizes="144px" /></div>
+      <div className="relative h-28">{imageUrl && <Image src={imageUrl} alt="" fill className="object-contain" sizes="144px" />}</div>
       <p>{card.piece_name || typeLabel(card.piece_type)}</p>
       {card.purpose === 'primary' && <p>{photoWords(card.piece_photo_source === 'drawing' ? 'redrawn' : 'original')}</p>}
     </div>
       {missing && <p>{chat('pieceGone')}</p>}</>}
     {fields.filter(([, value]) => value).map(([label, value]) => <p key={label}>{label}: {value}</p>)}
-    {!done && <>{card.kind === 'piece_photo_create' ? <p>{chat('inspirationCost')}</p> : card.purpose === 'primary' && <p>{detail('titles.primaryPhotoEffect')}</p>}
+    {!done && !(error === 'changed' && card.kind === 'piece_photo_attach' && card.purpose === 'primary') && <>{card.kind === 'piece_photo_create' ? <p>{chat('inspirationCost')}</p> : card.purpose === 'primary' && <p>{detail('titles.primaryPhotoEffect')}</p>}
       <Button className="min-h-11 w-full" disabled={!result.data || pending || (card.kind === 'piece_photo_attach' && (!pieces.settled || !!pieces.failed || missing))} onClick={() => void run()}>{common('confirm')}</Button></>}
     {done && <><p>{chat(done.kind === 'piece_photo_create' ? done.status === 'wishlist_duplicate' ? 'piecePhotoWishlistDuplicate' : done.status === 'duplicate' ? 'piecePhotoDuplicate' : 'piecePhotoAdded' : 'piecePhotoSaved')}</p>
       <Link href={done.kind === 'piece_photo_create' && done.status === 'wishlist_duplicate' ? `/dashboard/considering/${encodeURIComponent(done.item_id)}` : `/dashboard/wardrobe?item=${encodeURIComponent(done.item_id)}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{chat('piecePhotoOpen')}</Link></>}
-    {!done && (result.isError || pieces.failed || error) && <p role="alert">{error || chat('networkError')}</p>}
+    {!done && (result.isError || pieces.failed || error) && <p role="alert">{error === 'changed' || error === 'action' ? chat('actionChanged') : error === 'job' ? detail('actions.imageReplaceError') : error === 'limit' ? detail('titles.photoLimit') : chat('networkError')}</p>}
   </ChatCardFrame>;
 }

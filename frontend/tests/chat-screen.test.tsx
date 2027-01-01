@@ -50,17 +50,31 @@ it.each([
   expect(close).toHaveBeenCalledOnce();
 });
 
-it('opens the existing piece after saving a chat photo', async () => {
+it.each(['extra', 'changed', 'job'] as const)('handles an existing piece photo card: %s', async (scenario) => {
   let saved = false;
   const savedResult = { kind: 'piece_photo_attach', purpose: 'extra', item_id: 'piece' };
   vi.mocked(api.get).mockImplementation(async (path) => (path === '/items/piece'
-    ? { id: 'piece', name: 'Shirt', type: 't-shirt' } : saved ? savedResult : { result: null }) as never);
-  vi.spyOn(api, 'post').mockImplementation(async () => { saved = true; return savedResult as never; });
+    ? { id: 'piece', name: 'Shirt', type: 't-shirt', image_url: '/photos/images/current.jpg' } : saved ? savedResult : { result: null }) as never);
+  vi.spyOn(api, 'post').mockImplementation(async () => {
+    if (scenario !== 'extra') {
+      const detail = scenario === 'changed' ? 'This has changed. Ask again.' : 'Item has a background job in progress';
+      throw new ApiError(detail, 409, { detail });
+    }
+    saved = true;
+    return savedResult as never;
+  });
   const close = vi.fn();
-  render(<ChatPiecePhotoCard id={7} card={{ version: 1, kind: 'piece_photo_attach', photo_id: 'photo', item_id: 'piece', purpose: 'extra', piece_name: 'Shirt', piece_type: 't-shirt', piece_image_url: '/photos/images/piece.jpg', piece_photo_source: 'photo' }} photo={null} onClose={close} />);
+  const { container } = render(<ChatPiecePhotoCard id={7} card={{ version: 1, kind: 'piece_photo_attach', photo_id: 'photo', item_id: 'piece', purpose: scenario === 'extra' ? 'extra' : 'primary', piece_name: 'Shirt', piece_type: 't-shirt', piece_image_url: '/photos/images/piece.jpg', piece_photo_source: 'photo' }} photo={null} onClose={close} />);
   const confirm = await screen.findByRole('button');
   await waitFor(() => expect(confirm).toBeEnabled());
+  if (scenario === 'extra') expect(container.querySelector('img')?.getAttribute('src')).toContain(encodeURIComponent('/photos/images/current.jpg'));
   fireEvent.click(confirm);
+  if (scenario !== 'extra') {
+    await screen.findByRole('alert');
+    if (scenario === 'changed') expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    else await waitFor(() => expect(confirm).toBeEnabled());
+    return;
+  }
   const link = await screen.findByRole('link');
   expect(link).toHaveAttribute('href', '/dashboard/wardrobe?item=piece');
   link.addEventListener('click', (event) => event.preventDefault());
