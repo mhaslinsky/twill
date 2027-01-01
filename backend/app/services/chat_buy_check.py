@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from functools import partial
+from itertools import zip_longest
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -27,6 +28,7 @@ from app.services.chat_paid_card import (
     start_paid_card,
 )
 from app.services.fit_evidence_service import considering_evidence_item
+from app.services.preview_service import finish_before_cancel
 from app.services.wear_service import WearService
 
 logger = logging.getLogger(__name__)
@@ -118,25 +120,34 @@ def card_answer(card, answer, sent):
             {"kind": kind, "citations": []}
             for kind in dict.fromkeys(row["kind"] for row in answer[group])
         ]
-    for group in REASON_GROUPS:
-        by_kind = {row["kind"]: row["citations"] for row in visible[group]}
-        for row in answer[group]:
-            citations = by_kind[row["kind"]]
-            for source in row["citations"]:
-                quote = source.get("quote")
-                if quote and len(quote) > QUOTE_PREVIEW_LENGTH:
-                    quote = quote[: QUOTE_PREVIEW_LENGTH - 1] + "…"
-                citation = {
-                    "item_id": source.get("item_id"),
-                    "quote": quote,
-                    "value": source.get("value"),
-                }
-                if citation in citations:
-                    continue
+    groups = (group_citations(answer[group], visible[group]) for group in REASON_GROUPS)
+    remaining = MAX_EVENT_BYTES - event_size({"card": card, "result": result})
+    for round_citations in zip_longest(*groups):
+        for entry in round_citations:
+            if entry is None:
+                continue
+            citations, citation = entry
+            size = event_size(citation) + (2 if citations else 0)
+            if size <= remaining:
                 citations.append(citation)
-                if event_size({"card": card, "result": result}) > MAX_EVENT_BYTES:
-                    citations.pop()
+                remaining -= size
     return result
+
+
+def group_citations(rows, visible):
+    by_kind = {row["kind"]: row["citations"] for row in visible}
+    seen = set()
+    for row in rows:
+        kind = row["kind"]
+        for source in row["citations"]:
+            quote = source.get("quote")
+            if quote and len(quote) > QUOTE_PREVIEW_LENGTH:
+                quote = quote[: QUOTE_PREVIEW_LENGTH - 1] + "…"
+            item_id, value = source.get("item_id"), source.get("value")
+            key = (kind, item_id, quote, value)
+            if key not in seen:
+                seen.add(key)
+                yield by_kind[kind], {"item_id": item_id, "quote": quote, "value": value}
 
 
 async def run_buy_check(sessions, event_id, user_id, card, started):
@@ -171,7 +182,7 @@ async def run_buy_check(sessions, event_id, user_id, card, started):
         if isinstance(error, asyncio.CancelledError):
             await settle_buy_check(sessions, event_id, result)
             raise
-    await settle_buy_check(sessions, event_id, result)
+    await finish_before_cancel(settle_buy_check(sessions, event_id, result))
 
 
 async def settle_buy_check(sessions, event_id, result):

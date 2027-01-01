@@ -30,6 +30,14 @@
       "maybePaid": "This may have cost money.",
       "free": "Nothing was paid."
     },
+    "tripPlan": {
+      "cost": "{count, plural, one {Plan # day.} other {Plan # days.}} Each day costs money.",
+      "past": "Departure must be today or later.",
+      "destination": "Destination not found.",
+      "wardrobe": "Not enough clothes for a complete trip.",
+      "interrupted": "Trip planning was interrupted.",
+      "viewOutfit": "View outfit"
+    },
     "daySuggestions": {
       "more": "More suggestions",
       "cost": "New suggestions cost money.",

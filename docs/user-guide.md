@@ -659,7 +659,9 @@ Ask chat to edit a piece, change its favorite or laundry status, archive or rest
 
 Ask chat to mark a wishlist piece bought or passed, move a passed piece back, or change its name, notes, price, currency, or planned size. Give a reason when you ask to pass a piece. Check the card and select **Confirm**. A purchase card shows how many outfits were combined. If the piece changes before confirmation, ask for a new card.
 
-Ask chat whether to buy a piece on your wishlist. Read the cost warning and press **Check** on the **Should I buy this?** card. The card shows the answer with **For**, **Against** and **Unknowns**. You can reopen the chat to see the answer again.
+Ask chat whether to buy a piece on your wishlist. Read the cost warning and select **Check** on the **Should I buy this?** card. The card shows the answer with **For**, **Against**, and **Unknowns**. You can reopen the chat to see the answer again.
+
+Ask chat to plan a trip with a destination, dates, and any occasions such as dinners out. Check each day's occasion and the cost warning, then select **Plan trip**. Each day costs money to plan. Reopen the chat to see the outfits and any days without one. Select **Trips** to see the packing list. If planning fails, the card says whether it may have cost money.
 
 Ask chat to delete a trip, including a past trip. Check the planned days and unused outfits on the card, then select **Confirm**. Worn days are kept, and the deletion can't be undone. If the trip or affected outfits change, ask for a new card. On the Trips screen, the same counts appear before you confirm deletion. You can still delete the trip if its details can't be loaded.
 
@@ -675,7 +677,7 @@ Ask chat to save a photo sent in the conversation as inspiration. Check the phot
 
 Ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
 
-Send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size or shop link you want to save. On the **Add to your wishlist?** card, check the details and select **Confirm**. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
+Send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size, or shop link you want to save. On the **Add to your wishlist?** card, check the details and the cost warning, then select **Confirm**. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
 
 Ask chat to show you wearing an outfit. You need a front photo of yourself and a photo of each piece. The card shows a current picture for free when you give no wish. Otherwise check the pieces and cost warning, then select **Draw picture** once. If a saved outfit has different small pieces, the card says **Shown with other small pieces**. The picture appears on the card when it is ready, even if you leave and return. A wish on the card applies to this picture only. If the drawing fails, ask for a new card. Select **Open outfit** to save a try-on within seven days if you want to keep its picture.
 

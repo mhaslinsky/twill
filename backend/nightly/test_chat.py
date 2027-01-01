@@ -406,6 +406,33 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         )
         assert checked["answer"]["status"] == "insufficient" and not checked["may_have_paid"]
         assert chat_request(owner, "POST", f"{check_path}/log") == checked
+
+        httpx.post(
+            f"{local_ai}/reply",
+            json={"content": '{"items":[1,2,3]}'},
+            timeout=HANG_CEILING,
+            trust_env=False,
+        ).raise_for_status()
+        _, _, trip_turn = send(f"Plan a trip to Paris on {suggestion_day}", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, trip_turn["turn_id"])
+        )
+        trip_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == trip_turn["turn_id"] and event["kind"] == "card"
+        )
+        assert trip_card["payload"]["card"]["kind"] == "trip_plan"
+        trip_path = f"{CHATS}/cards/{trip_card['id']}"
+        assert chat_request(owner, "POST", f"{trip_path}/log")["status"] == "running"
+        planned = wait_for_page(
+            owner, f"{trip_path}/result", lambda result: result["status"] != "running"
+        )
+        assert planned["status"] == "ready" and planned["days"][0]["outfit_id"], planned
+        assert chat_request(owner, "POST", f"{trip_path}/log") == planned
+        (trip,) = request(owner, "GET", "/trips")
+        assert trip["days"][0]["outfit_id"] == planned["days"][0]["outfit_id"]
+
         chat_request(
             owner,
             "PUT",

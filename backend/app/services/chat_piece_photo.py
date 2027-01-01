@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import Text, cast, or_, select
+from sqlalchemy import Text, cast, or_, select, text
 
 from app import database
 from app.api.items import (
@@ -23,6 +23,7 @@ from app.schemas.item import ItemCreate
 from app.services.chat_connection import BoundTool
 from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
 from app.services.image_service import ImageService
+from app.services.item_delete_service import LOCK_TIMEOUT
 from app.services.item_service import ItemService
 from app.services.preview_service import finish_before_cancel
 from app.services.wear_service import WearService
@@ -139,6 +140,12 @@ async def recover_photo_commit(db, user_id, event_id, paths, result=None):
         return None
     try:
         async with database.async_session_maker() as fresh:
+            await fresh.execute(
+                text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": LOCK_TIMEOUT}
+            )
+            payload = await fresh.scalar(
+                select(ChatEvent.payload).where(ChatEvent.id == event_id).with_for_update()
+            )
             photo_paths = [value for key, value in paths.items() if key != "image_hash"]
             image_references = or_(
                 ItemImage.image_path.in_(photo_paths),
@@ -164,9 +171,6 @@ async def recover_photo_commit(db, user_id, event_id, paths, result=None):
                 .limit(1)
             )
             if found is not None:
-                payload = await fresh.scalar(
-                    select(ChatEvent.payload).where(ChatEvent.id == event_id)
-                )
                 return payload.get("result") if payload else result
             ImageService().delete_images({path: path for path in photo_paths})
     except Exception:
@@ -202,13 +206,13 @@ async def create_piece_photo_card(db, user, event, offer, prepared, *, purchase=
             existing = await ItemService(db).find_duplicate_by_hash(user_id, prepared[1][0])
             if existing:
                 raise DuplicateUpload(existing.id)
-            paths = ImageService().store_variants(user_id, prepared[1])
+            paths = await asyncio.to_thread(ImageService().store_variants, user_id, prepared[1])
         except DuplicateUpload as duplicate:
-            purchase = await db.get(ItemPurchase, duplicate.item_id)
+            existing_purchase = await db.get(ItemPurchase, duplicate.item_id)
             result = {
                 "kind": kind,
                 "status": "wishlist_duplicate"
-                if purchase and purchase.state in ("considering", "passed")
+                if existing_purchase and existing_purchase.state in ("considering", "passed")
                 else "duplicate",
                 "item_id": str(duplicate.item_id),
             }

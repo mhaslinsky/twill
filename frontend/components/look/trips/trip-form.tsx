@@ -6,7 +6,7 @@ import { FilterWords } from '@/components/look/filter-words';
 import { FIELD, SettingsRow, WIDE_FIELD } from '@/components/settings/rows';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { TripRequest } from '@/lib/hooks/use-trips';
+import { MAX_TRIP_DAYS, type TripRequest } from '@/lib/hooks/use-trips';
 import { cn } from '@/lib/utils';
 
 const OCCASIONS = ['casual', 'work', 'formal', 'sport', 'date'];
@@ -34,7 +34,7 @@ export function TripForm({ busy, planning, error, onEdit, onInvalid, onPlan }: {
     if (busy) return;
     onEdit();
     const duration = (Date.parse(end) - Date.parse(start)) / MS_PER_DAY;
-    if (!destination.trim() || !Number.isInteger(duration) || duration < 0 || duration >= 14 || !occasions.length) {
+    if (!destination.trim() || !Number.isInteger(duration) || duration < 0 || duration >= MAX_TRIP_DAYS || !occasions.length) {
       onInvalid();
       return;
     }

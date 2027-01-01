@@ -32,6 +32,7 @@ from app.services.chat_picture import PictureRunner, interrupt_pictures
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
+from app.services.chat_trip_plan import KIND as TRIP_PLAN_KIND
 from app.services.harborwall_connection import HarborwallConnection
 from app.services.own_key_connection import OwnKeyConnection
 from app.services.preview_service import interrupt_previews
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await interrupt_pictures(db)
             await interrupt_paid_cards(db, DAY_SUGGESTIONS_KIND)
             await interrupt_paid_cards(db, BUY_CHECK_KIND)
+            await interrupt_paid_cards(db, TRIP_PLAN_KIND)
     except ProgrammingError as error:
         if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:
             raise

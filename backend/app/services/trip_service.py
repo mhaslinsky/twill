@@ -3,9 +3,11 @@ from datetime import date, datetime, timedelta
 from math import isfinite
 from statistics import mean
 from types import SimpleNamespace
+from typing import Annotated
 from uuid import UUID
 
 import httpx
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,6 +26,7 @@ from app.models.outfit_record import OutfitSuggestion
 from app.models.trip import Trip
 from app.models.user import User
 from app.services.ai_service import require_internal_ai
+from app.services.day_options import GenerationAttempt
 from app.services.inspiration_service import InspirationService
 from app.services.outfit_references import OUTFIT_REFERENCES, is_referenced, trip_day_ids
 from app.services.outfit_text import own_text
@@ -42,9 +45,41 @@ from app.utils.garment_vocabulary import (
     BASE_UNDER_LAYER_TYPES,
     ITEM_ROLE,
     NEEDS_BASE_TOP_TYPES,
+    OCCASIONS,
 )
 from app.utils.timezone import get_user_today
 from app.utils.washing import manual_laundry_mode, wash_interval
+
+MAX_TRIP_DAYS = 14
+TripOccasion = Annotated[str, Field(json_schema_extra={"enum": list(OCCASIONS)})]
+
+
+class TripRequest(BaseModel):
+    destination: str = Field(min_length=1, max_length=200)
+    start_date: date
+    end_date: date
+    occasions: list[TripOccasion] = Field(min_length=1, max_length=MAX_TRIP_DAYS)
+
+    @model_validator(mode="after")
+    def validate_trip(self):
+        self.destination = self.destination.strip()
+        if (
+            not self.destination
+            or "\x00" in self.destination
+            or not 1 <= self.day_count <= MAX_TRIP_DAYS
+        ):
+            raise ValueError(f"Choose a destination and 1 to {MAX_TRIP_DAYS} days")
+        if any(occasion not in OCCASIONS for occasion in self.occasions or []):
+            raise ValueError("Unknown occasion")
+        return self
+
+    @property
+    def day_count(self) -> int:
+        return trip_day_count(self.start_date, self.end_date)
+
+
+def trip_day_count(start: date, end: date) -> int:
+    return (end - start).days + 1
 
 
 def reuse_limit(item, laundry_modes: object) -> float:
@@ -279,6 +314,18 @@ class TripWeather:
 
 
 class TripOverlapError(ValueError):
+    pass
+
+
+class TripDateError(ValueError):
+    pass
+
+
+class TripWardrobeError(ValueError):
+    pass
+
+
+class TripWeatherUnavailable(WeatherServiceError):
     pass
 
 
@@ -584,20 +631,30 @@ class TripService:
         ):
             raise TripOverlapError("Trip dates overlap")
 
-    async def plan(self, user, request) -> Trip:
+    async def check_plan(self, user: User, request: TripRequest) -> None:
         require_internal_ai("text")
         if request.start_date < get_user_today(user):
-            raise ValueError("Departure must be today or later")
+            raise TripDateError("Departure must be today or later")
         await self._check_overlap(self.db, user.id, request)
+
+    async def plan(
+        self, user, request, *, commit: bool = True, generation: GenerationAttempt | None = None
+    ) -> Trip:
+        await self.check_plan(user, request)
         dates = [
             request.start_date + timedelta(days=offset)
-            for offset in range((request.end_date - request.start_date).days + 1)
+            for offset in range(trip_day_count(request.start_date, request.end_date))
         ]
         preferences = await PreferenceService(self.db).get_preferences(user.id)
         laundry_modes = preferences.laundry_modes if preferences else None
-        weather = await TripWeather().for_dates(
-            request.destination, dates, active_hours=wearing_hours(preferences, fallback=(10, 18))
-        )
+        try:
+            weather = await TripWeather().for_dates(
+                request.destination,
+                dates,
+                active_hours=wearing_hours(preferences, fallback=(10, 18)),
+            )
+        except (httpx.HTTPError, WeatherServiceError) as error:
+            raise TripWeatherUnavailable("Trip weather unavailable") from error
         connection = await self.db.connection()
         try:
             async with AsyncSession(
@@ -633,6 +690,7 @@ class TripService:
                         scheduled_date=day,
                         origin=None,
                         check_eligibility=True,
+                        generation=generation,
                         planned=[
                             frozenset(entry.item_id for entry in chosen.items) for chosen in outfits
                         ],
@@ -642,13 +700,13 @@ class TripService:
                         entry.item_id: (entry.item.type or "").lower() for entry in outfit.items
                     }
                     if not BODY_SLOTS <= covered_body_slots(list(types), types):
-                        raise ValueError("Not enough clothes for a complete trip")
+                        raise TripWardrobeError("Not enough clothes for a complete trip")
                     if any(
                         entry.item_id in excluded
                         or uses[entry.item_id] >= reuse_limit(entry.item, laundry_modes)
                         for entry in outfit.items
                     ):
-                        raise ValueError("Outfit exceeds trip reuse limits")
+                        raise TripWardrobeError("Outfit exceeds trip reuse limits")
                     if any(kind in NEEDS_BASE_TOP_TYPES for kind in types.values()) and not any(
                         (
                             (entry.item.type or "").lower() in BASE_UNDER_LAYER_TYPES
@@ -657,10 +715,13 @@ class TripService:
                         or ITEM_ROLE.get((entry.item.type or "").lower()) == "full_body"
                         for entry in outfit.items
                     ):
-                        raise ValueError("Not enough clothes for a complete trip")
+                        raise TripWardrobeError("Not enough clothes for a complete trip")
                     uses.update(types.keys())
                     outfits.append(outfit)
                 await WearService(planning).begin(user)
+                await planning.scalar(
+                    select(User.id).where(User.id == user.id).with_for_update(key_share=True)
+                )
                 await self._check_overlap(planning, user.id, request)
                 suggestions = SuggestionService(planning)
                 days = []
@@ -710,7 +771,8 @@ class TripService:
                 await repack(planning, trip)
                 planning.add(trip)
                 await planning.commit()
-            await self.db.commit()
+            if commit:
+                await self.db.commit()
             return trip
         except Exception:
             await self.db.rollback()
