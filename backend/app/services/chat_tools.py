@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.chat import EventKind
 from app.models.considering import owned_item, owned_outfit
-from app.models.item import ClothingItem, ItemStatus
+from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
 from app.models.user import User
@@ -421,6 +421,21 @@ def piece(item: ClothingItem) -> OutfitPiece:
     )
 
 
+async def action_wear_pieces(db, user_id, outfit, action):
+    if not isinstance(action, (RateAction, NoteAction)) or not action.wear_id:
+        return None
+    ids = await db.scalars(
+        select(ItemHistory.item_id)
+        .join(OutfitWear, OutfitWear.id == ItemHistory.outfit_wear_id)
+        .where(
+            OutfitWear.id == action.wear_id,
+            OutfitWear.user_id == user_id,
+            OutfitWear.outfit_id == outfit.id,
+        )
+    )
+    return list({str(item_id) for item_id in ids}) or None
+
+
 async def action_feedback(db, user_id, outfit, action, *, lock=False):
     record = await OutfitRatingService(db).record_for(outfit)
     if lock:
@@ -469,13 +484,10 @@ async def action_was_undone(db, user_id, result):
         )
     ).first()
     return state is not None and (
-        state.status in OPEN_STATUSES
-        or (
-            state.status == "not_today"
-            and state.responded_at is not None
-            and result.get("dismissed_at") is not None
-            and state.responded_at.isoformat() != result["dismissed_at"]
-        )
+        state.status != "not_today"
+        or state.responded_at is None
+        or result.get("dismissed_at") is None
+        or state.responded_at.isoformat() != result["dismissed_at"]
     )
 
 
@@ -490,7 +502,8 @@ async def action_state_matches(db, user_id, outfit, action, card, suggestion=Non
     current = (
         [item["item_id"] for item in suggestion.proposed_items]
         if suggestion is not None
-        else [
+        else await action_wear_pieces(db, user_id, outfit, action)
+        or [
             str(item_id)
             for item_id in await db.scalars(
                 select(OutfitItem.item_id).where(OutfitItem.outfit_id == outfit.id)
@@ -508,8 +521,13 @@ async def action_state_matches(db, user_id, outfit, action, card, suggestion=Non
         return False
     if isinstance(action, (RateAction, NoteAction)):
         feedback = await action_feedback(db, user_id, outfit, action, lock=True)
+        keys = (
+            ("old_rating", "old_never", "wear_day")
+            if isinstance(action, RateAction)
+            else ("old_note", "wear_day")
+        )
         return feedback is not None and all(
-            key in card and card[key] == value for key, value in feedback.items()
+            key in card and card[key] == feedback[key] for key in keys
         )
     return True
 
@@ -567,7 +585,9 @@ class Lookups:
                 piece_ids = [item["item_id"] for item in suggestion.proposed_items]
             else:
                 pieces = await self.outfit_pieces(db, [outfit_id])
-                piece_ids = [str(item.id) for item in pieces.get(outfit_id, [])]
+                piece_ids = await action_wear_pieces(db, user.id, outfit, action) or [
+                    str(item.id) for item in pieces.get(outfit_id, [])
+                ]
             card = {"piece_ids": piece_ids, "outfit_id": str(outfit_id)}
             if isinstance(action, (RateAction, NoteAction)):
                 feedback = await action_feedback(db, user.id, outfit, action)

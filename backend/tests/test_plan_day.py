@@ -384,6 +384,10 @@ async def test_outfit_action_card_applies_once_and_is_private(
         ("undo_plan", "not_today"),
         ("undo_other_plan", "not_today"),
         ("undo_screen", "not_today"),
+        ("rate_then_note", "rate"),
+        ("note_then_rate", "note"),
+        ("wear_pieces_rate", "rate"),
+        ("wear_pieces_note", "note"),
     ],
 )
 async def test_outfit_action_refuses_changed_state(
@@ -401,6 +405,16 @@ async def test_outfit_action_refuses_changed_state(
     outfit.rating = 3
     db_session.add(wear)
     await db_session.commit()
+    if case.startswith("wear_pieces"):
+        db_session.add(
+            ItemHistory(
+                item_id=closet["boots"].id,
+                outfit_id=outfit.id,
+                outfit_wear_id=wear.id,
+                worn_at=wear.local_date,
+            )
+        )
+        await db_session.commit()
     suggestion = await add_row(
         db_session,
         outfit,
@@ -410,12 +424,13 @@ async def test_outfit_action_refuses_changed_state(
     if case == "undo_other_plan":
         another = await make_outfit(db_session, test_user, closet, ["boots"])
         other_plan = await add_row(db_session, another, day, origin="manual")
-    fields = {
-        "rate": {"outfit_id": str(outfit.id), "rating": 4},
+    fields_by_action = {
+        "rate": {"outfit_id": str(outfit.id), "wear_id": str(wear.id), "rating": 4},
         "note": {"outfit_id": str(outfit.id), "wear_id": str(wear.id), "text": "New note"},
         "not_today": {"suggestion_id": str(suggestion.id), "day": str(day)},
         "remove_plan": {"suggestion_id": str(suggestion.id), "day": str(day)},
-    }[action]
+    }
+    fields = fields_by_action[action]
     events = []
 
     async def emit(payload, state):
@@ -431,6 +446,25 @@ async def test_outfit_action_refuses_changed_state(
     event.payload = {"card": events[0]["card"]}
     await db_session.commit()
     path = f"/api/v1/chats/cards/{event_id}"
+    if case.startswith("wear_pieces"):
+        assert set(events[0]["card"]["piece_ids"]) == {str(closet["boots"].id)}
+        assert (await api.post(f"{path}/log")).status_code == 200
+        return
+    if case in ("rate_then_note", "note_then_rate"):
+        other_action = "note" if action == "rate" else "rate"
+        assert (
+            await tools["offer_outfit_action"].run(
+                {"action": {"kind": other_action, **fields_by_action[other_action]}}
+            )
+        )["data"]["shown"]
+        other_id = await log_card(db_session, test_user, "outfit_action", [])
+        other_event = await db_session.get(ChatEvent, other_id)
+        other_event.payload = {"card": events[1]["card"]}
+        await db_session.commit()
+        assert (await api.post(f"{path}/log")).status_code == 200
+        second = await api.post(f"/api/v1/chats/cards/{other_id}/log")
+        assert second.status_code == 200, second.text
+        return
     if case.startswith("undo_"):
         assert (await api.post(f"{path}/log")).status_code == 200
         if case in ("undo_again", "undo_screen"):
@@ -446,6 +480,9 @@ async def test_outfit_action_refuses_changed_state(
             other_plan = await add_row(db_session, another, day, origin="manual")
         if case == "undo_screen":
             assert (await api.get(f"{path}/result")).json()["undone"] is True
+            assert (await api.post(f"{path}/undo")).status_code == 409
+            assert (await api.post(f"{SUGGESTIONS}/{suggestion.id}/wear")).status_code == 200
+            assert (await api.get(f"{path}/result")).json()["undone"] is True
             chat_id = await db_session.scalar(
                 select(ChatTurn.chat_id).join(ChatEvent).where(ChatEvent.id == event_id)
             )
@@ -453,6 +490,7 @@ async def test_outfit_action_refuses_changed_state(
             ref, _ = await store.accept(test_user.id, chat_id, uuid4(), "Continue")
             _kind, _saved, history = await store.claim(ref, uuid4())
             assert "The person logged this card and then undid it." in history[1][1]
+            return
         response = await api.post(f"{path}/undo")
         if case == "undo_other_plan":
             assert response.status_code == 200, response.text
@@ -463,7 +501,9 @@ async def test_outfit_action_refuses_changed_state(
             return
     else:
         if case == "rating":
-            outfit.rating = 2
+            assert (
+                await api.put(f"/api/v1/outfits/{outfit.id}/rating", json={"rating": 2})
+            ).status_code == 200
         elif case == "never":
             outfit.never_at = datetime.now(UTC)
         elif case == "note":
