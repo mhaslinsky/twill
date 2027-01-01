@@ -156,6 +156,17 @@ it('retains a trip after failed deletion and allows retry', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+it('allows deletion when the preview is unavailable', async () => {
+  saved = [trip];
+  await openPage();
+  const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, options) => String(url).endsWith('/delete-preview')
+    ? Promise.resolve(new Response(null, { status: 503 })) : originalFetch(url, options));
+  fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await waitFor(() => expect(screen.queryByRole('alert') || screen.queryByText('trips.empty')).not.toBeNull());
+  expect(writes('DELETE')[0][0]).toBe('/api/v1/trips/trip1');
+});
+
 it('shows a list error rather than an empty result', async () => {
   failure = { status: 422, detail: 'Invalid request' };
   render(<TripsPage />, { wrapper });

@@ -24,21 +24,20 @@ function errorKey(error: unknown): string {
 export default function TripsPage() {
   const t = useTranslations('trips');
   const chat = useTranslations('dashboard.chat');
+  const detail = useTranslations('wardrobe.itemDetail');
   const { trips, plan, remove } = useTrips();
   const [validationError, setValidationError] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
-  const [previewError, setPreviewError] = useState(false);
   const busy = plan.isPending || remove.isPending || previewBusy;
   const requestError = plan.error || remove.error;
   const resetErrors = () => {
     plan.reset();
     remove.reset();
     setValidationError(false);
-    setPreviewError(false);
   };
   const error = validationError
     ? 'validation'
-    : previewError ? 'deleteFailed' : requestError && (remove.error && !plan.error ? 'deleteFailed' : errorKey(requestError));
+    : requestError && (remove.error && !plan.error ? 'deleteFailed' : errorKey(requestError));
 
   const deleteTrip = async (id: string) => {
     if (busy) return;
@@ -50,7 +49,8 @@ export default function TripsPage() {
         chat('tripOutfits', { count: preview.unused_outfits }), chat('deleteFinal')].join('\n');
       if (confirm(message)) remove.mutate({ id, preview });
     } catch {
-      setPreviewError(true);
+      const message = [t('deleteConfirm'), detail('actions.deletePreviewError'), chat('deleteFinal')].join('\n');
+      if (confirm(message)) remove.mutate(id);
     } finally {
       setPreviewBusy(false);
     }
