@@ -56,6 +56,7 @@ def build_definition() -> dict:
                 "inputSchema": tool.arguments.model_json_schema(),
             }
             for name, tool in tools.items()
+            if name not in {"chat_photos", "offer_inspiration_add"}
         ],
         "corpusGrants": [{"sectionId": "twill-notes", "access": "read"}],
         "images": {

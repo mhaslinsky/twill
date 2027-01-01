@@ -11,6 +11,9 @@ def test_shipped_setup_matches_twill_and_the_import_schema():
     built = build_definition()
     assert "offer_piece_from_photo" not in built["systemPrompt"]
     assert "offer_photo_for_piece" not in built["systemPrompt"]
+    assert {tool["name"] for tool in definition["tools"]}.isdisjoint(
+        {"chat_photos", "offer_inspiration_add", "offer_piece_from_photo", "offer_photo_for_piece"}
+    )
     assert definition == built, (
         "Twill's Harborwall setup changed. Bump DEFINITION_VERSION and run "
         "python -m app.services.harborwall_definition from backend/."

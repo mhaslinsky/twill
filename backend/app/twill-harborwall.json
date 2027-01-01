@@ -2345,25 +2345,6 @@
       }
     },
     {
-      "name": "chat_photos",
-      "description": "List photos sent in this chat.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "offset": {
-            "default": 0,
-            "description": "Skip this many rows. Start at zero, then pass next_offset from the last result.",
-            "maximum": 9223372036854775807,
-            "minimum": 0,
-            "title": "Offset",
-            "type": "integer"
-          }
-        },
-        "title": "OffsetQuery",
-        "type": "object"
-      }
-    },
-    {
       "name": "inspiration_looks",
       "description": "List saved inspiration looks.",
       "inputSchema": {
@@ -2379,25 +2360,6 @@
           }
         },
         "title": "OffsetQuery",
-        "type": "object"
-      }
-    },
-    {
-      "name": "offer_inspiration_add",
-      "description": "Offer to analyze a chat photo as inspiration.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "photo_id": {
-            "format": "uuid",
-            "title": "Photo Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "photo_id"
-        ],
-        "title": "InspirationAddOffer",
         "type": "object"
       }
     },
@@ -2602,5 +2564,5 @@
     "maxContextNoteBytes": 32768
   },
   "definitionVersion": 24,
-  "sourceHash": "30e588fb456985dc74cad9bc03809478d3525252ed4ebaa1f2c505aa5d192336"
+  "sourceHash": "a0afd0b4e5c8fadaff22eb122caa0974d8687075865c8862358e60682cfc43e7"
 }
