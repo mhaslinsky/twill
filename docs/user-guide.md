@@ -654,6 +654,8 @@ You can also ask chat to rate an outfit, save a note, set a suggestion aside, ma
 
 Ask chat to change a preference, such as a washing interval or a color to avoid. Check the before and after values on the card, then select **Confirm** to save. If the value has changed since the card appeared, ask chat for a new card. Change account access, chat connections, notifications and outfit counting in Settings.
 
+Include a unit when changing a measurement or temperature threshold. A location card shows the place found and keeps the current time zone. Change the time zone under **Settings > Account** if needed. To change a washing interval for a type set to **I'll mark it**, first change its laundry mode to **Count wears**.
+
 If a card says the outfit or plan has changed, ask chat again for a new card.
 
 Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.

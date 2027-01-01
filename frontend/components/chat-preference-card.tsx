@@ -7,9 +7,14 @@ import { useChatCardResult } from '@/components/use-chat-card-result';
 import { NEVER_WASH_INTERVAL } from '@/components/washing-settings';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
+import { useMeasurementUnits } from '@/lib/hooks/use-profile-fields';
+import { usePreferences } from '@/lib/hooks/use-preferences';
+import { useSettingsOwner } from '@/lib/hooks/use-settings-saves';
+import { BODY_MEASUREMENT_FIELDS, convertMeasurement } from '@/lib/measurements';
+import { formatTemp, tempSymbol } from '@/lib/temperature';
 
 type Change = { kind: string; name?: string; value?: string | number | boolean | null; operation?: 'add' | 'remove'; scope?: string; active_start_hour?: number | null; active_end_hour?: number | null; location_name?: string | null; location_lat?: string | null; location_lon?: string | null };
-export type PreferenceCard = { version: 1; kind: 'preference_change'; change: Change; old_value: unknown };
+export type PreferenceCard = { version: 1; kind: 'preference_change'; change: Change; old_value: unknown; new_value?: unknown; resolved_location?: Record<string, unknown>; found_place?: string };
 type Result = { result: null } | { kind: 'preference_change' };
 
 export function isPreferenceCard(value: unknown): value is PreferenceCard {
@@ -37,12 +42,18 @@ export function ChatPreferenceCard({ id, card }: { id: number; card: PreferenceC
   const settings = useTranslations('settings');
   const constants = useTranslations('constants');
   const common = useTranslations('common');
+  const { owner } = useSettingsOwner();
+  const { unitSystem } = useMeasurementUnits(owner);
+  const preferences = usePreferences();
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
   const change = card.change;
   const done = result.data && 'kind' in result.data;
+  const threshold = change.kind === 'cold_threshold' || change.kind === 'hot_threshold';
+  const temperatureUnit = preferences.data?.temperature_unit;
+  if (threshold && !temperatureUnit) return <ChatCardFrame><p>{preferences.isError ? chat('networkError') : common('loading')}</p></ChatCardFrame>;
   const labelKey = labels[change.kind];
-  const label = labelKey ? settings(labelKey, { unit: '°C' }) : change.kind;
+  const label = labelKey ? settings(labelKey, { unit: temperatureUnit ? tempSymbol(temperatureUnit) : '' }) : change.kind;
   const nameKey = change.kind === 'body_measurement' ? `body.fields.${change.name}`
     : change.kind === 'fit_measurement' ? `fitProfile.${change.name}` : '';
   const name = nameKey && settings.has(nameKey) ? settings(nameKey)
@@ -74,20 +85,25 @@ export function ChatPreferenceCard({ id, card }: { id: number; card: PreferenceC
       : change.kind === 'laundry_mode' ? `washing.${raw === 'count' ? 'countWears' : 'markManually'}` : '';
     if (key && settings.has(key)) return settings(key);
     if (change.kind === 'wash_interval' && value === NEVER_WASH_INTERVAL) return settings('washing.never');
-    if (change.kind === 'body_measurement') return `${raw} ${change.name === 'weight' ? 'kg' : 'cm'}`;
+    if (change.kind === 'body_measurement' && typeof value === 'number') {
+      const field = BODY_MEASUREMENT_FIELDS.find((item) => item.key === change.name);
+      return `${convertMeasurement(value, change.name || '', 'metric', unitSystem)} ${unitSystem === 'metric' ? field?.unitMetric : field?.unitImperial}`;
+    }
     if (change.kind === 'fit_measurement') return `${raw} cm`;
+    if (threshold && temperatureUnit && typeof value === 'number') return formatTemp(value, temperatureUnit);
     return raw;
   }
   const next = change.kind === 'active_hours' ? [change.active_start_hour, change.active_end_hour]
-    : change.kind === 'location' ? Object.fromEntries(Object.entries(change).filter(([key]) => key.startsWith('location_')))
+    : change.kind === 'location' ? card.resolved_location
       : change.kind === 'avoided_color' ? (change.operation === 'add' ? change.scope : null)
-        : change.operation ? change.operation === 'add' : change.value;
+        : change.operation ? change.operation === 'add' : 'new_value' in card ? card.new_value : change.value;
 
   return <ChatCardFrame>
     <h3 className="font-semibold">{chat('preferenceTitle')}</h3>
     <p>{label}{entry ? `: ${entry}` : ''}</p>
     <p>{chat('preferenceBefore', { value: display(card.old_value) })}</p>
     <p>{chat('preferenceAfter', { value: display(next) })}</p>
+    {change.kind === 'location' && <><p>{card.found_place}</p><p>{chat('preferenceTimezone')}</p></>}
     {done ? <p>{settings('autosave.saved')}</p> : <Button className="min-h-11 w-full" disabled={!result.data || pending} onClick={() => {
       setError('');
       void send('log', (failure) => setError(failure instanceof ApiError && failure.status === 409 ? chat('actionChanged') : chat('networkError')));

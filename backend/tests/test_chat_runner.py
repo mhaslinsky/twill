@@ -600,6 +600,7 @@ async def test_chat_lookup_results_omit_private_data(
     assert data["trips"]["trips"][0]["pieces"] == [jeans_card]
     assert data["trips"]["trips"][0]["days"][0]["piece_ids"] == [str(jeans.id)]
     rules = data["rules"]
+    assert rules["threshold_unit"] == "C"
     assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [jeans_card]
     assert rules["favorite_colors"] == [{"color": "navy", "scope": "everywhere"}]
     assert rules["avoided_colors"] == [{"color": "green", "scope": "near_face"}]
@@ -653,7 +654,12 @@ async def test_chat_lookup_results_omit_private_data(
             "card": {
                 "version": 1,
                 "kind": "preference_change",
-                "change": {"kind": "body_measurement", "name": "height", "value": 180},
+                "change": {
+                    "kind": "body_measurement",
+                    "name": "height",
+                    "value": 180,
+                    "unit": "cm",
+                },
                 "old_value": 184.31,
             }
         },

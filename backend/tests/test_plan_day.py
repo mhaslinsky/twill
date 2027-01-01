@@ -25,8 +25,10 @@ from app.services.chat_store import ChatStore
 from app.services.chat_tools import bind_tools
 from app.services.fit_profile_service import FitProfileService
 from app.services.learning_service import LearningService
+from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
+from app.services.weather_service import WeatherService
 from app.utils.timezone import get_user_today
 from app.workers.worker import expire_old_suggestions
 from tests.test_day_options import TEST_HANG_CEILING_SECONDS, prepare
@@ -292,7 +294,7 @@ async def test_preference_card_changes_only_shown_value_once(
 
     tools = bind_tools(session_maker, test_user.id, emit)
     result = await tools["offer_preference_change"].run(
-        {"change": {"kind": "body_measurement", "name": "height", "value": 175}}
+        {"change": {"kind": "body_measurement", "name": "height", "value": 175, "unit": "cm"}}
     )
     assert result["data"]["shown"]
     assert "170" not in str(result)
@@ -314,7 +316,7 @@ async def test_preference_card_changes_only_shown_value_once(
     await db_session.refresh(test_user)
     assert test_user.body_measurements == {"height": 180, "waist": 80}
     await tools["offer_preference_change"].run(
-        {"change": {"kind": "body_measurement", "name": "height", "value": None}}
+        {"change": {"kind": "body_measurement", "name": "height", "value": None, "unit": "cm"}}
     )
     removal_id = await log_card(db_session, test_user, "wear", [])
     removal = await db_session.get(ChatEvent, removal_id)
@@ -344,8 +346,8 @@ async def test_preference_card_changes_only_shown_value_once(
             {"kind": "standing_rule", "operation": "add", "value": "Avoid wool"},
         ],
         [
-            {"kind": "fit_measurement", "name": "neck", "value": 40},
-            {"kind": "fit_measurement", "name": "sleeve", "value": 60},
+            {"kind": "fit_measurement", "name": "neck", "value": 40, "unit": "cm"},
+            {"kind": "fit_measurement", "name": "sleeve", "value": 60, "unit": "cm"},
         ],
         [
             {"kind": "avoided_color", "operation": "add", "value": "black", "scope": "near_face"},
@@ -353,7 +355,19 @@ async def test_preference_card_changes_only_shown_value_once(
         ],
         [
             {"kind": "location", "location_name": "Boston"},
-            {"kind": "location", "location_lat": 42, "location_lon": -71},
+            {"kind": "temperature_sensitivity", "value": "high"},
+        ],
+        [
+            {"kind": "body_measurement", "name": "waist", "value": 32, "unit": "in"},
+            {"kind": "body_measurement", "name": "weight", "value": 160, "unit": "lb"},
+        ],
+        [
+            {"kind": "fit_measurement", "name": "neck", "value": 16, "unit": "in"},
+            {"kind": "cold_threshold", "value": 30, "unit": "F"},
+        ],
+        [
+            {"kind": "hot_threshold", "value": 80, "unit": "F"},
+            {"kind": "temperature_sensitivity", "value": "low"},
         ],
     ],
 )
@@ -361,6 +375,14 @@ async def test_preference_cards_for_different_values_both_apply(
     api, db_session, session_maker, test_user, monkeypatch, changes
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    if changes[0]["kind"] == "location":
+        test_user.location_lat, test_user.location_lon = 51, 0
+        await db_session.commit()
+
+        async def geocode(_service, place):
+            return (42, -71, "Boston, Massachusetts") if place == "Boston" else None
+
+        monkeypatch.setattr(WeatherService, "geocode_location_name", geocode)
     offered = []
 
     async def emit(payload, state):
@@ -369,7 +391,11 @@ async def test_preference_cards_for_different_values_both_apply(
     tools = bind_tools(session_maker, test_user.id, emit)
     event_ids = []
     for change in changes:
-        assert (await tools["offer_preference_change"].run({"change": change}))["data"]["shown"]
+        result = await tools["offer_preference_change"].run({"change": change})
+        assert result["data"]["shown"]
+        if change["kind"] == "location":
+            assert offered[-1]["card"]["found_place"] == "Boston, Massachusetts"
+            assert "51" not in str(result)
         event_id = await log_card(db_session, test_user, "wear", [])
         event = await db_session.get(ChatEvent, event_id)
         event.payload = {"card": offered[-1]["card"]}
@@ -382,12 +408,44 @@ async def test_preference_cards_for_different_values_both_apply(
         saved = (await api.get("/api/v1/users/me")).json()
         assert saved["location_name"] == "Boston"
         assert saved["location_lat"] == 42 and saved["location_lon"] == -71
+        missing = await tools["offer_preference_change"].run(
+            {"change": {"kind": "location", "location_name": "Unknown"}}
+        )
+        assert missing["reason"] == "location_unavailable"
+        coordinates = await tools["offer_preference_change"].run(
+            {
+                "change": {
+                    "kind": "location",
+                    "location_name": "Boston",
+                    "location_lat": 1,
+                    "location_lon": 2,
+                }
+            }
+        )
+        assert coordinates["error"] == "invalid_arguments"
+    elif changes[0]["kind"] == "body_measurement":
+        saved = (await api.get("/api/v1/users/me")).json()["body_measurements"]
+        assert saved["waist"] == 81.3 and saved["weight"] == 72.6
+        missing_unit = await tools["offer_preference_change"].run(
+            {"change": {"kind": "body_measurement", "name": "waist", "value": 32}}
+        )
+        assert missing_unit["error"] == "invalid_arguments"
+        wrong_unit = await tools["offer_preference_change"].run(
+            {"change": {"kind": "body_measurement", "name": "waist", "value": 32, "unit": "kg"}}
+        )
+        assert wrong_unit["error"] == "invalid_arguments"
     elif changes[0]["kind"] == "fit_measurement":
         saved = (await api.get("/api/v1/users/me/preferences/fit-profile")).json()
-        assert saved["neck"] == 40 and saved["sleeve"] == 60
+        if changes[0].get("unit") == "in":
+            assert saved["neck"] == 40.6
+            assert (await api.get("/api/v1/users/me/preferences")).json()["cold_threshold"] == -1
+        else:
+            assert saved["neck"] == 40 and saved["sleeve"] == 60
     else:
         saved = (await api.get("/api/v1/users/me/preferences")).json()
-        if changes[0]["kind"] == "temperature_sensitivity":
+        if changes[0]["kind"] == "hot_threshold":
+            assert saved["hot_threshold"] == 27
+        elif changes[0]["kind"] == "temperature_sensitivity":
             assert saved["temperature_sensitivity"] == saved["variety_level"] == "high"
         elif changes[0]["kind"] == "wash_interval":
             assert saved["wash_intervals"]["jeans"] == 8
@@ -398,6 +456,20 @@ async def test_preference_cards_for_different_values_both_apply(
         else:
             assert saved["color_avoid_scopes"]["black"] == "near_face"
             assert "blue" in saved["color_favorites"]
+
+
+async def test_wash_card_refuses_manual_mode(db_session, session_maker, test_user):
+    preferences = await PreferenceService(db_session).get_or_create_preferences(test_user.id)
+    preferences.laundry_modes = {"jeans": "manual"}
+    await db_session.commit()
+
+    async def emit(_payload, _state):
+        pass
+
+    result = await bind_tools(session_maker, test_user.id, emit)["offer_preference_change"].run(
+        {"change": {"kind": "wash_interval", "name": "jeans", "value": 8}}
+    )
+    assert result["reason"] == "manual_wash"
 
 
 async def test_preference_card_refuses_a_changed_value(
@@ -440,7 +512,7 @@ async def test_fit_card_refuses_a_save_during_confirmation(
 
     tools = bind_tools(session_maker, test_user.id, emit)
     await tools["offer_preference_change"].run(
-        {"change": {"kind": "fit_measurement", "name": "neck", "value": 40}}
+        {"change": {"kind": "fit_measurement", "name": "neck", "value": 40, "unit": "cm"}}
     )
     event_id = await log_card(db_session, test_user, "wear", [])
     event = await db_session.get(ChatEvent, event_id)

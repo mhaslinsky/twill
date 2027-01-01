@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.users import UserProfileUpdate
 from app.models.chat import EventKind
 from app.models.considering import owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
@@ -26,6 +27,8 @@ from app.services.chat_preferences import (
     PreferenceOffer,
     color_conflict,
     current_value,
+    manual_wash,
+    normalized_value,
     preference_update,
 )
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
@@ -48,6 +51,7 @@ from app.services.suggestion_service import (
 from app.services.trip_service import DestinationNotFound, TripService, TripWeather
 from app.services.wear_list_service import WearListService
 from app.services.wear_service import AlreadyThis, WearService
+from app.services.weather_service import GeocodingServiceError, WeatherService
 from app.utils.clothing import deduplicate_by_body_slot, repair_top_layers, worn_parts
 from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, is_suggestion_type
 from app.utils.item_search import GROUPS
@@ -91,6 +95,8 @@ OfferReason = Literal[
     "suggestion_unavailable",
     "plan_changed",
     "color_conflict",
+    "manual_wash",
+    "location_unavailable",
 ]
 
 
@@ -404,6 +410,7 @@ class RulesResult(TrimmedResult):
     temperature_sensitivity: str
     cold_threshold: int
     hot_threshold: int
+    threshold_unit: Literal["C"] = "C"
     avoid_repeat_days: int
     prefer_underused_items: bool
     variety_level: str
@@ -1370,6 +1377,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             return failure("invalid_arguments")
         if emit is None:
             return failure("unavailable")
+        resolved_location = None
+        found_place = None
         try:
             async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
                 old_value = await current_value(db, user_id, args.change)
@@ -1380,11 +1389,34 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     }
                 if args.change.kind not in ("fit_measurement", "body_measurement", "location"):
                     preferences = await PreferenceService(db).get_preferences(user_id)
-                    preference_update(
-                        preferences or PreferenceService.default_preferences(user_id), args.change
-                    )
+                    preferences = preferences or PreferenceService.default_preferences(user_id)
+                    if manual_wash(preferences, args.change):
+                        return {
+                            **offer_refusal(OfferRefused("manual_wash", [])),
+                            "instruction": "This type uses Mark manually. Offer Count wears first.",
+                        }
+                    preference_update(preferences, args.change)
+                if args.change.kind == "location":
+                    place = await WeatherService().geocode_location_name(args.change.location_name)
+                    if place is None:
+                        return {
+                            **offer_refusal(OfferRefused("location_unavailable", [])),
+                            "instruction": "Open Settings > Account > Location.",
+                        }
+                    latitude, longitude, found_place = place
+                    resolved_location = UserProfileUpdate(
+                        location_name=args.change.location_name,
+                        location_lat=latitude,
+                        location_lon=longitude,
+                    ).model_dump(exclude_unset=True, mode="json")
+                    found_place = found_place or args.change.location_name
         except TimeoutError:
             return failure("timed_out")
+        except GeocodingServiceError:
+            return {
+                **offer_refusal(OfferRefused("location_unavailable", [])),
+                "instruction": "Open Settings > Account > Location.",
+            }
         except ValidationError:
             return failure("invalid_arguments")
         except Exception:
@@ -1398,6 +1430,22 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     "kind": "preference_change",
                     **args.model_dump(mode="json", exclude_unset=True),
                     "old_value": old_value,
+                    **(
+                        {"resolved_location": resolved_location, "found_place": found_place}
+                        if resolved_location is not None
+                        else {}
+                    ),
+                    **(
+                        {"new_value": normalized_value(args.change)}
+                        if args.change.kind
+                        in (
+                            "body_measurement",
+                            "fit_measurement",
+                            "cold_threshold",
+                            "hot_threshold",
+                        )
+                        else {}
+                    ),
                 },
             },
             None,

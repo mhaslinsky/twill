@@ -5,6 +5,7 @@
     "preferenceAfter": "After: {value}",
     "preferenceOn": "On",
     "preferenceOff": "Off",
+    "preferenceTimezone": "Time zone stays. Change it in Settings > Account.",
     "actionChanged": "This has changed. Ask again.",
     "actionUnavailable": "This outfit or suggestion is no longer available.",
     "action_rate": "Rate this outfit?",

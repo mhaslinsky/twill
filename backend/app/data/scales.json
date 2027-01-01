@@ -5,5 +5,7 @@
     "hot": { "min": 10, "max": 45, "default": 25 }
   },
   "avoid_repeat_days": { "min": 0, "max": 30, "default": 7 },
-  "style_score": { "min": 0, "max": 100, "default": 50 }
+  "style_score": { "min": 0, "max": 100, "default": 50 },
+  "measurement_conversion": { "cm_per_inch": 2.54, "in_per_cm": 0.393701, "kg_per_lb": 0.453592, "lb_per_kg": 2.20462 },
+  "temperature_conversion": { "offset": 32, "fahrenheit_scale": 9, "celsius_scale": 5 }
 }

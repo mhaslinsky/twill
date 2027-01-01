@@ -1,5 +1,6 @@
 from copy import deepcopy
 from functools import reduce
+from math import floor
 from operator import or_
 from typing import Annotated, Literal, get_args
 from uuid import UUID
@@ -37,11 +38,12 @@ from app.schemas.preference import (
     StyleProfile,
     WashIntervals,
 )
-from app.schemas.user import Latitude, Longitude, PlaceName
+from app.schemas.user import PlaceName
 from app.services.color_preferences import avoid_scopes
 from app.services.fit_profile_service import FitProfileService
 from app.services.preference_service import PreferenceService
 from app.utils.garment_vocabulary import DEFAULT_WASH_INTERVALS
+from app.utils.scales import MEASUREMENT_CONVERSION, TEMPERATURE_CONVERSION
 
 
 class Change(BaseModel):
@@ -52,8 +54,6 @@ SCALAR_SETTINGS = (
     "options_per_day",
     "temperature_unit",
     "temperature_sensitivity",
-    "cold_threshold",
-    "hot_threshold",
     "layering_preference",
     "avoid_repeat_days",
     "prefer_underused_items",
@@ -149,31 +149,64 @@ class AvoidChange(Change):
 class BodyMeasurementChange(Change):
     kind: Literal["body_measurement"]
     name: Literal[*BODY_MEASUREMENT_KEYS]
-    value: BodyMeasurement | None
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)] | None
+    unit: Literal["cm", "in", "kg", "lb"]
+
+    @model_validator(mode="after")
+    def validate_measurement(self):
+        if (self.name == "weight") != (self.unit in ("kg", "lb")):
+            raise ValueError("Unit does not match measurement")
+        if self.value is not None:
+            TypeAdapter(BodyMeasurement).validate_python(normalized_value(self))
+        return self
 
 
 class FitMeasurementChange(Change):
     kind: Literal["fit_measurement"]
     name: Literal["neck", "sleeve", "thigh"]
-    value: Measurement | None
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)] | None
+    unit: Literal["cm", "in"]
+
+    @model_validator(mode="after")
+    def validate_measurement(self):
+        if self.value is not None:
+            TypeAdapter(Measurement).validate_python(normalized_value(self))
+        return self
+
+
+class TemperatureChange(Change):
+    kind: Literal["cold_threshold", "hot_threshold"]
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)]
+    unit: Literal["C", "F"]
+
+    @model_validator(mode="after")
+    def validate_threshold(self):
+        PreferenceUpdate.model_validate({self.kind: normalized_value(self)})
+        return self
+
+
+def normalized_value(change):
+    if change.value is None:
+        return None
+    if change.unit == "F":
+        return floor(
+            (change.value - TEMPERATURE_CONVERSION["offset"])
+            * TEMPERATURE_CONVERSION["celsius_scale"]
+            / TEMPERATURE_CONVERSION["fahrenheit_scale"]
+            + 0.5
+        )
+    if change.unit == "C":
+        return int(change.value)
+    factor = {
+        "in": MEASUREMENT_CONVERSION["cm_per_inch"],
+        "lb": MEASUREMENT_CONVERSION["kg_per_lb"],
+    }.get(change.unit, 1)
+    return floor(change.value * factor * 10 + 0.5) / 10 if factor != 1 else change.value
 
 
 class LocationChange(Change):
     kind: Literal["location"]
-    location_name: PlaceName | None = None
-    location_lat: Latitude | None = None
-    location_lon: Longitude | None = None
-
-    @model_validator(mode="after")
-    def validate_location(self):
-        fields = self.model_fields_set - {"kind"}
-        if (
-            not fields
-            or bool(fields & {"location_lat", "location_lon"})
-            and not {"location_lat", "location_lon"} <= fields
-        ):
-            raise ValueError("Provide a location name or both coordinates")
-        return self
+    location_name: PlaceName
 
 
 PreferenceChange = Annotated[
@@ -190,6 +223,7 @@ PreferenceChange = Annotated[
             AvoidChange,
             BodyMeasurementChange,
             FitMeasurementChange,
+            TemperatureChange,
             LocationChange,
         ),
     ),
@@ -203,7 +237,7 @@ class PreferenceOffer(Change):
 
 def preference_value(preferences, change):
     kind = change.kind
-    if kind in SCALAR_SETTINGS:
+    if kind in SCALAR_SETTINGS or kind in ("cold_threshold", "hot_threshold"):
         response = _build_preference_response(preferences, {"rev": "new"})
         return getattr(response, kind)
     if kind == "active_hours":
@@ -241,10 +275,21 @@ async def color_conflict(db, user_id, change):
     return bool(updated & set(other or []))
 
 
+def manual_wash(preferences, change):
+    return (
+        change.kind == "wash_interval"
+        and (preferences.laundry_modes or {}).get(change.name) == "manual"
+    )
+
+
 def preference_update(preferences, change):
     kind = change.kind
-    if kind in SCALAR_SETTINGS:
-        values = {kind: change.value}
+    if kind in SCALAR_SETTINGS or kind in ("cold_threshold", "hot_threshold"):
+        values = {
+            kind: normalized_value(change)
+            if kind in ("cold_threshold", "hot_threshold")
+            else change.value
+        }
     elif kind == "active_hours":
         values = change.model_dump(exclude={"kind"})
     elif kind == "style_score":
@@ -280,7 +325,7 @@ async def current_value(db, user_id: UUID, change):
         if change.kind == "body_measurement":
             return (user.body_measurements or {}).get(change.name)
         return UserProfileUpdate.model_validate(user, from_attributes=True).model_dump(
-            include=change.model_fields_set - {"kind"}, mode="json"
+            include={"location_name", "location_lat", "location_lon"}, mode="json"
         )
     preferences = await PreferenceService(db).get_preferences(user_id)
     return preference_value(preferences or PreferenceService.default_preferences(user_id), change)
@@ -316,8 +361,14 @@ async def apply_preference_card(db, user, offer, card):
     )
     if shown != card["old_value"] or await color_conflict(db, user.id, change):
         raise HTTPException(409, "This has changed. Ask again.")
+    if change.kind == "wash_interval" and manual_wash(
+        await PreferenceService(db).get_preferences(user.id), change
+    ):
+        raise HTTPException(409, "This has changed. Ask again.")
     if change.kind == "fit_measurement":
-        profile = FitProfile.model_validate({"rev": fit_profile.rev, change.name: change.value})
+        profile = FitProfile.model_validate(
+            {"rev": fit_profile.rev, change.name: normalized_value(change)}
+        )
         await FitProfileService(db).update(user.id, profile, commit=False)
     elif change.kind in ("body_measurement", "location"):
         person = await db.get(User, user.id, populate_existing=True)
@@ -326,12 +377,10 @@ async def apply_preference_card(db, user, offer, card):
             if change.value is None:
                 values.pop(change.name, None)
             else:
-                values[change.name] = change.value
+                values[change.name] = normalized_value(change)
             data = UserProfileUpdate(body_measurements=values or None)
         else:
-            data = UserProfileUpdate.model_validate(
-                change.model_dump(exclude={"kind"}, exclude_unset=True)
-            )
+            data = UserProfileUpdate.model_validate(card["resolved_location"])
         await apply_profile_update(data, db, person)
     else:
         preferences = await PreferenceService(db).get_preferences(user.id)
