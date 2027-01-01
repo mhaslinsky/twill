@@ -1,3 +1,4 @@
+from decimal import Decimal
 from io import BytesIO
 from uuid import UUID
 
@@ -5,7 +6,6 @@ import httpx
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import flag_modified
 from starlette.datastructures import Headers
 
 from app.config import get_settings
@@ -94,13 +94,12 @@ class ConsideringService:
         fields = dict(fields)
         if "name" in fields:
             item.name = fields.pop("name")
-            flag_modified(item, "name")
         if "notes" in fields:
             item.notes = fields.pop("notes") or None
-            flag_modified(item, "notes")
+        if fields.get("price") is not None:
+            fields["price"] = Decimal(str(fields["price"]))
         for name, value in fields.items():
             setattr(purchase, name, value)
-            flag_modified(purchase, name)
         await self.db.flush()
         return purchase
 

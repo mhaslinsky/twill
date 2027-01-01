@@ -14,7 +14,7 @@ from sqlalchemy import literal_column, select
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem
 from app.models.user import User
-from app.schemas.considering import ConsideringEdit
+from app.schemas.considering import ConsideringEdit, PassRequest
 from app.services.considering_service import ConsideringService
 from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked, combined_outfits
 from app.services.wear_service import WearService
@@ -52,13 +52,18 @@ class EditWishlist(WishlistChange):
 
 
 class MoveWishlist(WishlistChange):
-    kind: Literal["bought", "passed", "restore"]
+    kind: Literal["bought", "restore"]
     piece_id: UUID
-    reason: str | None = Field(default=None, max_length=2000)
+
+
+class PassWishlist(WishlistChange):
+    kind: Literal["passed"]
+    piece_id: UUID
+    reason: str = deepcopy(PassRequest.model_fields["reason"])
 
 
 class WishlistOffer(WishlistChange):
-    action: Annotated[EditWishlist | MoveWishlist, Field(discriminator="kind")]
+    action: Annotated[EditWishlist | MoveWishlist | PassWishlist, Field(discriminator="kind")]
 
 
 async def wishlist_snapshot(db, user_id, piece_id, *, lock=False):
@@ -122,9 +127,10 @@ async def _apply_wishlist_card(db, user, offer, card):
             1 + len(group["from_ids"]) for group in combined_outfits(regrouped.plan)
         )
         db.info["chat_purchase_relearn"] = (user.id, regrouped.pairs)
+    elif action.kind == "passed":
+        await service.transition(user.id, action.piece_id, "passed", action.reason)
     else:
-        target = "passed" if action.kind == "passed" else "considering"
-        await service.transition(user.id, action.piece_id, target, action.reason)
+        await service.transition(user.id, action.piece_id, "considering")
     return result, None
 
 
@@ -214,6 +220,8 @@ def bind_wishlist_tools(tools, lookups, user_id, emit, card_limit, card_added):
     return {
         "wishlist": BoundTool(original.description, original.arguments, remember),
         "offer_wishlist_action": BoundTool(
-            "Offer the requested wishlist action for confirmation.", WishlistOffer, offer
+            "Offer the requested wishlist action for confirmation. If no reason was given, ask the person for one before passing a piece.",
+            WishlistOffer,
+            offer,
         ),
     }

@@ -97,6 +97,27 @@ async def test_wishlist_lookup_keeps_private_fields_and_other_users_out(
     assert str(pieces[1].id) not in str(result)
 
 
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"kind": "passed"},
+        {"kind": "passed", "reason": None},
+        {"kind": "passed", "reason": ""},
+        {"kind": "passed", "reason": "   "},
+        {"kind": "bought", "reason": "Not now"},
+        {"kind": "bought", "reason": None},
+        {"kind": "restore", "reason": "Not now"},
+        {"kind": "restore", "reason": None},
+    ],
+)
+async def test_wishlist_actions_require_a_reason_only_for_passing(session_maker, test_user, action):
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    result = await tools["offer_wishlist_action"].run(
+        {"action": {**action, "piece_id": str(uuid4())}}
+    )
+    assert result == {"error": "invalid_arguments"}
+
+
 async def test_harborwall_can_offer_inspiration_deletion(db_session, session_maker, test_user):
     look = InspirationImport(user_id=test_user.id, payload={"items": [], "slots": []})
     db_session.add(look)

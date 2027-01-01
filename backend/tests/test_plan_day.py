@@ -2,6 +2,7 @@ import asyncio
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -1454,7 +1455,7 @@ async def test_wishlist_card_cannot_change_another_persons_piece(
         "card": {
             "version": 1,
             "kind": "wishlist_action",
-            "action": {"kind": "passed", "piece_id": str(item.id)},
+            "action": {"kind": "passed", "piece_id": str(item.id), "reason": "Not now"},
             "revisions": [snapshot[2], snapshot[3]],
         }
     }
@@ -1481,7 +1482,7 @@ async def test_old_pass_card_cannot_change_a_purchase(
     await tools["wishlist"].run({})
     assert (
         await tools["offer_wishlist_action"].run(
-            {"action": {"kind": "passed", "piece_id": str(item.id)}}
+            {"action": {"kind": "passed", "piece_id": str(item.id), "reason": "Not now"}}
         )
     )["data"]["shown"]
     event_id = await log_card(db_session, test_user, "wear", [])
@@ -1493,13 +1494,26 @@ async def test_old_pass_card_cannot_change_a_purchase(
     assert (await api.get(f"/api/v1/considering/{item.id}")).json()["state"] == "bought"
 
 
-async def test_wishlist_card_refuses_an_equal_later_screen_save(
-    api, db_session, session_maker, test_user, closet, monkeypatch
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "Coat"),
+        ("notes", "Note"),
+        ("price", "12.00"),
+        ("currency", "USD"),
+        ("planned_size", "M"),
+    ],
+)
+async def test_wishlist_card_accepts_an_equal_later_screen_save(
+    api, db_session, session_maker, test_user, closet, monkeypatch, field, value
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     item = closet["shirt"]
     item.name = "Coat"
-    db_session.add(ItemPurchase(item_id=item.id))
+    item.notes = "Note"
+    db_session.add(
+        ItemPurchase(item_id=item.id, price=Decimal("12.00"), currency="USD", planned_size="M")
+    )
     await db_session.commit()
     offered = []
 
@@ -1517,11 +1531,18 @@ async def test_wishlist_card_refuses_an_equal_later_screen_save(
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
+    timestamps = (
+        select(ClothingItem.updated_at, ItemPurchase.updated_at)
+        .join(ItemPurchase, ItemPurchase.item_id == ClothingItem.id)
+        .where(ClothingItem.id == item.id)
+    )
+    before = (await db_session.execute(timestamps)).one()
     assert (
-        await api.patch(f"/api/v1/considering/{item.id}", json={"name": "Coat"})
+        await api.patch(f"/api/v1/considering/{item.id}", json={field: value})
     ).status_code == 200
-    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
-    assert (await api.get(f"/api/v1/considering/{item.id}")).json()["item"]["name"] == "Coat"
+    assert (await db_session.execute(timestamps)).one() == before
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 200
+    assert (await api.get(f"/api/v1/considering/{item.id}")).json()["item"]["name"] == "New coat"
 
 
 async def test_wishlist_purchase_card_reports_combined_outfits(

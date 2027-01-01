@@ -657,7 +657,7 @@ Ask chat to change a preference, such as a washing interval or a color to avoid.
 
 Ask chat to edit a piece, change its favorite or laundry status, archive or restore it, or add or remove a wear-with rule. Check the card and select **Confirm**. Long previous values are shortened on the card. If you remove the primary color, the next color becomes primary. A type change can regroup outfits and move ratings. If the card has changed, ask for another.
 
-Ask chat to mark a wishlist piece bought or passed, move a passed piece back, or change its name, notes, price, currency, or planned size. Check the card and select **Confirm**. A purchase card shows how many outfits were combined. If the piece changes before confirmation, ask for a new card.
+Ask chat to mark a wishlist piece bought or passed, move a passed piece back, or change its name, notes, price, currency, or planned size. Give a reason when you ask to pass a piece. Check the card and select **Confirm**. A purchase card shows how many outfits were combined. If the piece changes before confirmation, ask for a new card.
 
 Ask chat to delete a piece. Check the affected outfits, photos and history, then select **Delete**. Deletion cannot be undone. Worn pieces and pieces in rated outfits can only be archived. Ask for a new card if the piece or its history changes before you delete it.
 

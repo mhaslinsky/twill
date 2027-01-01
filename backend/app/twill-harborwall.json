@@ -2106,7 +2106,7 @@
     },
     {
       "name": "offer_wishlist_action",
-      "description": "Offer the requested wishlist action for confirmation.",
+      "description": "Offer the requested wishlist action for confirmation. If no reason was given, ask the person for one before passing a piece.",
       "inputSchema": {
         "$defs": {
           "EditWishlist": {
@@ -2140,7 +2140,6 @@
               "kind": {
                 "enum": [
                   "bought",
-                  "passed",
                   "restore"
                 ],
                 "title": "Kind",
@@ -2150,19 +2149,6 @@
                 "format": "uuid",
                 "title": "Piece Id",
                 "type": "string"
-              },
-              "reason": {
-                "anyOf": [
-                  {
-                    "maxLength": 2000,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "title": "Reason"
               }
             },
             "required": [
@@ -2170,6 +2156,34 @@
               "piece_id"
             ],
             "title": "MoveWishlist",
+            "type": "object"
+          },
+          "PassWishlist": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "passed",
+                "title": "Kind",
+                "type": "string"
+              },
+              "piece_id": {
+                "format": "uuid",
+                "title": "Piece Id",
+                "type": "string"
+              },
+              "reason": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Reason",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "piece_id",
+              "reason"
+            ],
+            "title": "PassWishlist",
             "type": "object"
           },
           "WishlistEdits": {
@@ -2247,7 +2261,7 @@
               "mapping": {
                 "bought": "#/$defs/MoveWishlist",
                 "edit": "#/$defs/EditWishlist",
-                "passed": "#/$defs/MoveWishlist",
+                "passed": "#/$defs/PassWishlist",
                 "restore": "#/$defs/MoveWishlist"
               },
               "propertyName": "kind"
@@ -2258,6 +2272,9 @@
               },
               {
                 "$ref": "#/$defs/MoveWishlist"
+              },
+              {
+                "$ref": "#/$defs/PassWishlist"
               }
             ],
             "title": "Action"
@@ -2363,5 +2380,5 @@
     "maxContextNoteBytes": 32768
   },
   "definitionVersion": 11,
-  "sourceHash": "0e6d8a6453b2be548c16ca6923a4c5adaa7f802de67fe151ccc9efa79913d023"
+  "sourceHash": "74672b3da996ca7ed44b770462ec91a18f41c1a889363e01bbc8dcc53b582965"
 }
