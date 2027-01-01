@@ -41,6 +41,7 @@ from app.services.chat_tools import bind_tools
 from app.services.fit_profile_service import FitProfileService
 from app.services.harborwall_connection import HarborwallConnection
 from app.services.learning_service import LearningService
+from app.services.pinned_ai import AddressNotAllowed
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
@@ -276,11 +277,13 @@ async def log_card(db, user, kind, piece_ids, day=None):
     return event.id
 
 
-@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("failure", [None, RuntimeError, AddressNotAllowed])
+@pytest.mark.parametrize("deleted_during", [False, True])
 async def test_inspiration_card_charges_once_and_keeps_its_photo(
-    api, db_session, session_maker, test_user, inspiration, monkeypatch, fails
+    api, db_session, session_maker, test_user, inspiration, monkeypatch, failure, deleted_during
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_timeout", 3600)
     event_id = await log_card(db_session, test_user, "wear", [])
     event = await db_session.get(ChatEvent, event_id)
     turn = await db_session.get(ChatTurn, event.turn_id)
@@ -299,8 +302,8 @@ async def test_inspiration_card_charges_once_and_keeps_its_photo(
         calls.append(task_name)
         called.set()
         await release.wait()
-        if fails:
-            raise RuntimeError("Unavailable")
+        if failure:
+            raise failure("Unavailable")
         return json.dumps({"slots": [slot()], "allowed_item_ids": []})
 
     monkeypatch.setattr(AIService, "call_vision_once", vision)
@@ -308,25 +311,36 @@ async def test_inspiration_card_charges_once_and_keeps_its_photo(
     first = asyncio.create_task(api.post(f"{path}/log"))
     async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
         await called.wait()
-        second = await api.post(f"{path}/log")
+        if deleted_during:
+            await db_session.commit()
+            await ChatStore(session_maker).delete(user_id, chat_id)
+        else:
+            second = await api.post(f"{path}/log")
         release.set()
         completed = await first
-    assert second.status_code == completed.status_code == 200
-    assert second.json()["status"] == "running"
-    assert completed.json()["status"] == ("failed" if fails else "saved")
-    if fails:
-        assert completed.json()["error_status"] == 502
-    assert (await api.post(f"{path}/log")).json() == completed.json()
-    assert (await api.get(f"{path}/result")).json() == completed.json()
+    if not deleted_during:
+        assert second.status_code == 200
+        assert second.json()["status"] == "running"
+        assert datetime.fromisoformat(second.json()["deadline_at"]) > (
+            datetime.fromisoformat(second.json()["started_at"]) + timedelta(seconds=3600)
+        )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == ("failed" if failure else "saved")
+    if failure:
+        assert completed.json()["error_status"] == (503 if failure is AddressNotAllowed else 502)
+    if not deleted_during:
+        assert (await api.post(f"{path}/log")).json() == completed.json()
+        assert (await api.get(f"{path}/result")).json() == completed.json()
     assert len(calls) == 1
-    if not fails:
+    if not failure:
         import_id = UUID(completed.json()["import_id"])
         db_session.expire_all()
         look = await db_session.get(InspirationImport, import_id)
         image_path = inspiration.path / look.image_path
         assert image_path.is_file()
         await db_session.commit()
-        await ChatStore(session_maker).delete(user_id, chat_id)
+        if not deleted_during:
+            await ChatStore(session_maker).delete(user_id, chat_id)
         assert image_path.is_file()
         assert (await api.get(f"/api/v1/inspiration/{import_id}/image")).status_code == 200
 
@@ -353,6 +367,7 @@ async def test_inspiration_delete_rejects_a_newer_equal_look_and_keeps_chat_phot
     assert (await tools["offer_inspiration_delete"].run({"import_id": str(import_id)}))["data"][
         "shown"
     ]
+    assert offered[0]["kept_outfit"] is True
     event.payload = {"card": offered[0]}
     await db_session.commit()
     await db_session.execute(
@@ -368,10 +383,43 @@ async def test_inspiration_delete_rejects_a_newer_equal_look_and_keeps_chat_phot
     path = f"/api/v1/chats/cards/{event_id}"
     deleted = await api.post(f"{path}/log")
     assert deleted.status_code == 200
+    assert deleted.json()["kept_outfit"] is True
     assert (await api.post(f"{path}/log")).json() == deleted.json()
     db_session.expire_all()
     assert await db_session.get(InspirationImport, import_id) is None
     assert (await db_session.get(ChatPhoto, photo_id)).data == b"chat photo"
+
+
+async def test_legacy_inspiration_delete_refuses_after_wear_undo(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    outfit = await make_outfit(
+        db_session,
+        test_user,
+        closet,
+        ["shirt", "jeans"],
+        ai_raw_response={"inspiration": {"items": [], "slots": []}},
+    )
+    outfit_id = outfit.id
+    await wear(api, outfit, get_user_today(test_user))
+    offered = []
+
+    async def emit(card, _):
+        offered.append(card["card"])
+
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    assert (await tools["offer_inspiration_delete"].run({"import_id": str(outfit_id)}))["data"][
+        "shown"
+    ]
+    assert offered[0]["kept_outfit"] is True
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]}
+    await db_session.commit()
+    await undo_wear(api, outfit_id)
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert await db_session.get(Outfit, outfit_id, populate_existing=True) is not None
 
 
 @pytest.mark.parametrize("outcome", ["keep", "wear_more", "sell", "donate"])

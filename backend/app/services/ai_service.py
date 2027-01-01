@@ -188,6 +188,11 @@ def _response_rejects_reasoning_effort(response: httpx.Response) -> bool:
     return response.status_code == 400 and _message_rejects_reasoning_effort(response.text)
 
 
+def _identifies_reasoning_effort(message: str) -> bool:
+    text = message.lower()
+    return "reasoning" in text or "think value" in text
+
+
 _CONFIDENCE_FIELDS = {"type", "primary_color", "pattern", "material", "formality"}
 
 
@@ -483,18 +488,48 @@ class AIService:
                 "stream": False,
                 "max_tokens": self.settings.ai_max_tokens,
             }
-            response = await record_ai_call(
-                client,
-                f"{base_url}/chat/completions",
-                headers=self._get_headers(endpoint),
-                body=body,
-                model=body["model"],
-                context=self.telemetry,
-            )
-            endpoint.check_response(response)
-            data = response.json()
-            if _provider_error_message(data) is not None:
-                raise RuntimeError("Image analysis failed")
+            if self.settings.ai_reasoning_effort:
+                body["reasoning_effort"] = self.settings.ai_reasoning_effort
+            while True:
+                response = await record_ai_call(
+                    client,
+                    f"{base_url}/chat/completions",
+                    headers=self._get_headers(endpoint),
+                    body=body,
+                    model=body["model"],
+                    context=self.telemetry,
+                )
+                try:
+                    endpoint.check_response(response)
+                except httpx.HTTPStatusError:
+                    if (
+                        "reasoning_effort" in body
+                        and _response_rejects_reasoning_effort(response)
+                        and _identifies_reasoning_effort(response.text)
+                    ):
+                        try:
+                            rejection = response.json()
+                        except ValueError:
+                            rejection = None
+                        if isinstance(rejection, dict) and rejection.get("choices"):
+                            raise
+                        del body["reasoning_effort"]
+                        continue
+                    raise
+                data = response.json()
+                provider_error = _provider_error_message(data)
+                if isinstance(data, dict) and not data.get("choices") and "error" in data:
+                    provider_error = _provider_error_message({"error": data["error"]})
+                if provider_error is not None:
+                    if (
+                        "reasoning_effort" in body
+                        and _message_rejects_reasoning_effort(provider_error)
+                        and _identifies_reasoning_effort(provider_error)
+                    ):
+                        del body["reasoning_effort"]
+                        continue
+                    raise RuntimeError("Image analysis failed")
+                break
             choice = data["choices"][0]
             error = _empty_response_error(
                 choice, endpoint.name, body["model"], self.settings.ai_max_tokens

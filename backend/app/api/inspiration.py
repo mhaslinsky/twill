@@ -14,6 +14,7 @@ from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.image_service import ImageService
 from app.services.inspiration_service import InspirationService
+from app.services.pinned_ai import AddressNotAllowed
 from app.services.suggestion_service import OutfitHasWearsError, SuggestionService
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherServiceError
@@ -25,9 +26,11 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def inspiration_error(error: Exception) -> HTTPException | None:
+    if isinstance(error, AddressNotAllowed):
+        return HTTPException(503, "Image analysis unavailable")
     if isinstance(error, AIDisabledError):
         return HTTPException(503, "Image analysis is disabled")
-    if isinstance(error, (ValidationError, RuntimeError, WeatherServiceError)):
+    if isinstance(error, (ValidationError, RuntimeError, TimeoutError, WeatherServiceError)):
         return HTTPException(502, "Image analysis failed")
     if isinstance(
         error, (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError)
@@ -109,7 +112,11 @@ async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User,
                 .select_from(InspirationImport)
                 .where(InspirationImport.id == import_id)
             )
-            if (InspirationService(db).response(look), revision) != expected:
+            if (
+                InspirationService(db).response(look),
+                revision,
+                look.outfit_id is not None,
+            ) != expected:
                 raise HTTPException(409, "This has changed. Ask again.")
         image_path = look.image_path
         await db.delete(look)
@@ -122,7 +129,8 @@ async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User,
         # A migrated legacy look keeps its payload, which would list it again.
         if outfit is not None:
             _forget_inspiration(outfit)
-        return ImageService().get_image_path(image_path) if image_path else None, False
+        path = ImageService().get_image_path(image_path) if image_path else None
+        return path, look.outfit_id is not None
 
     service = InspirationService(db)
     outfit = await service.find(user.id, import_id, for_update=True)
@@ -132,7 +140,8 @@ async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User,
         revision = await db.scalar(
             select(literal_column("xmin::text")).select_from(Outfit).where(Outfit.id == import_id)
         )
-        if (service.response(outfit), revision) != expected:
+        kept = await SuggestionService(db).outfit_has_wears(outfit.id)
+        if (service.response(outfit), revision, kept) != expected:
             raise HTTPException(409, "This has changed. Ask again.")
     path = service.image_path(outfit.user_id, outfit.id)
     kept = False

@@ -1,17 +1,21 @@
+import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import cast, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 
+from app.config import get_settings
 from app.models.chat import Chat, ChatEvent, ChatPhoto, ChatTurn, EventKind
 from app.services.inspiration_service import InspirationService
-from app.services.photo_redraw_service import stale_claim
 from app.utils.rate_limit import rate_limit_by_user
 
 logger = logging.getLogger(__name__)
+INSPIRATION_OTHER_STEPS_SECONDS = 60
+INSPIRATION_FINISH_GRACE_SECONDS = 10
 
 
 class InspirationAddOffer(BaseModel):
@@ -29,9 +33,12 @@ async def delete_inspiration_card(db, user, offer, card):
 
     look = card.get("look")
     revision = card.get("revision")
+    kept = card.get("kept_outfit")
     if not isinstance(look, dict) or not isinstance(revision, str):
         raise HTTPException(404, "Card not found")
-    path, kept = await prepare_inspiration_delete(offer.import_id, db, user, (look, revision))
+    if not isinstance(kept, bool):
+        raise HTTPException(409, "This has changed. Ask again.")
+    path, kept = await prepare_inspiration_delete(offer.import_id, db, user, (look, revision, kept))
     db.info["chat_inspiration_image"] = path
     return {"kind": "inspiration_delete", "kept_outfit": kept}, None
 
@@ -50,42 +57,61 @@ async def chat_photo_data(db, user_id, event, photo_id):
 
 
 def inspiration_result(result):
-    if result.get("status") == "running" and stale_claim(result):
+    started = datetime.fromisoformat(result["started_at"]) if result.get("started_at") else None
+    deadline = result.get("deadline_at")
+    if deadline:
+        deadline = datetime.fromisoformat(deadline)
+    elif started:
+        deadline = started + timedelta(
+            seconds=inspiration_timeout() + INSPIRATION_FINISH_GRACE_SECONDS
+        )
+    if result.get("status") == "running" and (deadline is None or datetime.now(UTC) >= deadline):
         return {**result, "status": "failed"}
     return result
+
+
+def inspiration_timeout():
+    return 2 * get_settings().ai_timeout + INSPIRATION_OTHER_STEPS_SECONDS
 
 
 async def add_inspiration_card(db, user, event, offer):
     data = await chat_photo_data(db, user.id, event, offer.photo_id)
     await rate_limit_by_user(str(user.id), "inspiration", max_requests=5, window_seconds=60)
+    event_id = event.id
+    started = datetime.now(UTC)
+    timeout = inspiration_timeout()
+    work_deadline = asyncio.get_running_loop().time() + timeout
     event.payload = {
         **event.payload,
         "result": {
             "kind": "inspiration_add",
             "status": "running",
-            "started_at": datetime.now(UTC).isoformat(),
+            "started_at": started.isoformat(),
+            "deadline_at": (
+                started + timedelta(seconds=timeout + INSPIRATION_FINISH_GRACE_SECONDS)
+            ).isoformat(),
         },
     }
     await db.commit()
     try:
-        await InspirationService(db).create(user, data, card_event=event)
-        return event.payload["result"]
+        async with asyncio.timeout_at(work_deadline):
+            return await InspirationService(db).create(user, data, card_event_id=event_id)
     except Exception as error:
         from app.api.inspiration import inspiration_error
 
         logger.warning("Chat inspiration analysis failed")
-        event_id = event.id
         await db.rollback()
-        current = await db.get(ChatEvent, event_id, with_for_update=True)
-        if current is None:
-            raise HTTPException(404, "Card not found") from None
         mapped = inspiration_error(error)
         result = {
             "kind": "inspiration_add",
             "status": "failed",
             "error_status": mapped.status_code if mapped else 502,
         }
-        current.payload = {**current.payload, "result": result}
+        await db.execute(
+            update(ChatEvent)
+            .where(ChatEvent.id == event_id)
+            .values(payload=ChatEvent.payload.op("||")(cast({"result": result}, JSONB)))
+        )
         await db.commit()
         return result
 
@@ -98,18 +124,22 @@ def bind_inspiration_tools(
     from app.models.chat import ConnectionKind
     from app.services.chat_connection import BoundTool
     from app.services.chat_tools import (
-        MAX_RESULT_BYTES,
         PAGE_LIMIT,
         OfferRefused,
         OffsetQuery,
-        encoded_size,
+        PagedResult,
         failure,
+        fit_result,
         offer_refusal,
     )
 
     tools = {}
     offered_photos: set[UUID] = set()
     offered_inspirations: set[UUID] = set()
+
+    class InspirationPage(PagedResult):
+        rows_field = "looks"
+        looks: list[dict]
 
     async def chat_photos(arguments: dict) -> dict:
         try:
@@ -148,14 +178,13 @@ def bind_inspiration_tools(
         async with lookups.read() as db:
             looks = await InspirationService(db).list_looks(user_id)
         page = looks[args.offset : args.offset + PAGE_LIMIT]
-        data = {"looks": [{"id": look["id"], "untrusted_text": look["slots"]} for look in page]}
-        if args.offset + len(page) < len(looks):
-            data["next_offset"] = args.offset + len(page)
-        return (
-            {"data": data}
-            if encoded_size({"data": data}) <= MAX_RESULT_BYTES
-            else failure("result_too_large")
-        )
+        rows = [{"id": look["id"], "untrusted_text": list(look["slots"])} for look in page]
+        while True:
+            result = fit_result(InspirationPage(offset=args.offset, total=len(looks), looks=rows))
+            if "data" in result or not rows or not rows[0]["untrusted_text"]:
+                return result
+            rows[0]["untrusted_text"].pop()
+            rows[0]["left_out"] = rows[0].get("left_out", 0) + 1
 
     async def offer_inspiration_add(arguments: dict) -> dict:
         if card_limit():
@@ -208,7 +237,7 @@ def bind_inspiration_tools(
             snapshot = await InspirationService(db).snapshot(user_id, args.import_id)
         if snapshot is None:
             return offer_refusal(OfferRefused("inspiration_unavailable", []))
-        look, revision = snapshot
+        look, revision, kept = snapshot
         if emit is None:
             return failure("unavailable")
         await emit(
@@ -220,6 +249,7 @@ def bind_inspiration_tools(
                     "import_id": str(args.import_id),
                     "look": look,
                     "revision": revision,
+                    "kept_outfit": kept,
                 },
             },
             None,

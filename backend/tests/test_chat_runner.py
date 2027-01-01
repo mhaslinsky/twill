@@ -62,6 +62,71 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
     assert offered[0]["card"]["import_id"] == str(look.id)
 
 
+async def test_inspiration_lookup_pages_large_looks(db_session, session_maker, test_user):
+    slots = [
+        {
+            "type": "shirt",
+            "color": "blue",
+            "fit": "regular",
+            "pattern": "solid",
+            "item_id": None,
+            "match_strength": 0,
+            "no_match": True,
+        }
+        for _ in range(20)
+    ]
+    looks = [
+        InspirationImport(user_id=test_user.id, payload={"items": [], "slots": slots})
+        for _ in range(12)
+    ]
+    oversized = [
+        {**slot, "color": "衣" * 50, "fit": "衣" * 50, "pattern": "衣" * 50} for slot in slots
+    ]
+    looks.append(InspirationImport(user_id=test_user.id, payload={"items": [], "slots": oversized}))
+    db_session.add_all(looks)
+    await db_session.commit()
+    expected = {str(look.id) for look in looks}
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    seen = []
+    offset = 0
+    while True:
+        result = await tools["inspiration_looks"].run({"offset": offset})
+        assert chat_tools.encoded_size(result) <= chat_tools.MAX_RESULT_BYTES
+        data = result["data"]
+        seen.extend(data["looks"])
+        if "next_offset" not in data:
+            break
+        assert data["next_offset"] > offset
+        offset = data["next_offset"]
+    assert {look["id"] for look in seen} == expected
+    assert len(seen) == len(expected)
+    assert any(look.get("left_out", 0) > 0 for look in seen)
+
+
+def test_inspiration_running_uses_the_claim_deadline(monkeypatch):
+    from app.services import chat_inspiration
+
+    started = datetime(2027, 1, 1, tzinfo=UTC)
+    deadline = started + timedelta(hours=2)
+    claim = {
+        "status": "running",
+        "started_at": started.isoformat(),
+        "deadline_at": deadline.isoformat(),
+    }
+
+    class Clock(datetime):
+        now_value = started + timedelta(minutes=16)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.now_value
+
+    monkeypatch.setattr(chat_inspiration, "datetime", Clock)
+    assert chat_inspiration.inspiration_result(claim)["status"] == "running"
+    Clock.now_value = deadline + timedelta(seconds=1)
+    assert chat_inspiration.inspiration_result(claim)["status"] == "failed"
+
+
 @pytest.mark.parametrize("other_owner", [False, True])
 async def test_inspiration_card_refuses_photo_from_another_chat(
     db_session, session_maker, test_user, other_owner
