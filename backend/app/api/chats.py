@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import DbSession
 from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.item import ClothingItem
+from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
@@ -28,6 +29,8 @@ from app.services.chat_tools import (
     RemovePlanAction,
     WashOffer,
     WearOffer,
+    action_state_matches,
+    action_was_undone,
 )
 from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
@@ -316,6 +319,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result = event.payload.get("result")
     if result and result.get("wear_id"):
         return {**result, "undone": await wear_was_undone(db, UUID(result["wear_id"]))}
+    if result and await action_was_undone(db, user.id, result):
+        return {**result, "undone": True}
     if result is not None:
         return result
     logged = False
@@ -404,6 +409,7 @@ async def log_outfit_action(db, user, offer, card):
     await wears.begin(user)
     service = SuggestionService(db)
     suggestion = None
+    plans = []
     if isinstance(action, (NotTodayAction, NeverAction, RemovePlanAction)):
         suggestion_card = await service.card(user.id, action.suggestion_id)
         if suggestion_card is None:
@@ -414,11 +420,30 @@ async def log_outfit_action(db, user, offer, card):
             and suggestion_card.suggested_for != action.day
         ):
             raise HTTPException(409, "Suggestion changed")
+        if isinstance(action, (NotTodayAction, RemovePlanAction)) and action.day < get_user_today(
+            user
+        ):
+            raise HTTPException(409, "Suggestion changed")
+        if isinstance(action, RemovePlanAction):
+            await wears.lock_day(user.id, action.day)
+            plans = await service.open_plans(user, action.day)
+            if not plans or plans[-1].id != action.suggestion_id:
+                raise HTTPException(409, "Plan changed")
+            suggestion = plans[-1]
+        else:
+            suggestion = await service.owned(user.id, action.suggestion_id)
     else:
         outfit_id = action.outfit_id
-    outfit = await OutfitRatingService(db).owned(outfit_id, user.id)
+    outfit = await db.scalar(
+        select(Outfit)
+        .where(Outfit.id == outfit_id, Outfit.user_id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if outfit is None or str(outfit.id) != card.get("outfit_id"):
         raise HTTPException(409, "Outfit unavailable")
+    if not await action_state_matches(db, user.id, outfit, action, card, suggestion):
+        raise HTTPException(409, "This has changed. Ask again.")
     if isinstance(action, RateAction):
         await OutfitRatingService(db).set_rating(outfit, action.rating)
     elif isinstance(action, NoteAction):
@@ -426,12 +451,7 @@ async def log_outfit_action(db, user, offer, card):
             outfit.id, FeedbackRequest(comment=action.text, wear_id=action.wear_id), db, user
         )
     elif isinstance(action, RemovePlanAction):
-        await wears.lock_day(user.id, action.day)
-        plans = await service.open_plans(user, action.day)
-        if not plans or plans[-1].id != action.suggestion_id:
-            raise HTTPException(409, "Plan changed")
         service.mark_skipped(plans)
-        suggestion = plans[-1]
     else:
         suggestion = await service.dismiss(
             user, action.suggestion_id, never=isinstance(action, NeverAction), comment=None
@@ -439,6 +459,10 @@ async def log_outfit_action(db, user, offer, card):
     result = {"kind": "outfit_action", "action": action.kind, "outfit_id": str(outfit.id)}
     if suggestion is not None:
         result.update(suggestion_id=str(suggestion.id), occasion=suggestion.occasion)
+    if isinstance(action, NotTodayAction):
+        result["dismissed_at"] = suggestion.responded_at.isoformat()
+    if plans:
+        result["occasions"] = list({plan.occasion for plan in plans})
     return result, None
 
 
@@ -465,7 +489,8 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     elif isinstance(offer, OutfitActionOffer):
         await _run_learning_safely(db, UUID(result["outfit_id"]), user.id)
         if "suggestion_id" in result:
-            await clear_suggestions(user.id, result["occasion"])
+            for occasion in result.get("occasions", [result["occasion"]]):
+                await clear_suggestions(user.id, occasion)
     return result
 
 
@@ -480,13 +505,23 @@ async def undo_card_action(event_id: int, db: DbSession, user: SessionUser) -> d
     ):
         raise HTTPException(404, "Card not found")
     if result.get("undone"):
-        return result
+        raise HTTPException(409, "This has changed. Ask again.")
     wears = WearService(db)
     await wears.begin(user)
     service = SuggestionService(db)
     card = await service.card(user.id, offer.action.suggestion_id)
-    if card is not None and card.is_plan:
-        await wears.lock_day(user.id, card.suggested_for)
+    if card is None:
+        raise HTTPException(409, "This has changed. Ask again.")
+    await wears.lock_day(user.id, card.suggested_for)
+    if await service.open_plans(user, card.suggested_for):
+        raise HTTPException(409, "This has changed. Ask again.")
+    current = await service.owned(user.id, offer.action.suggestion_id)
+    if (
+        current.status != "not_today"
+        or current.responded_at is None
+        or current.responded_at.isoformat() != result.get("dismissed_at")
+    ):
+        raise HTTPException(409, "This has changed. Ask again.")
     suggestion = await service.undo_dismiss(user, offer.action.suggestion_id)
     result = {**result, "undone": True}
     event.payload = {**event.payload, "result": result}

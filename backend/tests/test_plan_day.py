@@ -336,7 +336,7 @@ async def test_outfit_action_card_applies_once_and_is_private(
         undone = await api.post(f"/api/v1/chats/cards/{event_id}/undo")
         assert undone.status_code == 200
         assert undone.json()["undone"] is True
-        assert (await api.post(f"/api/v1/chats/cards/{event_id}/undo")).json() == undone.json()
+        assert (await api.post(f"/api/v1/chats/cards/{event_id}/undo")).status_code == 409
         assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == undone.json()
         await db_session.refresh(suggestion)
         assert suggestion.status in ("suggested", "viewed")
@@ -368,6 +368,123 @@ async def test_outfit_action_card_applies_once_and_is_private(
         assert refused.status_code == 409
         await db_session.refresh(new_plan)
         assert new_plan.status in ("suggested", "viewed")
+
+
+@pytest.mark.parametrize(
+    ("case", "action"),
+    [
+        ("rating", "rate"),
+        ("never", "rate"),
+        ("note", "note"),
+        ("outfit_pieces", "rate"),
+        ("suggestion_pieces", "not_today"),
+        ("past_suggestion", "not_today"),
+        ("past_plan", "remove_plan"),
+        ("undo_again", "not_today"),
+        ("undo_plan", "not_today"),
+        ("undo_screen", "not_today"),
+    ],
+)
+async def test_outfit_action_refuses_changed_state(
+    api, db_session, session_maker, test_user, closet, monkeypatch, case, action
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    day = get_user_today(test_user)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    wear = OutfitWear(
+        user_id=test_user.id,
+        outfit_id=outfit.id,
+        local_date=day - timedelta(days=1),
+        note="Old note",
+    )
+    outfit.rating = 3
+    db_session.add(wear)
+    await db_session.commit()
+    suggestion = await add_row(
+        db_session,
+        outfit,
+        day,
+        origin="manual" if case in ("past_plan", "undo_plan") else "on_demand",
+    )
+    fields = {
+        "rate": {"outfit_id": str(outfit.id), "rating": 4},
+        "note": {"outfit_id": str(outfit.id), "wear_id": str(wear.id), "text": "New note"},
+        "not_today": {"suggestion_id": str(suggestion.id), "day": str(day)},
+        "remove_plan": {"suggestion_id": str(suggestion.id), "day": str(day)},
+    }[action]
+    events = []
+
+    async def emit(payload, state):
+        events.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["recent_wears" if action in ("rate", "note") else "suggestions_for_day"].run({})
+    assert (await tools["offer_outfit_action"].run({"action": {"kind": action, **fields}}))["data"][
+        "shown"
+    ]
+    event_id = await log_card(db_session, test_user, "outfit_action", [closet["shirt"].id])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": events[0]["card"]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    if case.startswith("undo_"):
+        assert (await api.post(f"{path}/log")).status_code == 200
+        if case in ("undo_again", "undo_screen"):
+            assert (
+                await api.post(f"{SUGGESTIONS}/{suggestion.id}/not-today/undo")
+            ).status_code == 200
+            if case == "undo_again":
+                assert (
+                    await api.post(f"{SUGGESTIONS}/{suggestion.id}/not-today")
+                ).status_code == 200
+        else:
+            another = await make_outfit(db_session, test_user, closet, ["boots"])
+            other_plan = await add_row(db_session, another, day, origin="manual")
+        if case == "undo_screen":
+            assert (await api.get(f"{path}/result")).json()["undone"] is True
+            chat_id = await db_session.scalar(
+                select(ChatTurn.chat_id).join(ChatEvent).where(ChatEvent.id == event_id)
+            )
+            store = ChatStore(session_maker)
+            ref, _ = await store.accept(test_user.id, chat_id, uuid4(), "Continue")
+            _kind, _saved, history = await store.claim(ref, uuid4())
+            assert "The person logged this card and then undid it." in history[1][1]
+        response = await api.post(f"{path}/undo")
+    else:
+        if case == "rating":
+            outfit.rating = 2
+        elif case == "never":
+            outfit.never_at = datetime.now(UTC)
+        elif case == "note":
+            wear.note = "Later note"
+        elif case == "outfit_pieces":
+            link = await db_session.scalar(
+                select(OutfitItem).where(
+                    OutfitItem.outfit_id == outfit.id, OutfitItem.item_id == closet["shirt"].id
+                )
+            )
+            link.item_id = closet["boots"].id
+        elif case == "suggestion_pieces":
+            suggestion.proposed_items = proposal(closet, ["boots"])
+        else:
+            monkeypatch.setattr(
+                "app.api.chats.get_user_today", lambda user: day + timedelta(days=1)
+            )
+        await db_session.commit()
+        response = await api.post(f"{path}/log")
+    assert response.status_code == 409, response.text
+    await db_session.refresh(outfit)
+    await db_session.refresh(wear)
+    await db_session.refresh(suggestion)
+    assert outfit.rating == (2 if case == "rating" else 3)
+    assert (outfit.never_at is not None) == (case == "never")
+    assert wear.note == ("Later note" if case == "note" else "Old note")
+    assert suggestion.status == (
+        "not_today" if case in ("undo_again", "undo_plan") else "suggested"
+    )
+    if case == "undo_plan":
+        await db_session.refresh(other_plan)
+        assert other_plan.status in ("suggested", "viewed")
 
 
 async def test_wear_chat_card_logs_once_after_concurrent_taps_and_undo(

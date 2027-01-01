@@ -4,11 +4,12 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
+import { queryKeys } from '@/lib/hooks/query-keys';
 
 export function useChatCardResult<Result>(id: number) {
   useSetTokenIfAvailable();
   const client = useQueryClient();
-  const key = ['chat-card-result', id];
+  const key = queryKeys.chatCardResult.card(id);
   const result = useQuery({ queryKey: key, queryFn: () => api.get<Result>(`/chats/cards/${id}/result`), meta: { toastsOwnErrors: true } });
   const [pending, setPending] = useState(false);
   const sending = useRef(false);

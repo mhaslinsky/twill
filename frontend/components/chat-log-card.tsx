@@ -34,7 +34,7 @@ function LoggedWear({ id, result, onClose }: { id: number; result: Extract<Resul
   const client = useQueryClient();
   const undone = useWearUndone(result.wear_id || '', 'complete');
   useEffect(() => {
-    if (undone) void client.invalidateQueries({ queryKey: ['chat-card-result', id] });
+    if (undone) void client.invalidateQueries({ queryKey: queryKeys.chatCardResult.card(id) });
   }, [client, id, undone]);
   if (result.undone || undone) return <p>{translate('wearUndone')}</p>;
   return <>

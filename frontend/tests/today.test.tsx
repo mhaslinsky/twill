@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Today } from '@/components/look/today'
+import { ChatOutfitActionCard } from '@/components/chat-outfit-action-card'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { sessionMock } from './setup'
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   // Keeps every read of the suggestions waiting until it resolves.
   slow: null as Promise<void> | null,
   items: [] as unknown[],
+  cardUndone: false,
   get: vi.fn(),
   post: vi.fn(),
 }))
@@ -42,6 +44,7 @@ vi.mock('@/lib/api', async (original) => {
         }
         if (state.fail.includes(path)) throw new actual.ApiError('Down', 500, {})
         if (path === '/users/me') return { timezone: 'America/New_York' }
+        if (path === '/chats/cards/42/result') return { kind: 'outfit_action', action: 'not_today', undone: state.cardUndone }
         if (path === '/users/me/preferences') return { temperature_unit: 'fahrenheit', default_occasion: 'casual' }
         if (path === '/weather/current') return { temperature: 2, temp_max: 17, condition: 'sunny' }
         if (path === '/suggestions') return options?.params?.date_from ? state.ahead : state.suggestions
@@ -111,6 +114,7 @@ beforeEach(() => {
   state.fail = []
   state.hold = null
   state.slow = null
+  state.cardUndone = false
   state.items = [{ id: 'spare', name: 'Spare shirt', type: 'shirt', status: 'ready', needs_wash: false, is_archived: false }]
   state.get.mockReset()
   state.post.mockReset().mockResolvedValue({ outfit_id: 'a' })
@@ -261,18 +265,44 @@ describe('actions', () => {
     expect(client.getQueryState(copiedRecord)?.isInvalidated).toBe(true)
   })
   it('moves on after Not today and brings the outfit back on Undo', async () => {
-    show()
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <Today />
+        <section aria-label="Chat card">
+          <ChatOutfitActionCard
+            id={42}
+            card={{
+              version: 1,
+              kind: 'outfit_action',
+              outfit_id: 'a',
+              piece_ids: [],
+              action: { kind: 'not_today', suggestion_id: 's-a', day: '2026-12-22' },
+            }}
+            onClose={() => {}}
+          />
+        </section>
+      </QueryClientProvider>,
+    )
+    const card = within(screen.getByRole('region', { name: 'Chat card' }))
+    expect(await card.findByText('done_not_today')).toBeInTheDocument()
     await heading('First')
     const all = state.suggestions
     state.post.mockImplementation(async (path: string) => {
       state.suggestions = path.endsWith('/undo') ? all : all.slice(1)
+      if (path.endsWith('/undo')) state.cardUndone = true
       return {}
     })
     fireEvent.click(screen.getByRole('button', { name: 'notToday' }))
     confirmAside()
     expect(await heading('Second')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'undo' }))
+    const cardUndo = card.getByRole('button', { name: 'undo' })
+    const dayUndo = screen.getAllByRole('button', { name: 'undo' }).find((button) => button !== cardUndo)
+    expect(dayUndo).toBeDefined()
+    fireEvent.click(dayUndo!)
     expect(await heading('First')).toBeInTheDocument()
+    expect(await card.findByText('actionUndone')).toBeInTheDocument()
+    expect(card.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument()
     expect(posted()).toEqual(['/suggestions/s-a/not-today', '/suggestions/s-a/not-today/undo'])
   })
   it.each([['wear'], ['notToday']])('keeps the outfit and says so when %s fails', async (name) => {

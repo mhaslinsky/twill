@@ -31,7 +31,7 @@ from app.services.chat_connection import (
     selected_history,
 )
 from app.services.chat_photos import MAX_PHOTOS
-from app.services.chat_tools import OutfitOffer
+from app.services.chat_tools import OutfitOffer, action_was_undone
 from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
@@ -440,10 +440,19 @@ class ChatStore:
                         and card.get("version") == 1
                         and card.get("kind") in ("wear", "wash", "outfit_action")
                     ):
-                        text = "\nOffered " + str(card) + "\n"
+                        visible = (
+                            {
+                                key: card[key]
+                                for key in ("version", "kind", "action", "piece_ids", "wear_day")
+                                if key in card
+                            }
+                            if card["kind"] == "outfit_action"
+                            else card
+                        )
+                        text = "\nOffered " + str(visible) + "\n"
                         result = payload.get("result")
                         if result:
-                            if result.get("undone") or (
+                            if await action_was_undone(db, chat.user_id, result) or (
                                 result.get("wear_id")
                                 and await wear_was_undone(db, UUID(result["wear_id"]))
                             ):

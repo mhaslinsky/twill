@@ -20,7 +20,7 @@ type Action =
   | { kind: 'never'; suggestion_id: string };
 export type OutfitActionCard = {
   version: 1; kind: 'outfit_action'; action: Action; outfit_id: string;
-  piece_ids: string[]; old_rating?: number | null; old_note?: string | null;
+  piece_ids: string[]; old_rating?: number | null; old_note?: string | null; wear_day?: string | null;
 };
 type Result = { result: null } | { kind: 'outfit_action'; action: Action['kind']; undone?: boolean };
 
@@ -46,23 +46,26 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
   const dayWords = useTranslations('outfits.day');
   const locale = useLocale();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
+  const missing = pieces.settled && !pieces.failed && pieces.found.size !== card.piece_ids.length;
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
   const action = card.action;
   const done = result.data && 'kind' in result.data ? result.data : null;
-  const day = 'day' in action && new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${action.day}T12:00:00Z`));
+  const date = 'day' in action ? action.day : card.wear_day;
+  const day = date && isDay(date) && new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
   const run = async (operation: 'log' | 'undo') => {
     setError('');
     if (action.kind === 'never') await ratingSaves();
     await send(operation, (failure) => setError(failure instanceof ApiError && [404, 409].includes(failure.status)
-      ? translate(action.kind === 'remove_plan' ? 'actionPlanChanged' : 'actionUnavailable')
+      ? translate(failure.status === 409 ? 'actionChanged' : 'actionUnavailable')
       : translate('networkError')));
   };
 
   return <ChatCardFrame>
     <h3 className="font-semibold">{translate(`action_${action.kind}`)}</h3>
-    {day && <time dateTime={'day' in action ? action.day : undefined}>{day}</time>}
+    {day && <time dateTime={date || undefined}>{day}</time>}
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
+    {missing && <p>{translate('pieceGone')}</p>}
     {action.kind === 'rate' && <>
       {card.old_rating != null && <p>{translate('oldRating', { rating: card.old_rating })}</p>}
       <p>{translate('newRating', { rating: action.rating })}</p>
@@ -75,7 +78,7 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
       <p>{translate(done.undone ? 'actionUndone' : `done_${action.kind}`)}</p>
       {action.kind === 'never' && <Link href={`/dashboard/outfits/${card.outfit_id}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('changeNever')}</Link>}
       {action.kind === 'not_today' && !done.undone && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => void run('undo')}>{dayWords('undo')}</Button>}
-    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !!pieces.failed} onClick={() => void run('log')}>{common('confirm')}</Button>}
+    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed || missing} onClick={() => void run('log')}>{common('confirm')}</Button>}
     {(result.isError || pieces.failed || error) && <p role="alert">{error || translate('networkError')}</p>}
   </ChatCardFrame>;
 }

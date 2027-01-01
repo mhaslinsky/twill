@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "Der Plan hat sich geändert.",
+    "actionChanged": "Das hat sich geändert. Frag erneut.",
     "actionUnavailable": "Dieses Outfit oder dieser Vorschlag ist nicht mehr verfügbar.",
     "action_rate": "Dieses Outfit bewerten?",
     "action_note": "Diese Notiz speichern?",

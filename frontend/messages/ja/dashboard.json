@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "予定が変更されました。",
+    "actionChanged": "変更されました。もう一度尋ねてください。",
     "actionUnavailable": "この服装または提案は利用できません。",
     "action_rate": "この服装を評価しますか？",
     "action_note": "このメモを保存しますか？",

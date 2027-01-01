@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "The plan has changed.",
+    "actionChanged": "This has changed. Ask again.",
     "actionUnavailable": "This outfit or suggestion is no longer available.",
     "action_rate": "Rate this outfit?",
     "action_note": "Save this note?",

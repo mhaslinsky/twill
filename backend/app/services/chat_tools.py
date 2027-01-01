@@ -179,12 +179,18 @@ class RateAction(Arguments):
     kind: Literal["rate"]
     outfit_id: UUID
     rating: int = Field(strict=True, ge=1, le=5)
+    wear_id: UUID | None = Field(
+        default=None, description="The wear ID when rating a particular day."
+    )
 
 
 class NoteAction(Arguments):
     kind: Literal["note"]
     outfit_id: UUID
-    wear_id: UUID | None = None
+    wear_id: UUID | None = Field(
+        default=None,
+        description="Required when the note is about a particular day. Use the wear ID from recent_wears.",
+    )
     text: str = Field(min_length=1, max_length=1000)
 
 
@@ -415,6 +421,99 @@ def piece(item: ClothingItem) -> OutfitPiece:
     )
 
 
+async def action_feedback(db, user_id, outfit, action, *, lock=False):
+    record = await OutfitRatingService(db).record_for(outfit)
+    if lock:
+        record = await db.scalar(
+            select(Outfit)
+            .where(Outfit.id == record.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if record is None:
+            return None
+    wear = None
+    if action.wear_id:
+        wear = await db.scalar(
+            select(OutfitWear).where(
+                OutfitWear.id == action.wear_id,
+                OutfitWear.outfit_id == outfit.id,
+                OutfitWear.user_id == user_id,
+            )
+        )
+        if wear is None:
+            return None
+        note = wear.note
+    else:
+        feedback = await db.scalar(select(UserFeedback).where(UserFeedback.outfit_id == outfit.id))
+        note = feedback.comment if feedback else None
+    return {
+        "old_rating": record.rating,
+        "old_note": note,
+        "old_never": record.never_at is not None or outfit.never_at is not None,
+        "wear_day": wear.local_date.isoformat() if wear else None,
+    }
+
+
+async def action_was_undone(db, user_id, result):
+    if result.get("undone"):
+        return True
+    if result.get("action") != "not_today":
+        return False
+    state = (
+        await db.execute(
+            select(OutfitSuggestion.status, OutfitSuggestion.responded_at).where(
+                OutfitSuggestion.id == UUID(result["suggestion_id"]),
+                OutfitSuggestion.user_id == user_id,
+            )
+        )
+    ).first()
+    return state is not None and (
+        state.status in OPEN_STATUSES
+        or (
+            state.status == "not_today"
+            and state.responded_at is not None
+            and result.get("dismissed_at") is not None
+            and state.responded_at.isoformat() != result["dismissed_at"]
+        )
+    )
+
+
+async def action_state_matches(db, user_id, outfit, action, card, suggestion=None):
+    shown = card.get("piece_ids")
+    if not isinstance(shown, list):
+        return False
+    try:
+        shown_ids = TypeAdapter(list[UUID]).validate_python(shown)
+    except ValidationError:
+        return False
+    current = (
+        [item["item_id"] for item in suggestion.proposed_items]
+        if suggestion is not None
+        else [
+            str(item_id)
+            for item_id in await db.scalars(
+                select(OutfitItem.item_id).where(OutfitItem.outfit_id == outfit.id)
+            )
+        ]
+    )
+    if set(current) != set(shown):
+        return False
+    available = await db.scalars(
+        select(ClothingItem.id).where(
+            ClothingItem.user_id == user_id, ClothingItem.id.in_(shown_ids), owned_item()
+        )
+    )
+    if {str(item_id) for item_id in available} != set(shown):
+        return False
+    if isinstance(action, (RateAction, NoteAction)):
+        feedback = await action_feedback(db, user_id, outfit, action, lock=True)
+        return feedback is not None and all(
+            key in card and card[key] == value for key, value in feedback.items()
+        )
+    return True
+
+
 class Lookups:
     def __init__(self, sessions: async_sessionmaker[AsyncSession], user_id: UUID):
         self.sessions = sessions
@@ -470,25 +569,11 @@ class Lookups:
                 pieces = await self.outfit_pieces(db, [outfit_id])
                 piece_ids = [str(item.id) for item in pieces.get(outfit_id, [])]
             card = {"piece_ids": piece_ids, "outfit_id": str(outfit_id)}
-            if isinstance(action, RateAction):
-                card["old_rating"] = (await OutfitRatingService(db).record_for(outfit)).rating
-            if isinstance(action, NoteAction):
-                if action.wear_id:
-                    wear = await db.scalar(
-                        select(OutfitWear).where(
-                            OutfitWear.id == action.wear_id,
-                            OutfitWear.outfit_id == outfit.id,
-                            OutfitWear.user_id == user.id,
-                        )
-                    )
-                    if wear is None:
-                        return OfferRefused("outfit_unavailable", [])
-                    card["old_note"] = wear.note
-                else:
-                    feedback = await db.scalar(
-                        select(UserFeedback).where(UserFeedback.outfit_id == outfit.id)
-                    )
-                    card["old_note"] = feedback.comment if feedback else None
+            if isinstance(action, (RateAction, NoteAction)):
+                feedback = await action_feedback(db, user.id, outfit, action)
+                if feedback is None:
+                    return OfferRefused("outfit_unavailable", [])
+                card.update(feedback)
             return card
 
     async def offer_log(self, args: WearOffer | WashOffer) -> OfferAccepted | OfferRefused:
@@ -1200,13 +1285,18 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         action = args.action
         if isinstance(action, (RateAction, NoteAction)):
             if str(action.outfit_id) not in seen_outfits or (
-                isinstance(action, NoteAction)
-                and action.wear_id is not None
+                action.wear_id is not None
                 and (str(action.outfit_id), str(action.wear_id)) not in seen_wears
             ):
-                return offer_refusal(OfferRefused("outfit_unavailable", []))
+                return {
+                    **offer_refusal(OfferRefused("outfit_unavailable", [])),
+                    "instruction": "Look it up again, then offer the card.",
+                }
         elif str(action.suggestion_id) not in seen_suggestions:
-            return offer_refusal(OfferRefused("suggestion_unavailable", []))
+            return {
+                **offer_refusal(OfferRefused("suggestion_unavailable", [])),
+                "instruction": "Look it up again, then offer the card.",
+            }
         try:
             async with asyncio.timeout(TOOL_TIMEOUT):
                 result = await lookups.outfit_action(args)

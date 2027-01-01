@@ -16,8 +16,13 @@ const ITEM = ['item'] as const;
 const ITEM_RULES = ['item-rules'] as const;
 const WEAR_STATS = ['wear-stats'] as const;
 const WEAR_HISTORY = ['wear-history'] as const;
+const CHAT_CARD_RESULT = ['chat-card-result'] as const;
 
 export const queryKeys = {
+  chatCardResult: {
+    all: CHAT_CARD_RESULT,
+    card: (id: number) => [...CHAT_CARD_RESULT, id] as const,
+  },
   considering: {
     all: ['considering'] as const,
     list: (email: string | null | undefined, state: 'considering' | 'passed') => ['considering', email, state] as const,

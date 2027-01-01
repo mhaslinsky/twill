@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "計畫已變更。",
+    "actionChanged": "內容已變更，請重新詢問。",
     "actionUnavailable": "這套穿搭或推薦已無法使用。",
     "action_rate": "為這套穿搭評分？",
     "action_note": "儲存這則備註？",

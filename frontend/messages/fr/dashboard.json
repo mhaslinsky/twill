@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "La tenue prévue a changé.",
+    "actionChanged": "Cela a changé. Demandez à nouveau.",
     "actionUnavailable": "Cette tenue ou suggestion n'est plus disponible.",
     "action_rate": "Noter cette tenue ?",
     "action_note": "Enregistrer cette note ?",

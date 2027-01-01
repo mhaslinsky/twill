@@ -265,7 +265,7 @@ class AIHandler(BaseHTTPRequestHandler):
                         assert results["offer_outfit_action"]["data"]["shown"]
                         self.respond({"choices": [{"message": {"content": "Here is the card."}}]})
                         return
-                    outfit_id = results["recent_wears"]["data"]["wears"][0]["outfit_id"]
+                    wear = results["recent_wears"]["data"]["wears"][0]
                     reply = {
                         "tool_calls": [
                             {
@@ -277,7 +277,8 @@ class AIHandler(BaseHTTPRequestHandler):
                                         {
                                             "action": {
                                                 "kind": "rate",
-                                                "outfit_id": outfit_id,
+                                                "outfit_id": wear["outfit_id"],
+                                                "wear_id": wear["id"],
                                                 "rating": 4,
                                             }
                                         }

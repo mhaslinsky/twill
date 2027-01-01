@@ -1,6 +1,6 @@
 {
   "chat": {
-    "actionPlanChanged": "계획이 변경되었어요.",
+    "actionChanged": "변경되었어요. 다시 요청해 주세요.",
     "actionUnavailable": "이 옷차림이나 추천을 사용할 수 없어요.",
     "action_rate": "이 옷차림을 평가할까요?",
     "action_note": "이 메모를 저장할까요?",

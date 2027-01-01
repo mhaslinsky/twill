@@ -624,6 +624,31 @@ async def test_chat_lookup_results_omit_private_data(
     assert set(climate) == {"source", "date", "low_c", "high_c"}
     await db_session.refresh(suggestion)
     assert suggestion.viewed_at is None
+    store = ChatStore(session_maker)
+    chat = await store.create(test_user.id, ConnectionKind.SCRIPTED)
+    ref, _ = await store.accept(test_user.id, chat, uuid4(), "Add a note")
+    run_id = uuid4()
+    await store.claim(ref, run_id)
+    await store.append(
+        ref,
+        run_id,
+        EventKind.CARD,
+        {
+            "card": {
+                "version": 1,
+                "kind": "outfit_action",
+                "action": {"kind": "note", "outfit_id": str(outfit.id), "text": "New note"},
+                "outfit_id": str(outfit.id),
+                "piece_ids": [str(jeans.id)],
+                "old_note": marker,
+            }
+        },
+        None,
+    )
+    await store.settle(ref, run_id, TurnStatus.FINISHED)
+    next_ref, _ = await store.accept(test_user.id, chat, uuid4(), "Continue")
+    _kind, _saved, history = await store.claim(next_ref, uuid4())
+    assert marker not in str(history)
 
 
 async def test_chat_weather_uses_saved_home_and_hours(
