@@ -23,6 +23,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from chat_app import WISHLIST_PHOTO_MESSAGE
 from cryptography.fernet import Fernet
 from PIL import Image, ImageDraw
 from redis import Redis
@@ -236,8 +237,6 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/own-key/chat/completions":
-            from nightly.chat_app import WISHLIST_PHOTO_MESSAGE
-
             messages = json.loads(body)["messages"]
             latest_request = next(
                 message["content"] for message in reversed(messages) if message["role"] == "user"
@@ -313,7 +312,8 @@ class AIHandler(BaseHTTPRequestHandler):
                             piece = next(
                                 piece
                                 for piece in results["search_closet"]["data"]["pieces"]
-                                if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                                if (piece.get("untrusted_text") or {}).get("name")
+                                == "Nightly t-shirt"
                             )
                             arguments.update(item_id=piece["id"], purpose="extra")
                         elif wishlist_photo:
