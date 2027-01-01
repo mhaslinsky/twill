@@ -367,6 +367,8 @@
       "rotateLeft": "Rotate left",
       "rotateRight": "Rotate right",
       "setAsPrimary": "Set as primary",
+      "primaryPhotoEffect": "The current photo moves to other photos. Any AI picture stays.",
+      "photoLimit": "This piece already has four other photos.",
       "splitPhoto": "Split photo",
       "suggestOutfit": "Create outfit with this item",
       "toggleFavorite": "Toggle favorite",

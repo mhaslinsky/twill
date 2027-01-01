@@ -79,6 +79,26 @@ async def test_photo_replace_is_refused_while_an_image_job_runs(
     assert _stored_files() == files_before
 
 
+@pytest.mark.parametrize("kind", ["rotate", "background_removal"])
+async def test_primary_photo_is_not_swapped_while_an_image_job_runs(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, test_user: User, kind: str
+):
+    item = await _make_item(db_session, test_user)
+    added = await client.post(
+        f"/api/v1/items/{item.id}/images",
+        files={"image": ("new.jpg", _jpeg_bytes(), "image/jpeg")},
+        headers=auth_headers,
+    )
+    assert added.status_code == 201, added.text
+    await queue_for_worker(db_session, item.id, kind)
+    before = await _paths(db_session, item.id)
+    response = await client.post(
+        f"/api/v1/items/{item.id}/images/{added.json()['id']}/set-primary", headers=auth_headers
+    )
+    assert response.status_code == 409, response.text
+    assert await _paths(db_session, item.id) == before
+
+
 async def test_queued_tagging_analyses_the_photo_rotated_since_queueing(
     client: AsyncClient, auth_headers, db_session: AsyncSession, test_user: User
 ):
@@ -113,8 +133,9 @@ async def test_queued_tagging_analyses_the_photo_rotated_since_queueing(
     assert analysed == [str(ImageService().get_image_path(rotated))]
 
 
-async def test_photo_replace_of_an_item_deleted_meanwhile_keeps_no_upload(
-    client: AsyncClient, auth_headers, db_session: AsyncSession, test_user: User
+@pytest.mark.parametrize("action", ["replace", "extra"])
+async def test_photo_upload_of_an_item_deleted_meanwhile_keeps_no_file(
+    client: AsyncClient, auth_headers, db_session: AsyncSession, test_user: User, action: str
 ):
     item = await _make_item(db_session, test_user)
     files_before = _stored_files()
@@ -123,8 +144,11 @@ async def test_photo_replace_of_an_item_deleted_meanwhile_keeps_no_upload(
         raise HTTPException(404, "Item not found")
 
     with patch("app.api.items.photos.lock_photo", vanished):
-        response = await client.put(
-            f"/api/v1/items/{item.id}/image",
+        response = await client.request(
+            "PUT" if action == "replace" else "POST",
+            f"/api/v1/items/{item.id}/image"
+            if action == "replace"
+            else f"/api/v1/items/{item.id}/images",
             files={"image": ("new.jpg", _jpeg_bytes(), "image/jpeg")},
             headers=auth_headers,
         )

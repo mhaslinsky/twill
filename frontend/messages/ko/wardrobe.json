@@ -367,6 +367,8 @@
       "rotateLeft": "왼쪽 회전",
       "rotateRight": "오른쪽 회전",
       "setAsPrimary": "대표 이미지로 설정",
+      "primaryPhotoEffect": "현재 사진은 다른 사진으로 이동해요. AI 이미지는 유지돼요.",
+      "photoLimit": "이 아이템에는 이미 다른 사진이 4장 있어요.",
       "splitPhoto": "사진 나누기",
       "suggestOutfit": "이 아이템으로 코디 만들기",
       "toggleFavorite": "즐겨찾기 전환",
