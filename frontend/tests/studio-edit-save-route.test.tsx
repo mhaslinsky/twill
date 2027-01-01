@@ -21,6 +21,17 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams('edit=rated-outfit'),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      get: (url: string) => url.includes('/edit-warning?')
+        ? Promise.resolve({ separates: false }) : actual.api.get(url),
+    },
+  };
+});
 vi.mock('@/lib/hooks/use-outfits', () => ({
   useOutfit: () => ({ data: state.outfit, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
 }));
