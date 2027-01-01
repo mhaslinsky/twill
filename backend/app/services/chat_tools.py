@@ -29,6 +29,7 @@ from app.services.chat_piece_actions import (
     action_values,
     edit_effects,
     manual_piece_wash,
+    prepare_type_edit,
 )
 from app.services.chat_preferences import (
     PreferenceOffer,
@@ -1737,6 +1738,10 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 item = await ItemService(db).get_by_id(args.action.piece_id, user_id)
                 if item is None:
                     return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+                if args.action.kind == "edit":
+                    prepare_type_edit(item, args.action.changes)
+                    if "subtype" in args.action.changes.model_fields_set:
+                        fields.add("subtype")
                 if await manual_piece_wash(db, user_id, item, args.action):
                     return {
                         **offer_refusal(OfferRefused("manual_wash", [item.id])),

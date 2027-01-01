@@ -1057,11 +1057,30 @@ async def test_piece_cards_for_different_fields_both_apply(
     assert (saved["name"], saved["notes"]) == ("New name", "New note")
 
 
+@pytest.mark.parametrize(
+    ("subtype", "new_type", "expected", "combined", "outfit_count"),
+    [
+        ("puffer", "belt", None, 1, 1),
+        ("handmade", "belt", "handmade", 1, 1),
+        ("puffer", "coat", "puffer", 0, 2),
+    ],
+)
 async def test_piece_type_card_regroups_outfits(
-    api, db_session, session_maker, test_user, monkeypatch
+    api,
+    db_session,
+    session_maker,
+    test_user,
+    monkeypatch,
+    subtype,
+    new_type,
+    expected,
+    combined,
+    outfit_count,
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     jacket = await two_outfits_apart_by_a_jacket(db_session, test_user)
+    jacket.subtype = subtype
+    await db_session.commit()
     offered = []
 
     async def emit(payload, state):
@@ -1070,18 +1089,23 @@ async def test_piece_type_card_regroups_outfits(
     tools = bind_tools(session_maker, test_user.id, emit)
     await tools["search_closet"].run({})
     result = await tools["offer_piece_action"].run(
-        {"action": {"kind": "edit", "piece_id": str(jacket.id), "changes": {"type": "belt"}}}
+        {"action": {"kind": "edit", "piece_id": str(jacket.id), "changes": {"type": new_type}}}
     )
     assert result["data"]["shown"]
+    card = offered[0]["card"]
+    assert card["action"]["changes"].get("subtype", subtype) == expected
+    if expected is None:
+        assert card["old_values"]["subtype"] == subtype
     event_id = await log_card(db_session, test_user, "wear", [])
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
     response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
     assert response.status_code == 200, response.text
-    assert (response.json()["combined"], response.json()["split"]) == (1, 0)
+    assert (response.json()["combined"], response.json()["split"]) == (combined, 0)
     outfits = list(await db_session.scalars(select(Outfit).where(Outfit.user_id == test_user.id)))
-    assert len(outfits) == 1
+    assert len(outfits) == outfit_count
+    assert (await api.get(f"/api/v1/items/{jacket.id}")).json()["subtype"] == expected
 
 
 async def test_piece_note_card_keeps_prior_notes_out_of_chat_history(

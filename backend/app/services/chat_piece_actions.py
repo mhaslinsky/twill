@@ -26,6 +26,7 @@ from app.services.item_type_regroup import combined_and_split, regroup_after_typ
 from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked
 from app.services.preference_service import PreferenceService
 from app.services.wear_service import WearService
+from app.utils.garment_vocabulary import SUBTYPES, TYPES
 from app.utils.washing import manual_laundry_mode
 
 
@@ -142,6 +143,27 @@ PieceAction = Annotated[
 
 class PieceActionOffer(PieceChange):
     action: PieceAction
+
+
+def prepare_type_edit(item, changes):
+    if "type" not in changes.model_fields_set or "subtype" in changes.model_fields_set:
+        return
+    if changes.type == item.type:
+        return
+    candidate = item.subtype or ""
+    if not candidate and item.type == "unknown" and isinstance(item.ai_raw_response, dict):
+        unrecognized = item.ai_raw_response.get("unrecognized_type")
+        if isinstance(unrecognized, str):
+            candidate = unrecognized
+    key = "-".join(candidate.strip().lower().split())
+    if key and key not in SUBTYPES.get(changes.type, ()):
+        if key in TYPES or any(
+            key in choices for kind, choices in SUBTYPES.items() if kind != changes.type
+        ):
+            candidate = ""
+    subtype = candidate.strip() or None
+    if (subtype or "") != (item.subtype or ""):
+        changes.subtype = subtype
 
 
 def edit_values(item, changes):
