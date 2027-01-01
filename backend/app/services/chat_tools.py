@@ -24,6 +24,7 @@ from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
+from app.services.chat_buy_check import bind_buy_check_tool
 from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_day_suggestions import bind_day_suggestions_tool
@@ -2150,6 +2151,7 @@ def bind_tools(
         offered += 1
 
     tools.update(bind_wishlist_tools(tools, lookups, user_id, emit, card_limit, card_added))
+    tools["offer_buy_check"] = bind_buy_check_tool(lookups, user_id, emit, card_limit, card_added)
     tools.update(
         bind_trip_delete_tools(tools, lookups, sessions, user_id, emit, card_limit, card_added)
     )

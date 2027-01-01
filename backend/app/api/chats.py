@@ -25,6 +25,8 @@ from app.models.item import ClothingItem
 from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
+from app.services.chat_buy_check import KIND as BUY_CHECK_KIND
+from app.services.chat_buy_check import BuyCheckOffer, buy_check_result, start_buy_check_card
 from app.services.chat_clear_out import (
     ClearOutOffer,
     apply_clear_out_card,
@@ -377,6 +379,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
         return await picture_result(db, user.id, offer, result)
     if isinstance(offer, DaySuggestionsCard):
         return day_suggestions_result(result)
+    if isinstance(offer, BuyCheckOffer):
+        return buy_check_result(result)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):
@@ -621,6 +625,7 @@ CARD_HANDLERS = {
     "piece_photo_create": (PiecePhotoOffer, None),
     "picture": (PictureCard, start_picture_card),
     "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
+    BUY_CHECK_KIND: (BuyCheckOffer, start_buy_check_card),
 }
 
 
@@ -646,6 +651,10 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
     if isinstance(offer, DaySuggestionsCard):
         return await start_day_suggestions_card(
             db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
+        )
+    if isinstance(offer, BuyCheckOffer):
+        return await start_buy_check_card(
+            db, user, event, offer, getattr(request.app.state, "buy_check_runner", None)
         )
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):

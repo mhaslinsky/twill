@@ -23,6 +23,8 @@ from app.database import engine
 from app.logging_config import configure_logging
 from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
+from app.services.chat_buy_check import KIND as BUY_CHECK_KIND
+from app.services.chat_buy_check import BuyCheckRunner
 from app.services.chat_connection import ChatConnection, ScriptedConnection
 from app.services.chat_day_suggestions import KIND as DAY_SUGGESTIONS_KIND
 from app.services.chat_day_suggestions import DaySuggestionsRunner
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         async with database.async_session_maker.begin() as db:
             await interrupt_pictures(db)
             await interrupt_paid_cards(db, DAY_SUGGESTIONS_KIND)
+            await interrupt_paid_cards(db, BUY_CHECK_KIND)
     except ProgrammingError as error:
         if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:
             raise
@@ -67,9 +70,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     runner = None
     pictures = None
     day_suggestions = None
+    buy_checks = None
     if settings.chat_enabled:
         pictures = PictureRunner(database.async_session_maker)
         day_suggestions = DaySuggestionsRunner(database.async_session_maker)
+        buy_checks = BuyCheckRunner(database.async_session_maker)
         connections: dict[ConnectionKind, ChatConnection] = {
             ConnectionKind.OWN_KEY: OwnKeyConnection(database.async_session_maker, cipher)
         }
@@ -86,12 +91,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.chat_runner = runner
     app.state.picture_runner = pictures
     app.state.day_suggestions_runner = day_suggestions
+    app.state.buy_check_runner = buy_checks
     try:
         yield
     finally:
         try:
             if runner is not None:
-                closing_cards = asyncio.gather(pictures.close(), day_suggestions.close())
+                closing_cards = asyncio.gather(
+                    pictures.close(), day_suggestions.close(), buy_checks.close()
+                )
                 try:
                     await runner.close()
                 finally:

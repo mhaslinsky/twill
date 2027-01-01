@@ -23,6 +23,7 @@
       "tryExpiry": "This picture is removed after {days} days unless you save the outfit.",
       "open": "Open outfit"
     },
+    "buyCheckCost": "This check may cost money.",
     "paid": {
       "maybePaid": "This may have cost money.",
       "free": "Nothing was paid."

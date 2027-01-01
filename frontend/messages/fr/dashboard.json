@@ -23,6 +23,7 @@
       "tryExpiry": "Cette image sera supprimée après {days} jours si vous n’enregistrez pas la tenue.",
       "open": "Ouvrir la tenue"
     },
+    "buyCheckCost": "Cette vérification peut être payante.",
     "paid": {
       "maybePaid": "Des frais ont pu être facturés.",
       "free": "Aucuns frais n’ont été facturés."

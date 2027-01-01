@@ -8,7 +8,7 @@ import httpx
 import pytest
 from chat_app import SILENT_MESSAGE
 from conftest import HANG_CEILING
-from PIL import Image
+from PIL import Image, ImageDraw
 from test_journeys import add_piece, new_account, request
 
 CHATS = "/api/v1/chats"
@@ -21,10 +21,10 @@ def chat_request(client, method, path, expected=200, **kwargs):
     return response.json() if response.content else None
 
 
-def wait_for_page(client, path, ready):
+def wait_for_page(client, path, ready, read=chat_request):
     deadline = time.monotonic() + HANG_CEILING
     while time.monotonic() < deadline:
-        page = chat_request(client, "GET", path)
+        page = read(client, "GET", path)
         if ready(page):
             return page
         Event().wait(0.1)
@@ -356,6 +356,42 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         assert chat_request(owner, "POST", f"{generating}/log") == generated
         listed = request(owner, "GET", "/suggestions", params={"date": suggestion_day})
         assert [row["id"] for row in listed] == generated["suggestion_ids"]
+
+        wishlist_image = BytesIO()
+        jacket = Image.new("RGB", (64, 64), "orange")
+        ImageDraw.Draw(jacket).polygon([(4, 18), (28, 2), (49, 24), (62, 63)], fill="black")
+        jacket.save(wishlist_image, "JPEG")
+        wanted = request(
+            owner,
+            "POST",
+            "/considering/upload",
+            expected=201,
+            files={"image": ("wishlist.jpg", wishlist_image.getvalue(), "image/jpeg")},
+            data={"metadata": '{"name":"Orange jacket","planned_size":"M"}'},
+        )
+        wait_for_page(
+            owner,
+            f"/considering/{wanted['item']['id']}",
+            lambda piece: piece["item"]["status"] == "ready",
+            read=request,
+        )
+        _, _, check_turn = send("Should I buy the orange jacket?", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, check_turn["turn_id"])
+        )
+        check_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == check_turn["turn_id"] and event["kind"] == "card"
+        )
+        check_path = f"{CHATS}/cards/{check_card['id']}"
+        assert check_card["payload"]["card"]["kind"] == "buy_check"
+        assert chat_request(owner, "POST", f"{check_path}/log")["status"] == "running"
+        checked = wait_for_page(
+            owner, f"{check_path}/result", lambda result: result["status"] != "running"
+        )
+        assert checked["answer"]["status"] == "insufficient" and not checked["may_have_paid"]
+        assert chat_request(owner, "POST", f"{check_path}/log") == checked
         chat_request(
             owner,
             "PUT",

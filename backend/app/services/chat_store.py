@@ -24,6 +24,8 @@ from app.models.chat import (
     TurnStatus,
 )
 from app.models.chat_connection import ChatConnection
+from app.services.chat_buy_check import KIND as BUY_CHECK_KIND
+from app.services.chat_buy_check import buy_check_history
 from app.services.chat_clear_out import clear_out_result
 from app.services.chat_connection import (
     ErrorCode,
@@ -464,11 +466,20 @@ class ChatStore:
                         else:
                             history.append(("assistant", text))
                         continue
-                    if isinstance(card, dict) and card.get("kind") == "day_suggestions":
-                        result = day_suggestions_result(payload.get("result"))
-                        visible = {key: card[key] for key in ("mode", "day") if key in card}
-                        visible["outcome"] = result.get("reason", result.get("status", "offered"))
-                        text = "\nDay suggestions card: " + str(visible) + "\n"
+                    if isinstance(card, dict) and card.get("kind") in (
+                        "day_suggestions",
+                        BUY_CHECK_KIND,
+                    ):
+                        if card["kind"] == BUY_CHECK_KIND:
+                            visible = buy_check_history(payload.get("result"))
+                            text = "\nBuy check card: " + str(visible) + "\n"
+                        else:
+                            result = day_suggestions_result(payload.get("result"))
+                            visible = {key: card[key] for key in ("mode", "day") if key in card}
+                            visible["outcome"] = result.get(
+                                "reason", result.get("status", "offered")
+                            )
+                            text = "\nDay suggestions card: " + str(visible) + "\n"
                         if history and history[-1][0] == "assistant":
                             history[-1] = ("assistant", history[-1][1] + text)
                         else:

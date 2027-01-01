@@ -188,8 +188,8 @@ def rule_rows(
     return records, results
 
 
-async def get_fit_evidence(db: AsyncSession, user_id: UUID, item_id: UUID) -> FitEvidence:
-    anchor = await db.scalar(
+def considering_evidence_item(user_id: UUID, item_id: UUID):
+    return (
         select(ClothingItem)
         .join(ItemPurchase, ItemPurchase.item_id == ClothingItem.id)
         .where(
@@ -200,6 +200,10 @@ async def get_fit_evidence(db: AsyncSession, user_id: UUID, item_id: UUID) -> Fi
             ClothingItem.is_archived.is_(False),
         )
     )
+
+
+async def get_fit_evidence(db: AsyncSession, user_id: UUID, item_id: UUID) -> FitEvidence:
+    anchor = await db.scalar(considering_evidence_item(user_id, item_id))
     if anchor is None:
         raise HTTPException(404, "Considering item not found")
     owned = list(
