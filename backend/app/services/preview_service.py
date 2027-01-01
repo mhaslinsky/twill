@@ -538,17 +538,20 @@ async def finish_before_cancel(operation: Coroutine[Any, Any, _Result]) -> _Resu
     return result
 
 
-async def interrupt_previews(db):
-    await db.execute(
-        update(PreviewRequest)
-        .where(PreviewRequest.status == "running")
-        .values(status="failed", finished_at=datetime.now(UTC))
-    )
-    await db.execute(
-        update(OutfitPreview)
-        .where(OutfitPreview.claim_id.is_not(None))
-        .values(claim_id=None, started_at=None)
-    )
+async def interrupt_previews(sessions):
+    # A worker can lock both rows during a merge. Recovery holds only one at a time.
+    async with sessions.begin() as db:
+        await db.execute(
+            update(OutfitPreview)
+            .where(OutfitPreview.claim_id.is_not(None))
+            .values(claim_id=None, started_at=None)
+        )
+    async with sessions.begin() as db:
+        await db.execute(
+            update(PreviewRequest)
+            .where(PreviewRequest.status == "running")
+            .values(status="failed", finished_at=datetime.now(UTC))
+        )
 
 
 class PreviewService:
