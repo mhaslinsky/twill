@@ -448,6 +448,19 @@ class ChatStore:
                     if (
                         isinstance(card, dict)
                         and card.get("version") == 1
+                        and card.get("kind") == "preference_change"
+                    ):
+                        text = "\nOffered a preference change."
+                        if payload.get("result"):
+                            text += " The person saved it."
+                        if history[-1][0] == "assistant":
+                            history[-1] = ("assistant", history[-1][1] + text)
+                        else:
+                            history.append(("assistant", text))
+                        continue
+                    if (
+                        isinstance(card, dict)
+                        and card.get("version") == 1
                         and card.get("kind") in ("wear", "wash", "outfit_action")
                     ):
                         visible = (

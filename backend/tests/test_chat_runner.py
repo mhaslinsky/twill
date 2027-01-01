@@ -600,6 +600,7 @@ async def test_chat_lookup_results_omit_private_data(
     assert data["trips"]["trips"][0]["pieces"] == [jeans_card]
     assert data["trips"]["trips"][0]["days"][0]["piece_ids"] == [str(jeans.id)]
     rules = data["rules"]
+    assert rules["threshold_unit"] == "C"
     assert rules["excluded_pieces"] == rules["never_outfits"][0]["pieces"] == [jeans_card]
     assert rules["favorite_colors"] == [{"color": "navy", "scope": "everywhere"}]
     assert rules["avoided_colors"] == [{"color": "green", "scope": "near_face"}]
@@ -645,10 +646,31 @@ async def test_chat_lookup_results_omit_private_data(
         },
         None,
     )
+    await store.append(
+        ref,
+        run_id,
+        EventKind.CARD,
+        {
+            "card": {
+                "version": 1,
+                "kind": "preference_change",
+                "change": {
+                    "kind": "body_measurement",
+                    "name": "height",
+                    "value": 180,
+                    "unit": "cm",
+                },
+                "old_value": 184.31,
+            }
+        },
+        None,
+    )
     await store.settle(ref, run_id, TurnStatus.FINISHED)
     next_ref, _ = await store.accept(test_user.id, chat, uuid4(), "Continue")
     _kind, _saved, history = await store.claim(next_ref, uuid4())
     assert marker not in str(history)
+    assert "184.31" not in str(history)
+    assert "Offered a preference change" in str(history)
 
 
 async def test_chat_weather_uses_saved_home_and_hours(

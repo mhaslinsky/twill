@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 export const rideAlongRoles = new Set(['socks', 'neckwear', 'accessory', 'underwear']);
+export const NEVER_WASH_INTERVAL = 999;
 /** What a switch shows for a type with no stored value. */
 export const countsByDefault = (type: string) => !rideAlongRoles.has(ITEM_ROLE[type]);
 // The server's minimum: no setting stops these counting.
@@ -97,7 +98,7 @@ export function WashingSettings({
                 {Array.from({ length: 30 }, (_, index) => index + 1).map((count) => (
                   <option key={count} value={count}>{count}</option>
                 ))}
-                <option value={999}>{translate('washing.never')}</option>
+                <option value={NEVER_WASH_INTERVAL}>{translate('washing.never')}</option>
               </select>
               {isFixed(type) ? (
                 <span className="justify-self-end text-xs text-muted-foreground sm:text-sm">

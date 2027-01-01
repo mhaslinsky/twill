@@ -3,6 +3,8 @@ from pathlib import Path
 
 _SCALES_PATH = Path(__file__).parent.parent / "data" / "scales.json"
 _DATA = json.loads(_SCALES_PATH.read_text())
+MEASUREMENT_CONVERSION = _DATA["measurement_conversion"]
+TEMPERATURE_CONVERSION = _DATA["temperature_conversion"]
 
 RATING_MIN: int = _DATA["rating"]["min"]
 RATING_MAX: int = _DATA["rating"]["max"]
