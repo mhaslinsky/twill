@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.users import UserProfileUpdate
 from app.models.chat import EventKind
-from app.models.considering import owned_item, owned_outfit
+from app.models.considering import ItemPurchase, owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
@@ -365,6 +365,20 @@ class ClosetResult(PagedResult):
     pieces: list[ClosetPiece]
 
 
+class WishlistPiece(BaseModel):
+    id: UUID
+    type: str
+    state: Literal["considering", "passed"]
+    price: str | None
+    currency: str
+    untrusted_text: ClosetText
+
+
+class WishlistResult(PagedResult):
+    rows_field = "pieces"
+    pieces: list[WishlistPiece]
+
+
 class ListedPieceRule(BaseModel):
     id: UUID
     kind: str
@@ -674,6 +688,7 @@ class Lookups:
             deck = await ClearOutService(db).deck(
                 await self.user(db), offset=args.offset, limit=PAGE_LIMIT
             )
+
             return ClearOutResult(
                 pieces=[
                     ClearOutPiece(
@@ -689,6 +704,48 @@ class Lookups:
                 ],
                 offset=args.offset,
                 total=deck.total,
+            )
+
+    async def wishlist(self, args: OffsetQuery) -> WishlistResult:
+        async with self.read() as db:
+            conditions = (
+                ClothingItem.user_id == self.user_id,
+                ItemPurchase.state.in_(("considering", "passed")),
+            )
+            query = (
+                select(ItemPurchase, ClothingItem)
+                .join(ClothingItem, ClothingItem.id == ItemPurchase.item_id)
+                .where(*conditions)
+            )
+            total = await db.scalar(
+                select(func.count())
+                .select_from(ItemPurchase)
+                .join(ClothingItem, ClothingItem.id == ItemPurchase.item_id)
+                .where(*conditions)
+            )
+            rows = (
+                await db.execute(
+                    query.order_by(ItemPurchase.created_at.desc(), ItemPurchase.item_id)
+                    .offset(args.offset)
+                    .limit(PAGE_LIMIT)
+                )
+            ).all()
+            return WishlistResult(
+                pieces=[
+                    WishlistPiece(
+                        id=item.id,
+                        type=item.type,
+                        state=purchase.state,
+                        price=str(purchase.price) if purchase.price is not None else None,
+                        currency=purchase.currency,
+                        untrusted_text=ClosetText(
+                            name=untrusted(item.name), brand=untrusted(item.brand)
+                        ),
+                    )
+                    for purchase, item in rows
+                ],
+                offset=args.offset,
+                total=total,
             )
 
     async def saved_outfits(self, args: OutfitSearch) -> SavedOutfitsResult:
@@ -1353,6 +1410,12 @@ class Tool(Generic[Args]):
 
 
 REGISTRY = (
+    Tool(
+        "wishlist",
+        "Find considering and passed wishlist pieces. Pass next_offset as offset to see more.",
+        OffsetQuery,
+        Lookups.wishlist,
+    ),
     Tool(
         "clear_out",
         "Find pieces the clear-out screen asks about. Pass next_offset to see more.",
