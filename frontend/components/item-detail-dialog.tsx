@@ -206,6 +206,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const deletePreview = useQuery({
     queryKey: ['item-delete-preview', item?.id],
+    meta: { toastsOwnErrors: true },
     queryFn: async () => {
       const preview = await api.get<unknown>(`/items/${item?.id}/delete-preview`);
       if (!isItemDeletePreview(preview)) throw new Error('Invalid delete preview');

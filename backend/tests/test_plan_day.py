@@ -2,6 +2,7 @@ import asyncio
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -1437,7 +1438,8 @@ async def test_delete_preview_omits_tries_and_shows_affected_outfits(
 
 
 @pytest.mark.parametrize(
-    "case", ["outfits", "photos", "try", "outfit_photo", "preview", "answer", "same_answer"]
+    "case",
+    ["outfits", "photos", "try", "other_try", "outfit_photo", "preview", "answer", "same_answer"],
 )
 async def test_delete_card_refuses_replacement_with_the_same_count(
     api, db_session, session_maker, test_user, closet, monkeypatch, case
@@ -1458,7 +1460,7 @@ async def test_delete_card_refuses_replacement_with_the_same_count(
         previous = await make_outfit(
             db_session, test_user, closet, ["shirt", "boots"], source_payload=try_mark()
         )
-    elif case == "outfits":
+    elif case in ("outfits", "other_try"):
         previous = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
     else:
         previous = ItemImage(item_id=shirt.id, image_path="test/first.jpg", position=1)
@@ -1499,6 +1501,25 @@ async def test_delete_card_refuses_replacement_with_the_same_count(
             )
         )
         await db_session.commit()
+    elif case == "other_try":
+        from app.services.outfit_tries import try_mark
+
+        other = await make_outfit(
+            db_session, test_user, closet, ["jeans"], source_payload=try_mark()
+        )
+        drawing_path = (
+            Path(get_settings().storage_path) / str(test_user.id) / "previews" / "try.jpg"
+        )
+        drawing_path.parent.mkdir(parents=True, exist_ok=True)
+        drawing_path.write_bytes(b"drawing")
+        db_session.add(
+            OutfitPreview(
+                outfit_id=other.id,
+                user_id=test_user.id,
+                paths={"front": str(drawing_path.relative_to(get_settings().storage_path))},
+            )
+        )
+        await db_session.commit()
     elif case == "try":
         await add_row(db_session, previous, get_user_today(test_user))
     else:
@@ -1511,6 +1532,9 @@ async def test_delete_card_refuses_replacement_with_the_same_count(
         await db_session.commit()
     assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
     assert (await api.get(f"/api/v1/items/{shirt.id}")).status_code == 200
+    if case == "other_try":
+        assert drawing_path.exists()
+        assert await db_session.get(OutfitPreview, other.id, populate_existing=True) is not None
 
 
 @pytest.mark.parametrize(

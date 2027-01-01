@@ -9,7 +9,7 @@ from app.models.outfit import Outfit, OutfitItem
 from app.models.outfit_record import OutfitPhoto, OutfitWear
 from app.models.preview import OutfitPreview
 from app.services.chat_clear_out import answer_snapshot
-from app.services.item_delete_service import _archive_reasons
+from app.services.item_delete_service import _archive_reasons, outfits_after_removing
 from app.services.outfit_tries import tries_among
 
 MAX_SHOWN_OUTFITS = 20
@@ -50,6 +50,13 @@ async def deletion_snapshot(db, item):
             .order_by(Outfit.id)
         )
     ).all()
+    holders = {
+        row.id: row
+        for row in await db.execute(
+            select(Outfit.__table__).where(Outfit.id.in_([outfit.id for outfit in outfits]))
+        )
+    }
+    _, _, matches = await outfits_after_removing(db, item.user_id, item.id, holders)
     tries = await tries_among(db, [row.id for row in outfits])
     members = (
         await db.execute(
@@ -100,7 +107,7 @@ async def deletion_snapshot(db, item):
                 OutfitPreview.claim_id,
                 OutfitPreview.started_at,
             )
-            .where(OutfitPreview.outfit_id.in_([row.id for row in outfits]))
+            .where(OutfitPreview.outfit_id.in_([*holders, *matches.values()]))
             .order_by(OutfitPreview.outfit_id)
         )
     ).all()
@@ -123,6 +130,7 @@ async def deletion_snapshot(db, item):
             for row in outfits
         ],
         "tries": sorted(str(outfit_id) for outfit_id in tries),
+        "matching_outfits": sorted(str(outfit_id) for outfit_id in matches.values()),
         "members": [[str(outfit_id), str(piece_id)] for outfit_id, piece_id in members],
         "images": [str(image.id) for image in images],
         "outfit_photos": [

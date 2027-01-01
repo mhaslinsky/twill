@@ -123,13 +123,7 @@ async def _settle_outfits(db: AsyncSession, user: User, item_id: UUID) -> ItemDe
         return ItemDeletion()
     result = ItemDeletion(await LearningService(db).pairs_touched(user.id, set(holders)))
 
-    pieces = defaultdict(list)
-    for outfit_id, piece_id in await db.execute(
-        select(OutfitItem.outfit_id, OutfitItem.item_id).where(
-            OutfitItem.outfit_id.in_(holders), OutfitItem.item_id != item_id
-        )
-    ):
-        pieces[outfit_id].append(piece_id)
+    pieces, by_key, matches = await outfits_after_removing(db, user.id, item_id, holders)
 
     # A preview draws the deleted piece, so none of these may survive or move in a merge.
     for preview in await db.scalars(
@@ -137,12 +131,6 @@ async def _settle_outfits(db: AsyncSession, user: User, item_id: UUID) -> ItemDe
     ):
         await db.delete(preview)
     await db.flush()
-
-    by_key = defaultdict(list)
-    suggestions = SuggestionService(db)
-    for outfit_id, piece_ids in pieces.items():
-        key = await suggestions.identity_key_for_items(user.id, piece_ids, outfit_id)
-        by_key[key].append(holders[outfit_id])
 
     # What the delete makes untrue leaves before the merge can copy it, so nothing is put back.
     # The merge picks the newest outfit by updated_at, which these writes must not move.
@@ -157,13 +145,7 @@ async def _settle_outfits(db: AsyncSession, user: User, item_id: UUID) -> ItemDe
     unmarked = {}
     removed_tries = []
     for key, shrunk in by_key.items():
-        existing = await db.scalar(
-            select(Outfit.id).where(
-                Outfit.user_id == user.id,
-                Outfit.identity_key == key,
-                Outfit.id.not_in(holders),
-            )
-        )
+        existing = matches.get(key)
         # An outfit that already has the key survives, else the oldest.
         ordered = sorted(shrunk, key=lambda row: (row.identity_key != key, row.created_at, row.id))
         members = [row.id for row in ordered]
@@ -201,6 +183,33 @@ async def _settle_outfits(db: AsyncSession, user: User, item_id: UUID) -> ItemDe
         logger.info("Merge of user %s kept %d notes too long to edit", user.id, report.long_notes)
 
     return result
+
+
+async def outfits_after_removing(db, user_id, item_id, holders):
+    pieces = defaultdict(list)
+    for outfit_id, piece_id in await db.execute(
+        select(OutfitItem.outfit_id, OutfitItem.item_id).where(
+            OutfitItem.outfit_id.in_(holders), OutfitItem.item_id != item_id
+        )
+    ):
+        pieces[outfit_id].append(piece_id)
+    by_key = defaultdict(list)
+    suggestions = SuggestionService(db)
+    for outfit_id, piece_ids in pieces.items():
+        key = await suggestions.identity_key_for_items(user_id, piece_ids, outfit_id)
+        by_key[key].append(holders[outfit_id])
+    matches = dict(
+        (
+            await db.execute(
+                select(Outfit.identity_key, Outfit.id).where(
+                    Outfit.user_id == user_id,
+                    Outfit.identity_key.in_(by_key),
+                    Outfit.id.not_in(holders),
+                )
+            )
+        ).all()
+    )
+    return pieces, by_key, matches
 
 
 async def _delete_emptied(db: AsyncSession, user_id: UUID, outfit_ids: list[UUID]) -> None:
