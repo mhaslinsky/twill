@@ -373,13 +373,8 @@ async def test_own_key_provider_errors(own_chat, status_code, payload, code):
     ],
 )
 async def test_own_key_final_call_at_request_limits(
-    own_chat, argument_size, unexpected_final_calls, monkeypatch
+    own_chat, argument_size, unexpected_final_calls
 ):
-    budget = own_key_connection.TURN_BYTES
-    if not argument_size:
-        budget *= 2
-        monkeypatch.setattr(own_key_connection, "TURN_BYTES", budget)
-
     def respond(body, number):
         assert_closed(body)
         if body["tool_choice"] == "none":
@@ -407,11 +402,8 @@ async def test_own_key_final_call_at_request_limits(
     assert [event.payload["text"] for event in events if event.kind == EventKind.TEXT] == ["Done"]
     assert all(event.payload.get("call_id") != "after-final" for event in events)
     assert len(records) == len(requests)
-    if argument_size:
-        assert 1 < len(requests) < own_key_connection.MAX_CALLS
-    else:
-        assert len(requests) == own_key_connection.MAX_CALLS
-    assert sum(sizes) <= budget
+    assert len(requests) == 8 if not argument_size else 1 < len(requests) < 8
+    assert sum(sizes) <= own_key_connection.TURN_BYTES
     assert [request["tool_choice"] for request in requests] == ["auto"] * (len(requests) - 1) + [
         "none"
     ]
