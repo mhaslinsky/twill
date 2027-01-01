@@ -367,6 +367,8 @@
       "rotateLeft": "向左旋转",
       "rotateRight": "向右旋转",
       "setAsPrimary": "设为主图",
+      "primaryPhotoEffect": "当前照片会移到其他照片中，AI 图片会保留。",
+      "photoLimit": "这件衣物已有另外四张照片。",
       "splitPhoto": "拆分照片",
       "suggestOutfit": "用这件衣物创建穿搭",
       "toggleFavorite": "切换收藏",

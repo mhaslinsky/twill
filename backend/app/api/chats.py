@@ -49,7 +49,9 @@ from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
 from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH, PieceActionOffer, apply_piece_card
 from app.services.chat_piece_photo import (
+    ExistingPiecePhotoOffer,
     PiecePhotoOffer,
+    attach_piece_photo_card,
     create_piece_photo_card,
     prepare_piece_photo_card,
 )
@@ -627,6 +629,7 @@ CARD_HANDLERS = {
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
     "piece_photo_create": (PiecePhotoOffer, None),
+    "piece_photo_attach": (ExistingPiecePhotoOffer, None),
     "picture": (PictureCard, start_picture_card),
     "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
     BUY_CHECK_KIND: (BuyCheckOffer, start_buy_check_card),
@@ -639,7 +642,9 @@ CARD_HANDLERS = {
 async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Request) -> dict:
     candidate, picture = await log_card_event(db, user.id, event_id)
     prepared_photo = None
-    if isinstance(picture, PiecePhotoOffer) and not candidate.payload.get("result"):
+    if isinstance(
+        picture, (PiecePhotoOffer, ExistingPiecePhotoOffer)
+    ) and not candidate.payload.get("result"):
         prepared_photo = await prepare_piece_photo_card(db, user.id, candidate, picture)
     if (
         isinstance(picture, PictureCard)
@@ -674,6 +679,10 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
     if isinstance(offer, PiecePhotoOffer):
         return await finish_before_cancel(
             create_piece_photo_card(db, user, event, offer, prepared_photo)
+        )
+    if isinstance(offer, ExistingPiecePhotoOffer):
+        return await finish_before_cancel(
+            attach_piece_photo_card(db, user, event, offer, prepared_photo)
         )
     card = event.payload["card"]
     _model, handler = CARD_HANDLERS[card["kind"]]
