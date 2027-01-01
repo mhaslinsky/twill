@@ -41,7 +41,7 @@ from app.models.outfit_record import (
     OutfitSuggestion,
     OutfitWear,
 )
-from app.models.preview import OutfitPreview
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
 from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
@@ -69,6 +69,9 @@ from tests.test_day_options import scheduled_batch as scheduled_batch
 from tests.test_inspiration import inspiration as inspiration
 from tests.test_inspiration import slot
 from tests.test_item_type_regroup import two_outfits_apart_by_a_jacket
+from tests.test_outfit_preview import configure_layers, upload
+from tests.test_outfit_preview import preview_setup as preview_setup
+from tests.test_outfit_preview import provider as provider
 from tests.test_outfit_regroup_purchase import belt_pair
 from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
@@ -612,6 +615,337 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+@pytest.mark.parametrize(
+    "scenario, expected, reason, paid",
+    [
+        ("two_taps", "ready", None, True),
+        ("wish", "ready", None, True),
+        ("newer_picture", "failed", "failed", False),
+        ("cached", "ready", None, False),
+        ("pieces_changed", "failed", "pieces_changed", False),
+        ("screen_race", "failed", "already_drawing", False),
+        ("shutdown", "failed", "interrupted", False),
+        ("capacity", "failed", "too_many", False),
+        ("rate_limit", "failed", "too_many", False),
+        ("merge", "failed", "failed", True),
+        ("cancel", "failed", "interrupted", True),
+        ("restart", "failed", "interrupted", True),
+        ("chat_deleted", "ready", None, True),
+        ("try", "ready", None, True),
+        ("try_reopened", "ready", None, True),
+        ("try_moved", "ready", None, True),
+        ("cached_try_moved", "ready", None, False),
+        ("small_pieces", "ready", None, True),
+        ("cold_face", "ready", None, True),
+        ("expired", "ready", None, True),
+        ("refused", "failed", "refused", True),
+    ],
+)
+async def test_picture_card_draws_once_and_reports_the_actual_outcome(
+    scenario,
+    expected,
+    reason,
+    paid,
+    api,
+    auth_headers,
+    db_session,
+    session_maker,
+    test_user,
+    preview_setup,
+    provider,
+    monkeypatch,
+):
+    from app.services.chat_picture import PictureRunner, interrupt_pictures
+    from app.services.outfit_repoint import delete_merged_outfits, repoint_outfits
+    from app.services.preview_service import CLAIM_LIFETIME, PreviewService, interrupt_previews
+    from tests.test_image_undo_replace import _make_item
+
+    user_id, outfit_id = test_user.id, preview_setup["outfit"]
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    runner = PictureRunner(session_maker)
+    monkeypatch.setattr(app.state, "picture_runner", runner, raising=False)
+    layered = scenario in ("merge", "cancel")
+    if layered:
+        await configure_layers(
+            db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")]
+        )
+    await upload(api, auth_headers)
+    outfit = await db_session.get(Outfit, outfit_id)
+    if scenario not in ("try", "try_reopened", "try_moved", "cached_try_moved"):
+        outfit.identity_key = await SuggestionService(db_session).identity_key_for_items(
+            user_id, preview_setup["items"], outfit_id
+        )
+        outfit.saved_at = datetime.now(UTC)
+        await db_session.commit()
+    preview_url = preview_setup["url"]
+    if scenario == "rate_limit":
+        from app.utils.rate_limit import rate_limit_by_user
+
+        for _attempt in range(5):
+            await rate_limit_by_user(user_id, "outfit_preview", max_requests=5, window_seconds=60)
+    if scenario in ("wish", "cached", "newer_picture"):
+        first = await api.post(preview_url)
+        assert first.status_code == 200, first.text
+        before = first.json()["image_url"]
+    emitted = []
+
+    async def emit(event, _state):
+        emitted.append(event["card"])
+
+    tools = bind_tools(session_maker, user_id, emit)
+    arguments = {"piece_ids": [str(item_id) for item_id in preview_setup["items"]]}
+    if scenario == "small_pieces":
+        socks = await _make_item(db_session, test_user)
+        socks.type = "socks"
+        db_session.add(
+            OutfitItem(outfit_id=outfit_id, item_id=socks.id, position=len(arguments["piece_ids"]))
+        )
+        await db_session.commit()
+    if scenario in ("try_reopened", "cached_try_moved"):
+        tried = await api.post("/api/v1/outfits/try", json={"items": arguments["piece_ids"]})
+        assert tried.status_code == 200
+        if scenario == "cached_try_moved":
+            tried_id = tried.json()["outfit"]["id"]
+            first = await api.post(f"/api/v1/outfits/{tried_id}/preview")
+            assert first.status_code == 200
+            before = first.json()["image_url"]
+    wish = "Keep the jacket open. " * 22 if scenario in ("wish", "newer_picture") else None
+    if wish:
+        arguments["wish"] = f"  {wish.strip()}  "
+    offered = await tools["offer_picture"].run(arguments)
+    assert offered["data"]["shown"] and len(emitted) == 1, offered
+    assert "/photos/" not in str(offered)
+    if scenario == "small_pieces":
+        assert emitted[0]["small_pieces_differ"] is True
+        assert set(offered["data"]["piece_ids"]) == {*arguments["piece_ids"], str(socks.id)}
+    if scenario == "try_reopened":
+        assert (
+            await api.post("/api/v1/outfits/try", json={"items": arguments["piece_ids"]})
+        ).status_code == 200
+    if wish:
+        assert emitted[0]["wish"] == wish.strip()
+        old_offering = await tools["offer_picture"].run(arguments)
+        assert old_offering["reason"] == "already_answered"
+    event_id = await log_card(db_session, test_user, "picture", preview_setup["items"])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": emitted[0]}
+    chat_id = (await db_session.get(ChatTurn, event.turn_id)).chat_id
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    if scenario == "cached_try_moved":
+        from app.api.chats import browser_event
+        from app.services.outfit_service import OutfitService
+
+        assert "cached_image_path" not in browser_event(event).payload["card"]
+        store = ChatStore(session_maker)
+        ref, _ = await store.accept(user_id, chat_id, uuid4(), "Keep the photo")
+        _, _, history = await store.claim(ref, uuid4())
+        assert "/previews/" not in str(history)
+        tried_outfit = await db_session.get(Outfit, UUID(tried_id))
+        survivor = await db_session.get(Outfit, outfit_id)
+        survivor.saved_at = datetime.now(UTC)
+        await OutfitService(db_session)._fold_try(survivor, tried_outfit)
+        await db_session.commit()
+    warmed = False
+    if scenario == "cold_face":
+        warm_face = PreviewService.warm_face
+
+        async def warm(service, person):
+            nonlocal warmed
+            async with session_maker.begin() as separate:
+                await separate.execute(
+                    select(ChatEvent.id)
+                    .where(ChatEvent.id == event_id)
+                    .with_for_update(nowait=True)
+                )
+            await warm_face(service, person)
+            warmed = True
+
+        monkeypatch.setattr(PreviewService, "warm_face", warm)
+    if scenario == "shutdown":
+        await runner.close()
+    if scenario == "newer_picture":
+        assert (await api.post(preview_url + "?regenerate=true")).status_code == 200
+    if scenario == "pieces_changed":
+        await db_session.execute(
+            text("DELETE FROM outfit_items WHERE outfit_id=:outfit AND item_id=:item"),
+            {"outfit": outfit_id, "item": preview_setup["items"][0]},
+        )
+        await db_session.commit()
+    entered, release, full = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    picture = provider.return_value
+
+    async def draw(*_args, **_kwargs):
+        entered.set()
+        if provider.await_count - calls == 4:
+            full.set()
+        await release.wait()
+        return {"promptFeedback": {"blockReason": "SAFETY"}} if scenario == "refused" else picture
+
+    provider.side_effect = draw
+    calls = provider.await_count
+    screen = None
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        try:
+            if scenario == "capacity":
+                for _slot in range(4):
+                    other = Outfit(
+                        user_id=user_id,
+                        occasion="casual",
+                        items=[
+                            OutfitItem(item_id=item_id, position=position)
+                            for position, item_id in enumerate(preview_setup["items"])
+                        ],
+                    )
+                    db_session.add(other)
+                    await db_session.commit()
+                    other_event_id = await log_card(
+                        db_session, test_user, "picture", preview_setup["items"]
+                    )
+                    other_event = await db_session.get(ChatEvent, other_event_id)
+                    other_event.payload = {"card": {**emitted[0], "outfit_id": str(other.id)}}
+                    await db_session.commit()
+                    other_path = f"/api/v1/chats/cards/{other_event_id}/log"
+                    assert (await api.post(other_path)).json()["status"] == "running"
+                await full.wait()
+            if scenario == "screen_race":
+                screen = asyncio.create_task(api.post(preview_url))
+                await entered.wait()
+            if scenario in ("cached", "cached_try_moved"):
+                completed = (await api.get(f"{path}/result")).json()
+                assert completed.get("image_url") == before, completed
+            elif scenario == "two_taps":
+                first_tap, second_tap = await asyncio.gather(
+                    api.post(f"{path}/log"), api.post(f"{path}/log")
+                )
+                assert first_tap.status_code == second_tap.status_code == 200
+                completed = first_tap.json()
+                assert second_tap.json() == completed
+            else:
+                tapped = await api.post(f"{path}/log")
+                assert tapped.status_code == 200, tapped.text
+                completed = tapped.json()
+            if completed["status"] == "running":
+                await entered.wait()
+                request_id = UUID(completed["request_id"])
+                task = runner.tasks[event_id]
+                if scenario == "two_taps":
+                    assert (await api.post(f"{path}/log")).json() == completed
+                    assert (await api.get(f"{path}/result")).json() == completed
+                if scenario == "chat_deleted":
+                    await ChatStore(session_maker).delete(user_id, chat_id)
+                if scenario == "cold_face":
+                    assert warmed
+                if scenario == "expired":
+                    request = await db_session.get(PreviewRequest, (request_id, user_id))
+                    request.started_at = datetime.now(UTC) - CLAIM_LIFETIME - timedelta(seconds=1)
+                    await db_session.commit()
+                    result = (await api.get(f"{path}/result")).json()
+                    assert (result["status"], result.get("reason"), result["may_have_paid"]) == (
+                        "failed",
+                        "interrupted",
+                        True,
+                    )
+                if scenario == "merge":
+                    survivor = Outfit(user_id=user_id, occasion="casual")
+                    db_session.add(survivor)
+                    await db_session.flush()
+                    db_session.add_all(
+                        [
+                            OutfitIdMap(
+                                old_outfit_id=outfit_id, new_outfit_id=survivor.id, user_id=user_id
+                            ),
+                            OutfitPreview(
+                                outfit_id=survivor.id,
+                                user_id=user_id,
+                                paths={"image_path": "existing.jpg"},
+                            ),
+                        ]
+                    )
+                    await repoint_outfits(db_session, user_id, {outfit_id: survivor.id})
+                    await delete_merged_outfits(db_session, user_id, [outfit_id])
+                    await db_session.commit()
+                if scenario == "restart":
+                    await interrupt_previews(session_maker)
+                    async with session_maker.begin() as db:
+                        await interrupt_pictures(db)
+                if scenario in ("cancel", "restart"):
+                    await runner.close()
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+                row = await db_session.get(
+                    PreviewRequest, (request_id, user_id), populate_existing=True
+                )
+                assert row.status == ("refused" if reason == "refused" else expected)
+                if scenario == "try_moved":
+                    from app.services.outfit_service import OutfitService
+
+                    tried = await db_session.get(Outfit, row.outfit_id)
+                    survivor = await db_session.get(Outfit, outfit_id)
+                    survivor.saved_at = datetime.now(UTC)
+                    await OutfitService(db_session)._fold_try(survivor, tried)
+                    await db_session.execute(
+                        text("DELETE FROM preview_requests WHERE id = :request_id"),
+                        {"request_id": request_id},
+                    )
+                    await db_session.commit()
+            if scenario == "chat_deleted":
+                assert (await api.get(f"{path}/result")).status_code == 404
+                assert (await api.get(preview_url)).json()["image_url"]
+            else:
+                result = (await api.get(f"{path}/result")).json()
+                assert result["status"] == expected, result
+                assert result.get("reason") == reason
+                assert result["may_have_paid"] is paid
+                if expected == "ready":
+                    assert result["image_url"]
+                    if scenario == "wish":
+                        assert result["image_url"] != before
+                        assert not list(await db_session.scalars(select(PreviewFeedback)))
+                        await db_session.commit()
+                        store = ChatStore(session_maker)
+                        ref, _ = await store.accept(user_id, chat_id, uuid4(), "Keep the photo")
+                        _, _, history = await store.claim(ref, uuid4())
+                        answer = next(message for role, message in history if role == "assistant")
+                        assert wish.strip() in answer and "'outcome': 'ready'" in answer
+                        assert all(str(item_id) in answer for item_id in preview_setup["items"])
+                        assert "/photos/" not in answer and "may_have_paid" not in answer
+                    if scenario in ("try", "try_reopened"):
+                        assert result["keep_days"] == 7
+                    if scenario in ("try_moved", "cached_try_moved"):
+                        assert result["outfit_id"] == str(outfit_id)
+                        assert "image_path" not in result
+                    if scenario == "two_taps":
+                        assert (await api.post(f"{path}/log")).json() == result
+                        assert (await api.post(preview_url + "?regenerate=true")).status_code == 200
+                        assert (await api.get(f"{path}/result")).json()["status"] == "redrawn"
+                        assert (await api.delete(preview_url)).status_code == 204
+                        assert (await api.get(f"{path}/result")).json()["status"] == "deleted"
+            if screen:
+                release.set()
+                assert (await screen).status_code == 200
+        finally:
+            release.set()
+            await runner.close()
+    assert provider.await_count - calls == (
+        0
+        if scenario
+        in (
+            "cached",
+            "cached_try_moved",
+            "pieces_changed",
+            "newer_picture",
+            "shutdown",
+            "rate_limit",
+        )
+        else 4
+        if scenario == "capacity"
+        else 2
+        if scenario == "two_taps"
+        else 1
+    )
 
 
 @pytest.mark.parametrize("failure", [None, RuntimeError, AddressNotAllowed])

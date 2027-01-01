@@ -6,11 +6,21 @@ import { api } from '@/lib/api';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
-export function useChatCardResult<Result>(id: number, isRunning?: (value: Result | undefined) => boolean) {
+export function useChatCardResult<Result>(
+  id: number,
+  isRunning?: (value: Result | undefined) => boolean,
+  { invalidateOnSend = true, staleTime }: { invalidateOnSend?: boolean; staleTime?: number } = {},
+) {
   useSetTokenIfAvailable();
   const client = useQueryClient();
   const key = queryKeys.chatCardResult.card(id);
-  const result = useQuery({ queryKey: key, queryFn: () => api.get<Result>(`/chats/cards/${id}/result`), meta: { toastsOwnErrors: true }, refetchInterval: (query) => isRunning?.(query.state.data) ? 2000 : false });
+  const result = useQuery({
+    queryKey: key,
+    queryFn: () => api.get<Result>(`/chats/cards/${id}/result`),
+    meta: { toastsOwnErrors: true },
+    ...(staleTime !== undefined && { staleTime }),
+    refetchInterval: ({ state }) => isRunning?.(state.data) ? 2000 : false,
+  });
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
 
@@ -21,11 +31,11 @@ export function useChatCardResult<Result>(id: number, isRunning?: (value: Result
     try {
       const saved = await api.post<Result>(`/chats/cards/${id}/${action}`);
       client.setQueryData(key, saved);
-      void client.invalidateQueries();
+      if (invalidateOnSend) void client.invalidateQueries();
     } catch (failure) {
       onError(failure);
       await result.refetch();
-      void client.invalidateQueries();
+      if (invalidateOnSend) void client.invalidateQueries();
     } finally {
       sending.current = false;
       setPending(false);

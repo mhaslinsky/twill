@@ -13,7 +13,7 @@ class PreviewRefused(Exception):
     """The model will not draw what the note asks."""
 
 
-def _given_reason(payload: dict, note: str | None) -> str | None:
+def _given_reason(payload: dict) -> str | None:
     feedback = payload.get("promptFeedback")
     blocked = feedback.get("blockReason") if isinstance(feedback, dict) else None
     candidates = payload.get("candidates")
@@ -32,7 +32,7 @@ def _given_reason(payload: dict, note: str | None) -> str | None:
     if candidate.get("finishReason") in BLOCKED_FINISH_REASONS:
         return candidate["finishReason"]
     answer = "".join(part["text"] for part in parts if isinstance(part.get("text"), str)).strip()
-    if note and answer.startswith(REFUSAL_MARK):
+    if answer.startswith(REFUSAL_MARK):
         return answer.removeprefix(REFUSAL_MARK).strip() or REFUSAL_MARK
     return None
 
@@ -43,7 +43,7 @@ def refusal_reason(payload: object, note: str | None) -> str | None:
     It is the model's text and can quote part of the note: only an exact copy of the
     whole note, in any letter case, is replaced.
     """
-    reason = _given_reason(payload, note) if isinstance(payload, dict) else None
+    reason = _given_reason(payload) if isinstance(payload, dict) else None
     if reason is None:
         return None
     if note:

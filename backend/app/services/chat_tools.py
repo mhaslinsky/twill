@@ -27,6 +27,7 @@ from app.schemas.item import ItemFilter
 from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_inspiration import bind_inspiration_tools
+from app.services.chat_picture import bind_picture_tool
 from app.services.chat_piece_actions import (
     PieceActionOffer,
     action_values,
@@ -122,6 +123,8 @@ OfferReason = Literal[
     "location_unavailable",
     "photo_unavailable",
     "inspiration_unavailable",
+    "drawing_unavailable",
+    "no_photo",
     "rule_exists",
     "rule_conflict",
     "rule_on_itself",
@@ -2148,5 +2151,8 @@ def bind_tools(
         bind_inspiration_tools(
             lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
         )
+    )
+    tools["offer_picture"] = bind_picture_tool(
+        lookups, user_id, emit, seen_outfits, card_limit, card_added
     )
     return tools
