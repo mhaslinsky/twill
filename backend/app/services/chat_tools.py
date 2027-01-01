@@ -713,7 +713,7 @@ class Lookups:
                 if available != added:
                     return OfferRefused("piece_unavailable", list(added - available))
                 card["separates"] = await OutfitReadService(db).edit_separates(
-                    user.id, outfit.id, action.piece_ids
+                    user.id, outfit.id, action.piece_ids, keep_unavailable=True
                 )
             if isinstance(action, DeleteAction):
                 wear_ids = list(
@@ -1448,9 +1448,14 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         except ValidationError:
             return failure("invalid_arguments")
         action = args.action
-        if isinstance(action, (RenameAction, ChangePiecesAction)):
-            other = "change_pieces" if isinstance(action, RenameAction) else "rename"
-            if other in offered_edits.get(action.outfit_id, set()):
+        changes_name = isinstance(action, RenameAction) or (
+            isinstance(action, SaveAction) and action.name is not None
+        )
+        if changes_name or isinstance(action, ChangePiecesAction):
+            edits = offered_edits.get(action.outfit_id, set())
+            if (changes_name and "change_pieces" in edits) or (
+                isinstance(action, ChangePiecesAction) and action.name is None and "name" in edits
+            ):
                 return {
                     **offer_refusal(OfferRefused("combine_actions", [])),
                     "instruction": "Combine the name and pieces in one change_pieces card.",
@@ -1498,8 +1503,10 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             None,
         )
         offered += 1
-        if isinstance(action, (RenameAction, ChangePiecesAction)):
-            offered_edits.setdefault(action.outfit_id, set()).add(action.kind)
+        if changes_name or isinstance(action, ChangePiecesAction):
+            offered_edits.setdefault(action.outfit_id, set()).add(
+                "name" if changes_name else "change_pieces"
+            )
         return {
             "data": {
                 "shown": True,

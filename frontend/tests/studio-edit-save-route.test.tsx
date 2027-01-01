@@ -100,19 +100,27 @@ it('saves as new from the outfit that loaded, not the ID in the address', async 
   state.outfit = old;
 });
 
-it('saves when the edit warning request fails', async () => {
+it.each(['pending', 'failure'])('saves when the edit warning request is %s', async (warningState) => {
   const failure = new ApiError('Warning unavailable', 500, {});
-  state.warning.mockRejectedValue(failure);
+  let releaseWarning = () => {};
+  if (warningState === 'pending') {
+    state.warning.mockReturnValue(new Promise<{ separates: boolean }>((resolve) => {
+      releaseWarning = () => resolve({ separates: false });
+    }));
+  } else {
+    state.warning.mockRejectedValue(failure);
+  }
   state.patch.mockResolvedValue(state.outfit);
   const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
   render(<QueryClientProvider client={client}><StudioEditorPage /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'save' }));
   const dialog = await screen.findByRole('dialog');
   const save = within(dialog).getByRole('button', { name: 'saveChanges' });
-  await waitFor(() => expect(!save.hasAttribute('disabled') || within(dialog).queryByRole('status')).toBeTruthy());
+  await waitFor(() => expect(state.warning).toHaveBeenCalledTimes(1));
   expect(save).toBeEnabled();
-  expect(within(dialog).queryByRole('status')).not.toBeInTheDocument();
+  if (warningState === 'failure') expect(within(dialog).queryByRole('status')).not.toBeInTheDocument();
   fireEvent.click(save);
   await waitFor(() => expect(state.push).toHaveBeenCalledWith('/dashboard/outfits/rated-outfit'));
   expect(state.warning).toHaveBeenCalledTimes(1);
+  releaseWarning();
 });

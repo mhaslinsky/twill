@@ -384,9 +384,17 @@ async def test_delete_card_refuses_a_new_wear(
     )
 
 
-@pytest.mark.parametrize("first_kind", ["rename", "change_pieces"])
+@pytest.mark.parametrize(
+    ("first_kind", "name_kind"),
+    [
+        ("rename", "rename"),
+        ("save", "save"),
+        ("change_pieces", "rename"),
+        ("change_pieces", "save"),
+    ],
+)
 async def test_rename_and_change_pieces_cards_must_be_combined(
-    api, db_session, session_maker, test_user, closet, monkeypatch, first_kind
+    api, db_session, session_maker, test_user, closet, monkeypatch, first_kind, name_kind
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
@@ -403,13 +411,13 @@ async def test_rename_and_change_pieces_cards_must_be_combined(
 
     tools = bind_tools(session_maker, test_user.id, emit)
     await tools["saved_outfits"].run({"name": "Dinner"})
-    rename = {"kind": "rename", "outfit_id": str(outfit.id), "name": "Lunch"}
+    rename = {"kind": name_kind, "outfit_id": str(outfit.id), "name": "Lunch"}
     change = {
         "kind": "change_pieces",
         "outfit_id": str(outfit.id),
         "piece_ids": [str(closet["shirt"].id), str(closet["boots"].id)],
     }
-    first, second = (rename, change) if first_kind == "rename" else (change, rename)
+    first, second = (change, rename) if first_kind == "change_pieces" else (rename, change)
     assert (await tools["offer_outfit_action"].run({"action": first}))["data"]["shown"]
     refused = await tools["offer_outfit_action"].run({"action": second})
     assert "combine" in refused["instruction"].lower()
@@ -426,6 +434,10 @@ async def test_rename_and_change_pieces_cards_must_be_combined(
         {"name": "offer_outfit_action", "args": {"action": second}},
     )
     assert "combine" in json.loads(reply)["result"]["instruction"].lower()
+
+    if first_kind != "change_pieces":
+        combined = await tools["offer_outfit_action"].run({"action": {**change, "name": "Lunch"}})
+        assert combined["data"]["shown"]
 
     offered.clear()
     tools = bind_tools(session_maker, test_user.id, emit)
@@ -456,6 +468,7 @@ async def test_rename_and_change_pieces_cards_must_be_combined(
         "change_archived",
         "change_wishlist",
         "change_wishlist_worn",
+        "change_wishlist_rated",
         "change_more_wears",
         "change_rated",
         "change_socks",
@@ -482,7 +495,7 @@ async def test_edit_card_with_changed_outfit_state(
         outfit.saved_at = datetime.now(UTC)
     if case == "save_rejected":
         outfit.status = OutfitStatus.rejected
-    if case == "change_rated":
+    if case in ("change_rated", "change_wishlist_rated"):
         outfit.rating = 4
     if case in ("change_more_wears", "change_socks", "change_wishlist_worn"):
         db_session.add(
@@ -519,14 +532,20 @@ async def test_edit_card_with_changed_outfit_state(
     result = await tools["offer_outfit_action"].run({"action": action})
     assert result["data"]["shown"], result
     card = offered[0]["card"]
-    if case in ("change_more_wears", "change_rated", "change_socks"):
+    if case in (
+        "change_more_wears",
+        "change_rated",
+        "change_socks",
+        "change_wishlist_worn",
+        "change_wishlist_rated",
+    ):
         assert card["separates"] == (case != "change_socks")
         warning = await api.get(
             f"/api/v1/outfit-records/{outfit_id}/edit-warning",
             params=[("item_id", piece_id) for piece_id in action["piece_ids"]],
         )
         assert warning.status_code == 200
-        assert warning.json()["separates"] == card["separates"]
+        assert warning.json()["separates"] == (card["separates"] and "wishlist" not in case)
     event_id = await log_card(db_session, test_user, "outfit_action", [])
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": card}
@@ -557,7 +576,7 @@ async def test_edit_card_with_changed_outfit_state(
         assert response.status_code == 409
         return
     assert response.status_code == 200, response.text
-    if case == "change_wishlist_worn":
+    if case in ("change_wishlist_worn", "change_wishlist_rated"):
         assert response.json()["outfit_id"] != str(outfit_id)
         old_pieces = await db_session.scalars(
             select(OutfitItem.item_id).where(OutfitItem.outfit_id == outfit_id)

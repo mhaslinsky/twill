@@ -677,7 +677,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
         separates={separates}
         lost={lostLine}
         unchecked={uncheckedLine}
-        checking={Array.from(known.values()).some((entry) => entry.state === 'checking') || (isEditMode && warning.isFetching)}
+        checking={Array.from(known.values()).some((entry) => entry.state === 'checking')}
         onNameChange={(value) => { outfitName.touch(); dispatch({ type: 'NAME', name: value }); }}
         onOccasionChange={(value) => dispatch({ type: 'OCCASION', occasion: value })}
         onAiMerge={handleMerge}

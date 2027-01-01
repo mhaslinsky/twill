@@ -506,7 +506,9 @@ async def log_outfit_edit(db, user, outfit, action, card):
         if not isinstance(card.get("wear_ids"), list) or set(card["wear_ids"]) != wear_ids:
             raise HTTPException(409, "This has changed. Ask again.")
     if isinstance(action, ChangePiecesAction):
-        warning = await OutfitReadService(db).edit_separates(user.id, outfit.id, action.piece_ids)
+        warning = await OutfitReadService(db).edit_separates(
+            user.id, outfit.id, action.piece_ids, keep_unavailable=True
+        )
         shown_warning = card.get("separates")
         if shown_warning is None and isinstance(card.get("wear_count"), int):
             shown_warning = card["wear_count"] > 0
