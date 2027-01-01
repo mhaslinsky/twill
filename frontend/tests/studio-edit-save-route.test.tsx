@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import StudioEditorPage from '@/app/dashboard/outfits/new/page';
@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api';
 const state = vi.hoisted(() => ({
   push: vi.fn(),
   patch: vi.fn(),
+  warning: vi.fn(),
   cloneSource: '',
   outfit: {
     id: 'rated-outfit',
@@ -27,8 +28,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
-      get: (url: string) => url.includes('/edit-warning?')
-        ? Promise.resolve({ separates: false }) : actual.api.get(url),
+      get: (url: string) => {
+        if (url.includes('/edit-warning?')) return state.warning();
+        if (url === '/items/shirt') return Promise.resolve(state.outfit.items[0]);
+        return actual.api.get(url);
+      },
     },
   };
 });
@@ -54,6 +58,7 @@ afterEach(cleanup);
 beforeEach(() => {
   state.push.mockReset();
   state.patch.mockReset();
+  state.warning.mockReset().mockResolvedValue({ separates: false });
 });
 
 async function openAndSave() {
@@ -93,4 +98,21 @@ it('saves as new from the outfit that loaded, not the ID in the address', async 
   fireEvent.click(await screen.findByRole('button', { name: 'worn.saveAsNew' }));
   await waitFor(() => expect(state.cloneSource).toBe('combined-into'));
   state.outfit = old;
+});
+
+it('saves when the edit warning request fails', async () => {
+  const failure = new ApiError('Warning unavailable', 500, {});
+  state.warning.mockRejectedValue(failure);
+  state.patch.mockResolvedValue(state.outfit);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
+  render(<QueryClientProvider client={client}><StudioEditorPage /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'save' }));
+  const dialog = await screen.findByRole('dialog');
+  const save = within(dialog).getByRole('button', { name: 'saveChanges' });
+  await waitFor(() => expect(!save.hasAttribute('disabled') || within(dialog).queryByRole('status')).toBeTruthy());
+  expect(save).toBeEnabled();
+  expect(within(dialog).queryByRole('status')).not.toBeInTheDocument();
+  fireEvent.click(save);
+  await waitFor(() => expect(state.push).toHaveBeenCalledWith('/dashboard/outfits/rated-outfit'));
+  expect(state.warning).toHaveBeenCalledTimes(1);
 });

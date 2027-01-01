@@ -153,6 +153,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
     queryKey: ['outfit-edit-warning', editOutfit?.id, warningItems],
     queryFn: () => api.get<{ separates: boolean }>(`/outfit-records/${editOutfit!.id}/edit-warning?${warningParams}`),
     enabled: saveOpen && isEditMode && !!editOutfit && editLoaded && items.length > 0 && status !== 'loading',
+    retry: false,
     staleTime: 0,
     refetchOnMount: 'always',
     meta: { toastsOwnErrors: true },
@@ -675,8 +676,8 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
         pending={pending}
         separates={separates}
         lost={lostLine}
-        unchecked={warning.isError && isEditMode ? t('saveError') : uncheckedLine}
-        checking={Array.from(known.values()).some((entry) => entry.state === 'checking') || (isEditMode && !!editOutfit && items.length > 0 && (!warning.data || warning.isFetching || warning.isError))}
+        unchecked={uncheckedLine}
+        checking={Array.from(known.values()).some((entry) => entry.state === 'checking') || (isEditMode && warning.isFetching)}
         onNameChange={(value) => { outfitName.touch(); dispatch({ type: 'NAME', name: value }); }}
         onOccasionChange={(value) => dispatch({ type: 'OCCASION', occasion: value })}
         onAiMerge={handleMerge}
