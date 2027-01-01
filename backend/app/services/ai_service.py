@@ -300,6 +300,10 @@ class AIEndpointConfig:
             )
 
 
+def enabled_ai_endpoints(endpoints: list[dict] | None) -> list[dict]:
+    return [endpoint for endpoint in endpoints or [] if endpoint.get("enabled", True)]
+
+
 class AIService:
     """Service for AI-powered image analysis and text generation."""
 
@@ -328,17 +332,15 @@ class AIService:
         # Build endpoint list
         self._endpoints: list[AIEndpointConfig] = []
 
-        if endpoints:
-            for ep in endpoints:
-                if ep.get("enabled", True):
-                    self._endpoints.append(
-                        AIEndpointConfig(
-                            url=ep["url"],
-                            vision_model=ep.get("vision_model", "moondream"),
-                            text_model=ep.get("text_model", "phi3:mini"),
-                            name=ep.get("name", "custom"),
-                        )
-                    )
+        for ep in enabled_ai_endpoints(endpoints):
+            self._endpoints.append(
+                AIEndpointConfig(
+                    url=ep["url"],
+                    vision_model=ep.get("vision_model", "moondream"),
+                    text_model=ep.get("text_model", "phi3:mini"),
+                    name=ep.get("name", "custom"),
+                )
+            )
 
         # Always add default endpoint as fallback (even if user has custom endpoints)
         # This ensures we can fall back to in-house Ollama if user endpoints are unreachable

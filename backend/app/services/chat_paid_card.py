@@ -87,7 +87,19 @@ def paid_card_result(kind, result, timeout):
     return result or {"result": None, "day_logged": False}
 
 
-async def start_paid_card(db, user, event, card, runner, run, kind, *, may_have_paid):
+async def start_paid_card(
+    db,
+    user,
+    event,
+    card,
+    runner,
+    run,
+    kind,
+    *,
+    may_have_paid,
+    refusal=None,
+    timeout_seconds: int | None = None,
+):
     if runner is None:
         result = paid_failure(kind, "interrupted", False)
         event.payload = {**event.payload, "result": result}
@@ -98,6 +110,8 @@ async def start_paid_card(db, user, event, card, runner, run, kind, *, may_have_
         async with runner.admission:
             if not runner.accepting:
                 result = paid_failure(kind, "interrupted", False)
+            elif refusal is not None and (reason := await refusal()) is not None:
+                result = paid_failure(kind, reason, False)
             elif len(runner.tasks) >= MAX_RUNNING_CARDS:
                 result = paid_failure(kind, "busy", False)
             else:
@@ -107,6 +121,8 @@ async def start_paid_card(db, user, event, card, runner, run, kind, *, may_have_
                     "may_have_paid": may_have_paid,
                     "started_at": datetime.now(UTC).isoformat(),
                 }
+                if timeout_seconds is not None:
+                    result["timeout_seconds"] = timeout_seconds
             user_id, event_id = user.id, event.id
             event.payload = {**event.payload, "result": result}
             await db.commit()

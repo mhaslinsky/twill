@@ -85,7 +85,9 @@ from tests.test_trips import capture
     ("scenario", "reason", "calls"),
     [
         ("two_taps", None, 2),
+        ("overlapping_cards", None, 2),
         ("overlap", "trip_overlap", 2),
+        ("first_attempt_times_out", None, 2),
         ("second_day_retries", None, 3),
         ("second_day_fails", "failed", 3),
         ("restart_after_call", "interrupted", 1),
@@ -103,7 +105,8 @@ async def test_chat_trip_plan_saves_once_after_all_days(
     runner = PaidCardRunner(session_maker)
     monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
     start = get_user_today(test_user)
-    end = start + timedelta(days=1)
+    day_count = 1 if scenario == "first_attempt_times_out" else 2
+    end = start + timedelta(days=day_count - 1)
     user_id = test_user.id
     db_session.add(
         ClothingItem(user_id=user_id, type="shirt", image_path="test.jpg", status=ItemStatus.ready)
@@ -130,6 +133,12 @@ async def test_chat_trip_plan_saves_once_after_all_days(
     event_id = await log_card(db_session, test_user, KIND, [])
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": card}
+    second_path = None
+    if scenario == "overlapping_cards":
+        second_id = await log_card(db_session, test_user, KIND, [])
+        second = await db_session.get(ChatEvent, second_id)
+        second.payload = {"card": card}
+        second_path = f"/api/v1/chats/cards/{second_id}"
     await db_session.commit()
 
     entered, release = asyncio.Event(), asyncio.Event()
@@ -141,12 +150,25 @@ async def test_chat_trip_plan_saves_once_after_all_days(
         if scenario == "restart_before_call":
             entered.set()
             await release.wait()
-        return [(weather, "forecast")] * 2
+        return [(weather, "forecast")] * day_count
+
+    if scenario == "first_attempt_times_out":
+        monkeypatch.setattr(get_settings(), "ai_timeout", 1)
+        monkeypatch.setattr("app.services.chat_trip_plan.OTHER_STEPS_SECONDS", 0)
 
     async def provider(url, body):
         if len(http_ai["prompts"]) == 1:
             entered.set()
             await release.wait()
+            if scenario == "first_attempt_times_out":
+                loop = asyncio.get_running_loop()
+                real_time = loop.time
+                advance = get_settings().ai_timeout
+                monkeypatch.setattr(loop, "time", lambda: real_time() + advance)
+                deadline_reached = asyncio.Event()
+                loop.call_at(loop.time(), deadline_reached.set)
+                await deadline_reached.wait()
+                raise httpx.ReadTimeout("Provider timed out", request=httpx.Request("POST", url))
         calls_so_far = len(http_ai["prompts"])
         if (calls_so_far >= 2 and scenario == "second_day_fails") or (
             calls_so_far == 2 and scenario == "second_day_retries"
@@ -182,6 +204,13 @@ async def test_chat_trip_plan_saves_once_after_all_days(
             repeated = (await api.post(f"{path}/log")).json()
             assert repeated["status"] == "running"
             assert repeated["may_have_paid"] is (scenario != "restart_before_call")
+            if second_path:
+                refused = (await api.post(f"{second_path}/log")).json()
+                assert refused["status"] == "failed" and refused["reason"] == "trip_overlap", (
+                    refused
+                )
+                assert not refused["may_have_paid"]
+                assert (await api.get(f"{second_path}/result")).json() == refused
             if scenario.startswith("restart_"):
                 async with session_maker.begin() as db:
                     await interrupt_paid_cards(db, KIND)
@@ -213,7 +242,7 @@ async def test_chat_trip_plan_saves_once_after_all_days(
         assert result["status"] == "ready"
         (trip,) = trips
         assert trip["destination"] == "Lisbon"
-        assert len(result["days"]) == 2 and all(day["outfit_id"] for day in result["days"])
+        assert len(result["days"]) == day_count and all(day["outfit_id"] for day in result["days"])
         assert result["days"] == [
             {"date": day["date"], "outfit_id": day["outfit_id"]} for day in trip["days"]
         ]
