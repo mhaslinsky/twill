@@ -1924,6 +1924,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 if fields & previous_fields:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 piece_name = item.name or item.type
+                piece_type = item.type if args.action.kind == "delete" and not item.name else None
                 subtype_type = (
                     item.type
                     if args.action.kind == "edit"
@@ -1948,6 +1949,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     **({"subtype_type": subtype_type} if subtype_type is not None else {}),
                     "effects": effects,
                     "piece_name": piece_name,
+                    **({"piece_type": piece_type} if piece_type is not None else {}),
                 },
             },
             None,

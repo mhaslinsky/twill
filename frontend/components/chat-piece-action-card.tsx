@@ -21,7 +21,7 @@ type Action =
   | { kind: 'remove_rule'; piece_id: string; rule_id: string };
 export type PieceActionCard = {
   version: 1; kind: 'piece_action'; action: Action;
-  old_values: Record<string, unknown>; effects?: Record<string, unknown>; piece_name: string;
+  old_values: Record<string, unknown>; effects?: Record<string, unknown>; piece_name: string; piece_type?: string;
 };
 type Result = { result: null } | { kind: 'piece_action'; action: Action['kind']; combined?: number; split?: number };
 
@@ -32,6 +32,7 @@ export function isPieceActionCard(value: unknown): value is PieceActionCard {
     || !card.action || typeof card.action !== 'object'
     || !card.old_values || typeof card.old_values !== 'object'
     || Array.isArray(card.old_values) || typeof card.piece_name !== 'string') return false;
+  if (card.piece_type !== undefined && typeof card.piece_type !== 'string') return false;
   const action = card.action as Record<string, unknown>;
   if (typeof action.piece_id !== 'string') return false;
   switch (action.kind) {
@@ -71,6 +72,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
   const constants = useTranslations('constants');
   const typeLabel = useTypeLabel();
   const action = card.action;
+  const pieceName = card.piece_type ? typeLabel(card.piece_type) : card.piece_name;
   const oldOwner = typeof card.old_values.piece_id === 'string' ? card.old_values.piece_id : null;
   let targetId = action.kind === 'add_rule' ? action.target_piece_id : null;
   if (!targetId && oldOwner && oldOwner !== action.piece_id) targetId = oldOwner;
@@ -114,7 +116,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
   return <ChatCardFrame>
     <h3 className="font-semibold">{titles[action.kind]}</h3>
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
-    {action.kind === 'delete' && done && <p>{card.piece_name}</p>}
+    {action.kind === 'delete' && done && <p>{pieceName}</p>}
     {missing && !(action.kind === 'delete' && done) && <p>{chat('pieceGone')}</p>}
     {pieces.failed && <p role="alert">{chat('networkError')}</p>}
     {flattened.map(({ field, old: before, next }) => <div key={field}>
@@ -128,7 +130,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
     </div>}
     {action.kind === 'edit' && 'type' in action.changes && <p>{detail('typeChangeWarning')}</p>}
     {action.kind === 'delete' && !done && <>
-      <p>{detail('actions.deleteDescription', { name: card.piece_name })}</p>
+      <p>{detail('actions.deleteDescription', { name: pieceName })}</p>
       <ItemDeleteEffects preview={card.old_values as ItemDeletePreview} />
     </>}
     {(action.kind === 'add_rule' || action.kind === 'remove_rule') && <p>{detail(`rules.${action.kind === 'add_rule' ? action.rule_kind : old.kind}`)} {targetType && targetName}</p>}
