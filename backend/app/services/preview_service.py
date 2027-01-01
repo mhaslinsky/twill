@@ -987,7 +987,6 @@ class PreviewService:
                 .outerjoin(OutfitItem, OutfitItem.outfit_id == OutfitPreview.outfit_id)
                 .where(
                     OutfitPreview.user_id == plan.user_id,
-                    OutfitPreview.outfit_id == plan.outfit_id,
                     OutfitPreview.claim_id == plan.claim_id,
                 )
             )
