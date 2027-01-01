@@ -358,9 +358,22 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
+        ("offer_piece_action", "limit", "card_limit"),
+        ("offer_piece_action", "mixed_limit", "card_limit"),
+        ("offer_piece_action", "quantity_before_in_the_wash", "combine_actions"),
+        ("offer_piece_action", "in_the_wash_before_quantity", "combine_actions"),
+        ("offer_piece_action", "quantity_before_still_clean", "combine_actions"),
+        ("offer_piece_action", "still_clean_before_quantity", "combine_actions"),
+        ("offer_piece_action", "name_before_in_the_wash", None),
+        ("offer_piece_action", "still_clean_before_name", None),
+        ("offer_piece_action", "archive_archived", "already_archived"),
+        ("offer_piece_action", "restore_active", "not_archived"),
+        ("offer_piece_action", "invalid_piece_type", "invalid_piece_type"),
+        ("offer_piece_action", "invalid_rule_type", "invalid_piece_type"),
         ("offer_clear_out", "limit", "card_limit"),
         ("offer_inspiration_add", "limit", "card_limit"),
         ("offer_inspiration_delete", "limit", "card_limit"),
+        ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
         ("offer_clear_out", "answer_archived", None),
@@ -370,10 +383,12 @@ async def test_chat_refuses_ineligible_log_offers(
     db_session, session_maker, test_user, tool, case, reason
 ):
     shirt = (await wardrobe(db_session, test_user.id, "t-shirt"))["t-shirt"]
+    if case == "mixed_limit":
+        jeans = (await wardrobe(db_session, test_user.id, "jeans"))["jeans"]
     if case == "foreign":
         other = await another_user(db_session)
         shirt = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
-    if case == "archived":
+    if case in ("archived", "archive_archived"):
         shirt.is_archived = True
     if case in ("manual_archived_answered", "answer_archived"):
         outcome = ReviewOutcome.keep if case == "manual_archived_answered" else ReviewOutcome.sell
@@ -395,6 +410,23 @@ async def test_chat_refuses_ineligible_log_offers(
         )
     if tool == "offer_preference_change":
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
+    if tool == "offer_piece_action":
+        arguments = {"action": {"kind": "archive", "piece_id": piece_ids[0]}}
+        if case == "restore_active":
+            arguments["action"]["kind"] = "restore"
+        elif case == "invalid_piece_type":
+            arguments = {
+                "action": {"kind": "edit", "piece_id": piece_ids[0], "changes": {"type": "jumper"}}
+            }
+        elif case == "invalid_rule_type":
+            arguments = {
+                "action": {
+                    "kind": "add_rule",
+                    "piece_id": piece_ids[0],
+                    "rule_kind": "never",
+                    "target_type": "jumper",
+                }
+            }
     if tool == "offer_clear_out":
         arguments = {"item_id": str(shirt.id), "outcome": "keep"}
     if tool == "offer_inspiration_add":
@@ -413,9 +445,54 @@ async def test_chat_refuses_ineligible_log_offers(
         )
         for index in range(4 if case == "limit" else 0)
     )
+    if "_before_" in case:
+        first, second = case.split("_before_")
+
+        def piece_action(kind):
+            action = {"kind": kind, "piece_id": piece_ids[0]}
+            if kind in ("quantity", "name"):
+                action = {
+                    "kind": "edit",
+                    "piece_id": piece_ids[0],
+                    "changes": {kind: 2 if kind == "quantity" else "Renamed"},
+                }
+            return {"action": action}
+
+        earlier = (
+            lookup("find", "search_closet", type="t-shirt"),
+            lookup("earlier", "offer_piece_action", **piece_action(first)),
+        )
+        arguments = piece_action(second)
+    elif case == "mixed_limit":
+        earlier = (
+            lookup("find", "search_closet"),
+            lookup("mixed-0", "offer_clear_out", item_id=str(jeans.id), outcome="keep"),
+            lookup(
+                "mixed-1",
+                "offer_piece_action",
+                action={"kind": "favorite", "piece_id": piece_ids[0], "value": True},
+            ),
+            lookup(
+                "mixed-2",
+                "offer_preference_change",
+                change={"kind": "temperature_sensitivity", "value": "high"},
+            ),
+            lookup(
+                "mixed-3",
+                "offer_wear",
+                piece_ids=piece_ids,
+                day=get_user_today(test_user).isoformat(),
+            ),
+        )
+    elif case in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type"):
+        earlier = (lookup("find", "search_closet", archived=case == "archive_archived"),)
     results, _ = await run_script(
         session_maker, test_user, (*earlier, lookup("offer", tool, **arguments))
     )
+    if "_before_" in case:
+        assert results["earlier"]["data"]["shown"]
+    if case == "mixed_limit":
+        assert all(results[f"mixed-{index}"]["data"]["shown"] for index in range(4))
     result = results["offer"]
     if reason is None:
         assert result["data"]["shown"]
@@ -424,14 +501,12 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
             set()
-            if tool
-            in (
-                "offer_outfit_action",
-                "offer_preference_change",
-                "offer_inspiration_add",
-                "offer_inspiration_delete",
-            )
-            or (tool == "offer_clear_out" and case == "limit")
+            if tool in ("offer_inspiration_add", "offer_inspiration_delete")
+            or tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
+            and "_before_" not in case
+            and case
+            not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")
+            or (tool == "offer_clear_out" and case in ("limit", "mixed_limit"))
             else set(piece_ids)
         )
 
@@ -526,6 +601,77 @@ async def test_chat_searches_own_clean_blue_closet(db_session, session_maker, te
     }
     assert results["notes"] == {"data": {"pieces": [], "total": 0}}
     assert results["end"] == {"data": {"pieces": [], "total": 1}}
+
+
+async def test_chat_finds_archived_pieces_and_their_rules(db_session, session_maker, test_user):
+    items = await wardrobe(db_session, test_user.id, "jeans", "t-shirt")
+    jeans, shirt = items.values()
+    jeans.is_archived = True
+    jeans.status = ItemStatus.archived
+    rule = ItemRule(item_id=shirt.id, kind="never", target_item_id=jeans.id)
+    db_session.add(rule)
+    await db_session.commit()
+
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("archived", "search_closet", archived=True),
+            lookup("rules", "piece_rules", piece_id=str(jeans.id)),
+        ),
+    )
+
+    assert [piece["id"] for piece in results["archived"]["data"]["pieces"]] == [str(jeans.id)]
+    assert results["rules"]["data"]["rules"][0]["id"] == str(rule.id)
+
+
+@pytest.mark.parametrize("kind", ["in_the_wash", "still_clean"])
+async def test_chat_does_not_offer_washing_for_glasses(db_session, session_maker, test_user, kind):
+    glasses = (await wardrobe(db_session, test_user.id, "glasses"))["glasses"]
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("find", "search_closet", type="glasses"),
+            lookup(
+                "offer", "offer_piece_action", action={"kind": kind, "piece_id": str(glasses.id)}
+            ),
+        ),
+    )
+    assert results["offer"]["reason"] == "never_washed"
+
+
+@pytest.mark.parametrize(
+    ("piece_type", "changes", "allowed"),
+    [
+        ("glasses", {"quantity": 2}, False),
+        ("glasses", {"wash_interval": 3}, False),
+        ("t-shirt", {"always_in_preview": False}, False),
+        ("t-shirt", {"tags": {"leg_length": "short"}}, False),
+        ("t-shirt", {"tags": {"sock_height": "crew"}}, False),
+        ("jeans", {"tags": {"leg_length": "short"}}, True),
+    ],
+)
+async def test_chat_offers_only_fields_the_piece_page_can_edit(
+    db_session, session_maker, test_user, piece_type, changes, allowed
+):
+    piece = (await wardrobe(db_session, test_user.id, piece_type))[piece_type]
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("find", "search_closet", type=piece_type),
+            lookup(
+                "offer",
+                "offer_piece_action",
+                action={"kind": "edit", "piece_id": str(piece.id), "changes": changes},
+            ),
+        ),
+    )
+    if allowed:
+        assert results["offer"]["data"]["shown"]
+    else:
+        assert results["offer"]["reason"] == "field_unavailable"
 
 
 async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):

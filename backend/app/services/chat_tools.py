@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import Annotated, ClassVar, Generic, Literal, TypeVar
 from uuid import UUID
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,6 +26,16 @@ from app.schemas.item import ItemFilter
 from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_inspiration import bind_inspiration_tools
+from app.services.chat_piece_actions import (
+    PieceActionOffer,
+    action_values,
+    bounded_values,
+    edit_effects,
+    edit_fields_available,
+    manual_piece_wash,
+    prepare_color_edit,
+    prepare_type_edit,
+)
 from app.services.chat_preferences import (
     PreferenceOffer,
     color_conflict,
@@ -35,7 +46,7 @@ from app.services.chat_preferences import (
 )
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
-from app.services.item_rule_service import first_clash, rules_in_force
+from app.services.item_rule_service import ItemRuleService, first_clash, rules_in_force
 from app.services.item_service import (
     ItemService,
     available_for_suggestion,
@@ -58,9 +69,10 @@ from app.services.wear_list_service import WearListService
 from app.services.wear_service import AlreadyThis, WearService
 from app.services.weather_service import GeocodingServiceError, WeatherService
 from app.utils.clothing import deduplicate_by_body_slot, repair_top_layers, worn_parts
-from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, is_suggestion_type
+from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, TYPES, is_suggestion_type
 from app.utils.item_search import GROUPS
-from app.utils.piece_rules import NEVER, WITH
+from app.utils.piece_rules import NEVER, WITH, PieceRule
+from app.utils.tag_validation import normalize_tag_edits
 from app.utils.timezone import get_user_today
 from app.utils.washing import never_washed
 
@@ -71,6 +83,7 @@ MAX_RESULT_BYTES = 8 * 1024
 TEXT_LIMIT = 300
 PAGE_LIMIT = 30
 NEVER_LIMIT = 30
+MANUAL_WASH_INSTRUCTION = "This type uses Mark manually. Offer Count wears first."
 RESULT_ENCODER = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
 
 ToolError = Literal[
@@ -105,6 +118,15 @@ OfferReason = Literal[
     "location_unavailable",
     "photo_unavailable",
     "inspiration_unavailable",
+    "rule_exists",
+    "rule_conflict",
+    "rule_on_itself",
+    "invalid_tag_value",
+    "never_washed",
+    "field_unavailable",
+    "already_archived",
+    "not_archived",
+    "invalid_piece_type",
 ]
 
 
@@ -157,6 +179,11 @@ class ClosetSearch(OffsetQuery):
         default=None,
         description="Clean means a copy can be worn. In wash means at least one copy needs washing.",
     )
+    archived: bool = False
+
+
+class PieceRulesQuery(Arguments):
+    piece_id: UUID
 
 
 class WeatherQuery(Arguments):
@@ -336,6 +363,19 @@ class TrimmedResult(BaseModel):
 class ClosetResult(PagedResult):
     rows_field = "pieces"
     pieces: list[ClosetPiece]
+
+
+class ListedPieceRule(BaseModel):
+    id: UUID
+    kind: str
+    piece_id: UUID
+    target_piece_id: UUID | None
+    target_type: str | None
+
+
+class PieceRulesResult(TrimmedResult):
+    trimmable_fields = ("rules",)
+    rules: list[ListedPieceRule]
 
 
 class ClearOutPiece(BaseModel):
@@ -939,7 +979,8 @@ class Lookups:
             seasons=[args.season] if args.season else None,
             needs_wash=False if args.wash == "clean" else None,
             in_wash=args.wash == "in_wash",
-            status=ItemStatus.ready,
+            status=None if args.archived else ItemStatus.ready,
+            is_archived=args.archived,
         )
         async with self.read() as db:
             items, total = await ItemService(db).get_list(
@@ -980,6 +1021,25 @@ class Lookups:
                 ],
                 total=total,
                 offset=args.offset,
+            )
+
+    async def piece_rules(self, args: PieceRulesQuery) -> PieceRulesResult:
+        async with self.read() as db:
+            item = await ItemService(db).get_by_id(args.piece_id, self.user_id)
+            if item is None:
+                raise NotFound
+            rules = await ItemRuleService(db).listed(self.user_id, args.piece_id)
+            return PieceRulesResult(
+                rules=[
+                    ListedPieceRule(
+                        id=listed.rule.id,
+                        kind=listed.rule.kind,
+                        piece_id=listed.rule.item_id,
+                        target_piece_id=listed.rule.target_item_id,
+                        target_type=listed.rule.target_type,
+                    )
+                    for listed in rules
+                ]
             )
 
     async def weather(self, args: WeatherQuery) -> WeatherResult:
@@ -1313,6 +1373,12 @@ REGISTRY = (
         Lookups.search_closet,
     ),
     Tool(
+        "piece_rules",
+        "Find rules on a piece, including rules held by another piece.",
+        PieceRulesQuery,
+        Lookups.piece_rules,
+    ),
+    Tool(
         "weather",
         "Check weather for the hours the person is out. Without a place, use home. "
         "The start date defaults to today. Distant days use whole-day climate average lows and highs.",
@@ -1363,6 +1429,31 @@ def bind_tools(
     seen_wears: set[tuple[str, str]] = set()
     seen_suggestions: set[str] = set()
     offered_edits: dict[UUID, set[str]] = {}
+    seen_pieces: set[str] = set()
+    seen_rules: set[str] = set()
+    offered_piece_fields: dict[UUID, set[str]] = {}
+    offered_rule_pairs: set[tuple[str, str]] = set()
+
+    original_closet = tools["search_closet"]
+
+    async def remember_pieces(arguments: dict) -> dict:
+        result = await original_closet.run(arguments)
+        seen_pieces.update(piece["id"] for piece in result.get("data", {}).get("pieces", []))
+        return result
+
+    tools["search_closet"] = BoundTool(
+        original_closet.description, original_closet.arguments, remember_pieces
+    )
+    original_rules = tools["piece_rules"]
+
+    async def remember_rules(arguments: dict) -> dict:
+        result = await original_rules.run(arguments)
+        seen_rules.update(rule["id"] for rule in result.get("data", {}).get("rules", []))
+        return result
+
+    tools["piece_rules"] = BoundTool(
+        original_rules.description, original_rules.arguments, remember_rules
+    )
     offered_clear_out: set[UUID] = set()
 
     for name in ("recent_wears", "suggestions_for_day", "saved_outfits"):
@@ -1595,7 +1686,7 @@ def bind_tools(
                     if manual_wash(preferences, args.change):
                         return {
                             **offer_refusal(OfferRefused("manual_wash", [])),
-                            "instruction": "This type uses Mark manually. Offer Count wears first.",
+                            "instruction": MANUAL_WASH_INSTRUCTION,
                         }
                     preference_update(preferences, args.change)
                 if args.change.kind == "location":
@@ -1662,6 +1753,204 @@ def bind_tools(
 
     tools["offer_preference_change"] = BoundTool(
         "Offer a requested preference change for confirmation.", PreferenceOffer, offer_preference
+    )
+
+    async def offer_piece(arguments: dict) -> dict:
+        nonlocal offered
+        if offered >= MAX_CARDS_PER_TURN:
+            return offer_refusal(OfferRefused("card_limit", []))
+        try:
+            args = PieceActionOffer.model_validate(arguments)
+        except ValidationError:
+            return failure("invalid_arguments")
+        action = args.action
+        if (
+            action.kind == "edit"
+            and "type" in action.changes.model_fields_set
+            and action.changes.type not in TYPES
+        ) or (
+            action.kind == "add_rule"
+            and action.target_type is not None
+            and action.target_type not in TYPES
+        ):
+            return {
+                **offer_refusal(OfferRefused("invalid_piece_type", [action.piece_id])),
+                "instruction": "Choose a piece type from the available types.",
+                "valid_types": TYPES,
+            }
+        if str(args.action.piece_id) not in seen_pieces:
+            return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+        if (
+            args.action.kind == "add_rule"
+            and args.action.target_piece_id is not None
+            and str(args.action.target_piece_id) not in seen_pieces
+        ):
+            return offer_refusal(OfferRefused("piece_unavailable", [args.action.target_piece_id]))
+        if args.action.kind == "remove_rule" and str(args.action.rule_id) not in seen_rules:
+            return failure("not_found")
+        if args.action.kind == "edit":
+            fields = set(args.action.changes.model_fields_set) - {"tags"}
+            if args.action.changes.tags is not None:
+                fields.update(
+                    field if field in ("primary_color", "colors") else f"tags.{field}"
+                    for field in args.action.changes.tags.model_fields_set
+                )
+        elif args.action.kind in ("archive", "restore"):
+            fields = {"is_archived"}
+        elif args.action.kind in ("in_the_wash", "still_clean"):
+            fields = {"wash_status"}
+        elif args.action.kind == "add_rule":
+            fields = {f"rule.{args.action.target_piece_id or args.action.target_type}"}
+        elif args.action.kind == "remove_rule":
+            fields = {f"rule_id.{args.action.rule_id}"}
+        else:
+            fields = {args.action.kind}
+        if emit is None:
+            return failure("unavailable")
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
+                item = await ItemService(db).get_by_id(args.action.piece_id, user_id)
+                if item is None:
+                    return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+                if args.action.kind == "archive" and item.is_archived:
+                    return offer_refusal(OfferRefused("already_archived", [item.id]))
+                if args.action.kind == "restore" and not item.is_archived:
+                    return offer_refusal(OfferRefused("not_archived", [item.id]))
+                if not edit_fields_available(item, args.action):
+                    return {
+                        **offer_refusal(OfferRefused("field_unavailable", [item.id])),
+                        "instruction": "This field is unavailable for this piece's type.",
+                    }
+                if args.action.kind in ("in_the_wash", "still_clean") and never_washed(item):
+                    return offer_refusal(OfferRefused("never_washed", [item.id]))
+                if args.action.kind == "edit":
+                    prepare_type_edit(item, args.action.changes)
+                    if "subtype" in args.action.changes.model_fields_set:
+                        fields.add("subtype")
+                if await manual_piece_wash(db, user_id, item, args.action):
+                    return {
+                        **offer_refusal(OfferRefused("manual_wash", [item.id])),
+                        "instruction": MANUAL_WASH_INSTRUCTION,
+                    }
+                if args.action.kind == "edit" and args.action.changes.tags is not None:
+                    tags = args.action.changes.tags
+                    try:
+                        normalized = normalize_tag_edits(
+                            tags.model_dump(exclude_unset=True), item.tags
+                        )
+                    except ValueError:
+                        return offer_refusal(OfferRefused("invalid_tag_value", [item.id]))
+                    args.action.changes.tags = type(tags).model_validate(normalized)
+                if args.action.kind == "edit":
+                    prepare_color_edit(item, args.action.changes)
+                if args.action.kind == "add_rule":
+                    target_id = args.action.target_piece_id
+                    if target_id == item.id:
+                        return offer_refusal(OfferRefused("rule_on_itself", [item.id]))
+                    target = (
+                        await ItemService(db).get_by_id(target_id, user_id) if target_id else None
+                    )
+                    if target_id and target is None:
+                        return offer_refusal(OfferRefused("piece_unavailable", [target_id]))
+                    types = {item.id: item.type}
+                    if target:
+                        types[target.id] = target.type
+                    rule = PieceRule(
+                        item.id,
+                        args.action.rule_kind,
+                        target.type if target else args.action.target_type,
+                        target_id,
+                    )
+                    try:
+                        await ItemRuleService(db)._refuse_clash(user_id, rule, types)
+                    except HTTPException as refusal:
+                        reasons = {"RULE_EXISTS": "rule_exists", "RULE_CONFLICT": "rule_conflict"}
+                        reason = reasons.get(refusal.detail.get("error_code"))
+                        if reason is None:
+                            raise
+                        return {
+                            **offer_refusal(OfferRefused(reason, [item.id])),
+                            "instruction": refusal.detail["message"],
+                        }
+                old_values = await action_values(db, user_id, item, args.action)
+                old_values, old_hashes = bounded_values(old_values)
+                effects = (
+                    edit_effects(item, args.action.changes) if args.action.kind == "edit" else {}
+                )
+                fields.update(effects)
+                if "primary_color" in fields:
+                    fields.add("colors")
+                if "colors" in fields:
+                    fields.add("primary_color")
+                rule_pair = None
+                if args.action.kind == "add_rule":
+                    rule_pair = (
+                        str(item.id),
+                        str(args.action.target_piece_id or args.action.target_type),
+                    )
+                    if args.action.rule_kind == "never" and args.action.target_piece_id:
+                        rule_pair = tuple(sorted(rule_pair))
+                elif args.action.kind == "remove_rule":
+                    rule_pair = (
+                        old_values["piece_id"],
+                        str(old_values["target_piece_id"] or old_values["target_type"]),
+                    )
+                    if old_values["kind"] == "never" and old_values["target_piece_id"]:
+                        rule_pair = tuple(sorted(rule_pair))
+                if rule_pair in offered_rule_pairs:
+                    return offer_refusal(OfferRefused("combine_actions", [item.id]))
+                previous_fields = offered_piece_fields.get(item.id, set())
+                if ("quantity" in fields and "wash_status" in previous_fields) or (
+                    "wash_status" in fields and "quantity" in previous_fields
+                ):
+                    return {
+                        **offer_refusal(OfferRefused("combine_actions", [item.id])),
+                        "instruction": "Offer this action after the person taps the first card.",
+                    }
+                if fields & previous_fields:
+                    return offer_refusal(OfferRefused("combine_actions", [item.id]))
+                piece_name = item.name or item.type
+                subtype_type = (
+                    item.type
+                    if args.action.kind == "edit"
+                    and "subtype" in args.action.changes.model_fields_set
+                    and "type" not in args.action.changes.model_fields_set
+                    else None
+                )
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat piece offer validation failed")
+            return failure("unavailable")
+        await emit(
+            {
+                "kind": EventKind.CARD,
+                "card": {
+                    "version": 1,
+                    "kind": "piece_action",
+                    **args.model_dump(mode="json", exclude_unset=True),
+                    "old_values": old_values,
+                    "old_hashes": old_hashes,
+                    **({"subtype_type": subtype_type} if subtype_type is not None else {}),
+                    "effects": effects,
+                    "piece_name": piece_name,
+                },
+            },
+            None,
+        )
+        offered += 1
+        offered_piece_fields.setdefault(args.action.piece_id, set()).update(fields)
+        if rule_pair is not None:
+            offered_rule_pairs.add(rule_pair)
+        return {
+            "data": {
+                "shown": True,
+                "instruction": "The action is only done when the person taps the card.",
+            }
+        }
+
+    tools["offer_piece_action"] = BoundTool(
+        "Offer a requested piece action for confirmation.", PieceActionOffer, offer_piece
     )
 
     async def offer_clear_out(arguments: dict) -> dict:

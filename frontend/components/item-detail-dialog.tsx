@@ -1050,6 +1050,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                     onChange={setTagDraft}
                     primaryColor={editForm.primary_color || undefined}
                   />
+                  {editForm.type !== (editBase ?? item).type && <p>{t('typeChangeWarning')}</p>}
                   <div className="flex gap-2 pt-2">
                     <Button
                       variant="outline"

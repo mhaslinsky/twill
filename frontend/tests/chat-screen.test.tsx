@@ -3,13 +3,15 @@ import { act, fireEvent, render as renderComponent, screen, waitFor } from '@tes
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
+import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { api, ApiError } from '@/lib/api';
+import { queryKeys } from '@/lib/hooks/query-keys';
 
 vi.mock('next-intl', () => ({
   useLocale: () => 'en',
   useTranslations: () => {
-    const translate = (key: string, values?: { value?: string }) => values?.value ?? key;
+    const translate = (key: string, values?: { value?: string; type?: string; clean?: number; total?: number }) => key === 'rules.anyType' ? `${values?.type} (any)` : key === 'rules.theirsForType' ? values?.type : key === 'cleanCount' ? `${values?.clean}/${values?.total}` : values?.value ?? key;
     translate.has = () => true;
     translate.rich = (_key: string, values: { settings: (label: string) => React.ReactNode }) => values.settings('settings');
     return translate;
@@ -89,6 +91,57 @@ it.each([
   const card = { version: 1, kind: 'preference_change', change, old_value: oldValue, new_value: newValue } as PreferenceCard;
   render(<ChatPreferenceCard id={7} card={card} />);
   await waitFor(() => expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled());
+  expect(screen.getByText(before as string)).toBeInTheDocument();
+  expect(screen.getByText(after as string)).toBeInTheDocument();
+});
+
+it('confirms a piece change and keeps its result after reopening', async () => {
+  let savedResult = false;
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/items/piece') return { id: 'piece', type: 't-shirt', name: 'Old name' } as never;
+    if (path === '/chats/cards/7/result') return (savedResult ? { kind: 'piece_action', action: 'edit' } : { result: null }) as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  vi.spyOn(api, 'post').mockImplementation(async () => {
+    savedResult = true;
+    return { kind: 'piece_action', action: 'edit' } as never;
+  });
+  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'edit', piece_id: 'piece', changes: { name: 'New name' } }, old_values: { name: 'Old name' }, piece_name: 'Old name' };
+  const view = render(<ChatPieceActionCard id={7} card={card} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled());
+  expect(screen.getByText('New name')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  expect(api.post).toHaveBeenCalledWith('/chats/cards/7/log');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument());
+  view.unmount();
+  render(<ChatPieceActionCard id={7} card={card} />);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument());
+});
+
+it('shows the holder and type when removing a rule owned by another piece', async () => {
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/items/piece') return { id: 'piece', type: 'jeans', name: 'Personal piece' } as never;
+    if (path === '/items/holder') return { id: 'holder', type: 't-shirt', name: 'Holder' } as never;
+    if (path === '/chats/cards/7/result') return { result: null } as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'remove_rule', piece_id: 'piece', rule_id: 'rule' }, old_values: { piece_id: 'holder', target_type: 'jeans', kind: 'never' }, piece_name: 'Personal piece' };
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.item('piece'), { id: 'piece', type: 'jeans', name: 'Personal piece' });
+  client.setQueryData(queryKeys.item('holder'), { id: 'holder', type: 't-shirt', name: 'Holder' });
+  renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
+  expect(screen.getAllByText(/Holder/).length).toBeGreaterThan(0);
+  expect(screen.getByText(/jeans \(any\)/)).toBeInTheDocument();
+});
+
+it.each([
+  [2, 2, 1, 1, '2/2', '1/1'],
+  [3, 1, 2, undefined, '1/3', '1/2'],
+])('shows clean copies on a quantity edit', (oldQuantity, oldClean, nextQuantity, nextClean, before, after) => {
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.item('piece'), { id: 'piece', type: 't-shirt', name: 'Shirt' });
+  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'edit', piece_id: 'piece', changes: { quantity: nextQuantity } }, old_values: { quantity: oldQuantity, clean_count: oldClean }, effects: nextClean === undefined ? {} : { clean_count: nextClean }, piece_name: 'Shirt' };
+  renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
   expect(screen.getByText(before as string)).toBeInTheDocument();
   expect(screen.getByText(after as string)).toBeInTheDocument();
 });

@@ -17,7 +17,7 @@ import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
 import { placeOf } from '@/lib/studio/canonical-order';
 import { cn } from '@/lib/utils';
 
-const REFUSALS: Record<string, string> = {
+export const REFUSALS: Record<string, string> = {
   RULE_EXISTS: 'exists',
   RULE_CONFLICT: 'conflict',
   RULE_TARGET_NOT_OWNED: 'notOwned',

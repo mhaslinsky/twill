@@ -272,6 +272,9 @@
   },
   "favorites": "お気に入り",
   "itemDetail": {
+    "washDefault": "デフォルト",
+    "colors": "色",
+    "typeChangeWarning": "種類を変えるとコーデがまとめ直され、評価が移ることがあります。",
     "legLength": "パンツ丈",
     "sockHeight": "靴下の丈",
     "lengthAutomatic": "自動",

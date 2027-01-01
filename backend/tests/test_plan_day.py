@@ -29,6 +29,7 @@ from app.models.chat import (
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
 from app.models.item_review import ItemReview
+from app.models.item_rule import ItemRule
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitSuggestion, OutfitWear
@@ -53,6 +54,7 @@ from tests.test_day_options import http_ai as http_ai
 from tests.test_day_options import scheduled_batch as scheduled_batch
 from tests.test_inspiration import inspiration as inspiration
 from tests.test_inspiration import slot
+from tests.test_item_type_regroup import two_outfits_apart_by_a_jacket
 from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
 
@@ -534,6 +536,11 @@ async def test_clear_out_offer_shows_previous_answer_privately(
         events.append(payload)
 
     tools = bind_tools(session_maker, test_user.id, emit)
+    if earlier_outcome == "sell":
+        archived = (await tools["search_closet"].run({"archived": True}))["data"]["pieces"]
+        assert any(piece["id"] == str(item_id) for piece in archived)
+        deck = (await tools["clear_out"].run({}))["data"]["pieces"]
+        assert all(piece["piece"]["id"] != str(item_id) for piece in deck)
     offered = await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": "wear_more"})
     assert offered["data"]["shown"]
     assert "doesnt_fit" not in json.dumps(offered)
@@ -1146,6 +1153,465 @@ async def test_preference_card_refuses_a_changed_value(
     assert (await api.get("/api/v1/users/me/preferences")).json()[
         "temperature_sensitivity"
     ] == "low"
+
+
+async def test_piece_edit_card_changes_only_shown_fields_once(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    shirt.name = "Old shirt"
+    shirt.notes = "Private note"
+    shirt.colors = ["blue", "white"]
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({"words": "Old shirt"})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "edit", "piece_id": str(shirt.id), "changes": {"name": "New shirt"}}}
+    )
+    assert result["data"]["shown"]
+    assert "Private note" not in str(result)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    first = await api.post(path)
+    assert first.status_code == 200, first.text
+    assert (await api.post(path)).json() == first.json()
+    assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == first.json()
+    saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
+    assert saved["name"] == "New shirt"
+    assert saved["notes"] == "Private note"
+    result = await tools["offer_piece_action"].run(
+        {
+            "action": {
+                "kind": "edit",
+                "piece_id": str(shirt.id),
+                "changes": {"primary_color": "gray"},
+            }
+        }
+    )
+    assert result["data"]["shown"]
+    assert offered[-1]["card"]["effects"]["colors"] == ["gray", "white"]
+    second_id = await log_card(db_session, test_user, "wear", [])
+    second_event = await db_session.get(ChatEvent, second_id)
+    second_event.payload = {"card": offered[-1]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{second_id}/log")).status_code == 200
+    saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
+    assert saved["colors"] == ["gray", "white"]
+    assert "colors" not in saved["tags"].get("user_edited_keys", [])
+    result = await tools["offer_piece_action"].run(
+        {
+            "action": {
+                "kind": "edit",
+                "piece_id": str(shirt.id),
+                "changes": {"tags": {"material": "WOOL"}},
+            }
+        }
+    )
+    assert result["data"]["shown"]
+    assert offered[-1]["card"]["action"]["changes"]["tags"]["material"] == "wool"
+    third_id = await log_card(db_session, test_user, "wear", [])
+    third_event = await db_session.get(ChatEvent, third_id)
+    third_event.payload = {"card": offered[-1]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{third_id}/log")).status_code == 200
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).json()["tags"]["material"] == "wool"
+    jeans = closet["jeans"]
+    await tools["search_closet"].run({"type": "jeans"})
+    result = await tools["offer_piece_action"].run(
+        {
+            "action": {
+                "kind": "edit",
+                "piece_id": str(jeans.id),
+                "changes": {"tags": {"leg_length": "short"}},
+            }
+        }
+    )
+    assert result["data"]["shown"]
+    fourth_id = await log_card(db_session, test_user, "wear", [])
+    fourth_event = await db_session.get(ChatEvent, fourth_id)
+    fourth_event.payload = {"card": offered[-1]["card"]}
+    jeans.type = "t-shirt"
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{fourth_id}/log")).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "favorite",
+        "archive",
+        "restore",
+        "in_the_wash",
+        "still_clean",
+        "add_rule",
+        "remove_rule",
+    ],
+)
+async def test_piece_action_card_applies_once(
+    api, db_session, session_maker, test_user, closet, monkeypatch, kind
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt, jeans = closet["shirt"], closet["jeans"]
+    if kind == "restore":
+        shirt.is_archived = True
+        shirt.status = ItemStatus.archived
+    if kind == "still_clean":
+        shirt.needs_wash = True
+        shirt.manually_needs_wash = True
+        shirt.clean_count = 0
+    if kind == "remove_rule":
+        rule = ItemRule(item_id=shirt.id, target_item_id=jeans.id, kind="never")
+        db_session.add(rule)
+        await db_session.flush()
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({"archived": kind == "restore"})
+    action = {"kind": kind, "piece_id": str(shirt.id)}
+    if kind == "favorite":
+        action["value"] = True
+    if kind == "add_rule":
+        action.update(rule_kind="never", target_piece_id=str(jeans.id))
+    if kind == "remove_rule":
+        await tools["piece_rules"].run({"piece_id": str(shirt.id)})
+        action["rule_id"] = str(rule.id)
+    result = await tools["offer_piece_action"].run({"action": action})
+    assert result["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    if kind == "archive":
+        shirt.status = ItemStatus.processing
+        shirt.processing_kind = "rotate"
+        await db_session.commit()
+        assert (await api.post(path)).status_code == 409
+        shirt.status = ItemStatus.ready
+        shirt.processing_kind = None
+        await db_session.commit()
+    if kind == "in_the_wash":
+        shirt.type = "glasses"
+        await db_session.commit()
+        assert (await api.post(path)).status_code == 409
+        shirt.type = "t-shirt"
+        await db_session.commit()
+    first = await api.post(path)
+    assert first.status_code == 200, first.text
+    assert (await api.post(path)).json() == first.json()
+    saved = await api.get(f"/api/v1/items/{shirt.id}")
+    if kind == "favorite":
+        assert saved.json()["favorite"] is True
+    elif kind in ("archive", "restore"):
+        assert saved.json()["is_archived"] is (kind == "archive")
+    elif kind in ("in_the_wash", "still_clean"):
+        assert saved.json()["needs_wash"] is (kind == "in_the_wash")
+    else:
+        rules = (await api.get(f"/api/v1/items/{shirt.id}/rules")).json()
+        assert len(rules) == (1 if kind == "add_rule" else 0)
+
+
+async def test_piece_card_cannot_change_another_persons_piece(
+    api, db_session, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    other = User(email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    piece = ClothingItem(
+        user_id=other.id, type="t-shirt", image_path="test/foreign.jpg", status=ItemStatus.ready
+    )
+    db_session.add(piece)
+    await db_session.commit()
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {
+        "card": {
+            "version": 1,
+            "kind": "piece_action",
+            "action": {"kind": "favorite", "piece_id": str(piece.id), "value": True},
+            "old_values": {"favorite": False},
+        }
+    }
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 404
+    await db_session.refresh(piece)
+    assert piece.favorite is False
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "archive",
+        "restore",
+        "subtype",
+        "quantity",
+        "long_notes",
+        "clear_color",
+        "colors",
+        "colors_and_primary",
+        "color_tags_changed",
+    ],
+)
+async def test_piece_card_keeps_its_confirmation_valid(
+    api, db_session, session_maker, test_user, closet, monkeypatch, case
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    if case == "restore":
+        shirt.is_archived = True
+        shirt.status = ItemStatus.archived
+    if case == "long_notes":
+        shirt.notes = "A" * 17000
+    if case in ("clear_color", "colors", "colors_and_primary", "color_tags_changed"):
+        shirt.primary_color = "blue"
+        shirt.colors = ["blue", "white"]
+        shirt.tags = {"primary_color": "red", "colors": ["red", "white"]}
+    if case == "quantity":
+        shirt.quantity, shirt.clean_count = 2, 2
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({"archived": case == "restore"})
+    changes = {
+        "subtype": {"subtype": "puffer"},
+        "quantity": {"quantity": 1},
+        "long_notes": {"notes": "New note"},
+        "clear_color": {"primary_color": None},
+        "colors": {"colors": ["gray", "white"]},
+        "colors_and_primary": {"primary_color": "gray", "colors": ["white", "gray"]},
+        "color_tags_changed": {"colors": ["gray", "white"]},
+    }
+    action = {"kind": case if case in ("archive", "restore") else "edit", "piece_id": str(shirt.id)}
+    if case in changes:
+        action["changes"] = changes[case]
+    assert (await tools["offer_piece_action"].run({"action": action}))["data"]["shown"]
+    card = offered[-1]["card"]
+    if case == "long_notes":
+        from app.services.chat_runner import event_size
+        from app.services.chat_store import MAX_EVENT_BYTES
+
+        assert event_size(offered[-1]) <= MAX_EVENT_BYTES
+        assert len(card["old_values"]["notes"]) < 17000
+        shirt.notes = "A" * 16999 + "B"
+    elif case == "quantity":
+        assert card["old_values"]["clean_count"] == 2
+        assert card["effects"]["clean_count"] == 1
+        shirt.clean_count = 0
+    elif case == "subtype":
+        shirt.type = "belt"
+    elif case == "color_tags_changed":
+        shirt.tags = {"primary_color": "red", "colors": ["red", "black"]}
+    elif case in ("archive", "restore"):
+        shirt.is_archived = case == "archive"
+        card["old_values"]["is_archived"] = shirt.is_archived
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": card}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    if case in ("archive", "restore", "subtype", "quantity", "long_notes", "color_tags_changed"):
+        assert response.status_code == 409, response.text
+        if case in ("quantity", "long_notes"):
+            if case == "quantity":
+                shirt.clean_count = 2
+            else:
+                shirt.notes = "A" * 17000
+            await db_session.commit()
+            response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+            assert response.status_code == 200, response.text
+            saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
+            if case == "quantity":
+                assert (saved["quantity"], saved["clean_count"]) == (1, 1)
+            else:
+                assert saved["notes"] == "New note"
+    else:
+        assert response.status_code == 200, response.text
+        saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
+        expected = ("white", ["white"]) if case == "clear_color" else ("gray", ["gray", "white"])
+        assert (saved["primary_color"], saved["colors"]) == expected
+        assert card["old_values"]["primary_color"] == "blue"
+        assert card["old_values"]["colors"] == ["blue", "white"]
+        if case == "clear_color":
+            assert card["effects"]["colors"] == ["white"]
+            assert card["action"]["changes"]["primary_color"] == "white"
+        elif case == "colors":
+            assert card["effects"]["primary_color"] == "gray"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_piece_cards_for_different_fields_both_apply(
+    api, db_session, session_maker, test_user, closet, monkeypatch, reverse
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({})
+    changes = [{"name": "New name"}, {"notes": "New note"}]
+    if reverse:
+        changes.reverse()
+    event_ids = []
+    for change in changes:
+        result = await tools["offer_piece_action"].run(
+            {"action": {"kind": "edit", "piece_id": str(shirt.id), "changes": change}}
+        )
+        assert result["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[-1]["card"]}
+        await db_session.commit()
+        event_ids.append(event_id)
+    for event_id in event_ids:
+        response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+        assert response.status_code == 200, response.text
+    saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
+    assert (saved["name"], saved["notes"]) == ("New name", "New note")
+
+
+@pytest.mark.parametrize("new_type", ["belt", "coat"])
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_type_and_subtype_cards_do_not_leave_an_invalid_pair(
+    api, db_session, session_maker, test_user, closet, monkeypatch, new_type, reverse
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    piece = closet["shirt"]
+    piece.type = "jacket"
+    await db_session.commit()
+    event_ids = []
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    for changes in ({"type": new_type}, {"subtype": "puffer"}):
+        tools = bind_tools(session_maker, test_user.id, emit)
+        await tools["search_closet"].run({})
+        result = await tools["offer_piece_action"].run(
+            {"action": {"kind": "edit", "piece_id": str(piece.id), "changes": changes}}
+        )
+        assert result["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[-1]["card"]}
+        await db_session.commit()
+        event_ids.append(event_id)
+    if reverse:
+        event_ids.reverse()
+    responses = [await api.post(f"/api/v1/chats/cards/{event_id}/log") for event_id in event_ids]
+    assert [response.status_code for response in responses] == (
+        [200, 409] if new_type == "belt" else [200, 200]
+    )
+
+
+@pytest.mark.parametrize(
+    ("subtype", "new_type", "expected", "combined", "outfit_count"),
+    [
+        ("puffer", "belt", None, 1, 1),
+        ("handmade", "belt", "handmade", 1, 1),
+        ("puffer", "coat", "puffer", 0, 2),
+    ],
+)
+async def test_piece_type_card_regroups_outfits(
+    api,
+    db_session,
+    session_maker,
+    test_user,
+    monkeypatch,
+    subtype,
+    new_type,
+    expected,
+    combined,
+    outfit_count,
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    jacket = await two_outfits_apart_by_a_jacket(db_session, test_user)
+    jacket.subtype = subtype
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "edit", "piece_id": str(jacket.id), "changes": {"type": new_type}}}
+    )
+    assert result["data"]["shown"]
+    card = offered[0]["card"]
+    assert card["action"]["changes"].get("subtype", subtype) == expected
+    if expected is None:
+        assert card["old_values"]["subtype"] == subtype
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 200, response.text
+    assert (response.json()["combined"], response.json()["split"]) == (combined, 0)
+    outfits = list(await db_session.scalars(select(Outfit).where(Outfit.user_id == test_user.id)))
+    assert len(outfits) == outfit_count
+    assert (await api.get(f"/api/v1/items/{jacket.id}")).json()["subtype"] == expected
+
+
+async def test_piece_note_card_keeps_prior_notes_out_of_chat_history(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    shirt.notes = "Earlier private note"
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "edit", "piece_id": str(shirt.id), "changes": {"notes": "New note"}}}
+    )
+    assert "Earlier private note" not in str(result)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (
+        await api.patch(f"/api/v1/items/{shirt.id}", json={"notes": "Later private note"})
+    ).status_code == 200
+    refused = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert refused.status_code == 409
+    assert "private note" not in refused.text
+    chat_id = await db_session.scalar(
+        select(ChatTurn.chat_id).join(ChatEvent).where(ChatEvent.id == event_id)
+    )
+    store = ChatStore(session_maker)
+    ref, _created = await store.accept(test_user.id, chat_id, uuid4(), "Continue")
+    _kind, _saved, history = await store.claim(ref, uuid4())
+    assert "private note" not in str(history)
 
 
 async def test_fit_card_refuses_a_save_during_confirmation(
@@ -1993,6 +2459,38 @@ async def while_blocked(session_maker, pid, call):
             return True
         await asyncio.sleep(0.01)
     return False
+
+
+async def test_piece_card_allows_another_write_holding_a_user_key_share(
+    api, session_maker, db_session, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    piece = closet["shirt"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {
+        "card": {
+            "version": 1,
+            "kind": "piece_action",
+            "action": {"kind": "favorite", "piece_id": str(piece.id), "value": True},
+            "old_values": {"favorite": False},
+        }
+    }
+    await db_session.commit()
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        async with session_maker() as holder:
+            pid = await holder.scalar(text("SELECT pg_backend_pid()"))
+            await holder.execute(
+                select(User.id)
+                .where(User.id == test_user.id)
+                .with_for_update(read=True, key_share=True)
+            )
+            call = asyncio.create_task(api.post(f"/api/v1/chats/cards/{event_id}/log"))
+            blocked = await while_blocked(session_maker, pid, call)
+            await holder.commit()
+        response = await call
+    assert not blocked
+    assert response.status_code == 200, response.text
 
 
 @pytest.mark.parametrize("writer", ["plan", "undo_not_today"])

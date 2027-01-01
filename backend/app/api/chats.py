@@ -39,6 +39,7 @@ from app.services.chat_inspiration import (
     inspiration_result,
 )
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
+from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
@@ -582,6 +583,7 @@ CARD_HANDLERS = {
     "wash": (WashOffer, log_wash_card),
     "outfit_action": (OutfitActionOffer, log_outfit_action),
     "preference_change": (PreferenceOffer, apply_preference_card),
+    "piece_action": (PieceActionOffer, apply_piece_card),
     "clear_out": (ClearOutOffer, apply_clear_out_card),
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
@@ -607,6 +609,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
         image_path = db.info.pop("chat_inspiration_image", None)
         if image_path:
             image_path.unlink(missing_ok=True)
+    piece_relearn = db.info.pop("chat_piece_relearn", None)
+    if piece_relearn:
+        from app.api.items import relearn_after_type_change
+
+        await relearn_after_type_change(db, *piece_relearn)
     if isinstance(offer, WearOffer):
         await after_wore(db, user, worn_outfit, result["already_logged"])
     elif isinstance(offer, OutfitActionOffer):
