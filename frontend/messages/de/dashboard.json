@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "Bereits auf deiner Wunschliste.",
     "piecePhotoAdded": "Zum Kleiderschrank hinzugefügt.",
     "piecePhotoOpen": "Kleidungsstück öffnen",
+    "piecePhotoExtraTitle": "Ein weiteres Foto hinzufügen?",
+    "piecePhotoPrimaryTitle": "Dieses Foto als Hauptfoto verwenden?",
+    "piecePhotoSaved": "Foto gespeichert.",
     "picture": {
       "title": "Outfitbild",
       "cost": "Das Zeichnen eines Bildes kostet Geld.",

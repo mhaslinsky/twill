@@ -50,6 +50,24 @@ it.each([
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('opens the existing piece after saving a chat photo', async () => {
+  let saved = false;
+  const savedResult = { kind: 'piece_photo_attach', purpose: 'extra', item_id: 'piece' };
+  vi.mocked(api.get).mockImplementation(async (path) => (path === '/items/piece'
+    ? { id: 'piece', name: 'Shirt', type: 't-shirt' } : saved ? savedResult : { result: null }) as never);
+  vi.spyOn(api, 'post').mockImplementation(async () => { saved = true; return savedResult as never; });
+  const close = vi.fn();
+  render(<ChatPiecePhotoCard id={7} card={{ version: 1, kind: 'piece_photo_attach', photo_id: 'photo', item_id: 'piece', purpose: 'extra', piece_name: 'Shirt', piece_type: 't-shirt', piece_image_url: '/photos/images/piece.jpg', piece_photo_source: 'photo' }} photo={null} onClose={close} />);
+  const confirm = await screen.findByRole('button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  const link = await screen.findByRole('link');
+  expect(link).toHaveAttribute('href', '/dashboard/wardrobe?item=piece');
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(close).toHaveBeenCalledOnce();
+});
+
 it('closes chat when opening the outfit from an inspiration card', async () => {
   vi.mocked(api.get).mockResolvedValue({ result: null } as never);
   const close = vi.fn();

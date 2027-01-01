@@ -367,6 +367,8 @@
       "rotateLeft": "Ruota a sinistra",
       "rotateRight": "Ruota a destra",
       "setAsPrimary": "Imposta come principale",
+      "primaryPhotoEffect": "La foto attuale passa alle altre foto. L'eventuale immagine IA rimane.",
+      "photoLimit": "Questo capo ha già altre quattro foto.",
       "splitPhoto": "Dividi la foto",
       "suggestOutfit": "Crea outfit con questo capo",
       "toggleFavorite": "Aggiungi/rimuovi dai preferiti",

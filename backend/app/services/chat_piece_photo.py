@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -10,12 +12,15 @@ from sqlalchemy import Text, cast, or_, select
 from app import database
 from app.api.items import (
     DuplicateUpload,
+    additional_image_position,
+    create_additional_image,
     create_uploaded_row,
     enqueue_uploaded_item,
+    set_primary_image,
 )
 from app.config import get_settings
 from app.models.chat import ChatEvent, ChatPhoto, ConnectionKind, EventKind
-from app.models.considering import ItemPurchase
+from app.models.considering import ItemPurchase, owned_item
 from app.models.item import ClothingItem, ItemImage
 from app.models.user import User
 from app.schemas.item import ItemCreate
@@ -23,9 +28,11 @@ from app.services.chat_connection import BoundTool
 from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
 from app.services.image_service import ImageService
 from app.services.item_service import ItemService
+from app.services.photo_redraw_service import active_photo_source, lock_photo
 from app.services.preview_service import finish_before_cancel
 from app.services.wear_service import WearService
 from app.utils.garment_vocabulary import COLORS, TYPES, canonical_color
+from app.utils.photo_urls import image_url
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +52,13 @@ class PiecePhotoOffer(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class ExistingPiecePhotoOffer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    photo_id: UUID
+    item_id: UUID
+    purpose: Literal["extra", "primary"]
+
+
 def bind_piece_photo_tools(
     lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
 ):
@@ -53,6 +67,8 @@ def bind_piece_photo_tools(
     if connection_kind != ConnectionKind.OWN_KEY:
         return {}
     offered = set()
+    offered_existing = set()
+    offered_primary = set()
 
     async def offer_piece_from_photo(arguments):
         if card_limit():
@@ -111,14 +127,84 @@ def bind_piece_photo_tools(
             }
         }
 
+    async def offer_photo_for_piece(arguments):
+        if card_limit():
+            return offer_refusal(OfferRefused("card_limit", []))
+        try:
+            args = ExistingPiecePhotoOffer.model_validate(arguments)
+        except ValidationError:
+            return failure("invalid_arguments")
+        if (args.photo_id, args.purpose) in offered_existing or (
+            args.purpose == "primary" and args.item_id in offered_primary
+        ):
+            return offer_refusal(OfferRefused("already_answered", []))
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
+                photo = await db.scalar(
+                    owned_chat_photo(args.photo_id, user_id, chat_id, ChatPhoto.id)
+                )
+                piece = await db.scalar(
+                    select(ClothingItem).where(
+                        ClothingItem.id == args.item_id,
+                        ClothingItem.user_id == user_id,
+                        ClothingItem.is_archived.is_(False),
+                        owned_item(),
+                    )
+                )
+                if piece is not None:
+                    piece_name, piece_type, image_path = piece.name, piece.type, piece.image_path
+                    photo_source = active_photo_source(piece.photo_redraw or {})
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat piece photo lookup failed")
+            return failure("unavailable")
+        if photo is None:
+            return offer_refusal(OfferRefused("photo_unavailable", []))
+        if piece is None:
+            return offer_refusal(OfferRefused("piece_unavailable", [args.item_id]))
+        if emit is None:
+            return failure("unavailable")
+        card = {
+            "version": 1,
+            "kind": "piece_photo_attach",
+            **args.model_dump(mode="json"),
+            "piece_name": piece_name,
+            "piece_type": piece_type,
+            "piece_image_url": image_url(image_path),
+            "piece_photo_source": photo_source,
+        }
+        if args.purpose == "primary":
+            card["expected_image_hash"] = sha256(
+                f"{image_path}\0{photo_source}".encode()
+            ).hexdigest()
+        await emit({"kind": EventKind.CARD, "card": card}, None)
+        card_added()
+        offered_existing.add((args.photo_id, args.purpose))
+        if args.purpose == "primary":
+            offered_primary.add(args.item_id)
+        return {
+            "data": {
+                "shown": True,
+                "instruction": "The photo is saved only when the person taps the card.",
+            }
+        }
+
     return {
         "offer_piece_from_photo": BoundTool(
             "Offer to add a chat photo as a new piece.", PiecePhotoOffer, offer_piece_from_photo
-        )
+        ),
+        "offer_photo_for_piece": BoundTool(
+            "Only when asked, offer to add one chat photo to an existing piece or make it "
+            "primary. Find the piece with search_closet first. Never say it is saved before "
+            "the person taps the card.",
+            ExistingPiecePhotoOffer,
+            offer_photo_for_piece,
+        ),
     }
 
 
-async def recover_photo_commit(db, user_id, event_id, paths):
+async def recover_photo_commit(db, user_id, event_id, paths, result=None):
     try:
         await db.rollback()
     except Exception:
@@ -156,11 +242,7 @@ async def recover_photo_commit(db, user_id, event_id, paths):
                 payload = await fresh.scalar(
                     select(ChatEvent.payload).where(ChatEvent.id == event_id)
                 )
-                return (
-                    payload.get("result")
-                    if payload
-                    else {"kind": "piece_photo_create", "status": "created", "item_id": str(found)}
-                )
+                return payload.get("result") if payload else result
             ImageService().delete_images({path: path for path in photo_paths})
     except Exception:
         logger.warning("Could not verify chat photo storage after a failed save")
@@ -188,6 +270,7 @@ async def create_piece_photo_card(db, user, event, offer, prepared):
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
     paths = {}
+    result = None
     try:
         try:
             existing = await ItemService(db).find_duplicate_by_hash(user_id, prepared[1][0])
@@ -221,7 +304,9 @@ async def create_piece_photo_card(db, user, event, offer, prepared):
         event.payload = {**event.payload, "result": result}
         await db.commit()
     except BaseException:
-        recovered = await finish_before_cancel(recover_photo_commit(db, user_id, event_id, paths))
+        recovered = await finish_before_cancel(
+            recover_photo_commit(db, user_id, event_id, paths, result)
+        )
         if recovered is None:
             raise
         if recovered["status"] == "created" and get_settings().effective_ai_vision_enabled:
@@ -232,4 +317,41 @@ async def create_piece_photo_card(db, user, event, offer, prepared):
         return recovered
     if get_settings().effective_ai_vision_enabled:
         await enqueue_uploaded_item(db, item, paths)
+    return result
+
+
+async def attach_piece_photo_card(db, user, event, offer, prepared):
+    user_id, event_id = user.id, event.id
+    data = await chat_photo_data(db, user_id, event, offer.photo_id)
+    if data != prepared[0]:
+        raise HTTPException(409, "Photo changed")
+    await WearService(db).begin(user)
+    await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
+    item = await ItemService(db).get_by_id(offer.item_id, user_id)
+    if item is None:
+        raise HTTPException(404, "Item not found")
+    item = await lock_photo(db, item)
+    current_source = active_photo_source(item.photo_redraw or {})
+    current_photo_hash = sha256(f"{item.image_path}\0{current_source}".encode()).hexdigest()
+    if offer.purpose == "primary" and current_photo_hash != event.payload["card"].get(
+        "expected_image_hash"
+    ):
+        raise HTTPException(409, "This has changed. Ask again.")
+    position = await additional_image_position(db, item.id)
+    paths = {}
+    result = {"kind": "piece_photo_attach", "purpose": offer.purpose, "item_id": str(item.id)}
+    try:
+        paths = ImageService().store_variants(user_id, prepared[1])
+        added = await create_additional_image(db, item.id, paths, position)
+        if offer.purpose == "primary":
+            await set_primary_image(item.id, added.id, db, user)
+        event.payload = {**event.payload, "result": result}
+        await db.commit()
+    except BaseException:
+        recovered = await finish_before_cancel(
+            recover_photo_commit(db, user_id, event_id, paths, result)
+        )
+        if recovered is None:
+            raise
+        return recovered
     return result

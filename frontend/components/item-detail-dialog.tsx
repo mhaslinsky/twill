@@ -896,8 +896,10 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                       />
                     </label>
                   )}
+                  {isEditing && (item.additional_images?.length || 0) >= 4 && <p>{t('titles.photoLimit')}</p>}
                 </div>
               )}
+              {isEditing && (item.additional_images?.length || 0) > 0 && <p>{t('titles.primaryPhotoEffect')}</p>}
             </div>
 
             {/* Details */}

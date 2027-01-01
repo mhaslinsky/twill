@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "이미 위시리스트에 있어요.",
     "piecePhotoAdded": "옷장에 추가했어요.",
     "piecePhotoOpen": "아이템 열기",
+    "piecePhotoExtraTitle": "사진을 더 추가할까요?",
+    "piecePhotoPrimaryTitle": "이 사진을 대표 사진으로 할까요?",
+    "piecePhotoSaved": "사진을 저장했어요.",
     "picture": {
       "title": "코디 이미지",
       "cost": "이미지를 그리면 비용이 듭니다.",

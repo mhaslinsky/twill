@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "ウィッシュリストにあります。",
     "piecePhotoAdded": "クローゼットに追加しました。",
     "piecePhotoOpen": "アイテムを開く",
+    "piecePhotoExtraTitle": "写真を追加しますか？",
+    "piecePhotoPrimaryTitle": "この写真をメインにしますか？",
+    "piecePhotoSaved": "写真を保存しました。",
     "picture": {
       "title": "コーディネート画像",
       "cost": "画像の作成には料金がかかります。",

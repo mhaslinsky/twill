@@ -321,7 +321,7 @@ class DuplicateUpload(HTTPException):
 
 
 async def store_uploaded_image(
-    db: AsyncSession, current_user: User, image: UploadFile
+    db: AsyncSession, current_user: User, image: UploadFile, *, check_duplicate: bool = True
 ) -> dict[str, str]:
     image_service = ImageService()
     item_service = ItemService(db)
@@ -335,15 +335,16 @@ async def store_uploaded_image(
             detail="Invalid image file. Supported formats: JPEG, PNG, WebP, HEIC",
         )
 
-    try:
-        image_hash = image_service.compute_phash(content, image.filename or "upload.jpg")
-        existing = await item_service.find_duplicate_by_hash(current_user.id, image_hash)
-        if existing:
-            raise DuplicateUpload(existing.id)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"Failed to compute image hash: {e}")
+    if check_duplicate:
+        try:
+            image_hash = image_service.compute_phash(content, image.filename or "upload.jpg")
+            existing = await item_service.find_duplicate_by_hash(current_user.id, image_hash)
+            if existing:
+                raise DuplicateUpload(existing.id)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Failed to compute image hash: {e}")
 
     # Process and store image
     try:
@@ -2386,6 +2387,15 @@ async def add_item_image(
             detail="Item not found",
         )
 
+    await photos.lock_photo(db, item)
+    current_count = await additional_image_position(db, item_id)
+    image_paths = await store_uploaded_image(db, current_user, image, check_duplicate=False)
+    item_image = await create_additional_image(db, item_id, image_paths, current_count)
+    return ItemImageResponse.model_validate(item_image)
+
+
+async def additional_image_position(db: AsyncSession, item_id: UUID) -> int:
+
     # Check max images limit
     count_result = await db.execute(select(func.count()).where(ItemImage.item_id == item_id))
     current_count = count_result.scalar() or 0
@@ -2395,41 +2405,24 @@ async def add_item_image(
             detail="Maximum of 4 additional images per item",
         )
 
-    # Process image
-    image_service_inst = ImageService()
-    content = await _read_image_or_413(image)
-    content_type = image.content_type or "application/octet-stream"
+    return current_count
 
-    if not image_service_inst.validate_image(content, content_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid image file. Supported formats: JPEG, PNG, WebP, HEIC",
-        )
 
-    try:
-        image_paths = await image_service_inst.process_and_store(
-            user_id=current_user.id,
-            image_data=content,
-            original_filename=image.filename or "upload.jpg",
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        ) from None
-
+async def create_additional_image(
+    db: AsyncSession, item_id: UUID, image_paths: dict[str, str], position: int
+) -> ItemImage:
     item_image = ItemImage(
         item_id=item_id,
         image_path=image_paths["image_path"],
         thumbnail_path=image_paths.get("thumbnail_path"),
         medium_path=image_paths.get("medium_path"),
-        position=current_count,
+        position=position,
     )
     db.add(item_image)
     await db.flush()
     await db.refresh(item_image)
 
-    return ItemImageResponse.model_validate(item_image)
+    return item_image
 
 
 @router.delete("/{item_id}/images/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
