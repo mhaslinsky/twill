@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
+import { ItemDeleteEffects, isItemDeletePreview, type ItemDeletePreview } from '@/components/item-delete-preview';
 import { REFUSALS } from '@/components/item-rules';
 import { useChatCardResult } from '@/components/use-chat-card-result';
 import { Button } from '@/components/ui/button';
@@ -15,12 +16,12 @@ import type { Item } from '@/lib/types';
 type Action =
   | { kind: 'edit'; piece_id: string; changes: Record<string, unknown> }
   | { kind: 'favorite'; piece_id: string; value: boolean }
-  | { kind: 'archive' | 'restore' | 'in_the_wash' | 'still_clean'; piece_id: string }
+  | { kind: 'archive' | 'restore' | 'in_the_wash' | 'still_clean' | 'delete'; piece_id: string }
   | { kind: 'add_rule'; piece_id: string; rule_kind: 'with' | 'never'; target_piece_id?: string | null; target_type?: string | null }
   | { kind: 'remove_rule'; piece_id: string; rule_id: string };
 export type PieceActionCard = {
   version: 1; kind: 'piece_action'; action: Action;
-  old_values: Record<string, unknown>; effects?: Record<string, unknown>; piece_name: string;
+  old_values: Record<string, unknown>; effects?: Record<string, unknown>; piece_name: string; piece_type?: string;
 };
 type Result = { result: null } | { kind: 'piece_action'; action: Action['kind']; combined?: number; split?: number };
 
@@ -31,12 +32,14 @@ export function isPieceActionCard(value: unknown): value is PieceActionCard {
     || !card.action || typeof card.action !== 'object'
     || !card.old_values || typeof card.old_values !== 'object'
     || Array.isArray(card.old_values) || typeof card.piece_name !== 'string') return false;
+  if (card.piece_type !== undefined && typeof card.piece_type !== 'string') return false;
   const action = card.action as Record<string, unknown>;
   if (typeof action.piece_id !== 'string') return false;
   switch (action.kind) {
     case 'edit': return !!action.changes && typeof action.changes === 'object' && !Array.isArray(action.changes);
     case 'favorite': return typeof action.value === 'boolean';
     case 'archive': case 'restore': case 'in_the_wash': case 'still_clean': return true;
+    case 'delete': return isItemDeletePreview(card.old_values);
     case 'add_rule': return ['with', 'never'].includes(String(action.rule_kind)) && (typeof action.target_piece_id === 'string' || typeof action.target_type === 'string');
     case 'remove_rule': {
       const old = card.old_values as Record<string, unknown>;
@@ -69,6 +72,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
   const constants = useTranslations('constants');
   const typeLabel = useTypeLabel();
   const action = card.action;
+  const pieceName = card.piece_type ? typeLabel(card.piece_type) : card.piece_name;
   const oldOwner = typeof card.old_values.piece_id === 'string' ? card.old_values.piece_id : null;
   let targetId = action.kind === 'add_rule' ? action.target_piece_id : null;
   if (!targetId && oldOwner && oldOwner !== action.piece_id) targetId = oldOwner;
@@ -86,12 +90,14 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
     restore: wardrobe('archive.restore'), in_the_wash: detail('actions.putInWash'),
     still_clean: detail('actions.stillClean'),
     add_rule: detail('rules.add'), remove_rule: detail('rules.remove', { name: targetName }),
+    delete: detail('actions.deleteConfirm'),
   };
   const completed: Record<Action['kind'], string> = {
     edit: settings('autosave.saved'), favorite: settings('autosave.saved'),
     archive: wardrobe('archive.done'), restore: wardrobe('archive.restored'),
     in_the_wash: detail('actions.putInWashSuccess'), still_clean: detail('actions.stillCleanSuccess'),
     add_rule: settings('autosave.saved'), remove_rule: settings('autosave.saved'),
+    delete: detail('actions.deleted'),
   };
   const changes = action.kind === 'favorite' ? { favorite: action.value } : action.kind === 'edit' ? action.changes : {};
   const flattened = Object.entries(changes).flatMap(([field, value]) => field === 'tags' && value && typeof value === 'object'
@@ -110,7 +116,8 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
   return <ChatCardFrame>
     <h3 className="font-semibold">{titles[action.kind]}</h3>
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
-    {missing && <p>{chat('pieceGone')}</p>}
+    {action.kind === 'delete' && done && <p>{pieceName}</p>}
+    {missing && !(action.kind === 'delete' && done) && <p>{chat('pieceGone')}</p>}
     {pieces.failed && <p role="alert">{chat('networkError')}</p>}
     {flattened.map(({ field, old: before, next }) => <div key={field}>
       <p>{field === 'favorite' ? wardrobe('favorite') : detail(labels[field] || field)}</p>
@@ -122,6 +129,10 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
       <p>{chat('preferenceAfter', { value: wardrobe('cleanCount', { clean: typeof card.effects?.clean_count === 'number' ? card.effects.clean_count : card.old_values.clean_count, total: Number(action.changes.quantity) }) })}</p>
     </div>}
     {action.kind === 'edit' && 'type' in action.changes && <p>{detail('typeChangeWarning')}</p>}
+    {action.kind === 'delete' && !done && <>
+      <p>{detail('actions.deleteDescription', { name: pieceName })}</p>
+      <ItemDeleteEffects preview={card.old_values as ItemDeletePreview} />
+    </>}
     {(action.kind === 'add_rule' || action.kind === 'remove_rule') && <p>{detail(`rules.${action.kind === 'add_rule' ? action.rule_kind : old.kind}`)} {targetType && targetName}</p>}
     {action.kind === 'remove_rule' && oldOwner !== action.piece_id && targetType && <p>{detail('rules.theirsForType', { type: detail('rules.anyType', { type: typeLabel(targetType) }) })}</p>}
     {done ? <>
@@ -142,7 +153,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
         else if (failure.status === 404) setError(chat('actionUnavailable'));
         else setError(chat('networkError'));
       });
-    }}>{common('confirm')}</Button>}
+    }}>{action.kind === 'delete' ? common('delete') : common('confirm')}</Button>}
     {(result.isError || error) && <p role="alert">{error || chat('networkError')}</p>}
   </ChatCardFrame>;
 }

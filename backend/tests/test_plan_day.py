@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -27,12 +28,19 @@ from app.models.chat import (
     TurnStatus,
 )
 from app.models.considering import ItemPurchase
-from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
+from app.models.item import ClothingItem, ItemHistory, ItemImage, ItemStatus, WashHistory
 from app.models.item_review import ItemReview
 from app.models.item_rule import ItemRule
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
-from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitSuggestion, OutfitWear
+from app.models.outfit_record import (
+    InspirationImport,
+    OutfitIdMap,
+    OutfitPhoto,
+    OutfitSuggestion,
+    OutfitWear,
+)
+from app.models.preview import OutfitPreview
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
 from app.services.ai_service import AIService
@@ -1643,6 +1651,7 @@ async def test_piece_edit_card_changes_only_shown_fields_once(
         "still_clean",
         "add_rule",
         "remove_rule",
+        "delete",
     ],
 )
 async def test_piece_action_card_applies_once(
@@ -1698,11 +1707,34 @@ async def test_piece_action_card_applies_once(
         assert (await api.post(path)).status_code == 409
         shirt.type = "t-shirt"
         await db_session.commit()
-    first = await api.post(path)
+    if kind == "delete":
+        async with session_maker() as holder:
+            await WearService(holder).begin(test_user)
+            requests = [asyncio.create_task(api.post(path)) for _ in range(2)]
+            async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+                while True:
+                    async with session_maker() as probe:
+                        blocked = await probe.scalar(
+                            text(
+                                "SELECT count(*) FROM pg_stat_activity "
+                                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                            )
+                        )
+                    if blocked >= 2:
+                        break
+                    await asyncio.sleep(0)
+            await holder.rollback()
+            first, simultaneous = await asyncio.gather(*requests)
+        assert simultaneous.status_code == 200
+        assert simultaneous.json() == first.json()
+    else:
+        first = await api.post(path)
     assert first.status_code == 200, first.text
     assert (await api.post(path)).json() == first.json()
     saved = await api.get(f"/api/v1/items/{shirt.id}")
-    if kind == "favorite":
+    if kind == "delete":
+        assert saved.status_code == 404
+    elif kind == "favorite":
         assert saved.json()["favorite"] is True
     elif kind in ("archive", "restore"):
         assert saved.json()["is_archived"] is (kind == "archive")
@@ -1713,8 +1745,9 @@ async def test_piece_action_card_applies_once(
         assert len(rules) == (1 if kind == "add_rule" else 0)
 
 
+@pytest.mark.parametrize("kind", ["favorite", "delete"])
 async def test_piece_card_cannot_change_another_persons_piece(
-    api, db_session, test_user, monkeypatch
+    api, db_session, test_user, monkeypatch, kind
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     other = User(email=f"{uuid4()}@example.com", display_name="Other")
@@ -1731,7 +1764,11 @@ async def test_piece_card_cannot_change_another_persons_piece(
         "card": {
             "version": 1,
             "kind": "piece_action",
-            "action": {"kind": "favorite", "piece_id": str(piece.id), "value": True},
+            "action": {
+                "kind": kind,
+                "piece_id": str(piece.id),
+                **({"value": True} if kind == "favorite" else {}),
+            },
             "old_values": {"favorite": False},
         }
     }
@@ -1740,6 +1777,263 @@ async def test_piece_card_cannot_change_another_persons_piece(
     assert response.status_code == 404
     await db_session.refresh(piece)
     assert piece.favorite is False
+
+
+@pytest.mark.parametrize("when", ["before_offer", "before_tap"])
+async def test_delete_card_keeps_a_worn_piece(
+    api, db_session, session_maker, test_user, closet, monkeypatch, when
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    async def wear_piece():
+        db_session.add(ItemHistory(item_id=shirt.id, worn_at=get_user_today(test_user)))
+        await db_session.commit()
+
+    if when == "before_offer":
+        await wear_piece()
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "delete", "piece_id": str(shirt.id)}}
+    )
+    if when == "before_offer":
+        assert result["reason"] == "archive_only_worn"
+        assert not offered
+    else:
+        assert result["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[0]["card"]}
+        await db_session.commit()
+        await wear_piece()
+        response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "This has changed. Ask again."
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).status_code == 200
+
+
+async def test_page_delete_keeps_a_piece_changed_after_preview(api, db_session, closet):
+    shirt = closet["shirt"]
+    preview = await api.get(f"/api/v1/items/{shirt.id}/delete-preview")
+    assert preview.status_code == 200
+    shirt.name = "Changed after preview"
+    await db_session.commit()
+    response = await api.delete(
+        f"/api/v1/items/{shirt.id}", params={"snapshot": preview.json()["token"]}
+    )
+    assert response.status_code == 409
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).json()["name"] == shirt.name
+
+
+async def test_delete_card_fits_when_piece_is_in_many_outfits(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    from app.services.chat_runner import event_size
+    from app.services.chat_store import MAX_EVENT_BYTES
+
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    shared = [closet[name].id for name in ("shirt", "jeans", "boots", "socks")]
+    for index in range(40):
+        extra = ClothingItem(
+            user_id=test_user.id,
+            type="jeans",
+            image_path=f"test/extra-{index}.jpg",
+            status=ItemStatus.ready,
+        )
+        db_session.add(extra)
+        await db_session.flush()
+        outfit_id = uuid4()
+        piece_ids = [*shared, extra.id]
+        db_session.add(
+            Outfit(
+                id=outfit_id,
+                user_id=test_user.id,
+                name=f"Outfit {index}",
+                occasion="work",
+                source=OutfitSource.manual,
+                identity_key=await SuggestionService(db_session).identity_key_for_items(
+                    test_user.id, piece_ids, outfit_id
+                ),
+                items=[
+                    OutfitItem(item_id=piece_id, position=position)
+                    for position, piece_id in enumerate(piece_ids)
+                ],
+            )
+        )
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({"type": "t-shirt"})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "delete", "piece_id": str(shirt.id)}}
+    )
+    assert result["data"]["shown"]
+    assert event_size(offered[0]) <= MAX_EVENT_BYTES
+    summary = offered[0]["card"]["old_values"]
+    assert len(summary["outfits"]) == 20
+    assert summary["more_outfits"] == 20
+    assert (await api.get(f"/api/v1/items/{shirt.id}/delete-preview")).json() == summary
+
+
+@pytest.mark.parametrize("mirrored", [False, True, "legacy"])
+async def test_delete_preview_omits_tries_and_shows_affected_outfits(
+    api, db_session, test_user, closet, mirrored
+):
+    from app.services.outfit_tries import try_mark
+
+    shirt = closet["shirt"]
+    solo = await make_outfit(db_session, test_user, closet, ["shirt"], name="Solo")
+    merged = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"], name="With jeans")
+    survivor = await make_outfit(db_session, test_user, closet, ["jeans"], name="Jeans")
+    await make_outfit(db_session, test_user, closet, ["shirt", "boots"], source_payload=try_mark())
+    removed_photos = [
+        OutfitPhoto(
+            outfit_id=solo.id, user_id=test_user.id, paths={"image_path": f"test/{index}.jpg"}
+        )
+        for index in range(2)
+    ]
+    kept_photo = OutfitPhoto(
+        outfit_id=merged.id, user_id=test_user.id, paths={"image_path": "test/kept.jpg"}
+    )
+    db_session.add_all([*removed_photos, kept_photo])
+    if mirrored == "legacy":
+        solo.selfie_paths = {"image_path": "test/legacy.jpg"}
+    elif mirrored:
+        survivor.selfie_paths = removed_photos[0].paths
+    await db_session.commit()
+    removed_ids = [photo.id for photo in removed_photos]
+    kept_id = kept_photo.id
+    response = await api.get(f"/api/v1/items/{shirt.id}/delete-preview")
+    assert response.status_code == 200
+    assert response.json()["photo_count"] == (4 if mirrored == "legacy" else 2 if mirrored else 3)
+    assert {row["name"]: row["effect"] for row in response.json()["outfits"]} == {
+        "Solo": "delete",
+        "With jeans": "change",
+    }
+    assert (
+        await api.delete(f"/api/v1/items/{shirt.id}", params={"snapshot": response.json()["token"]})
+    ).status_code == 204
+    assert await db_session.get(Outfit, merged.id, populate_existing=True) is None
+    assert await db_session.get(Outfit, survivor.id, populate_existing=True) is not None
+    for photo_id in removed_ids[1 if mirrored is True else 0 :]:
+        assert await db_session.get(OutfitPhoto, photo_id, populate_existing=True) is None
+    if mirrored is True:
+        assert (
+            await db_session.get(OutfitPhoto, removed_ids[0], populate_existing=True)
+        ).outfit_id == survivor.id
+    assert (
+        await db_session.get(OutfitPhoto, kept_id, populate_existing=True)
+    ).outfit_id == survivor.id
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["outfits", "photos", "try", "other_try", "outfit_photo", "preview", "answer", "same_answer"],
+)
+async def test_delete_card_refuses_replacement_with_the_same_count(
+    api, db_session, session_maker, test_user, closet, monkeypatch, case
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    shirt = closet["shirt"]
+    if case in ("answer", "same_answer"):
+        if case == "same_answer":
+            assert (
+                await api.put(f"/api/v1/clear-out/{shirt.id}", json={"outcome": "keep"})
+            ).status_code == 200
+        previous = None
+    elif case in ("outfit_photo", "preview"):
+        previous = await make_outfit(db_session, test_user, closet, ["shirt"], name="Solo")
+    elif case == "try":
+        from app.services.outfit_tries import try_mark
+
+        previous = await make_outfit(
+            db_session, test_user, closet, ["shirt", "boots"], source_payload=try_mark()
+        )
+    elif case in ("outfits", "other_try"):
+        previous = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    else:
+        previous = ItemImage(item_id=shirt.id, image_path="test/first.jpg", position=1)
+        db_session.add(previous)
+        await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["search_closet"].run({"type": "t-shirt"})
+    result = await tools["offer_piece_action"].run(
+        {"action": {"kind": "delete", "piece_id": str(shirt.id)}}
+    )
+    assert result["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    if case in ("answer", "same_answer"):
+        assert (
+            await api.put(f"/api/v1/clear-out/{shirt.id}", json={"outcome": "keep"})
+        ).status_code == 200
+    elif case == "outfit_photo":
+        db_session.add(
+            OutfitPhoto(
+                outfit_id=previous.id, user_id=test_user.id, paths={"image_path": "test/new.jpg"}
+            )
+        )
+        await db_session.commit()
+    elif case == "preview":
+        db_session.add(
+            OutfitPreview(
+                outfit_id=previous.id,
+                user_id=test_user.id,
+                paths={"image_path": "test/drawing.jpg"},
+            )
+        )
+        await db_session.commit()
+    elif case == "other_try":
+        from app.services.outfit_tries import try_mark
+
+        other = await make_outfit(
+            db_session, test_user, closet, ["jeans"], source_payload=try_mark()
+        )
+        drawing_path = (
+            Path(get_settings().storage_path) / str(test_user.id) / "previews" / "try.jpg"
+        )
+        drawing_path.parent.mkdir(parents=True, exist_ok=True)
+        drawing_path.write_bytes(b"drawing")
+        db_session.add(
+            OutfitPreview(
+                outfit_id=other.id,
+                user_id=test_user.id,
+                paths={"front": str(drawing_path.relative_to(get_settings().storage_path))},
+            )
+        )
+        await db_session.commit()
+    elif case == "try":
+        await add_row(db_session, previous, get_user_today(test_user))
+    else:
+        await db_session.delete(previous)
+        await db_session.flush()
+    if case == "outfits":
+        await make_outfit(db_session, test_user, closet, ["shirt", "boots"])
+    elif case == "photos":
+        db_session.add(ItemImage(item_id=shirt.id, image_path="test/second.jpg", position=1))
+        await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert (await api.get(f"/api/v1/items/{shirt.id}")).status_code == 200
+    if case == "other_try":
+        assert drawing_path.exists()
+        assert await db_session.get(OutfitPreview, other.id, populate_existing=True) is not None
 
 
 @pytest.mark.parametrize(

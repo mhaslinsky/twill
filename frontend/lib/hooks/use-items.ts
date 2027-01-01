@@ -395,11 +395,14 @@ export function useDeleteItem() {
 
   return useMutation({
     meta: { toastsOwnErrors: true },
-    mutationFn: async (id: string) => {
+    mutationFn: async (input: string | { id: string; snapshot: string }) => {
       applySessionToken(session);
-      return api.delete(`/items/${id}`);
+      const id = typeof input === 'string' ? input : input.id;
+      const suffix = typeof input === 'string' ? '' : `?snapshot=${encodeURIComponent(input.snapshot)}`;
+      return api.delete(`/items/${id}${suffix}`);
     },
-    onMutate: async (deletedId) => {
+    onMutate: async (input) => {
+      const deletedId = typeof input === 'string' ? input : input.id;
       // Cancel outgoing refetches
       await queryClient.cancelQueries({ queryKey: queryKeys.items.all });
 
@@ -426,7 +429,8 @@ export function useDeleteItem() {
         });
       }
     },
-    onSuccess: (_data, id) => {
+    onSuccess: (_data, input) => {
+      const id = typeof input === 'string' ? input : input.id;
       queryClient.removeQueries({ queryKey: queryKeys.item(id), exact: true });
     },
     onSettled: () => {

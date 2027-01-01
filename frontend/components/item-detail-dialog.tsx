@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import { ItemPhotoViewer } from '@/components/item-photo-viewer';
+import { ItemDeleteEffects, isItemDeletePreview } from '@/components/item-delete-preview';
 import { garmentImageUrl } from '@/lib/garment-image';
 import { useRouter } from 'next/navigation';
 import {
@@ -70,10 +71,10 @@ import {
 } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { SplitPhotoDialog } from '@/components/split-photo-dialog';
-import { ApiError } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
 import { photoFilename, photoChanged } from '@/lib/delete-outfit-photo';
 import { PhotoRemovalDialog } from '@/components/photo-removal-dialog';
@@ -185,6 +186,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const tc = useTranslations('common');
   const tw = useTranslations('wardrobe');
   const tr = useTranslations('wardrobe.photoRedraw');
+  const chat = useTranslations('dashboard.chat');
   const locale = useLocale();
   const router = useRouter();
   const clothingTypes = useClothingTypes();
@@ -202,6 +204,18 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
   const sockHeightLabel = useSockHeightLabel();
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const deletePreview = useQuery({
+    queryKey: ['item-delete-preview', item?.id],
+    meta: { toastsOwnErrors: true },
+    queryFn: async () => {
+      const preview = await api.get<unknown>(`/items/${item?.id}/delete-preview`);
+      if (!isItemDeletePreview(preview)) throw new Error('Invalid delete preview');
+      return preview;
+    },
+    enabled: open && showDeleteConfirm && Boolean(item?.id),
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
   const [showDeleteDrawing, setShowDeleteDrawing] = useState(false);
   const [redrawItemId, setRedrawItemId] = useState<string | null>(null);
   const clearRedrawRequest = useCallback(() => setRedrawItemId(null), []);
@@ -425,7 +439,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
   const handleDelete = async () => {
     try {
-      await deleteItem.mutateAsync(item.id);
+      const preview = deletePreview.isSuccess ? deletePreview.data : undefined;
+      await deleteItem.mutateAsync(preview ? { id: item.id, snapshot: preview.token } : item.id);
       onItemLeft?.(item.id);
       setShowDeleteConfirm(false);
       onOpenChange(false);
@@ -433,10 +448,18 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
         description: item.name ? t('actions.deletedWithName', { name: item.name }) : t('actions.deletedFallback'),
       });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        queryClient.removeQueries({ queryKey: ['item-delete-preview', item.id], exact: true });
+      }
       const reasons = archiveOnlyReasons(error);
       if (reasons) {
         setShowDeleteConfirm(false);
         if (shownId.current === item.id) setRefused({ id: item.id, reasons });
+        return;
+      }
+      if (error instanceof ApiError && error.status === 409 && !errorCode(error)) {
+        setShowDeleteConfirm(false);
+        toast.error(chat('actionChanged'));
         return;
       }
       console.error('Failed to delete item:', error);
@@ -1501,19 +1524,21 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
       {/* Delete Confirmation */}
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('actions.deleteConfirm')}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('actions.deleteDescription', { name: item.name || typeLabel(item.type) })}
             </AlertDialogDescription>
+            {deletePreview.isSuccess && !deletePreview.isFetching && <ItemDeleteEffects preview={deletePreview.data} />}
+            {deletePreview.isError && <p role="alert">{t('actions.deletePreviewError')}</p>}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDelete}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleteItem.isPending}
+              disabled={deleteItem.isPending || deletePreview.isFetching || (!deletePreview.data && !deletePreview.isError)}
             >
               {deleteItem.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
