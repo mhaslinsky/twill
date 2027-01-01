@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
 import { useChatCardResult } from '@/components/use-chat-card-result';
@@ -8,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { useEachById } from '@/lib/hooks/use-trips';
 import { queryKeys } from '@/lib/hooks/query-keys';
+import { clearOutNotice } from '@/lib/hooks/use-clear-out';
 import type { Item } from '@/lib/types';
 
 type Outcome = 'keep' | 'not_logged' | 'saving' | 'wear_more' | 'sell' | 'donate';
@@ -33,11 +35,12 @@ export function isClearOutCard(value: unknown): value is ClearOutCard {
     && (card.old_answer === null || isAnswer(card.old_answer)) && isAnswer(card);
 }
 
-export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard }) {
+export function ChatClearOutCard({ id, card, onClose }: { id: number; card: ClearOutCard; onClose: () => void }) {
   const words = useTranslations('wardrobe.clearOut');
   const chat = useTranslations('dashboard.chat');
   const common = useTranslations('common');
   const day = useTranslations('outfits.day');
+  const itemWords = useTranslations('wardrobe.itemDetail');
   const pieces = useEachById<Item>([card.item_id], queryKeys.item, '/items', true);
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
@@ -55,7 +58,8 @@ export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard 
     {card.old_answer && <p>{chat('earlierAnswer', { answer: describe(card.old_answer) })}</p>}
     <p>{describe(card)}</p>
     {done ? <>
-      <p>{done.changed ? chat('actionChanged') : done.undone ? chat('actionUndone') : words('saved')}</p>
+      <p>{done.changed ? chat('actionChanged') : done.undone ? chat('actionUndone') : words(clearOutNotice(card.outcome))}</p>
+      {!done.changed && !done.undone && card.outcome === 'wear_more' && <Link href={`/dashboard/suggest?item=${card.item_id}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{itemWords('titles.suggestOutfit')}</Link>}
       {!done.changed && !done.undone && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => void run('undo')}>{day('undo')}</Button>}
     </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed || missing} onClick={() => void run('log')}>{common('confirm')}</Button>}
     {(result.isError || pieces.failed || error) && <p role="alert">{error || chat('networkError')}</p>}

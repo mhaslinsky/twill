@@ -11,6 +11,9 @@ export interface ClearOutAnswer {
   outcome: 'keep' | 'not_logged' | 'saving' | 'wear_more' | 'sell' | 'donate';
   reason?: ClearOutReason;
 }
+export function clearOutNotice(outcome: ClearOutAnswer['outcome']) {
+  return outcome === 'sell' || outcome === 'donate' ? 'archived' : 'saved';
+}
 export interface ClearOutPiece {
   item: Item;
   added_on: string;

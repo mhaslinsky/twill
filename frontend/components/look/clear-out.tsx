@@ -15,7 +15,7 @@ import { SettingsScreen } from '@/components/settings/settings-screen';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { garmentImageUrl } from '@/lib/garment-image';
-import { useAnswerClearOut, useClearOut, useUndoClearOut, type ClearOutAnswer, type ClearOutDeck, type ClearOutReason } from '@/lib/hooks/use-clear-out';
+import { clearOutNotice, useAnswerClearOut, useClearOut, useUndoClearOut, type ClearOutAnswer, type ClearOutDeck, type ClearOutReason } from '@/lib/hooks/use-clear-out';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
 import { MORE } from '@/lib/places';
 import type { Item } from '@/lib/types';
@@ -111,7 +111,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
         if (choice.outcome === 'wear_more') return router.push(`/dashboard/suggest?item=${item.id}`);
         setAnswered((ids) => [...ids, item.id]);
         setStep('card');
-        settle(choice.outcome === 'sell' || choice.outcome === 'donate' ? t('archived') : t('saved'));
+        settle(t(clearOutNotice(choice.outcome)));
       },
       onError: (error) => {
         // Deleted or archived elsewhere: no answer can be saved, so the card would stay for good.

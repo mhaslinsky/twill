@@ -422,7 +422,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {turn.user && <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2">{turn.user}</p>}
           {turn.answer && <p>{turn.answer}</p>}
           {turn.question && <p>{turn.question}</p>}
-          {turn.cards.map(({ id, card }) => card.kind === 'outfit' ? <ChatOutfitCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'outfit_action' ? <ChatOutfitActionCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'preference_change' ? <ChatPreferenceCard key={id} id={id} card={card} /> : card.kind === 'clear_out' ? <ChatClearOutCard key={id} id={id} card={card} /> : <ChatLogCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} />)}
+          {turn.cards.map(({ id, card }) => card.kind === 'outfit' ? <ChatOutfitCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'outfit_action' ? <ChatOutfitActionCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'preference_change' ? <ChatPreferenceCard key={id} id={id} card={card} /> : card.kind === 'clear_out' ? <ChatClearOutCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : <ChatLogCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} />)}
           {active && latest?.id === turn.id && turn.tools.map((name, index) => (
             <p key={index} className="text-sm text-muted-foreground">{toolStatus(name)}</p>
           ))}
