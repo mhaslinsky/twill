@@ -351,6 +351,8 @@ def failure_reason(error) -> PictureReason:
     if isinstance(error, ItemOwnershipError):
         return "pieces_changed"
     if isinstance(error, HTTPException):
+        if error.status_code == 429:
+            return "too_many"
         match error.detail:
             case "PREVIEW_PIECES_CHANGED" | "Outfit photos required":
                 return "pieces_changed"

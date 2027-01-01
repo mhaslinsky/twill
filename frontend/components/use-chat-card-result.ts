@@ -9,7 +9,7 @@ import { queryKeys } from '@/lib/hooks/query-keys';
 export function useChatCardResult<Result>(
   id: number,
   isRunning?: (value: Result | undefined) => boolean,
-  isReady?: (value: Result | undefined) => boolean,
+  { invalidateOnSend = true }: { invalidateOnSend?: boolean } = {},
 ) {
   useSetTokenIfAvailable();
   const client = useQueryClient();
@@ -18,7 +18,7 @@ export function useChatCardResult<Result>(
     queryKey: key,
     queryFn: () => api.get<Result>(`/chats/cards/${id}/result`),
     meta: { toastsOwnErrors: true },
-    refetchInterval: ({ state }) => isRunning?.(state.data) ? 2000 : isReady?.(state.data) ? 15000 : false,
+    refetchInterval: ({ state }) => isRunning?.(state.data) ? 2000 : false,
   });
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
@@ -30,7 +30,7 @@ export function useChatCardResult<Result>(
     try {
       const saved = await api.post<Result>(`/chats/cards/${id}/${action}`);
       client.setQueryData(key, saved);
-      void client.invalidateQueries();
+      if (invalidateOnSend) void client.invalidateQueries();
     } catch (failure) {
       onError(failure);
       await result.refetch();

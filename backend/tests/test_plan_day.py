@@ -300,6 +300,7 @@ async def log_card(db, user, kind, piece_ids, day=None):
         ("screen_race", "failed", "already_drawing", False),
         ("shutdown", "failed", "interrupted", False),
         ("capacity", "failed", "too_many", False),
+        ("rate_limit", "failed", "too_many", False),
         ("merge", "failed", "failed", True),
         ("cancel", "failed", "interrupted", True),
         ("restart", "failed", "interrupted", True),
@@ -344,6 +345,11 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
         outfit.saved_at = datetime.now(UTC)
         await db_session.commit()
     preview_url = preview_setup["url"]
+    if scenario == "rate_limit":
+        from app.utils.rate_limit import rate_limit_by_user
+
+        for _attempt in range(5):
+            await rate_limit_by_user(user_id, "outfit_preview", max_requests=5, window_seconds=60)
     if scenario in ("wish", "cached", "newer_picture"):
         first = await api.post(preview_url)
         assert first.status_code == 200, first.text
@@ -509,7 +515,7 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
             await runner.close()
     assert provider.await_count - calls == (
         0
-        if scenario in ("cached", "pieces_changed", "newer_picture", "shutdown")
+        if scenario in ("cached", "pieces_changed", "newer_picture", "shutdown", "rate_limit")
         else 4
         if scenario == "capacity"
         else 2

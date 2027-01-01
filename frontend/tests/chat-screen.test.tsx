@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
@@ -50,14 +50,30 @@ it('clears an error once the inspiration card has a result', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('opens an existing picture without a confirmation and closes chat on the outfit link', async () => {
+it.each(['cached', 'previously drawn', 'finishes while open'])('opens a picture that is %s and refreshes only after visible drawing', async (state) => {
   const picture = '/photos/picture.jpg';
-  vi.mocked(api.get).mockResolvedValue({
-    kind: 'picture', status: 'ready', image_url: picture, outfit_id: 'outfit', may_have_paid: false,
-  } as never);
+  const ready = { kind: 'picture', status: 'ready', image_url: picture, outfit_id: 'outfit', may_have_paid: state !== 'cached' };
+  const drawing = state === 'finishes while open';
+  vi.mocked(api.get).mockResolvedValue((drawing ? { kind: 'picture', status: 'running', may_have_paid: true } : ready) as never);
+  const client = new QueryClient();
+  const readOutfit = vi.fn().mockResolvedValue({ id: 'outfit' });
+  function OutfitScreen() {
+    useQuery({ queryKey: queryKeys.outfitPreview('outfit'), queryFn: readOutfit });
+    return null;
+  }
   const close = vi.fn();
-  render(<ChatPictureCard id={9} card={{ version: 1, kind: 'picture', piece_ids: [], cached_revision: 'current' }} onClose={close} />);
+  renderComponent(<QueryClientProvider client={client}>
+    <OutfitScreen />
+    <ChatPictureCard id={9} card={{ version: 1, kind: 'picture', piece_ids: [], ...(state === 'cached' && { cached_revision: 'current' }) }} onClose={close} />
+  </QueryClientProvider>);
+  if (drawing) {
+    await screen.findByRole('status');
+    vi.mocked(api.get).mockResolvedValue(ready as never);
+    act(() => client.setQueryData(queryKeys.chatCardResult.card(9), ready));
+  }
   expect(await screen.findByRole('img')).toHaveAttribute('src', picture);
+  if (drawing) await waitFor(() => expect(readOutfit).toHaveBeenCalledTimes(2));
+  else expect(readOutfit).toHaveBeenCalledTimes(1);
   const link = screen.getByRole('link');
   expect(link).toHaveAttribute('href', '/dashboard/outfits/outfit');
   link.addEventListener('click', (event) => event.preventDefault());

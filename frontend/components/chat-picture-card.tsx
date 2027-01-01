@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useQueryClient } from '@tanstack/react-query';
@@ -50,14 +50,16 @@ export function ChatPictureCard({ id, card, onClose }: {
   const { result, pending, send } = useChatCardResult<Result>(
     id,
     (value) => !!value && 'status' in value && value.status === 'running',
-    (value) => !!value && 'status' in value && value.status === 'ready',
+    { invalidateOnSend: false },
   );
   const [error, setError] = useState(false);
   const drawn = result.data && 'status' in result.data ? result.data : null;
   const status = drawn?.status;
+  const previous = useRef(status);
   useEffect(() => {
-    if (status === 'ready' && !card.cached_revision) void client.invalidateQueries();
-  }, [card.cached_revision, client, status]);
+    if (previous.current === 'running' && status === 'ready') void client.invalidateQueries();
+    previous.current = status;
+  }, [client, status]);
 
   return <ChatCardFrame>
     <h3 className="font-semibold">{picture('title')}</h3>
