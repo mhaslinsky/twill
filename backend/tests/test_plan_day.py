@@ -253,6 +253,166 @@ async def log_card(db, user, kind, piece_ids, day=None):
     return event.id
 
 
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "ai_keys",
+        "ai_endpoints",
+        "ai_model",
+        "sign_in",
+        "access_keys",
+        "family",
+        "notification_address",
+        "notification_schedule",
+        "reset",
+        "outfit_identity_types",
+        "bulk_delete",
+    ],
+)
+async def test_preference_card_rejects_other_settings(session_maker, test_user, setting):
+    tools = bind_tools(session_maker, test_user.id)
+    result = await tools["offer_preference_change"].run(
+        {"change": {"kind": setting, "value": "example"}}
+    )
+    assert result["error"] == "invalid_arguments"
+
+
+async def test_preference_card_changes_only_shown_value_once(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    test_user.body_measurements = {"height": 170, "waist": 80}
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    result = await tools["offer_preference_change"].run(
+        {"change": {"kind": "body_measurement", "name": "height", "value": 175}}
+    )
+    assert result["data"]["shown"]
+    assert "170" not in str(result)
+    assert offered[0]["card"]["old_value"] == 170
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    first, second = await asyncio.gather(api.post(f"{path}/log"), api.post(f"{path}/log"))
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert (await api.get(f"{path}/result")).json() == first.json()
+    await db_session.refresh(test_user)
+    assert test_user.body_measurements == {"height": 175, "waist": 80}
+    test_user.body_measurements = {"height": 180, "waist": 80}
+    await db_session.commit()
+    assert (await api.post(f"{path}/log")).json() == first.json()
+    await db_session.refresh(test_user)
+    assert test_user.body_measurements == {"height": 180, "waist": 80}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        [
+            {"kind": "temperature_sensitivity", "value": "high"},
+            {"kind": "variety_level", "value": "high"},
+        ],
+        [
+            {"kind": "wash_interval", "name": "jeans", "value": 8},
+            {"kind": "wash_interval", "name": "shirt", "value": 3},
+        ],
+        [
+            {"kind": "standing_rule", "operation": "add", "value": "Wear layers"},
+            {"kind": "standing_rule", "operation": "add", "value": "Avoid wool"},
+        ],
+        [
+            {"kind": "fit_measurement", "name": "neck", "value": 40},
+            {"kind": "fit_measurement", "name": "sleeve", "value": 60},
+        ],
+        [
+            {"kind": "avoided_color", "operation": "add", "value": "black", "scope": "near_face"},
+            {"kind": "favorite_color", "operation": "add", "value": "blue"},
+        ],
+        [
+            {"kind": "location", "location_name": "Boston"},
+            {"kind": "location", "location_lat": 42, "location_lon": -71},
+        ],
+    ],
+)
+async def test_preference_cards_for_different_values_both_apply(
+    api, db_session, session_maker, test_user, monkeypatch, changes
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    event_ids = []
+    for change in changes:
+        assert (await tools["offer_preference_change"].run({"change": change}))["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[-1]["card"]}
+        await db_session.commit()
+        event_ids.append(event_id)
+    for event_id in event_ids:
+        result = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+        assert result.status_code == 200, result.text
+    if changes[0]["kind"] == "location":
+        saved = (await api.get("/api/v1/users/me")).json()
+        assert saved["location_name"] == "Boston"
+        assert saved["location_lat"] == 42 and saved["location_lon"] == -71
+    elif changes[0]["kind"] == "fit_measurement":
+        saved = (await api.get("/api/v1/users/me/preferences/fit-profile")).json()
+        assert saved["neck"] == 40 and saved["sleeve"] == 60
+    else:
+        saved = (await api.get("/api/v1/users/me/preferences")).json()
+        if changes[0]["kind"] == "temperature_sensitivity":
+            assert saved["temperature_sensitivity"] == saved["variety_level"] == "high"
+        elif changes[0]["kind"] == "wash_interval":
+            assert saved["wash_intervals"]["jeans"] == 8
+            assert saved["wash_intervals"]["shirt"] == 3
+        elif changes[0]["kind"] == "standing_rule":
+            assert "Wear layers" in saved["standing_rules"]
+            assert "Avoid wool" in saved["standing_rules"]
+        else:
+            assert saved["color_avoid_scopes"]["black"] == "near_face"
+            assert "blue" in saved["color_favorites"]
+
+
+async def test_preference_card_refuses_a_changed_value(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    assert (
+        await tools["offer_preference_change"].run(
+            {"change": {"kind": "temperature_sensitivity", "value": "high"}}
+        )
+    )["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (
+        await api.patch("/api/v1/users/me/preferences", json={"temperature_sensitivity": "low"})
+    ).status_code == 200
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert (await api.get("/api/v1/users/me/preferences")).json()[
+        "temperature_sensitivity"
+    ] == "low"
+
+
 @pytest.mark.parametrize("action", ["rate", "note", "not_today", "never", "remove_plan"])
 async def test_outfit_action_card_applies_once_and_is_private(
     api, db_session, session_maker, test_user, closet, monkeypatch, action

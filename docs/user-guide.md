@@ -652,6 +652,8 @@ Ask chat to log an outfit you wore or pieces you washed. Check the pieces and da
 
 You can also ask chat to rate an outfit, save a note, set a suggestion aside, mark it Never, or remove a day's plan. Check the card and select **Confirm**. For a note or rating, the card shows the previous value if there is one. Select **Undo** on a set-aside card to bring the suggestion back. A Never card links to the outfit page, where rating it 4 or 5 stars allows suggestions again.
 
+Ask chat to change a preference, such as a washing interval or a color to avoid. Check the before and after values on the card, then select **Confirm** to save. If the value has changed since the card appeared, ask chat for a new card. Change account access, chat connections, notifications and outfit counting in Settings.
+
 If a card says the outfit or plan has changed, ask chat again for a new card.
 
 Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.
