@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "穿搭图",
+      "cost": "绘制图片需要付费。",
+      "draw": "绘制图片",
+      "running": "正在绘制穿搭…",
+      "no_photo": "请添加一张自己的正面照片。",
+      "pieces_changed": "单品已变更，请重新请求。",
+      "already_drawing": "这套穿搭已在绘制中。",
+      "too_many": "请等一分钟后再试。",
+      "outfit_deleted": "穿搭已删除。",
+      "refused": "图片绘制请求被拒绝。",
+      "failed": "绘制失败，请重新请求。",
+      "interrupted": "绘制已中断，请重新请求。",
+      "deleted": "图片已删除。",
+      "redrawn": "图片已重新绘制。",
+      "tryExpiry": "如果不保存穿搭，这张图片将在 {days} 天后删除。",
+      "open": "打开穿搭",
+      "maybePaid": "可能已产生费用。",
+      "free": "未产生费用。"
+    },
     "tripDays": "计划天数：{count} 天",
     "tripOutfits": "将删除未使用的搭配：{count} 套",
     "tripDeleted": "旅行已删除。",

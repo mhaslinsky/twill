@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.models.ai_call import AICall
 from app.models.chat import ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
-from app.services import ai_telemetry_service
+from app.services import ai_telemetry_service, own_key_connection
 from app.services.chat_photos import prepare_photo
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
@@ -403,7 +403,7 @@ async def test_own_key_final_call_at_request_limits(
     assert all(event.payload.get("call_id") != "after-final" for event in events)
     assert len(records) == len(requests)
     assert len(requests) == 8 if not argument_size else 1 < len(requests) < 8
-    assert sum(sizes) <= 400 * 1024
+    assert sum(sizes) <= own_key_connection.TURN_BYTES
     assert [request["tool_choice"] for request in requests] == ["auto"] * (len(requests) - 1) + [
         "none"
     ]

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
@@ -6,6 +6,7 @@ import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-prefe
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
+import { ChatPictureCard } from '@/components/chat-picture-card';
 import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
 import { ChatTripDeleteCard, type TripDeleteCard } from '@/components/chat-trip-delete-card';
 import { api, ApiError } from '@/lib/api';
@@ -49,6 +50,38 @@ it('clears an error once the inspiration card has a result', async () => {
   fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it.each(['cached', 'previously drawn', 'finishes while open'])('opens a picture that is %s and refreshes only after visible drawing', async (state) => {
+  const picture = '/photos/picture.jpg';
+  const ready = { kind: 'picture', status: 'ready', image_url: picture, outfit_id: 'outfit', may_have_paid: state !== 'cached' };
+  const drawing = state === 'finishes while open';
+  vi.mocked(api.get).mockResolvedValue((drawing ? { kind: 'picture', status: 'running', may_have_paid: true } : ready) as never);
+  const client = new QueryClient();
+  const readOutfit = vi.fn().mockResolvedValue({ id: 'outfit' });
+  function OutfitScreen() {
+    useQuery({ queryKey: queryKeys.outfitPreview('outfit'), queryFn: readOutfit });
+    return null;
+  }
+  const close = vi.fn();
+  renderComponent(<QueryClientProvider client={client}>
+    <OutfitScreen />
+    <ChatPictureCard id={9} card={{ version: 1, kind: 'picture', piece_ids: [], ...(state === 'cached' && { cached_revision: 'current' }) }} onClose={close} />
+  </QueryClientProvider>);
+  if (drawing) {
+    await screen.findByRole('status');
+    vi.mocked(api.get).mockResolvedValue(ready as never);
+    act(() => client.setQueryData(queryKeys.chatCardResult.card(9), ready));
+  }
+  expect(await screen.findByRole('img')).toHaveAttribute('src', picture);
+  if (drawing) await waitFor(() => expect(readOutfit).toHaveBeenCalledTimes(2));
+  else expect(readOutfit).toHaveBeenCalledTimes(1);
+  const link = screen.getByRole('link');
+  expect(link).toHaveAttribute('href', '/dashboard/outfits/outfit');
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(close).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 
 it.each(['wishlist', 'trip'] as const)('shows a saved %s result after its confirmation response is lost', async (kind) => {
