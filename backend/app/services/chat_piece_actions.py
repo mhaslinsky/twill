@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from copy import deepcopy
+from hashlib import sha256
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID
@@ -21,7 +22,7 @@ from app.models.user import User
 from app.schemas.item import ItemTags, ItemUpdate
 from app.schemas.item_rule import ItemRuleCreate, RuleKind
 from app.services.item_rule_service import ItemRuleService
-from app.services.item_service import ItemService, _keep_colours_in_step
+from app.services.item_service import ItemService
 from app.services.item_type_regroup import combined_and_split, regroup_after_type_change
 from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked
 from app.services.preference_service import PreferenceService
@@ -34,6 +35,7 @@ class PieceChange(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+CARD_PREVIEW_LENGTH = 300
 EDIT_FIELDS = (
     "name",
     "type",
@@ -123,9 +125,8 @@ class AddPieceRule(PieceChange):
 
     @model_validator(mode="after")
     def validate_target(self):
-        ItemRuleCreate(
-            kind=self.rule_kind, target_item_id=self.target_piece_id, target_type=self.target_type
-        )
+        if (self.target_piece_id is None) == (self.target_type is None):
+            raise ValueError("Choose one piece or one type")
         return self
 
 
@@ -145,6 +146,13 @@ class PieceActionOffer(PieceChange):
     action: PieceAction
 
 
+def subtype_fits(piece_type, subtype):
+    key = "-".join((subtype or "").strip().lower().split())
+    if not key or key in SUBTYPES.get(piece_type, ()):
+        return True
+    return key not in TYPES and not any(key in choices for choices in SUBTYPES.values())
+
+
 def prepare_type_edit(item, changes):
     if "type" not in changes.model_fields_set or "subtype" in changes.model_fields_set:
         return
@@ -155,12 +163,8 @@ def prepare_type_edit(item, changes):
         unrecognized = item.ai_raw_response.get("unrecognized_type")
         if isinstance(unrecognized, str):
             candidate = unrecognized
-    key = "-".join(candidate.strip().lower().split())
-    if key and key not in SUBTYPES.get(changes.type, ()):
-        if key in TYPES or any(
-            key in choices for kind, choices in SUBTYPES.items() if kind != changes.type
-        ):
-            candidate = ""
+    if not subtype_fits(changes.type, candidate):
+        candidate = ""
     subtype = candidate.strip() or None
     if (subtype or "") != (item.subtype or ""):
         changes.subtype = subtype
@@ -186,25 +190,105 @@ def edit_fields_available(item, action):
     return True
 
 
+def prepare_color_edit(item, changes):
+    tags = changes.tags
+    fields = changes.model_fields_set
+    tag_fields = tags.model_fields_set if tags is not None else set()
+    if "primary_color" not in fields and "primary_color" not in tag_fields:
+        return
+    primary = changes.primary_color if "primary_color" in fields else tags.primary_color
+    if "colors" in fields:
+        colors = changes.colors
+    elif "colors" in tag_fields:
+        colors = tags.colors
+    else:
+        old_primary = item.primary_color or (item.tags or {}).get("primary_color")
+        old_primary = old_primary or next(iter((item.tags or {}).get("colors") or []), None)
+        colors = [color for color in (item.colors or []) if color != old_primary]
+    if primary is None:
+        primary = next(iter(colors or []), None)
+        if "primary_color" in fields:
+            changes.primary_color = primary
+        else:
+            tags.primary_color = primary
+    if primary is not None and ("colors" in fields or "colors" in tag_fields):
+        ordered = list(dict.fromkeys([primary, *(colors or [])]))
+        if "colors" in fields:
+            changes.colors = ordered
+        else:
+            tags.colors = ordered
+
+
 def edit_values(item, changes):
     values = changes.model_dump(exclude_unset=True, mode="json")
     current = {name: getattr(item, name) for name in values if name != "tags"}
     if "tags" in values and values["tags"] is not None:
         current["tags"] = {name: (item.tags or {}).get(name) for name in values["tags"]}
+    if "quantity" in values:
+        current["clean_count"] = item.clean_count
+    if {"primary_color", "colors"} & (set(values) | set(values.get("tags") or {})):
+        current["color_source"] = {
+            "primary_color": item.primary_color,
+            "colors": item.colors,
+            "tag_primary_color": (item.tags or {}).get("primary_color"),
+            "tag_colors": (item.tags or {}).get("colors"),
+        }
+        primary = item.primary_color or (item.tags or {}).get("primary_color")
+        primary = primary or next(iter((item.tags or {}).get("colors") or []), None)
+        current["primary_color"] = primary
+        current["colors"] = list(dict.fromkeys(filter(None, [primary, *(item.colors or [])])))
+        if "tags" in current:
+            for field in ("primary_color", "colors"):
+                if field in current["tags"]:
+                    current["tags"][field] = current[field]
     for name in edit_effects(item, changes):
-        current[name] = getattr(item, name)
+        if name not in current:
+            current[name] = getattr(item, name)
     return current
 
 
 def edit_effects(item, changes):
     values = changes.model_dump(exclude_unset=True)
     incoming = values.pop("tags", None) or {}
-    explicit_colors = "colors" in values or "colors" in incoming
-    current = {name: getattr(item, name) for name in ("type", "subtype", "primary_color", "colors")}
-    _keep_colours_in_step(values, incoming, current, dict(item.tags or {}))
     effects = {}
-    if not explicit_colors and "colors" in values and values["colors"] != item.colors:
-        effects["colors"] = values["colors"]
+    color_fields = {"colors", "primary_color"} & (set(values) | set(incoming))
+    if color_fields:
+        old_primary = item.primary_color or (item.tags or {}).get("primary_color")
+        old_primary = old_primary or next(iter((item.tags or {}).get("colors") or []), None)
+        old_colors = list(dict.fromkeys(filter(None, [old_primary, *(item.colors or [])])))
+        supplied_colors = values.get("colors", incoming.get("colors"))
+        if "colors" in color_fields:
+            next_colors = supplied_colors or []
+            next_primary = values.get(
+                "primary_color",
+                incoming.get("primary_color", next_colors[0] if next_colors else None),
+            )
+        else:
+            next_primary = values.get("primary_color", incoming.get("primary_color"))
+            next_colors = list(
+                dict.fromkeys(
+                    filter(
+                        None,
+                        [
+                            next_primary,
+                            *(
+                                color
+                                for color in old_colors
+                                if color not in (old_primary, next_primary)
+                            ),
+                        ],
+                    )
+                )
+            )
+        if "primary_color" not in color_fields and next_primary != old_primary:
+            effects["primary_color"] = next_primary
+        if "colors" not in color_fields and next_colors != old_colors:
+            effects["colors"] = next_colors
+    if "quantity" in values:
+        quantity = values["quantity"]
+        next_clean = max(0, min(quantity, item.clean_count + max(0, quantity - item.quantity)))
+        if next_clean != item.clean_count:
+            effects["clean_count"] = next_clean
     if (
         "type" in values
         and (values["type"] or "").strip().lower() != "glasses"
@@ -213,6 +297,23 @@ def edit_effects(item, changes):
     ):
         effects["always_in_preview"] = False
     return effects
+
+
+def bounded_values(values):
+    hashes = {}
+
+    def bounded(value, path):
+        if isinstance(value, str) and len(value) > CARD_PREVIEW_LENGTH:
+            hashes[path] = sha256(value.encode("utf-8")).hexdigest()
+            return value[:CARD_PREVIEW_LENGTH] + "..."
+        if isinstance(value, dict):
+            return {
+                key: bounded(entry, f"{path}.{key}" if path else key)
+                for key, entry in value.items()
+            }
+        return value
+
+    return bounded(values, ""), hashes
 
 
 async def manual_piece_wash(db, user_id, item, action):
@@ -287,7 +388,7 @@ async def apply_piece_card(db, user, offer, card):
 async def _apply_piece_card(db, user, offer, card):
     action = offer.action
     await WearService(db).begin(user)
-    await db.scalar(select(User).where(User.id == user.id).with_for_update())
+    await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
     piece_ids = {action.piece_id}
     if action.kind == "add_rule" and action.target_piece_id is not None:
         piece_ids.add(action.target_piece_id)
@@ -305,11 +406,42 @@ async def _apply_piece_card(db, user, offer, card):
     item = next((piece for piece in locked if piece.id == action.piece_id), None)
     if item is None:
         raise HTTPException(404, "Item not found")
+    if (action.kind == "archive" and item.is_archived) or (
+        action.kind == "restore" and not item.is_archived
+    ):
+        raise HTTPException(409, "This has changed. Ask again.")
+    if (
+        action.kind == "edit"
+        and "type" in action.changes.model_fields_set
+        and action.changes.type not in TYPES
+    ) or (
+        action.kind == "add_rule"
+        and action.target_type is not None
+        and action.target_type not in TYPES
+    ):
+        raise HTTPException(409, "This has changed. Ask again.")
     if not edit_fields_available(item, action):
         raise HTTPException(409, "This has changed. Ask again.")
+    if action.kind == "edit":
+        fields = action.changes.model_fields_set
+        if "subtype" in fields and "type" not in fields:
+            if card.get("subtype_type") != item.type and not subtype_fits(
+                item.type, action.changes.subtype
+            ):
+                raise HTTPException(409, "This has changed. Ask again.")
+        elif "type" in fields and "subtype" not in fields:
+            proposed = action.changes.model_copy(deep=True)
+            prepare_type_edit(item, proposed)
+            if "subtype" in proposed.model_fields_set:
+                raise HTTPException(409, "This has changed. Ask again.")
     if await manual_piece_wash(db, user.id, item, action):
         raise HTTPException(409, "This has changed. Ask again.")
-    if await action_values(db, user.id, item, action) != card["old_values"]:
+    current_values = await action_values(db, user.id, item, action)
+    if "old_hashes" in card:
+        current_values, current_hashes = bounded_values(current_values)
+        if current_hashes != card["old_hashes"]:
+            raise HTTPException(409, "This has changed. Ask again.")
+    if current_values != card["old_values"]:
         raise HTTPException(409, "This has changed. Ask again.")
     result = {"kind": "piece_action", "action": action.kind}
     if action.kind in ("edit", "favorite"):
@@ -318,6 +450,11 @@ async def _apply_piece_card(db, user, offer, card):
             if action.kind == "edit"
             else {"favorite": action.value}
         )
+        if action.kind == "edit":
+            effects = edit_effects(item, action.changes)
+            for field in ("primary_color", "colors"):
+                if field in effects:
+                    values[field] = effects[field]
         data = ItemUpdate.model_validate(values)
         old_type = item.type
         item = await _apply_edit(db, item, data, data.model_dump(exclude_unset=True))

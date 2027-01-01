@@ -27,9 +27,11 @@ from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_piece_actions import (
     PieceActionOffer,
     action_values,
+    bounded_values,
     edit_effects,
     edit_fields_available,
     manual_piece_wash,
+    prepare_color_edit,
     prepare_type_edit,
 )
 from app.services.chat_preferences import (
@@ -64,7 +66,7 @@ from app.services.wear_list_service import WearListService
 from app.services.wear_service import AlreadyThis, WearService
 from app.services.weather_service import GeocodingServiceError, WeatherService
 from app.utils.clothing import deduplicate_by_body_slot, repair_top_layers, worn_parts
-from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, is_suggestion_type
+from app.utils.garment_vocabulary import ITEM_ROLE, SEASONS, TYPES, is_suggestion_type
 from app.utils.item_search import GROUPS
 from app.utils.piece_rules import NEVER, WITH, PieceRule
 from app.utils.tag_validation import normalize_tag_edits
@@ -117,6 +119,9 @@ OfferReason = Literal[
     "invalid_tag_value",
     "never_washed",
     "field_unavailable",
+    "already_archived",
+    "not_archived",
+    "invalid_piece_type",
 ]
 
 
@@ -1707,6 +1712,21 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             args = PieceActionOffer.model_validate(arguments)
         except ValidationError:
             return failure("invalid_arguments")
+        action = args.action
+        if (
+            action.kind == "edit"
+            and "type" in action.changes.model_fields_set
+            and action.changes.type not in TYPES
+        ) or (
+            action.kind == "add_rule"
+            and action.target_type is not None
+            and action.target_type not in TYPES
+        ):
+            return {
+                **offer_refusal(OfferRefused("invalid_piece_type", [action.piece_id])),
+                "instruction": "Choose a piece type from the available types.",
+                "valid_types": TYPES,
+            }
         if str(args.action.piece_id) not in seen_pieces:
             return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
         if (
@@ -1741,6 +1761,10 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 item = await ItemService(db).get_by_id(args.action.piece_id, user_id)
                 if item is None:
                     return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+                if args.action.kind == "archive" and item.is_archived:
+                    return offer_refusal(OfferRefused("already_archived", [item.id]))
+                if args.action.kind == "restore" and not item.is_archived:
+                    return offer_refusal(OfferRefused("not_archived", [item.id]))
                 if not edit_fields_available(item, args.action):
                     return {
                         **offer_refusal(OfferRefused("field_unavailable", [item.id])),
@@ -1766,6 +1790,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     except ValueError:
                         return offer_refusal(OfferRefused("invalid_tag_value", [item.id]))
                     args.action.changes.tags = type(tags).model_validate(normalized)
+                if args.action.kind == "edit":
+                    prepare_color_edit(item, args.action.changes)
                 if args.action.kind == "add_rule":
                     target_id = args.action.target_piece_id
                     if target_id == item.id:
@@ -1796,12 +1822,15 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                             "instruction": refusal.detail["message"],
                         }
                 old_values = await action_values(db, user_id, item, args.action)
+                old_values, old_hashes = bounded_values(old_values)
                 effects = (
                     edit_effects(item, args.action.changes) if args.action.kind == "edit" else {}
                 )
                 fields.update(effects)
                 if "primary_color" in fields:
                     fields.add("colors")
+                if "colors" in fields:
+                    fields.add("primary_color")
                 rule_pair = None
                 if args.action.kind == "add_rule":
                     rule_pair = (
@@ -1830,6 +1859,13 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 if fields & previous_fields:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 piece_name = item.name or item.type
+                subtype_type = (
+                    item.type
+                    if args.action.kind == "edit"
+                    and "subtype" in args.action.changes.model_fields_set
+                    and "type" not in args.action.changes.model_fields_set
+                    else None
+                )
         except TimeoutError:
             return failure("timed_out")
         except Exception:
@@ -1843,6 +1879,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                     "kind": "piece_action",
                     **args.model_dump(mode="json", exclude_unset=True),
                     "old_values": old_values,
+                    "old_hashes": old_hashes,
+                    **({"subtype_type": subtype_type} if subtype_type is not None else {}),
                     "effects": effects,
                     "piece_name": piece_name,
                 },

@@ -320,6 +320,10 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_piece_action", "still_clean_before_quantity", "combine_actions"),
         ("offer_piece_action", "name_before_in_the_wash", None),
         ("offer_piece_action", "still_clean_before_name", None),
+        ("offer_piece_action", "archive_archived", "already_archived"),
+        ("offer_piece_action", "restore_active", "not_archived"),
+        ("offer_piece_action", "invalid_piece_type", "invalid_piece_type"),
+        ("offer_piece_action", "invalid_rule_type", "invalid_piece_type"),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -329,7 +333,7 @@ async def test_chat_refuses_ineligible_log_offers(
     if case == "foreign":
         other = await another_user(db_session)
         shirt = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
-    if case == "archived":
+    if case in ("archived", "archive_archived"):
         shirt.is_archived = True
     if case in ("dirty", "limit"):
         shirt.needs_wash = True
@@ -348,6 +352,21 @@ async def test_chat_refuses_ineligible_log_offers(
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
     if tool == "offer_piece_action":
         arguments = {"action": {"kind": "archive", "piece_id": piece_ids[0]}}
+        if case == "restore_active":
+            arguments["action"]["kind"] = "restore"
+        elif case == "invalid_piece_type":
+            arguments = {
+                "action": {"kind": "edit", "piece_id": piece_ids[0], "changes": {"type": "jumper"}}
+            }
+        elif case == "invalid_rule_type":
+            arguments = {
+                "action": {
+                    "kind": "add_rule",
+                    "piece_id": piece_ids[0],
+                    "rule_kind": "never",
+                    "target_type": "jumper",
+                }
+            }
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -378,6 +397,8 @@ async def test_chat_refuses_ineligible_log_offers(
             lookup("earlier", "offer_piece_action", **piece_action(first)),
         )
         arguments = piece_action(second)
+    elif case in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type"):
+        earlier = (lookup("find", "search_closet", archived=case == "archive_archived"),)
     results, _ = await run_script(
         session_maker, test_user, (*earlier, lookup("offer", tool, **arguments))
     )
@@ -393,6 +414,8 @@ async def test_chat_refuses_ineligible_log_offers(
             set()
             if tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
             and "_before_" not in case
+            and case
+            not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")
             else set(piece_ids)
         )
 
