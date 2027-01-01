@@ -139,6 +139,17 @@ describe('a refused delete in the item dialog', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
   }
 
+  it('shows how many affected outfits are not listed', async () => {
+    vi.mocked(api.get).mockImplementation((path) => path.endsWith('/delete-preview')
+      ? Promise.resolve({ token: 'snapshot', outfits: [], more_outfits: 20, photo_count: 1, history_count: 0 })
+      : emptyApiGet(path))
+    render(wrap(dialog(stored[0])))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete item' }))
+    const confirm = await screen.findByRole('alertdialog')
+    await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled())
+    expect(within(confirm).getByText(/^20 /)).toBeInTheDocument()
+  })
+
   it('can delete when the preview fails', async () => {
     vi.mocked(api.get).mockImplementation((path) => path.endsWith('/delete-preview')
       ? Promise.reject(new Error('Preview unavailable')) : emptyApiGet(path))
