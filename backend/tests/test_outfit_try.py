@@ -799,11 +799,18 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
     test_user,
     pieces,
     provider,  # noqa: F811
+    session_maker,
+    monkeypatch,
 ):
+    from app.database import get_db
+    from app.main import app
+
     await upload(client, auth_headers)
+    pieces = await add_jacket(db_session, test_user, pieces)
     original = (await save(client, auth_headers, look(pieces)))["id"]
     await draw(client, auth_headers, original, look(pieces))
-    target = look(pieces, shoes="boots")
+    initial_calls = provider.await_count
+    target = look(pieces, "jacket", shoes="boots")
     tried = (await try_on(client, auth_headers, target))["outfit"]["id"]
     entered, release = asyncio.Event(), asyncio.Event()
     drawn = provider.return_value
@@ -815,20 +822,30 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
 
     provider.side_effect = blocked
     request_id = uuid4()
-    task = asyncio.create_task(
-        client.post(
-            f"/api/v1/outfits/{tried}/preview",
-            headers=auth_headers,
-            json={"request_id": str(request_id)},
+
+    async def own_session():
+        async with session_maker() as session:
+            yield session
+
+    with monkeypatch.context() as isolated:
+        isolated.setitem(app.dependency_overrides, get_db, own_session)
+        task = asyncio.create_task(
+            client.post(
+                f"/api/v1/outfits/{tried}/preview",
+                headers=auth_headers,
+                json={"request_id": str(request_id)},
+            )
         )
-    )
-    await entered.wait()
-    response = await client.patch(
-        f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
-    )
-    release.set()
-    drawn = await task
+        try:
+            await entered.wait()
+            response = await client.patch(
+                f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
+            )
+        finally:
+            release.set()
+            drawn = await task
     assert drawn.status_code == 200, drawn.text
+    assert provider.await_count - initial_calls == 2
     picture = drawn.json()
 
     assert response.status_code == 200, response.text
