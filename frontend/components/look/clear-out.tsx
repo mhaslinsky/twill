@@ -15,7 +15,7 @@ import { SettingsScreen } from '@/components/settings/settings-screen';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { garmentImageUrl } from '@/lib/garment-image';
-import { clearOutNotice, useAnswerClearOut, useClearOut, useUndoClearOut, type ClearOutAnswer, type ClearOutDeck, type ClearOutReason } from '@/lib/hooks/use-clear-out';
+import { CLEAR_OUT_OUTCOMES, clearOutNotice, useAnswerClearOut, useClearOut, useUndoClearOut, type ClearOutAnswer, type ClearOutDeck, type ClearOutReason, type SavedClearOutAnswer } from '@/lib/hooks/use-clear-out';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
 import { MORE } from '@/lib/places';
 import type { Item } from '@/lib/types';
@@ -24,7 +24,7 @@ import { cn, formatDate } from '@/lib/utils';
 /** The card itself, the reasons for No, or what to do after the last two of them. */
 type Step = 'card' | 'why' | ClearOutReason;
 
-const REASON_WORDS = { doesnt_fit: 'doesntFit', not_my_style: 'notMyStyle' } as const;
+export const REASON_WORDS = { doesnt_fit: 'doesntFit', not_my_style: 'notMyStyle' } as const;
 const DATE: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
 
 function Picture({ item }: { item: Item }) {
@@ -51,7 +51,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
   const router = useRouter();
   const save = useAnswerClearOut();
   const undo = useUndoClearOut();
-  const [answered, setAnswered] = useState<string[]>([]);
+  const [answered, setAnswered] = useState<SavedClearOutAnswer[]>([]);
   const [gone, setGone] = useState<string[]>([]);
   const [step, setStep] = useState<Step>('card');
   const [notice, setNotice] = useState('');
@@ -63,7 +63,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
   const nameId = useId();
   const questionId = useId();
 
-  const [current, next] = deck.pieces.filter(({ item }) => !answered.includes(item.id) && !gone.includes(item.id));
+  const [current, next] = deck.pieces.filter(({ item }) => !answered.some((answer) => answer.item_id === item.id) && !gone.includes(item.id));
   const busy = !!sending;
   const away = sending?.side;
   const shown = away && next ? next : current;
@@ -107,9 +107,9 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
     begin(side);
     // These callbacks do not run after leaving the page, so a late save opens nothing.
     save.mutate({ id: item.id, answer: choice }, {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         if (choice.outcome === 'wear_more') return router.push(`/dashboard/suggest?item=${item.id}`);
-        setAnswered((ids) => [...ids, item.id]);
+        setAnswered((answers) => [...answers, saved]);
         setStep('card');
         settle(t(clearOutNotice(choice.outcome)));
       },
@@ -127,13 +127,17 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
     begin();
     undo.mutate(last, {
       onSuccess: () => {
-        setAnswered((ids) => ids.filter((id) => id !== last));
+        setAnswered((answers) => answers.filter((answer) => answer !== last));
         settle(day('undone'));
       },
       onError: (error) => {
-        if (!(error instanceof ApiError && error.status === 404)) return settle(day('failed'));
-        setAnswered((ids) => ids.filter((id) => id !== last));
-        leave(last);
+        if (!(error instanceof ApiError && [404, 409].includes(error.status))) return settle(day('failed'));
+        setAnswered((answers) => answers.filter((answer) => answer !== last));
+        if (error.status === 409) {
+          setGone((ids) => [...ids, last.item_id]);
+          return settle('');
+        }
+        leave(last.item_id);
       },
     });
   };
@@ -153,7 +157,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
     { label: t('doesntFit'), choose: () => go('doesnt_fit') },
     { label: t('notMyStyle'), choose: () => go('not_my_style') },
   ] : step === 'card' ? [] : (['sell', 'donate', 'keep'] as const).map((outcome) => ({
-    label: t(outcome), choose: () => answer({ outcome, reason: step }),
+    label: t(CLEAR_OUT_OUTCOMES[outcome]), choose: () => answer({ outcome, reason: step }),
   }));
 
   const since = shown && [shown.added_on, deck.log_since ?? ''].sort()[1];
@@ -221,7 +225,7 @@ function Deck({ deck }: { deck: ClearOutDeck }) {
                 ? { label: common('back'), of: `${current?.item.id}:${step}`, onClick: () => go(step === 'why' ? 'card' : 'why'), disabled: busy }
                 : current && { label: t('no'), of: current.item.id, onClick: () => flick('no', current.item.id), disabled: busy, main: lean === 'no' }}
               middle={step === 'card' && last ? {
-                label: <><Undo2 aria-hidden="true" className="h-4 w-4" />{day('undo')}</>, of: last, onClick: takeBack, disabled: busy, accent: true,
+                label: <><Undo2 aria-hidden="true" className="h-4 w-4" />{day('undo')}</>, of: last.item_id, onClick: takeBack, disabled: busy, accent: true,
               } : undefined}
               second={onCard ? { label: t('keep'), of: current.item.id, onClick: () => flick('yes', current.item.id), disabled: busy, main: lean !== 'no' } : undefined}
             />

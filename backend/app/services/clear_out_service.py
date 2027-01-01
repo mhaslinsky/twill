@@ -161,8 +161,12 @@ class ClearOutService:
         await self.db.flush()
         return review
 
-    async def undo(self, user: User, item_id: UUID) -> None:
+    async def undo(
+        self, user: User, item_id: UUID, *, expected_answered_at: datetime | None = None
+    ) -> None:
         item, answered_at = await self._locked(user, item_id)
+        if expected_answered_at is not None and answered_at != expected_answered_at:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This has changed. Ask again.")
         if item.is_archived and answerable(item, answered_at):
             await ItemService(self.db).restore(item)
         await self._forget(item_id)

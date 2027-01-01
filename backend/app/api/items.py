@@ -1683,6 +1683,7 @@ async def restore_item(
             detail="Item not found",
         )
 
+    await db.refresh(item, with_for_update=True)
     item = await item_service.restore(item)
     return ItemResponse.model_validate(item)
 

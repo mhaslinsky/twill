@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -64,10 +65,12 @@ async def apply_clear_out_card(db, user, offer, card):
 
 
 async def undo_clear_out_card(db, user, offer, result):
-    service, current = await lock_answer(db, user, offer.item_id)
-    if current is None or current.answered_at.isoformat() != result.get("answered_at"):
-        raise HTTPException(409, "This has changed. Ask again.")
-    await service.undo(user, offer.item_id)
+    service, _current = await lock_answer(db, user, offer.item_id)
+    try:
+        answered_at = datetime.fromisoformat(result["answered_at"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(409, "This has changed. Ask again.") from None
+    await service.undo(user, offer.item_id, expected_answered_at=answered_at)
     return {**result, "undone": True}
 
 

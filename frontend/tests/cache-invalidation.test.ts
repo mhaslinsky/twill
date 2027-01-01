@@ -237,7 +237,7 @@ const screenChanges = {
   },
   undo: () => {
     const mutation = useUndoClearOut()
-    return () => mutation.mutateAsync('i1')
+    return () => mutation.mutateAsync({ item_id: 'i1', answered_at: '2026-03-04T12:00:00Z' })
   },
   restore: () => {
     const mutation = useRestoreItem()

@@ -1,15 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { invalidateArchiveViews } from '@/lib/hooks/use-items';
 import { applySessionToken, useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import type { Item } from '@/lib/types';
 
 export type ClearOutReason = 'doesnt_fit' | 'not_my_style';
+export const CLEAR_OUT_OUTCOMES = { keep: 'keep', not_logged: 'iWearIt', saving: 'saving', wear_more: 'wearMore', sell: 'sell', donate: 'donate' } as const;
 export interface ClearOutAnswer {
-  outcome: 'keep' | 'not_logged' | 'saving' | 'wear_more' | 'sell' | 'donate';
+  outcome: keyof typeof CLEAR_OUT_OUTCOMES;
   reason?: ClearOutReason;
+}
+export interface SavedClearOutAnswer {
+  item_id: string;
+  answered_at: string;
 }
 export function clearOutNotice(outcome: ClearOutAnswer['outcome']) {
   return outcome === 'sell' || outcome === 'donate' ? 'archived' : 'saved';
@@ -49,7 +54,7 @@ export function useAnswerClearOut() {
     meta: { toastsOwnErrors: true },
     mutationFn: ({ id, answer }: { id: string; answer: ClearOutAnswer }) => {
       applySessionToken(session);
-      return api.put(`/clear-out/${id}`, answer);
+      return api.put<SavedClearOutAnswer>(`/clear-out/${id}`, answer);
     },
     onSettled: (_data, _error, { id }) => {
       invalidateArchiveViews(queryClient, [id]);
@@ -64,12 +69,13 @@ export function useUndoClearOut() {
   return useMutation({
     networkMode: 'always',
     meta: { toastsOwnErrors: true },
-    mutationFn: (id: string) => {
+    mutationFn: ({ item_id, answered_at }: SavedClearOutAnswer) => {
       applySessionToken(session);
-      return api.delete(`/clear-out/${id}`);
+      return api.delete(`/clear-out/${item_id}`, { params: { answered_at } });
     },
-    onSettled: (_data, _error, id) => {
-      invalidateArchiveViews(queryClient, [id]);
+    onSettled: (_data, error, { item_id }) => {
+      if (error instanceof ApiError && error.status === 409) queryClient.invalidateQueries({ queryKey: queryKeys.clearOut });
+      invalidateArchiveViews(queryClient, [item_id]);
       queryClient.invalidateQueries({ queryKey: queryKeys.chatCardResult.all });
     },
   });

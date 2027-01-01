@@ -379,6 +379,39 @@ async def test_clear_out_card_preserves_a_newer_screen_answer(
     assert (await db_session.get(ItemReview, item_id)).outcome == "sell"
 
 
+async def test_screen_undo_preserves_a_newer_chat_answer(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item_id = closet["shirt"].id
+    screen_answer = await api.put(f"/api/v1/clear-out/{item_id}", json={"outcome": "keep"})
+    assert screen_answer.status_code == 200
+    answered_at = screen_answer.json()["answered_at"]
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    assert (await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": "sell"}))[
+        "data"
+    ]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 200
+    stale = await api.delete(f"/api/v1/clear-out/{item_id}", params={"answered_at": answered_at})
+    assert stale.status_code == 409
+    db_session.expire_all()
+    assert (await db_session.get(ItemReview, item_id)).outcome == "sell"
+    assert (await db_session.get(ClothingItem, item_id)).is_archived
+    assert (await api.delete(f"/api/v1/clear-out/{item_id}")).status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(ItemReview, item_id) is None
+    assert not (await db_session.get(ClothingItem, item_id)).is_archived
+
+
 @pytest.mark.parametrize("earlier_outcome", ["keep", "sell"])
 async def test_clear_out_offer_shows_previous_answer_privately(
     api, db_session, session_maker, test_user, closet, monkeypatch, earlier_outcome

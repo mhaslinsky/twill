@@ -4,28 +4,24 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
+import { REASON_WORDS } from '@/components/look/clear-out';
 import { useChatCardResult } from '@/components/use-chat-card-result';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { useEachById } from '@/lib/hooks/use-trips';
 import { queryKeys } from '@/lib/hooks/query-keys';
-import { clearOutNotice } from '@/lib/hooks/use-clear-out';
+import { CLEAR_OUT_OUTCOMES, clearOutNotice, type ClearOutAnswer, type ClearOutReason } from '@/lib/hooks/use-clear-out';
 import type { Item } from '@/lib/types';
 
-type Outcome = 'keep' | 'not_logged' | 'saving' | 'wear_more' | 'sell' | 'donate';
-type Reason = 'doesnt_fit' | 'not_my_style';
-type Answer = { outcome: Outcome; reason: Reason | null };
+type Answer = { outcome: ClearOutAnswer['outcome']; reason: ClearOutReason | null };
 export type ClearOutCard = Answer & { version: 1; kind: 'clear_out'; item_id: string; old_answer: Answer | null };
 type Result = { result: null } | { kind: 'clear_out'; undone?: boolean; changed?: boolean };
-
-const outcomes: Record<Outcome, string> = { keep: 'keep', not_logged: 'iWearIt', saving: 'saving', wear_more: 'wearMore', sell: 'sell', donate: 'donate' };
-const reasons: Record<Reason, string> = { doesnt_fit: 'doesntFit', not_my_style: 'notMyStyle' };
 
 function isAnswer(value: unknown): value is Answer {
   if (!value || typeof value !== 'object') return false;
   const answer = value as Record<string, unknown>;
-  return typeof answer.outcome === 'string' && Object.hasOwn(outcomes, answer.outcome)
-    && (answer.reason == null || typeof answer.reason === 'string' && Object.hasOwn(reasons, answer.reason));
+  return typeof answer.outcome === 'string' && Object.hasOwn(CLEAR_OUT_OUTCOMES, answer.outcome)
+    && (answer.reason == null || typeof answer.reason === 'string' && Object.hasOwn(REASON_WORDS, answer.reason));
 }
 
 export function isClearOutCard(value: unknown): value is ClearOutCard {
@@ -46,7 +42,7 @@ export function ChatClearOutCard({ id, card, onClose }: { id: number; card: Clea
   const [error, setError] = useState('');
   const missing = pieces.settled && !pieces.failed && !pieces.found.has(card.item_id);
   const done = result.data && 'kind' in result.data ? result.data : null;
-  const describe = (answer: Answer) => [words(outcomes[answer.outcome]), answer.reason && words(reasons[answer.reason])].filter(Boolean).join(' · ');
+  const describe = (answer: Answer) => [words(CLEAR_OUT_OUTCOMES[answer.outcome]), answer.reason && words(REASON_WORDS[answer.reason])].filter(Boolean).join(' · ');
   const run = async (action: 'log' | 'undo') => {
     setError('');
     await send(action, (failure) => setError(failure instanceof ApiError && [404, 409].includes(failure.status)

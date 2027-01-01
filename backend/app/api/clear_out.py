@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -27,5 +28,7 @@ async def answer_clear_out(
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def undo_clear_out(item_id: UUID, db: DbSession, current_user: CurrentUser) -> None:
-    await ClearOutService(db).undo(current_user, item_id)
+async def undo_clear_out(
+    item_id: UUID, db: DbSession, current_user: CurrentUser, answered_at: datetime | None = None
+) -> None:
+    await ClearOutService(db).undo(current_user, item_id, expected_answered_at=answered_at)
