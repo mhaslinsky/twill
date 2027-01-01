@@ -133,13 +133,16 @@ it('shows the holder and type when removing a rule owned by another piece', asyn
   expect(screen.getByText(/jeans \(any\)/)).toBeInTheDocument();
 });
 
-it('shows the clean copy count changed by a quantity edit', () => {
+it.each([
+  [2, 2, 1, 1, '2/2', '1/1'],
+  [3, 1, 2, undefined, '1/3', '1/2'],
+])('shows clean copies on a quantity edit', (oldQuantity, oldClean, nextQuantity, nextClean, before, after) => {
   const client = new QueryClient();
   client.setQueryData(queryKeys.item('piece'), { id: 'piece', type: 't-shirt', name: 'Shirt' });
-  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'edit', piece_id: 'piece', changes: { quantity: 1 } }, old_values: { quantity: 2, clean_count: 2 }, effects: { clean_count: 1 }, piece_name: 'Shirt' };
+  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'edit', piece_id: 'piece', changes: { quantity: nextQuantity } }, old_values: { quantity: oldQuantity, clean_count: oldClean }, effects: nextClean === undefined ? {} : { clean_count: nextClean }, piece_name: 'Shirt' };
   renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
-  expect(screen.getByText('2/2')).toBeInTheDocument();
-  expect(screen.getByText('1/1')).toBeInTheDocument();
+  expect(screen.getByText(before as string)).toBeInTheDocument();
+  expect(screen.getByText(after as string)).toBeInTheDocument();
 });
 
 it('joins paged answer pieces once and restores them when reopening the chat', async () => {

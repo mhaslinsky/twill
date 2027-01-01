@@ -901,6 +901,7 @@ async def test_piece_edit_card_changes_only_shown_fields_once(
     assert (await api.post(f"/api/v1/chats/cards/{second_id}/log")).status_code == 200
     saved = (await api.get(f"/api/v1/items/{shirt.id}")).json()
     assert saved["colors"] == ["gray", "white"]
+    assert "colors" not in saved["tags"].get("user_edited_keys", [])
     result = await tools["offer_piece_action"].run(
         {
             "action": {

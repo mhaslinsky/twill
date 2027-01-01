@@ -452,8 +452,9 @@ async def _apply_piece_card(db, user, offer, card):
         )
         if action.kind == "edit":
             effects = edit_effects(item, action.changes)
+            primary = values.get("primary_color", (values.get("tags") or {}).get("primary_color"))
             for field in ("primary_color", "colors"):
-                if field in effects:
+                if field in effects and (field != "colors" or not primary):
                     values[field] = effects[field]
         data = ItemUpdate.model_validate(values)
         old_type = item.type

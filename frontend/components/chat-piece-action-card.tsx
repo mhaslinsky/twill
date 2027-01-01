@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
+import { REFUSALS } from '@/components/item-rules';
 import { useChatCardResult } from '@/components/use-chat-card-result';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
@@ -116,9 +117,9 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
       <p>{chat('preferenceBefore', { value: display(before, field) })}</p>
       <p>{chat('preferenceAfter', { value: display(next, field) })}</p>
     </div>)}
-    {action.kind === 'edit' && typeof card.effects?.clean_count === 'number' && <div>
+    {action.kind === 'edit' && 'quantity' in action.changes && typeof card.old_values.clean_count === 'number' && <div>
       <p>{chat('preferenceBefore', { value: wardrobe('cleanCount', { clean: Number(card.old_values.clean_count), total: Number(card.old_values.quantity) }) })}</p>
-      <p>{chat('preferenceAfter', { value: wardrobe('cleanCount', { clean: card.effects.clean_count, total: Number(action.changes.quantity) }) })}</p>
+      <p>{chat('preferenceAfter', { value: wardrobe('cleanCount', { clean: typeof card.effects?.clean_count === 'number' ? card.effects.clean_count : card.old_values.clean_count, total: Number(action.changes.quantity) }) })}</p>
     </div>}
     {action.kind === 'edit' && 'type' in action.changes && <p>{detail('typeChangeWarning')}</p>}
     {(action.kind === 'add_rule' || action.kind === 'remove_rule') && <p>{detail(`rules.${action.kind === 'add_rule' ? action.rule_kind : old.kind}`)} {targetType && targetName}</p>}
@@ -134,13 +135,9 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
           return;
         }
         const problem = (failure.data as { detail?: { error_code?: string } })?.detail?.error_code;
-        const ruleRefusals: Record<string, string> = {
-          RULE_EXISTS: 'exists', RULE_CONFLICT: 'conflict',
-          RULE_TARGET_NOT_OWNED: 'notOwned', RULE_PIECE_NOT_OWNED: 'notOwned',
-        };
         if (problem === 'REGROUP_BUSY') setError(detail('actions.busy'));
         else if (problem === 'INVALID_TAG_VALUE') setError(detail('tagsEditor.invalidValue'));
-        else if (problem && ruleRefusals[problem]) setError(detail(`rules.refusals.${ruleRefusals[problem]}`));
+        else if (problem && REFUSALS[problem]) setError(detail(`rules.refusals.${REFUSALS[problem]}`));
         else if (failure.status === 409) setError(chat('actionChanged'));
         else if (failure.status === 404) setError(chat('actionUnavailable'));
         else setError(chat('networkError'));
