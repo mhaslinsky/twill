@@ -1012,6 +1012,83 @@ async def test_picture_request_follows_a_combined_outfit(
     assert result.json() == {"status": "ready", "outfit_id": str(preview_setup["outfit"])}
 
 
+@pytest.mark.parametrize("interrupt", ["cancel", "lost_claim"])
+async def test_interrupted_request_settles_without_another_paid_step(
+    interrupt, client, auth_headers, preview_setup, provider, db_session, session_maker
+):
+    from app.api.outfits import PreviewDrawRequest, create_outfit_preview
+
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
+    await upload(client, auth_headers)
+    entered, release = asyncio.Event(), asyncio.Event()
+    picture = provider.return_value
+
+    async def draw(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return picture
+
+    provider.side_effect = draw
+    request_id = uuid4()
+    async with session_maker() as session:
+        user = await session.get(User, preview_setup["user"])
+        task = asyncio.create_task(
+            create_outfit_preview(
+                preview_setup["outfit"],
+                session,
+                user,
+                body=PreviewDrawRequest(request_id=request_id),
+            )
+        )
+        try:
+            await entered.wait()
+            if interrupt == "cancel":
+                task.cancel()
+            else:
+                record = await db_session.get(OutfitPreview, preview_setup["outfit"])
+                record.claim_id = None
+                record.started_at = None
+                await db_session.commit()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+    response = await client.get(
+        preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+    )
+    assert response.json()["status"] == "failed"
+    assert provider.await_count == 1
+
+
+async def test_restart_fails_the_request_and_releases_its_claim(
+    client, auth_headers, preview_setup, provider, db_session, session_maker, monkeypatch
+):
+    from app import main
+
+    user_id, outfit_id = preview_setup["user"], preview_setup["outfit"]
+    request_id = uuid4()
+    db_session.add_all(
+        [
+            PreviewRequest(id=request_id, user_id=user_id, outfit_id=outfit_id, status="running"),
+            OutfitPreview(
+                outfit_id=outfit_id,
+                user_id=user_id,
+                claim_id="interrupted",
+                started_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await db_session.commit()
+    monkeypatch.setattr(main.database, "async_session_maker", session_maker)
+    async with main.lifespan(main.app):
+        result = await client.get(
+            preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+        )
+        assert result.json()["status"] == "failed"
+        await upload(client, auth_headers)
+        assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
+    assert provider.await_count == 1
+
+
 async def test_jpeg_threads_and_prompt_fence(
     client, auth_headers, preview_setup, provider, db_session, monkeypatch
 ):

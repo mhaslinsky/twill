@@ -59,7 +59,9 @@ async def _start_api(monkeypatch, settings):
     ids=["tagging-worker", "image-worker", "api"],
 )
 @pytest.mark.asyncio
-async def test_every_entrypoint_configures_app_logging(app_logger, monkeypatch, start):
+async def test_every_entrypoint_configures_app_logging(
+    app_logger, monkeypatch, start, session_maker
+):
     await start(monkeypatch, Settings(log_level="WARNING", ai_internal_enabled=False))
 
     assert app_logger.level == logging.WARNING

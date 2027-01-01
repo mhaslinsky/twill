@@ -26,6 +26,7 @@ from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
 from app.services.harborwall_connection import HarborwallConnection
 from app.services.own_key_connection import OwnKeyConnection
+from app.services.preview_service import interrupt_previews
 from app.utils.public_origin import PublicHostMiddleware
 
 settings = get_settings()
@@ -47,6 +48,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         missing = "CHAT_HARBORWALL_ACCESS_ID" if not access_id else "CHAT_HARBORWALL_ACCESS_SECRET"
         logger.error("%s is missing", missing)
     logger.info("Auth mode: %s", settings.get_auth_mode())
+    async with database.async_session_maker.begin() as db:
+        await interrupt_previews(db)
     runner = None
     if settings.chat_enabled:
         connections: dict[ConnectionKind, ChatConnection] = {

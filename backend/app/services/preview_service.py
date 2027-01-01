@@ -5,14 +5,17 @@ import json
 import logging
 import re
 import time
+from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any, Literal, TypeVar
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from PIL import ImageOps
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import selectinload, undefer
 
 from app.config import get_settings
@@ -475,6 +478,71 @@ async def request_preview_image(provider, images, prompt, usage, call_ids, note)
     return base64.b64decode(inline, validate=True)
 
 
+@dataclass
+class DrawPlan:
+    outfit_id: UUID
+    user_id: UUID
+    claim_id: str
+    regenerate: bool
+    note: str | None
+    comparison_call_id: UUID | None
+    sent_at: float
+    key: str
+    clothes_key: str
+    person_key: str
+    preferences_key: str | None
+    style_notes: str | None
+    measurements: dict[str, object] | None
+    face: bytes | None
+    preferences: dict
+    tucked: bool
+    keep_glasses: bool
+    pose: str
+    layer_items: dict[str, ClothingItem]
+    records: list[dict]
+    images: list[bytes]
+    dressed_photo: bytes | None
+    reference_images: list[bytes]
+    layers: list[tuple[bytes, dict]]
+    purchase_state: str | None
+
+
+@dataclass
+class DrawOutput:
+    image: bytes
+    usage: dict
+
+
+_Result = TypeVar("_Result")
+
+
+async def finish_before_cancel(operation: Coroutine[Any, Any, _Result]) -> _Result:
+    task = asyncio.create_task(operation)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+async def interrupt_previews(db):
+    await db.execute(
+        update(PreviewRequest)
+        .where(PreviewRequest.status == "running")
+        .values(status="failed", finished_at=datetime.now(UTC))
+    )
+    await db.execute(
+        update(OutfitPreview)
+        .where(OutfitPreview.claim_id.is_not(None))
+        .values(claim_id=None, started_at=None)
+    )
+
+
 class PreviewService:
     def __init__(self, db):
         self.db = db
@@ -760,7 +828,7 @@ class PreviewService:
         await leave_preview_choice(self.db, [outfit_id])
         await self.db.commit()
 
-    async def generate(
+    async def start(
         self,
         outfit_id,
         user_id,
@@ -769,228 +837,289 @@ class PreviewService:
         comparison_call_id=None,
         item_ids=None,
         pose=None,
-        request_id=None,
-    ):
+    ) -> DrawPlan | dict:
         note = note.strip() if note else None
-        paths, pending_store, claim_id = {}, None, None
-        sent_at, learn = time.time(), False
+        sent_at = time.time()
+        acquired = await self.db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"),
+            {"key": int.from_bytes(hashlib.sha256(outfit_id.bytes).digest()[:8], signed=True)},
+        )
+        if not acquired:
+            raise HTTPException(409, "PREVIEW_IN_PROGRESS")
+        await self.lock_user(user_id, key_share=True)
+        await self.db.execute(select(Outfit.id).where(Outfit.id == outfit_id).with_for_update())
+        outfit = await self.outfit(outfit_id, user_id)
+        self.require_pieces(outfit, item_ids)
+        record = await self.db.get(
+            OutfitPreview,
+            outfit_id,
+            populate_existing=True,
+            options=[
+                undefer(OutfitPreview.clothes_key),
+                undefer(OutfitPreview.person_key),
+                undefer(OutfitPreview.preferences_key),
+            ],
+        )
+        if comparison_call_id is not None:
+            from app.services.preview_compare_service import validate_comparison
+
+            if not regenerate or not note:
+                raise HTTPException(422, "COMPARISON_NOTE_REQUIRED")
+            await validate_comparison(self.db, outfit_id, user_id, record, comparison_call_id)
+        if is_drawing(record):
+            raise HTTPException(409, "PREVIEW_IN_PROGRESS")
         try:
-            await self.outfit(outfit_id, user_id)
-            if photo_redraw_enabled():
-                await self.warm_face(user_id)
-            acquired = await self.db.scalar(
-                text("SELECT pg_try_advisory_xact_lock(:key)"),
-                {"key": int.from_bytes(hashlib.sha256(outfit_id.bytes).digest()[:8], signed=True)},
-            )
-            if not acquired:
-                raise HTTPException(409, "PREVIEW_IN_PROGRESS")
-            await self.lock_user(user_id, key_share=True)
-            await self.db.execute(select(Outfit.id).where(Outfit.id == outfit_id).with_for_update())
-            outfit = await self.outfit(outfit_id, user_id)
-            self.require_pieces(outfit, item_ids)
-            record = await self.db.get(
-                OutfitPreview,
-                outfit_id,
-                populate_existing=True,
-                options=[
-                    undefer(OutfitPreview.clothes_key),
-                    undefer(OutfitPreview.person_key),
-                    undefer(OutfitPreview.preferences_key),
-                ],
-            )
-            if comparison_call_id is not None:
-                from app.services.preview_compare_service import validate_comparison
+            reference = await self.reference(user_id)
+        except HTTPException as error:
+            raise HTTPException(409, "NO_PREVIEW_PHOTO") from error
+        key, images, records = await self.snapshot(outfit, user_id)
+        style_notes = await self.style_notes(outfit)
+        measurements, face, face_hash = await self.person_inputs(user_id, reference.paths)
+        preferences = await self.preview_preferences(user_id)
+        preferences_key = preferences_hash(preferences)
+        clothes_key = key
+        person_key = reference_key("", reference.paths, measurements, face_hash)
+        key = with_preferences(
+            reference_key(key, reference.paths, measurements, face_hash), preferences_key
+        )
+        if record and record.paths and record.cache_key == key and not regenerate:
+            return await self.response(record, key, clothes_key, person_key, preferences_key)
+        if not photo_redraw_enabled():
+            raise HTTPException(503, "Preview is disabled")
+        tucked = resolve_tucking(note, style_notes, preferences["tuck"])
+        hide_belt = (
+            any(ITEM_ROLE.get(record["type"]) == "base_top" for record in records) and not tucked
+        )
+        if hide_belt:
+            visible = [
+                (image, record)
+                for image, record in zip(images, records, strict=True)
+                if record["type"] != "belt"
+            ]
+            images = [image for image, _ in visible]
+            records = [record for _, record in visible]
+        if (
+            not images
+            or any(image is None for image in images)
+            or any(not record["image_path"] for record in records)
+        ):
+            raise HTTPException(422, "Outfit photos required")
+        await rate_limit_by_user(user_id, "outfit_preview", max_requests=5, window_seconds=60)
+        layer_items = {str(link.item_id): link.item for link in outfit.items}
+        positions = {str(link.item_id): link.position for link in outfit.items}
+        dressed = reference.paths.get(DRESSED)
+        photo, reference_images = None, []
+        if dressed:
+            photo = await asyncio.to_thread(padded_photo, dressed["image_path"])
+            base, worn_over = layers_in_order(images, records, positions)
+            images = [image for image, _ in base + worn_over]
+            records = [garment for _, garment in base + worn_over]
+            layers = []
+        else:
+            reference_images = [
+                await asyncio.to_thread(jpeg, reference.paths[angle]["image_path"], 1600)
+                for angle in ANGLES
+                if angle in reference.paths
+            ]
+            if face is not None:
+                reference_images.insert(1, face)
+            images, records, layers = split_preview_layers(images, records, positions)
+        pose = pose_to_draw(
+            pose or stored_pose(preferences.get("pose")),
+            record.usage.get("_pose") if record and record.usage else None,
+        )
+        keep_glasses = any(garment.get("always_in_preview") for garment in records)
+        if record is None:
+            record = OutfitPreview(outfit_id=outfit_id, user_id=user_id)
+            self.db.add(record)
+        from app.models.considering import ItemPurchase
 
-                if not regenerate or not note:
-                    raise HTTPException(422, "COMPARISON_NOTE_REQUIRED")
-                await validate_comparison(self.db, outfit_id, user_id, record, comparison_call_id)
-            if is_drawing(record):
-                raise HTTPException(409, "PREVIEW_IN_PROGRESS")
-            try:
-                reference = await self.reference(user_id)
-            except HTTPException as error:
-                raise HTTPException(409, "NO_PREVIEW_PHOTO") from error
-            key, images, records = await self.snapshot(outfit, user_id)
-            style_notes = await self.style_notes(outfit)
-            measurements, face, face_hash = await self.person_inputs(user_id, reference.paths)
-            preferences = await self.preview_preferences(user_id)
-            preferences_key = preferences_hash(preferences)
-            clothes_key = key
-            person_key = reference_key("", reference.paths, measurements, face_hash)
-            key = with_preferences(
-                reference_key(key, reference.paths, measurements, face_hash), preferences_key
+        purchase = (
+            await self.db.get(ItemPurchase, outfit.source_item_id)
+            if outfit.source_item_id
+            else None
+        )
+        purchase_state = purchase.state if purchase is not None else None
+        claim_id = uuid4().hex
+        record.claim_id, record.started_at = claim_id, datetime.now(UTC)
+        return DrawPlan(
+            outfit_id=outfit_id,
+            user_id=user_id,
+            claim_id=claim_id,
+            regenerate=regenerate,
+            note=note,
+            comparison_call_id=comparison_call_id,
+            sent_at=sent_at,
+            key=key,
+            clothes_key=clothes_key,
+            person_key=person_key,
+            preferences_key=preferences_key,
+            style_notes=style_notes,
+            measurements=measurements,
+            face=face,
+            preferences=preferences,
+            tucked=tucked,
+            keep_glasses=keep_glasses,
+            pose=pose,
+            layer_items=layer_items,
+            records=records,
+            images=images,
+            dressed_photo=photo,
+            reference_images=reference_images,
+            layers=layers,
+            purchase_state=purchase_state,
+        )
+
+    async def check_claim(self, plan: DrawPlan) -> None:
+        async with self.db.begin():
+            outfit = await self.outfit(plan.outfit_id, plan.user_id)
+            if (await self.snapshot(outfit, plan.user_id))[0] != plan.clothes_key:
+                raise HTTPException(409, "PREVIEW_PIECES_CHANGED")
+            reference = await self.reference(plan.user_id)
+            measurements, _, face_hash = await self.person_inputs(
+                plan.user_id, reference.paths, include_face=False
             )
-            if record and record.paths and record.cache_key == key and not regenerate:
-                result = await self.response(record, key, clothes_key, person_key, preferences_key)
-                if request_id:
-                    await self.db.execute(
-                        update(PreviewRequest)
-                        .where(
-                            PreviewRequest.id == request_id,
-                            PreviewRequest.user_id == user_id,
-                            PreviewRequest.status == "running",
-                        )
-                        .values(status="ready", finished_at=datetime.now(UTC))
-                    )
-                await self.db.commit()
-                return result
-            if not photo_redraw_enabled():
-                raise HTTPException(503, "Preview is disabled")
-            tucked = resolve_tucking(note, style_notes, preferences["tuck"])
-            hide_belt = (
-                any(ITEM_ROLE.get(record["type"]) == "base_top" for record in records)
-                and not tucked
-            )
-            if hide_belt:
-                visible = [
-                    (image, record)
-                    for image, record in zip(images, records, strict=True)
-                    if record["type"] != "belt"
-                ]
-                images = [image for image, _ in visible]
-                records = [record for _, record in visible]
             if (
-                not images
-                or any(image is None for image in images)
-                or any(not record["image_path"] for record in records)
+                reference_key("", reference.paths, measurements, face_hash) != plan.person_key
+                or preferences_hash(await self.preview_preferences(plan.user_id))
+                != plan.preferences_key
             ):
-                raise HTTPException(422, "Outfit photos required")
-            await rate_limit_by_user(user_id, "outfit_preview", max_requests=5, window_seconds=60)
-            layer_items = {str(link.item_id): link.item for link in outfit.items}
-            positions = {str(link.item_id): link.position for link in outfit.items}
-            dressed = reference.paths.get(DRESSED)
-            if dressed:
-                photo = await asyncio.to_thread(padded_photo, dressed["image_path"])
-                base, worn_over = layers_in_order(images, records, positions)
-                images = [image for image, _ in base + worn_over]
-                records = [garment for _, garment in base + worn_over]
-                layers = []
-            else:
-                reference_images = [
-                    await asyncio.to_thread(jpeg, reference.paths[angle]["image_path"], 1600)
-                    for angle in ANGLES
-                    if angle in reference.paths
-                ]
-                if face is not None:
-                    reference_images.insert(1, face)
-                images, records, layers = split_preview_layers(images, records, positions)
-            pose = pose_to_draw(
-                pose or stored_pose(preferences.get("pose")),
-                record.usage.get("_pose") if record and record.usage else None,
-            )
-            keep_glasses = any(garment.get("always_in_preview") for garment in records)
-            if record is None:
-                record = OutfitPreview(outfit_id=outfit_id, user_id=user_id)
-                self.db.add(record)
-            from app.models.considering import ItemPurchase
-
-            purchase = (
-                await self.db.get(ItemPurchase, outfit.source_item_id)
-                if outfit.source_item_id
-                else None
-            )
-            purchase_state = purchase.state if purchase is not None else None
-            claim_id = uuid4().hex
-            record.claim_id, record.started_at = claim_id, datetime.now(UTC)
-            await self.db.commit()
-            provider = PhotoRedrawService(
-                telemetry=CallContext(
-                    user_id,
-                    "considering_preview"
-                    if purchase_state in {"considering", "passed"}
-                    else "preview_redraw"
-                    if regenerate
-                    else "preview",
-                    "outfit",
-                    outfit_id,
+                raise HTTPException(409, "Preview changed")
+            claim = await self.db.scalar(
+                select(OutfitPreview.claim_id).where(
+                    OutfitPreview.user_id == plan.user_id,
+                    OutfitPreview.outfit_id == plan.outfit_id,
                 )
             )
-            usage, call_ids = {}, []
-            fal_key = (get_settings().fal_key or "").strip()
-            tryon = (
-                TryOnService(
-                    fal_key,
-                    CallContext(user_id, provider.telemetry.feature, "outfit", outfit_id),
-                )
-                if fal_key and layers
-                else None
+            if claim != plan.claim_id:
+                raise HTTPException(409, "Preview changed")
+
+    async def run(self, plan: DrawPlan) -> DrawOutput:
+        outfit_id, user_id = plan.outfit_id, plan.user_id
+        regenerate, note, purchase_state = plan.regenerate, plan.note, plan.purchase_state
+        images, records, layers = plan.images, plan.records, plan.layers
+        layer_items, measurements, face = plan.layer_items, plan.measurements, plan.face
+        style_notes, preferences, pose = plan.style_notes, plan.preferences, plan.pose
+        tucked, keep_glasses = plan.tucked, plan.keep_glasses
+        provider = PhotoRedrawService(
+            telemetry=CallContext(
+                user_id,
+                "considering_preview"
+                if purchase_state in {"considering", "passed"}
+                else "preview_redraw"
+                if regenerate
+                else "preview",
+                "outfit",
+                outfit_id,
             )
+        )
+        usage, call_ids = {}, []
+        fal_key = (get_settings().fal_key or "").strip()
+        tryon = (
+            TryOnService(
+                fal_key,
+                CallContext(user_id, provider.telemetry.feature, "outfit", outfit_id),
+            )
+            if fal_key and layers
+            else None
+        )
 
-            async def send(images, prompt):
-                return await request_preview_image(provider, images, prompt, usage, call_ids, note)
+        async def send(images, prompt):
+            await self.check_claim(plan)
+            return await request_preview_image(provider, images, prompt, usage, call_ids, note)
 
-            if dressed:
-                output = await draw_dressed(
-                    send,
-                    layer_jpeg,
-                    photo,
-                    face,
-                    images,
-                    DressedOutfit(
-                        garments=records,
-                        items=layer_items,
-                        measurements=measurements,
-                        style_notes=style_notes,
-                        note=note,
-                        wishes=preferences["lines"],
-                        tucked=tucked,
-                        pose=POSES[pose],
-                        has_face=face is not None,
-                    ),
-                )
-            else:
-                prompt = base_prompt(
-                    records,
-                    measurements,
-                    style_notes,
-                    note,
-                    preferences,
-                    pose,
+        if plan.dressed_photo is not None:
+            output = await draw_dressed(
+                send,
+                layer_jpeg,
+                plan.dressed_photo,
+                face,
+                images,
+                DressedOutfit(
+                    garments=records,
+                    items=layer_items,
+                    measurements=measurements,
+                    style_notes=style_notes,
+                    note=note,
+                    wishes=preferences["lines"],
                     tucked=tucked,
-                    keep_glasses=keep_glasses,
-                    reference_count=len(reference_images),
+                    pose=POSES[pose],
                     has_face=face is not None,
-                    more_calls=bool(layers),
-                )
-                output = await send(reference_images + images, prompt)
-            for garment_image, garment in layers:
-                previous = await asyncio.to_thread(layer_jpeg, output)
-                layer_images = [previous, garment_image]
-                cleanup = False
-                if tryon is not None:
-                    try:
-                        fitted = await tryon.request(layer_images, garment["type"])
-                        layer_images = [
-                            await asyncio.to_thread(layer_jpeg, fitted),
-                            garment_image,
-                            previous,
-                        ]
-                        cleanup = True
-                    except TryOnError as error:
-                        usage.setdefault("tryon_fallbacks", []).append(
-                            {"layer": garment["id"], "reason": error.reason}
-                        )
-                        logger.warning("Try-on failed: %s; using layer edit", error.reason)
-                    finally:
-                        if tryon.telemetry.last_call_id:
-                            call_ids.append(str(tryon.telemetry.last_call_id))
-                prompt = layer_prompt(
-                    garment,
-                    layer_items[garment["id"]],
-                    measurements,
-                    style_notes,
-                    note,
-                    preferences,
-                    tucked=tucked,
-                    cleanup=cleanup,
-                    keep_glasses=keep_glasses,
-                )
-                output = await send(layer_images, prompt)
-            pending_store = asyncio.create_task(
-                asyncio.to_thread(store_photo, user_id, output, "preview.png")
+                ),
             )
-            paths = await asyncio.shield(pending_store)
-            await self.lock_user(user_id)
+        else:
+            prompt = base_prompt(
+                records,
+                measurements,
+                style_notes,
+                note,
+                preferences,
+                pose,
+                tucked=tucked,
+                keep_glasses=keep_glasses,
+                reference_count=len(plan.reference_images),
+                has_face=face is not None,
+                more_calls=bool(layers),
+            )
+            output = await send(plan.reference_images + images, prompt)
+        for garment_image, garment in layers:
+            previous = await asyncio.to_thread(layer_jpeg, output)
+            layer_images = [previous, garment_image]
+            cleanup = False
+            if tryon is not None:
+                try:
+                    await self.check_claim(plan)
+                    fitted = await tryon.request(layer_images, garment["type"])
+                    layer_images = [
+                        await asyncio.to_thread(layer_jpeg, fitted),
+                        garment_image,
+                        previous,
+                    ]
+                    cleanup = True
+                except TryOnError as error:
+                    usage.setdefault("tryon_fallbacks", []).append(
+                        {"layer": garment["id"], "reason": error.reason}
+                    )
+                    logger.warning("Try-on failed: %s; using layer edit", error.reason)
+                finally:
+                    if tryon.telemetry.last_call_id:
+                        call_ids.append(str(tryon.telemetry.last_call_id))
+            prompt = layer_prompt(
+                garment,
+                layer_items[garment["id"]],
+                measurements,
+                style_notes,
+                note,
+                preferences,
+                tucked=tucked,
+                cleanup=cleanup,
+                keep_glasses=keep_glasses,
+            )
+            output = await send(layer_images, prompt)
+        last_usage = provider.usage.get("IMAGE", {})
+        if not isinstance(last_usage, dict):
+            last_usage = {}
+        return DrawOutput(
+            output,
+            {
+                **provider.usage,
+                **({"IMAGE": {**last_usage, **usage}} if usage else {}),
+                "_ai_call_id": str(provider.telemetry.last_call_id)
+                if provider.telemetry.last_call_id
+                else None,
+                "_ai_call_ids": call_ids,
+                "_pose": pose,
+            },
+        )
+
+    async def settle(self, plan: DrawPlan, output: DrawOutput, request_id=None):
+        paths = {}
+        committing = False
+        user_id, claim_id = plan.user_id, plan.claim_id
+        note, learn = plan.note, False
+        try:
+            paths = await asyncio.to_thread(store_photo, user_id, output.image, "preview.png")
+            await self.lock_user(user_id, key_share=True)
             # A merge while the picture was drawn moves the claimed row to the surviving outfit.
             outfit_id = await self.db.scalar(
                 select(OutfitPreview.outfit_id).where(
@@ -1035,26 +1164,12 @@ class PreviewService:
             previous_call_id = linked_call_id(record.usage)
             first_picture = not record.paths
             previous_created_at = None if first_picture else record.created_at
-            record.paths, record.cache_key = paths, key
-            record.clothes_key, record.person_key = clothes_key, person_key
-            record.preferences_key = preferences_key
-            last_usage = provider.usage.get("IMAGE", {})
-            if not isinstance(last_usage, dict):
-                last_usage = {}
-            record.created_at, record.usage = (
-                datetime.now(UTC),
-                {
-                    **provider.usage,
-                    **({"IMAGE": {**last_usage, **usage}} if usage else {}),
-                    "_ai_call_id": str(provider.telemetry.last_call_id)
-                    if provider.telemetry.last_call_id
-                    else None,
-                    "_ai_call_ids": call_ids,
-                    "_pose": pose,
-                },
-            )
+            record.paths, record.cache_key = paths, plan.key
+            record.clothes_key, record.person_key = plan.clothes_key, plan.person_key
+            record.preferences_key = plan.preferences_key
+            record.created_at, record.usage = datetime.now(UTC), output.usage
             record.claim_id, record.started_at = None, None
-            if note and (regenerate or first_picture):
+            if note and (plan.regenerate or first_picture):
                 last_note = await self.db.scalar(
                     select(PreviewFeedback.note)
                     .where(
@@ -1073,7 +1188,7 @@ class PreviewService:
                         kind="fix",
                         note=note,
                         ai_call_id=previous_call_id,
-                        comparison_call_id=comparison_call_id,
+                        comparison_call_id=plan.comparison_call_id,
                         preview_created_at=previous_created_at,
                     )
                 )
@@ -1084,32 +1199,92 @@ class PreviewService:
                 current_person_key,
                 preferences_hash(await self.preview_preferences(user_id)),
             )
-            if request_id:
-                await self.db.execute(
-                    update(PreviewRequest)
-                    .where(
-                        PreviewRequest.id == request_id,
-                        PreviewRequest.user_id == user_id,
-                        PreviewRequest.status == "running",
-                    )
-                    .values(status="ready", finished_at=datetime.now(UTC))
-                )
+            if not await self.finish_request(request_id, user_id, "ready"):
+                raise HTTPException(409, "Preview changed")
+            await self.db.flush()
+            committing = True
             await self.db.commit()
-        except BaseException as error:
-            if pending_store is not None:
-                try:
-                    paths = await pending_store
-                except BaseException:
-                    logger.warning("Preview storage failed")
+        except BaseException:
             await self.db.rollback()
-            delete_preview_files(paths)
-            if claim_id is not None:
-                await self.db.execute(
-                    update(OutfitPreview)
-                    .where(OutfitPreview.claim_id == claim_id)
-                    .values(claim_id=None, started_at=None)
-                )
-                await self.db.commit()
+            if not committing:
+                delete_preview_files(paths)
+            raise
+        delete_preview_files(old_paths)
+        if learn:
+            await queue_note(self.db, user_id, "redraw", note, plan.sent_at)
+        return result
+
+    async def finish_request(
+        self, request_id, user_id, status: Literal["ready", "failed", "refused", "duplicate"]
+    ) -> bool:
+        if request_id is None:
+            return True
+        condition = (
+            PreviewRequest.id == request_id,
+            PreviewRequest.user_id == user_id,
+            PreviewRequest.status == "running",
+        )
+        if status == "duplicate":
+            await self.db.execute(delete(PreviewRequest).where(*condition))
+            return True
+        return (
+            await self.db.scalar(
+                update(PreviewRequest)
+                .where(*condition)
+                .values(status=status, finished_at=datetime.now(UTC))
+                .returning(PreviewRequest.id)
+            )
+            is not None
+        )
+
+    async def fail(self, user_id, request_id, claim_id, error):
+        await self.db.rollback()
+        if claim_id is not None:
+            await self.db.execute(
+                update(OutfitPreview)
+                .where(OutfitPreview.user_id == user_id, OutfitPreview.claim_id == claim_id)
+                .values(claim_id=None, started_at=None)
+            )
+        outcome = (
+            "duplicate"
+            if isinstance(error, HTTPException) and error.detail == "PREVIEW_IN_PROGRESS"
+            else "refused"
+            if isinstance(error, PreviewRefused)
+            else "failed"
+        )
+        await self.finish_request(request_id, user_id, outcome)
+        await self.db.commit()
+
+    async def generate(
+        self,
+        outfit_id,
+        user_id,
+        regenerate,
+        note=None,
+        comparison_call_id=None,
+        item_ids=None,
+        pose=None,
+        request_id=None,
+    ):
+        claim_id = None
+        try:
+            await self.outfit(outfit_id, user_id)
+            if photo_redraw_enabled():
+                await self.warm_face(user_id)
+            prepared = await self.start(
+                outfit_id, user_id, regenerate, note, comparison_call_id, item_ids, pose
+            )
+            if isinstance(prepared, dict):
+                if not await self.finish_request(request_id, user_id, "ready"):
+                    raise HTTPException(409, "Preview changed")
+                await finish_before_cancel(self.db.commit())
+                return prepared
+            claim_id = prepared.claim_id
+            await finish_before_cancel(self.db.commit())
+            output = await self.run(prepared)
+            return await finish_before_cancel(self.settle(prepared, output, request_id))
+        except BaseException as error:
+            await finish_before_cancel(self.fail(user_id, request_id, claim_id, error))
             if isinstance(error, HTTPException) or not isinstance(error, Exception):
                 raise
             if isinstance(error, PreviewRefused):
@@ -1120,7 +1295,3 @@ class PreviewService:
                 getattr(getattr(error, "response", None), "status_code", None),
             )
             raise HTTPException(502, "PREVIEW_FAILED") from error
-        delete_preview_files(old_paths)
-        if learn:
-            await queue_note(self.db, user_id, "redraw", note, sent_at)
-        return result
