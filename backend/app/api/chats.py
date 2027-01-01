@@ -31,7 +31,11 @@ from app.services.chat_clear_out import (
     clear_out_result,
     undo_clear_out_card,
 )
-from app.services.chat_day_suggestions import DaySuggestionsCard, start_day_suggestions_card
+from app.services.chat_day_suggestions import (
+    DaySuggestionsCard,
+    day_suggestions_result,
+    start_day_suggestions_card,
+)
 from app.services.chat_inspiration import (
     InspirationAddOffer,
     InspirationDeleteOffer,
@@ -361,6 +365,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result = event.payload.get("result")
     if isinstance(offer, PictureCard):
         return await picture_result(db, user.id, offer, result)
+    if isinstance(offer, DaySuggestionsCard):
+        return day_suggestions_result(event)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):

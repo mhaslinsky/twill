@@ -46,9 +46,12 @@ async def day_generation(monkeypatch, db_session, test_user):
     number_map = {number: item.id for number, item in enumerate(items, start=1)}
 
     async def generate(service, **kwargs):
+        count, _blocked = await kwargs["before_save"]()
+        if not count:
+            return []
         calls.append(kwargs)
         outfits = []
-        for number in range(kwargs["count"]):
+        for number in range(min(count, kwargs["count"])):
             outfits.append(
                 await service._materialize_outfit(
                     {"items": [1, 2], "headline": f"Option {number}"},
@@ -295,7 +298,7 @@ async def test_lock_timeout_returns_existing(
     async with session_maker() as holder:
         await holder.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {"key": f"{test_user.id}:{day.isoformat()}"},
+            {"key": f"{test_user.id}:{day.isoformat()}:suggest"},
         )
         async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
             result = await RecommendationService(db_session).day_options(test_user, day, "casual")
@@ -566,7 +569,6 @@ async def test_day_lock_survives_savepoint_until_commit(
     template_id = template.id
     generating, release = asyncio.Event(), asyncio.Event()
     pids = {}
-    generate = RecommendationService.generate_recommendations
     begin = WearService.begin
     monkeypatch.setattr(
         recommendation_service, "DAY_LOCK_TIMEOUT_MS", TEST_HANG_CEILING_SECONDS * 1000
@@ -578,10 +580,11 @@ async def test_day_lock_survives_savepoint_until_commit(
         )
         await begin(service, *args, **kwargs)
 
-    async def held_generate(service, **kwargs):
+    async def held_write(service, *args):
+        current = await lock_for_write(service, *args)
         generating.set()
         await release.wait()
-        return await generate(service, **kwargs)
+        return current
 
     async def database():
         async with session_maker() as db:
@@ -589,6 +592,9 @@ async def test_day_lock_survives_savepoint_until_commit(
 
     async def top_up():
         async with session_maker() as db:
+            pids[asyncio.current_task().get_name()] = await db.scalar(
+                text("SELECT pg_backend_pid()")
+            )
             user = await db.scalar(
                 select(User).where(User.id == user_id).options(selectinload(User.preferences))
             )
@@ -598,7 +604,8 @@ async def test_day_lock_survives_savepoint_until_commit(
 
     monkeypatch.setitem(app.dependency_overrides, get_db, database)
     monkeypatch.setattr(WearService, "begin", observed_begin)
-    monkeypatch.setattr(RecommendationService, "generate_recommendations", held_generate)
+    lock_for_write = RecommendationService._lock_day_for_suggestions
+    monkeypatch.setattr(RecommendationService, "_lock_day_for_suggestions", held_write)
 
     async def wait_until_blocked(name):
         async with session_maker() as observer:

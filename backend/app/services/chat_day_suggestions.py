@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
@@ -30,6 +30,7 @@ from app.services.suggestion_cache import clear_suggestions
 logger = logging.getLogger(__name__)
 KIND = "day_suggestions"
 SUGGESTION_SECONDS = 120
+SETTLEMENT_GRACE = timedelta(minutes=1)
 
 
 class DaySuggestionsOffer(BaseModel):
@@ -41,6 +42,19 @@ class DaySuggestionsOffer(BaseModel):
 class DaySuggestionsCard(DaySuggestionsOffer):
     replace_count: int = 0
     revision: str | None = None
+
+
+def day_suggestions_result(event):
+    result = event.payload.get("result")
+    if result and result["status"] == "running":
+        started_at = (
+            datetime.fromisoformat(result["started_at"]) if "started_at" in result else None
+        )
+        if started_at is None or datetime.now(UTC) - started_at > (
+            timedelta(seconds=SUGGESTION_SECONDS) + SETTLEMENT_GRACE
+        ):
+            return paid_failure(KIND, "interrupted", True)
+    return result or {"result": None, "day_logged": False}
 
 
 def bind_day_suggestions_tool(lookups, user_id, emit, card_limit, card_added):
@@ -153,21 +167,24 @@ class DaySuggestionsRunner(PaidCardRunner):
                 generation.provider_status,
             )
             interrupted = isinstance(error, (asyncio.CancelledError, TimeoutError))
-            async with self.sessions.begin() as db:
-                await end_paid_card(
-                    db,
-                    event_id,
-                    paid_failure(
-                        KIND, "interrupted" if interrupted else "failed", generation.ai_sent
-                    ),
-                )
+            try:
+                async with self.sessions.begin() as db:
+                    await end_paid_card(
+                        db,
+                        event_id,
+                        paid_failure(
+                            KIND, "interrupted" if interrupted else "failed", generation.ai_sent
+                        ),
+                    )
+            except Exception:
+                pass  # The stored start time lets the card end even if settlement is unavailable.
             if isinstance(error, asyncio.CancelledError):
                 raise
 
 
 async def start_day_suggestions_card(db, user, event, card, runner):
-    if result := event.payload.get("result"):
-        return result
+    if event.payload.get("result"):
+        return day_suggestions_result(event)
     if runner is None:
         result = paid_failure(KIND, "interrupted", False)
         event.payload = {**event.payload, "result": result}
@@ -181,7 +198,12 @@ async def start_day_suggestions_card(db, user, event, card, runner):
             elif len(runner.tasks) >= MAX_RUNNING_CARDS:
                 result = paid_failure(KIND, "busy", False)
             else:
-                result = {"kind": KIND, "status": "running", "may_have_paid": True}
+                result = {
+                    "kind": KIND,
+                    "status": "running",
+                    "may_have_paid": True,
+                    "started_at": datetime.now(UTC).isoformat(),
+                }
             user_id, event_id = user.id, event.id
             event.payload = {**event.payload, "result": result}
             await db.commit()

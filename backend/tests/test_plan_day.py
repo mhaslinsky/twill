@@ -623,6 +623,10 @@ async def log_card(db, user, kind, piece_ids, day=None):
     [
         ("two_taps", None, 1),
         ("logged", "logged", 0),
+        ("logged_during", "logged", 1),
+        ("other_day_during", None, 1),
+        ("two_runs", None, 1),
+        ("stale_running", "interrupted", 0),
         ("full", "full", 0),
         ("planned", None, 1),
         ("failed", "failed", 1),
@@ -646,7 +650,12 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     forecast,
     monkeypatch,
 ):
-    from app.services.chat_day_suggestions import KIND, DaySuggestionsRunner
+    from app.services.chat_day_suggestions import (
+        KIND,
+        SETTLEMENT_GRACE,
+        SUGGESTION_SECONDS,
+        DaySuggestionsRunner,
+    )
     from app.services.chat_paid_card import interrupt_paid_cards
     from app.services.recommendation_service import RecommendationService
 
@@ -655,6 +664,7 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     runner = DaySuggestionsRunner(session_maker)
     monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
     day = get_user_today(test_user)
+    held = scenario in ("two_taps", "restart", "logged_during", "other_day_during", "two_runs")
     forecast(RecommendationService(db_session), day)
     suggestions = SuggestionService(db_session)
     if scenario in ("same_pieces", "restored"):
@@ -678,6 +688,43 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     event_id = await log_card(db_session, test_user, KIND, [])
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": card}
+    if scenario == "stale_running":
+        event.payload = {
+            **event.payload,
+            "result": {
+                "kind": KIND,
+                "status": "running",
+                "may_have_paid": True,
+                "started_at": (
+                    datetime.now(UTC) - SETTLEMENT_GRACE - timedelta(seconds=SUGGESTION_SECONDS + 1)
+                ).isoformat(),
+            },
+        }
+    second_path = None
+    if scenario == "two_runs":
+        second_id = await log_card(db_session, test_user, KIND, [])
+        second = await db_session.get(ChatEvent, second_id)
+        second.payload = {"card": card}
+        second_path = f"/api/v1/chats/cards/{second_id}"
+    outfit_id = None
+    status_after_wear = None
+    if scenario in ("logged_during", "other_day_during"):
+        pieces = await db_session.scalars(
+            select(ClothingItem.id).where(
+                ClothingItem.user_id == test_user.id, ClothingItem.type.in_(["shirt", "pants"])
+            )
+        )
+        outfit = Outfit(
+            user_id=test_user.id,
+            occasion="casual",
+            items=[
+                OutfitItem(item_id=item_id, position=position)
+                for position, item_id in enumerate(pieces)
+            ],
+        )
+        db_session.add(outfit)
+        await db_session.flush()
+        outfit_id = outfit.id
     plan_id = None
     if scenario == "full":
         for _slot in range(3):
@@ -704,7 +751,7 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     http_ai["prompts"].clear()
 
     async def provider(url, body):
-        if scenario in ("two_taps", "restart"):
+        if held:
             entered.set()
             await release.wait()
         if scenario == "failed":
@@ -729,15 +776,34 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
         try:
             posted = await api.post(f"{path}/log")
             assert posted.status_code == 200, posted.text
-            assert posted.json()["status"] == "running"
+            assert posted.json()["status"] == (
+                "failed" if scenario == "stale_running" else "running"
+            )
             job = runner.tasks.get(event_id)
-            if scenario in ("two_taps", "restart"):
+            if held:
                 await entered.wait()
                 assert (await api.post(f"{path}/log")).json() == posted.json()
                 if scenario == "restart":
                     async with session_maker.begin() as db:
                         await interrupt_paid_cards(db, KIND)
                     assert (await api.get(f"{path}/result")).json()["reason"] == "interrupted"
+                if outfit_id is not None:
+                    wear_day = day - timedelta(days=scenario == "other_day_during")
+                    worn = await api.post(
+                        f"/api/v1/outfits/{outfit_id}/wore", json={"date": wear_day.isoformat()}
+                    )
+                    assert worn.status_code == 200 and worn.json()["wear_id"], worn.text
+                    async with session_maker() as db:
+                        status_after_wear = await db.scalar(
+                            select(OutfitSuggestion.status).where(OutfitSuggestion.id == old.id)
+                        )
+                if second_path is not None:
+                    assert (await api.post(f"{second_path}/log")).json()["status"] == "running"
+                    second_job = runner.tasks.get(second_id)
+                    if second_job is not None:
+                        await second_job
+                    refused = (await api.get(f"{second_path}/result")).json()
+                    assert refused["reason"] == "busy" and not refused["may_have_paid"]
                 release.set()
             if job is not None:
                 await job
@@ -747,11 +813,12 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     assert (await api.post(f"{path}/log")).json() == result
     assert len(http_ai["prompts"]) == calls
     assert result.get("reason") == reason, result
-    assert result["may_have_paid"] is bool(calls)
+    assert result["may_have_paid"] is bool(calls or scenario == "stale_running")
     if old is not None:
         await db_session.refresh(old)
+        expected_status = "skipped" if reason is None else status_after_wear
         assert old.status == (
-            "skipped" if reason is None else "viewed" if scenario == "restored" else "suggested"
+            expected_status or ("viewed" if scenario == "restored" else "suggested")
         )
     if plan_id is not None:
         assert (

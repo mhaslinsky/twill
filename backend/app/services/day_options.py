@@ -46,6 +46,14 @@ class DayTopUp:
     problem: Exception | None = None
 
 
+@dataclass
+class DayCapacity:
+    outfits: list[SuggestedOutfit]
+    count: int
+    replace: list[OutfitSuggestion]
+    reason: DayReason | None = None
+
+
 class DayLocationError(ValueError):
     pass
 
