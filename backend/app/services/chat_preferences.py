@@ -306,19 +306,28 @@ async def apply_preference_card(db, user, offer, card):
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-    if await current_value(db, user.id, change) != card["old_value"] or await color_conflict(
-        db, user.id, change
-    ):
+    fit_profile = (
+        await FitProfileService(db).get(user.id) if change.kind == "fit_measurement" else None
+    )
+    shown = (
+        getattr(fit_profile, change.name)
+        if fit_profile
+        else await current_value(db, user.id, change)
+    )
+    if shown != card["old_value"] or await color_conflict(db, user.id, change):
         raise HTTPException(409, "This has changed. Ask again.")
     if change.kind == "fit_measurement":
-        current = await FitProfileService(db).get(user.id)
-        profile = FitProfile.model_validate({"rev": current.rev, change.name: change.value})
+        profile = FitProfile.model_validate({"rev": fit_profile.rev, change.name: change.value})
         await FitProfileService(db).update(user.id, profile, commit=False)
     elif change.kind in ("body_measurement", "location"):
         person = await db.get(User, user.id, populate_existing=True)
         if change.kind == "body_measurement":
-            values = {**(person.body_measurements or {}), change.name: change.value}
-            data = UserProfileUpdate(body_measurements=values)
+            values = dict(person.body_measurements or {})
+            if change.value is None:
+                values.pop(change.name, None)
+            else:
+                values[change.name] = change.value
+            data = UserProfileUpdate(body_measurements=values or None)
         else:
             data = UserProfileUpdate.model_validate(
                 change.model_dump(exclude={"kind"}, exclude_unset=True)

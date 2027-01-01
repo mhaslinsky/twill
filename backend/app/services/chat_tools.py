@@ -90,6 +90,7 @@ OfferReason = Literal[
     "outfit_unavailable",
     "suggestion_unavailable",
     "plan_changed",
+    "color_conflict",
 ]
 
 
@@ -1374,7 +1375,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 old_value = await current_value(db, user_id, args.change)
                 if await color_conflict(db, user_id, args.change):
                     return {
-                        **failure("invalid_arguments"),
+                        **offer_refusal(OfferRefused("color_conflict", [])),
                         "instruction": "Open Settings > Colors to resolve the conflicting color.",
                     }
                 if args.change.kind not in ("fit_measurement", "body_measurement", "location"):

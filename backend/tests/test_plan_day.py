@@ -20,8 +20,10 @@ from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
 from app.models.user import User
+from app.schemas.fit_profile import FitProfile
 from app.services.chat_store import ChatStore
 from app.services.chat_tools import bind_tools
+from app.services.fit_profile_service import FitProfileService
 from app.services.learning_service import LearningService
 from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import WearService
@@ -311,6 +313,19 @@ async def test_preference_card_changes_only_shown_value_once(
     assert (await api.post(f"{path}/log")).json() == first.json()
     await db_session.refresh(test_user)
     assert test_user.body_measurements == {"height": 180, "waist": 80}
+    await tools["offer_preference_change"].run(
+        {"change": {"kind": "body_measurement", "name": "height", "value": None}}
+    )
+    removal_id = await log_card(db_session, test_user, "wear", [])
+    removal = await db_session.get(ChatEvent, removal_id)
+    removal.payload = {"card": offered[-1]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{removal_id}/log")).status_code == 200
+    saved = (await api.get("/api/v1/users/me")).json()["body_measurements"]
+    assert saved == {"waist": 80}
+    assert (
+        await api.patch("/api/v1/users/me", json={"body_measurements": {**saved, "waist": 81}})
+    ).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -411,6 +426,41 @@ async def test_preference_card_refuses_a_changed_value(
     assert (await api.get("/api/v1/users/me/preferences")).json()[
         "temperature_sensitivity"
     ] == "low"
+
+
+async def test_fit_card_refuses_a_save_during_confirmation(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    await FitProfileService(db_session).update(test_user.id, FitProfile(rev="new", neck=30))
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["offer_preference_change"].run(
+        {"change": {"kind": "fit_measurement", "name": "neck", "value": 40}}
+    )
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    original_get = FitProfileService.get
+    changed = False
+
+    async def get_during_save(service, user_id):
+        nonlocal changed
+        profile = await original_get(service, user_id)
+        if not changed:
+            changed = True
+            async with session_maker() as other:
+                await FitProfileService(other).update(user_id, FitProfile(rev=profile.rev, neck=45))
+        return profile
+
+    monkeypatch.setattr(FitProfileService, "get", get_during_save)
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert (await api.get("/api/v1/users/me/preferences/fit-profile")).json()["neck"] == 45
 
 
 @pytest.mark.parametrize("action", ["rate", "note", "not_today", "never", "remove_plan"])
