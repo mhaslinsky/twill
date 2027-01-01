@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,10 +15,17 @@ from fastapi import HTTPException
 from sqlalchemy import delete, text
 
 from app.config import Settings
-from app.models.chat import Chat, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.models.chat import (
+    Chat,
+    ChatRemoteDeletion,
+    ChatTurn,
+    ConnectionKind,
+    EventKind,
+    TurnStatus,
+)
 from app.models.chat_connection import ChatConnection
 from app.models.user import User
-from app.services import ai_telemetry_service, chat_tools
+from app.services import ai_telemetry_service, chat_tools, harborwall_connection
 from app.services.chat_connection import ProviderError
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
@@ -56,6 +64,8 @@ async def test_deleted_conversation_retries_after_restart(
             async with session_maker.begin() as db:
                 connection = await db.get(ChatConnection, (test_user.id, "harborwall"))
                 connection.encrypted_key = None
+        elif failure == 404:
+            peer.conversation = False
         else:
             peer.response_override = (failure, "application/json", b"{}")
         await runner.store.delete(test_user.id, chat)
@@ -65,7 +75,7 @@ async def test_deleted_conversation_retries_after_restart(
             pending = await db.scalar(text("SELECT count(*) FROM chat_remote_deletions"))
         assert pending == (0 if failure == 404 else 1)
         if failure == 404:
-            assert peer.requests[-1][0] == "DELETE"
+            assert peer.requests[-2][0] == "DELETE"
             return
         if failure == "missing_key":
             peer.key = "hwapp_v1_replacement"
@@ -186,6 +196,97 @@ async def test_created_conversation_is_queued_when_checkpoint_fails(
         async with session_maker() as db:
             assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 0
         assert not peer.conversation
+    finally:
+        await runner.close()
+
+
+@pytest.mark.parametrize("scenario", ["api_off", "wrong_app", "normal"])
+async def test_delete_404_requires_capabilities(harborwall, test_user, session_maker, scenario):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        peer.conversation = False
+        peer.scenario = scenario
+        requests_before = len(peer.requests)
+        await runner.store.delete(test_user.id, chat)
+        await runner.store.drain_stops()
+        async with session_maker() as db:
+            pending = await db.scalar(text("SELECT count(*) FROM chat_remote_deletions"))
+        assert pending == (0 if scenario == "normal" else 1)
+        assert [request[0] for request in peer.requests[requests_before:]] == ["DELETE", "GET"]
+    finally:
+        await runner.close()
+        async with session_maker.begin() as db:
+            await db.execute(
+                delete(ChatRemoteDeletion).where(ChatRemoteDeletion.user_id == test_user.id)
+            )
+
+
+@pytest.mark.parametrize("failure", ["read", "write"])
+async def test_checkpoint_database_failure_still_deletes(
+    harborwall, test_user, monkeypatch, failure
+):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    connection = runner.connections[ConnectionKind.HARBORWALL]
+
+    @asynccontextmanager
+    async def fail_begin():
+        raise RuntimeError("database unavailable")
+        yield
+
+    def fail_queue(*args):
+        raise RuntimeError("database unavailable")
+
+    async def fail_checkpoint(*args):
+        if failure == "read":
+            monkeypatch.setattr(connection.sessions, "begin", fail_begin)
+        else:
+            monkeypatch.setattr(harborwall_connection, "queue_remote_deletion", fail_queue)
+        raise RuntimeError("checkpoint failed")
+
+    monkeypatch.setattr(runner.store, "append", fail_checkpoint)
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        assert not peer.conversation
+        assert any(method == "DELETE" for method, _target, _body in peer.requests)
+    finally:
+        monkeypatch.undo()
+        await runner.close()
+
+
+async def test_cancel_after_checkpoint_keeps_conversation(
+    harborwall, test_user, session_maker, monkeypatch
+):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    append = runner.store.append
+
+    async def cancel_after_save(ref, run_id, kind, payload, state):
+        result = await append(ref, run_id, kind, payload, state)
+        if state is not None:
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(runner.store, "append", cancel_after_save)
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        async with session_maker() as db:
+            saved = await db.get(Chat, chat)
+            assert saved.connection_state["conversation_id"] == peer.conversation_id
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 0
+        assert peer.conversation
+        assert all(method != "DELETE" for method, _target, _body in peer.requests)
     finally:
         await runner.close()
 
@@ -344,6 +445,8 @@ class StandIn:
     async def route(self, method, target, body):
         url = urlsplit(target)
         path = url.path
+        if self.scenario == "api_off":
+            return 404, {}
         if self.scenario == "revoked":
             return 401, EXAMPLES["httpError"][0]
         if path == "/capabilities":
@@ -351,7 +454,7 @@ class StandIn:
                 return 404, {"error": {"code": "not_found", "message": "Not found"}}
             return 200, {
                 **EXAMPLES["capabilities"][0],
-                "appId": "twill",
+                "appId": "other" if self.scenario == "wrong_app" else "twill",
                 "definitionVersion": self.version,
             }
         if (method, path) == ("POST", "/conversations"):

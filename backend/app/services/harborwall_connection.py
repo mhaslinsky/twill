@@ -11,11 +11,11 @@ from uuid import UUID
 
 import httpx
 from cryptography.fernet import MultiFernet
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
-from app.models.chat import EventKind
+from app.models.chat import Chat, ChatTurn, EventKind
 from app.models.chat_connection import ChatConnection
 from app.models.user import User
 from app.services.ai_telemetry_service import record_own_key_call
@@ -402,12 +402,42 @@ class HarborwallConnection:
                 await context.emit(status, state)
             except (Exception, asyncio.CancelledError):
                 if created:
-                    async with self.sessions.begin() as db:
-                        queue_remote_deletion(
-                            db, SavedConversation(context.turn.user_id, context.turn.address, state)
-                        )
-                    with suppress(ProviderError):
-                        await api.request("DELETE", path, missing_ok=True, reply=False)
+                    referenced = False
+                    try:
+                        async with self.sessions.begin() as db:
+                            referenced = (
+                                await db.scalar(
+                                    select(Chat.id)
+                                    .outerjoin(
+                                        ChatTurn,
+                                        (ChatTurn.chat_id == Chat.id)
+                                        & (ChatTurn.id == context.turn.turn_id),
+                                    )
+                                    .where(
+                                        Chat.user_id == context.turn.user_id,
+                                        or_(
+                                            Chat.connection_state["conversation_id"].as_string()
+                                            == conversation_id,
+                                            ChatTurn.connection_state["conversation_id"].as_string()
+                                            == conversation_id,
+                                        ),
+                                    )
+                                    .limit(1)
+                                )
+                            ) is not None
+                            if not referenced:
+                                queue_remote_deletion(
+                                    db,
+                                    SavedConversation(
+                                        context.turn.user_id, context.turn.address, state
+                                    ),
+                                )
+                    except Exception:
+                        pass
+                    finally:
+                        if not referenced:
+                            with suppress(ProviderError):
+                                await api.request("DELETE", path, missing_ok=True, reply=False)
                 raise
             if context.stop.is_set():
                 return
@@ -545,4 +575,7 @@ class HarborwallConnection:
         if "conversation_id" in conversation.state:
             async with self._connect(conversation) as api:
                 path = conversation_path(remote_id(conversation.state["conversation_id"]))
-                await api.request("DELETE", path, missing_ok=True, reply=False)
+                try:
+                    await api.request("DELETE", path, reply=False)
+                except ConversationMissing:
+                    await api.capabilities()
