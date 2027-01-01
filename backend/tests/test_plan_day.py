@@ -821,7 +821,7 @@ async def test_chat_photo_creates_piece_once(
                 ClothingItem(
                     user_id=test_user.id,
                     type="shirt",
-                    image_path="other.jpg",
+                    image_path=existing.image_path,
                     image_hash=existing.image_hash,
                 )
             )
