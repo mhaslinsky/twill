@@ -21,7 +21,7 @@ from app.models.item_rule import ItemRule
 from app.models.user import User
 from app.schemas.item import ItemTags, ItemUpdate
 from app.schemas.item_rule import ItemRuleCreate, RuleKind
-from app.services.item_delete_preview import deletion_snapshot
+from app.services.item_delete_preview import deletion_snapshot, snapshot_token
 from app.services.item_delete_service import LOCK_TIMEOUT, ItemArchiveOnly, delete_item
 from app.services.item_rule_service import ItemRuleService
 from app.services.item_service import ItemService
@@ -453,12 +453,16 @@ async def _apply_piece_card(db, user, offer, card):
 
         await _lock_rows(db, user.id)
     current_values = await action_values(db, user.id, item, action)
-    if "old_hashes" in card:
+    if action.kind == "delete" and "token" in card["old_values"]:
+        if snapshot_token(current_values) != card["old_values"]["token"]:
+            raise HTTPException(409, "This has changed. Ask again.")
+    elif "old_hashes" in card:
         current_values, current_hashes = bounded_values(current_values)
         if current_hashes != card["old_hashes"]:
             raise HTTPException(409, "This has changed. Ask again.")
-    if current_values != card["old_values"]:
-        raise HTTPException(409, "This has changed. Ask again.")
+    if action.kind != "delete" or "token" not in card["old_values"]:
+        if current_values != card["old_values"]:
+            raise HTTPException(409, "This has changed. Ask again.")
     result = {"kind": "piece_action", "action": action.kind}
     if action.kind in ("edit", "favorite"):
         values = (

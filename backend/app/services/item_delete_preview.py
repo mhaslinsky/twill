@@ -7,10 +7,32 @@ from app.models.item import ItemHistory, ItemImage, WashHistory
 from app.models.outfit import Outfit, OutfitItem
 from app.models.outfit_record import OutfitWear
 from app.services.item_delete_service import _archive_reasons
+from app.services.outfit_tries import tries_among
+
+MAX_SHOWN_OUTFITS = 20
 
 
 def snapshot_token(snapshot):
     return sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def deletion_summary(item, snapshot):
+    tries = set(snapshot["tries"])
+    nonempty = {
+        outfit_id for outfit_id, piece_id in snapshot["members"] if piece_id != str(item.id)
+    }
+    outfits = [
+        {"name": outfit["name"], "effect": "change" if outfit["id"] in nonempty else "delete"}
+        for outfit in snapshot["outfits"]
+        if outfit["id"] not in tries
+    ]
+    return {
+        "token": snapshot_token(snapshot),
+        "outfits": outfits[:MAX_SHOWN_OUTFITS],
+        "more_outfits": max(0, len(outfits) - MAX_SHOWN_OUTFITS),
+        "photo_count": len(snapshot["images"]) + 1,
+        "history_count": len(snapshot["history"]) + len(snapshot["washes"]),
+    }
 
 
 async def deletion_snapshot(db, item):
@@ -22,6 +44,7 @@ async def deletion_snapshot(db, item):
             .order_by(Outfit.id)
         )
     ).all()
+    tries = await tries_among(db, [row.id for row in outfits])
     members = (
         await db.execute(
             select(OutfitItem.outfit_id, OutfitItem.item_id)
@@ -46,6 +69,7 @@ async def deletion_snapshot(db, item):
             {"id": str(row.id), "name": row.name, "updated_at": row.updated_at.isoformat()}
             for row in outfits
         ],
+        "tries": sorted(str(outfit_id) for outfit_id in tries),
         "members": [[str(outfit_id), str(piece_id)] for outfit_id, piece_id in members],
         "images": [str(image.id) for image in images],
         "photo_version": sha256(

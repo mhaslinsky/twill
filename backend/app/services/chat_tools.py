@@ -45,6 +45,7 @@ from app.services.chat_preferences import (
 )
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
+from app.services.item_delete_preview import deletion_summary
 from app.services.item_rule_service import ItemRuleService, first_clash, rules_in_force
 from app.services.item_service import (
     ItemService,
@@ -1882,6 +1883,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                         **offer_refusal(OfferRefused(reason, [item.id])),
                         "instruction": instruction,
                     }
+                if args.action.kind == "delete":
+                    old_values = deletion_summary(item, old_values)
                 old_values, old_hashes = bounded_values(old_values)
                 effects = (
                     edit_effects(item, args.action.changes) if args.action.kind == "edit" else {}

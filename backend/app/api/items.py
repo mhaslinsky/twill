@@ -1640,13 +1640,13 @@ def archive_only_error(refusal: ItemArchiveOnly) -> HTTPException:
 async def item_delete_preview(
     item_id: UUID, db: DbSession, current_user: Annotated[User, Depends(get_current_user)]
 ) -> dict:
-    from app.services.item_delete_preview import deletion_snapshot, snapshot_token
+    from app.services.item_delete_preview import deletion_snapshot, deletion_summary
 
     item = await ItemService(db).get_by_id(item_id, current_user.id)
     if item is None:
         raise HTTPException(404, "Item not found")
     snapshot = await deletion_snapshot(db, item)
-    return {**snapshot, "token": snapshot_token(snapshot)}
+    return deletion_summary(item, snapshot)
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
