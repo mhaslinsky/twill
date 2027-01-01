@@ -50,7 +50,7 @@ export function ChatPictureCard({ id, card, onClose }: {
   const { result, pending, send } = useChatCardResult<Result>(
     id,
     (value) => !!value && 'status' in value && value.status === 'running',
-    { invalidateOnSend: false },
+    { invalidateOnSend: false, staleTime: 0 },
   );
   const [error, setError] = useState(false);
   const drawn = result.data && 'status' in result.data ? result.data : null;
