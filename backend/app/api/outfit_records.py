@@ -1,10 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 
 from app.api.pagination import PaginationParams
 from app.database import DbSession
+from app.models.outfit import Outfit
 from app.models.user import User
 from app.schemas.outfit_record import (
     OutfitRecordFilters,
@@ -16,6 +18,25 @@ from app.services.outfit_repoint import redirected_outfit_id
 from app.utils.auth import get_current_user
 
 router = APIRouter(prefix="/outfit-records", tags=["Outfit records"])
+
+
+@router.get("/{outfit_id}/edit-warning")
+async def outfit_edit_warning(
+    outfit_id: UUID,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+    item_id: Annotated[list[UUID] | None, Query(max_length=20)] = None,
+) -> dict[str, bool]:
+    exists = await db.scalar(
+        select(Outfit.id).where(Outfit.id == outfit_id, Outfit.user_id == current_user.id)
+    )
+    if exists is None:
+        raise HTTPException(404, "Outfit not found")
+    return {
+        "separates": await OutfitReadService(db).edit_separates(
+            current_user.id, outfit_id, item_id or []
+        )
+    }
 
 
 @router.get("", response_model=OutfitRecordListResponse)

@@ -10,6 +10,7 @@
     "done_save": "穿搭已保存。",
     "done_rename": "穿搭已重命名。",
     "done_change_pieces": "单品已更换。",
+    "matchedOutfit": "这套穿搭已存在。",
     "done_delete": "穿搭已删除。",
     "oldName": "当前名称：{name}",
     "noName": "无名称",

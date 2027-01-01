@@ -31,6 +31,7 @@ from app.services.item_service import (
     suggestion_restriction,
 )
 from app.services.outfit_rating_service import OutfitRatingService
+from app.services.outfit_read_service import OutfitReadService
 from app.services.outfit_references import trip_day_ids
 from app.services.outfit_service import OutfitListFilters, OutfitService
 from app.services.preference_service import PreferenceService
@@ -85,6 +86,7 @@ OfferReason = Literal[
     "outfit_unavailable",
     "suggestion_unavailable",
     "plan_changed",
+    "combine_actions",
 ]
 
 
@@ -232,6 +234,7 @@ class ChangePiecesAction(Arguments):
     kind: Literal["change_pieces"]
     outfit_id: UUID
     piece_ids: list[UUID] = Field(min_length=1, max_length=20)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class DeleteAction(Arguments):
@@ -539,8 +542,6 @@ async def action_was_undone(db, user_id, result):
 
 
 async def action_state_matches(db, user_id, outfit, action, card, suggestion=None):
-    if isinstance(action, RenameAction) and card.get("old_name"):
-        return True
     shown = card.get("piece_ids")
     if not isinstance(shown, list):
         return False
@@ -561,13 +562,14 @@ async def action_state_matches(db, user_id, outfit, action, card, suggestion=Non
     )
     if set(current) != set(shown):
         return False
-    available = await db.scalars(
-        select(ClothingItem.id).where(
-            ClothingItem.user_id == user_id, ClothingItem.id.in_(shown_ids), owned_item()
+    if not isinstance(action, (SaveAction, RenameAction, ChangePiecesAction, DeleteAction)):
+        available = await db.scalars(
+            select(ClothingItem.id).where(
+                ClothingItem.user_id == user_id, ClothingItem.id.in_(shown_ids), owned_item()
+            )
         )
-    )
-    if {str(item_id) for item_id in available} != set(shown):
-        return False
+        if {str(item_id) for item_id in available} != set(shown):
+            return False
     if isinstance(action, (RateAction, NoteAction)):
         feedback = await action_feedback(db, user_id, outfit, action, lock=True)
         keys = (
@@ -612,7 +614,9 @@ class Lookups:
                     .limit(PAGE_LIMIT)
                 )
             )
-            pieces = await self.outfit_pieces(db, [outfit.id for outfit in outfits])
+            pieces = await self.outfit_pieces(
+                db, [outfit.id for outfit in outfits], include_unowned=True
+            )
             return SavedOutfitsResult(
                 outfits=[
                     SavedOutfit(
@@ -661,9 +665,11 @@ class Lookups:
             if suggestion is not None:
                 piece_ids = [item["item_id"] for item in suggestion.proposed_items]
             else:
-                pieces = await self.outfit_pieces(db, [outfit_id])
                 piece_ids = await action_wear_pieces(db, user.id, outfit, action) or [
-                    str(item.id) for item in pieces.get(outfit_id, [])
+                    str(item_id)
+                    for item_id in await db.scalars(
+                        select(OutfitItem.item_id).where(OutfitItem.outfit_id == outfit_id)
+                    )
                 ]
             card = {"piece_ids": piece_ids, "outfit_id": str(outfit_id)}
             if isinstance(action, (RenameAction, DeleteAction)):
@@ -672,32 +678,39 @@ class Lookups:
                 record = await OutfitRatingService(db).record_for(outfit)
                 card.update(
                     old_name=record.name,
-                    was_saved=record.saved_at is not None,
                     save_target=str(record.id),
                 )
             if isinstance(action, ChangePiecesAction):
+                if action.name is not None:
+                    card["old_name"] = outfit.name
                 if len(set(action.piece_ids)) != len(action.piece_ids):
                     return OfferRefused("repeated_piece", action.piece_ids)
+                added = set(action.piece_ids) - {UUID(item_id) for item_id in piece_ids}
                 available = set(
                     await db.scalars(
                         select(ClothingItem.id).where(
-                            ClothingItem.id.in_(action.piece_ids),
+                            ClothingItem.id.in_(added),
                             ClothingItem.user_id == user.id,
                             owned_item(),
                             ClothingItem.is_archived.is_(False),
                         )
                     )
                 )
-                if available != set(action.piece_ids):
-                    return OfferRefused(
-                        "piece_unavailable", list(set(action.piece_ids) - available)
-                    )
-            if isinstance(action, (DeleteAction, ChangePiecesAction)):
-                card["wear_count"] = await db.scalar(
-                    select(func.count())
-                    .select_from(OutfitWear)
-                    .where(OutfitWear.outfit_id == outfit.id, OutfitWear.user_id == user.id)
+                if available != added:
+                    return OfferRefused("piece_unavailable", list(added - available))
+                card["separates"] = await OutfitReadService(db).edit_separates(
+                    user.id, outfit.id, action.piece_ids
                 )
+            if isinstance(action, DeleteAction):
+                wear_ids = list(
+                    await db.scalars(
+                        select(OutfitWear.id).where(
+                            OutfitWear.outfit_id == outfit.id, OutfitWear.user_id == user.id
+                        )
+                    )
+                )
+                card["wear_ids"] = [str(wear_id) for wear_id in wear_ids]
+                card["wear_count"] = len(wear_ids)
             if isinstance(action, (RateAction, NoteAction)):
                 feedback = await action_feedback(db, user.id, outfit, action)
                 if feedback is None:
@@ -847,7 +860,7 @@ class Lookups:
         }
 
     async def outfit_pieces(
-        self, db: AsyncSession, ids: Collection[UUID]
+        self, db: AsyncSession, ids: Collection[UUID], *, include_unowned: bool = False
     ) -> dict[UUID, list[OutfitPiece]]:
         pieces = defaultdict(list)
         if ids:
@@ -859,7 +872,7 @@ class Lookups:
                     OutfitItem.outfit_id.in_(ids),
                     Outfit.user_id == self.user_id,
                     ClothingItem.user_id == self.user_id,
-                    owned_item(),
+                    True if include_unowned else owned_item(),
                 )
                 .order_by(OutfitItem.position)
             )
@@ -1285,6 +1298,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     seen_outfits: set[str] = set()
     seen_wears: set[tuple[str, str]] = set()
     seen_suggestions: set[str] = set()
+    offered_edits: dict[UUID, set[str]] = {}
 
     for name in ("recent_wears", "suggestions_for_day", "saved_outfits"):
         original = tools[name]
@@ -1420,6 +1434,13 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         except ValidationError:
             return failure("invalid_arguments")
         action = args.action
+        if isinstance(action, (RenameAction, ChangePiecesAction)):
+            other = "change_pieces" if isinstance(action, RenameAction) else "rename"
+            if other in offered_edits.get(action.outfit_id, set()):
+                return {
+                    **offer_refusal(OfferRefused("combine_actions", [])),
+                    "instruction": "Combine the name and pieces in one change_pieces card.",
+                }
         if isinstance(
             action,
             (RateAction, NoteAction, SaveAction, RenameAction, ChangePiecesAction, DeleteAction),
@@ -1463,6 +1484,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             None,
         )
         offered += 1
+        if isinstance(action, (RenameAction, ChangePiecesAction)):
+            offered_edits.setdefault(action.outfit_id, set()).add(action.kind)
         return {
             "data": {
                 "shown": True,

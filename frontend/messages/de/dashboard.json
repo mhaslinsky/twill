@@ -10,6 +10,7 @@
     "done_save": "Outfit gespeichert.",
     "done_rename": "Outfit umbenannt.",
     "done_change_pieces": "Teile geändert.",
+    "matchedOutfit": "Dieses Outfit gibt es bereits.",
     "done_delete": "Outfit gelöscht.",
     "oldName": "Aktueller Name: {name}",
     "noName": "Kein Name",

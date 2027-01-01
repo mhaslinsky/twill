@@ -10,6 +10,7 @@
     "done_save": "Tenue enregistrée.",
     "done_rename": "Tenue renommée.",
     "done_change_pieces": "Pièces modifiées.",
+    "matchedOutfit": "Cette tenue existe déjà.",
     "done_delete": "Tenue supprimée.",
     "oldName": "Nom actuel : {name}",
     "noName": "Sans nom",

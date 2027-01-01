@@ -10,6 +10,7 @@
     "done_save": "服装を保存しました。",
     "done_rename": "名前を変更しました。",
     "done_change_pieces": "アイテムを変更しました。",
+    "matchedOutfit": "この服装はすでにあります。",
     "done_delete": "服装を削除しました。",
     "oldName": "現在の名前: {name}",
     "noName": "名前なし",

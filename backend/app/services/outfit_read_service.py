@@ -144,6 +144,27 @@ class OutfitReadService:
     def _records(self, user_id: UUID):
         return select(Outfit).where(Outfit.user_id == user_id, has_outfit_identity())
 
+    async def edit_separates(self, user_id: UUID, outfit_id: UUID, item_ids: list[UUID]) -> bool:
+        record = await self.get_one(user_id, outfit_id)
+        if record is None:
+            return False
+        unowned = set(
+            await self.db.scalars(
+                select(OutfitItem.item_id)
+                .join(Outfit, Outfit.id == OutfitItem.outfit_id)
+                .where(
+                    Outfit.id == outfit_id,
+                    Outfit.user_id == user_id,
+                    ~owned_item(OutfitItem.item_id),
+                )
+            )
+        )
+        return (
+            not unowned.intersection(item_ids)
+            and (bool(record.wears) or record.rating is not None)
+            and any(piece.counts and piece.id not in item_ids for piece in record.pieces)
+        )
+
     async def get_one(self, user_id: UUID, outfit_id: UUID) -> OutfitRecordResponse | None:
         outfit = await self._load(user_id, outfit_id)
         copy = None
