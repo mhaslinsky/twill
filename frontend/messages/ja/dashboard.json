@@ -1,5 +1,10 @@
 {
   "chat": {
+    "preferenceTitle": "設定を変更しますか？",
+    "preferenceBefore": "変更前: {value}",
+    "preferenceAfter": "変更後: {value}",
+    "preferenceOn": "オン",
+    "preferenceOff": "オフ",
     "actionChanged": "変更されました。もう一度尋ねてください。",
     "actionUnavailable": "この服装または提案は利用できません。",
     "action_rate": "この服装を評価しますか？",
