@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -24,6 +24,7 @@ export function useChatCardResult<Result>(id: number) {
       void client.invalidateQueries();
     } catch (failure) {
       onError(failure);
+      if (failure instanceof ApiError && failure.status === 409) await result.refetch();
     } finally {
       sending.current = false;
       setPending(false);

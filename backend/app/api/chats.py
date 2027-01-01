@@ -505,16 +505,17 @@ async def undo_card_action(event_id: int, db: DbSession, user: SessionUser) -> d
     ):
         raise HTTPException(404, "Card not found")
     if result.get("undone"):
-        raise HTTPException(409, "This has changed. Ask again.")
+        return result
     wears = WearService(db)
     await wears.begin(user)
     service = SuggestionService(db)
     card = await service.card(user.id, offer.action.suggestion_id)
     if card is None:
         raise HTTPException(409, "This has changed. Ask again.")
-    await wears.lock_day(user.id, card.suggested_for)
-    if await service.open_plans(user, card.suggested_for):
-        raise HTTPException(409, "This has changed. Ask again.")
+    if card.is_plan:
+        await wears.lock_day(user.id, card.suggested_for)
+        if await service.open_plans(user, card.suggested_for):
+            raise HTTPException(409, "This has changed. Ask again.")
     current = await service.owned(user.id, offer.action.suggestion_id)
     if (
         current.status != "not_today"

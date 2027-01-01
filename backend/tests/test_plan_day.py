@@ -336,7 +336,7 @@ async def test_outfit_action_card_applies_once_and_is_private(
         undone = await api.post(f"/api/v1/chats/cards/{event_id}/undo")
         assert undone.status_code == 200
         assert undone.json()["undone"] is True
-        assert (await api.post(f"/api/v1/chats/cards/{event_id}/undo")).status_code == 409
+        assert (await api.post(f"/api/v1/chats/cards/{event_id}/undo")).json() == undone.json()
         assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == undone.json()
         await db_session.refresh(suggestion)
         assert suggestion.status in ("suggested", "viewed")
@@ -382,6 +382,7 @@ async def test_outfit_action_card_applies_once_and_is_private(
         ("past_plan", "remove_plan"),
         ("undo_again", "not_today"),
         ("undo_plan", "not_today"),
+        ("undo_other_plan", "not_today"),
         ("undo_screen", "not_today"),
     ],
 )
@@ -406,6 +407,9 @@ async def test_outfit_action_refuses_changed_state(
         day,
         origin="manual" if case in ("past_plan", "undo_plan") else "on_demand",
     )
+    if case == "undo_other_plan":
+        another = await make_outfit(db_session, test_user, closet, ["boots"])
+        other_plan = await add_row(db_session, another, day, origin="manual")
     fields = {
         "rate": {"outfit_id": str(outfit.id), "rating": 4},
         "note": {"outfit_id": str(outfit.id), "wear_id": str(wear.id), "text": "New note"},
@@ -437,7 +441,7 @@ async def test_outfit_action_refuses_changed_state(
                 assert (
                     await api.post(f"{SUGGESTIONS}/{suggestion.id}/not-today")
                 ).status_code == 200
-        else:
+        elif case == "undo_plan":
             another = await make_outfit(db_session, test_user, closet, ["boots"])
             other_plan = await add_row(db_session, another, day, origin="manual")
         if case == "undo_screen":
@@ -450,6 +454,13 @@ async def test_outfit_action_refuses_changed_state(
             _kind, _saved, history = await store.claim(ref, uuid4())
             assert "The person logged this card and then undid it." in history[1][1]
         response = await api.post(f"{path}/undo")
+        if case == "undo_other_plan":
+            assert response.status_code == 200, response.text
+            await db_session.refresh(suggestion)
+            await db_session.refresh(other_plan)
+            assert suggestion.status in ("suggested", "viewed")
+            assert other_plan.status in ("suggested", "viewed")
+            return
     else:
         if case == "rating":
             outfit.rating = 2
