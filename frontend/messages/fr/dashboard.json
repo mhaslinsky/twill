@@ -20,9 +20,23 @@
       "deleted": "L’image a été supprimée.",
       "redrawn": "L’image a été redessinée.",
       "tryExpiry": "Cette image sera supprimée après {days} jours si vous n’enregistrez pas la tenue.",
-      "open": "Ouvrir la tenue",
+      "open": "Ouvrir la tenue"
+    },
+    "paid": {
       "maybePaid": "Des frais ont pu être facturés.",
       "free": "Aucuns frais n’ont été facturés."
+    },
+    "daySuggestions": {
+      "more": "Plus de suggestions",
+      "cost": "Les nouvelles suggestions sont payantes.",
+      "replace": "{count, plural, =0 {Aucune option à remplacer.} one {Remplace # option.} other {Remplace # options.}}",
+      "ready": "Suggestions prêtes.",
+      "open": "Voir la journée",
+      "full": "Cette journée a assez d’options.",
+      "busy": "Attendez un instant, puis réessayez.",
+      "location": "Indiquez votre lieu dans les paramètres.",
+      "date": "Choisissez aujourd’hui ou l’un des sept jours suivants.",
+      "interrupted": "Suggestions interrompues. Réessayez."
     },
     "tripDays": "{count, plural, one {# jour prévu} other {# jours prévus}}",
     "tripOutfits": "{count, plural, one {# tenue inutilisée sera supprimée} other {# tenues inutilisées seront supprimées}}",

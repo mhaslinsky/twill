@@ -4,6 +4,7 @@ from io import BytesIO
 from threading import Event
 from uuid import uuid4
 
+import httpx
 import pytest
 from chat_app import SILENT_MESSAGE
 from conftest import HANG_CEILING
@@ -31,7 +32,7 @@ def wait_for_page(client, path, ready):
 
 
 @pytest.mark.local_only
-def test_chat_retry_resume_stop_and_restart(server, restart_server):
+def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
     with new_account(server, "chat_owner") as owner, new_account(server, "chat_other") as other:
         chat_id = str(uuid4())
         chat = f"{CHATS}/{chat_id}"
@@ -321,6 +322,40 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         assert picture["status"] == "ready" and picture["may_have_paid"]
         assert chat_request(owner, "POST", f"{drawing}/log") == picture
         assert owner.get(picture["image_url"].replace("/photos", "/api/v1", 1)).status_code == 200
+        for item_type in ("t-shirt", "jeans", "sneakers"):
+            add_piece(owner, item_type, label="day suggestions")
+        request(
+            owner,
+            "PATCH",
+            "/users/me",
+            json={"location_lat": 40.72, "location_lon": -74.01, "timezone": "UTC"},
+        )
+        httpx.post(
+            f"{local_ai}/reply",
+            json={"content": '{"outfits":[{"items":[1,2]}]}'},
+            timeout=HANG_CEILING,
+            trust_env=False,
+        ).raise_for_status()
+        suggestion_day = (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+        _, _, suggestion_turn = send(f"New options for {suggestion_day}", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, suggestion_turn["turn_id"])
+        )
+        suggestion_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == suggestion_turn["turn_id"] and event["kind"] == "card"
+        )
+        assert suggestion_card["payload"]["card"]["kind"] == "day_suggestions"
+        generating = f"{CHATS}/cards/{suggestion_card['id']}"
+        assert chat_request(owner, "POST", f"{generating}/log")["status"] == "running"
+        generated = wait_for_page(
+            owner, f"{generating}/result", lambda result: result["status"] != "running"
+        )
+        assert generated["status"] == "ready" and generated["may_have_paid"], generated
+        assert chat_request(owner, "POST", f"{generating}/log") == generated
+        listed = request(owner, "GET", "/suggestions", params={"date": suggestion_day})
+        assert [row["id"] for row in listed] == generated["suggestion_ids"]
         chat_request(
             owner,
             "PUT",

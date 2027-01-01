@@ -54,7 +54,7 @@ async def generate(db, user, items, proposals, *, origin="on_demand", count=1, f
     payload = {"outfits": [{"items": numbers} for numbers in proposals]}
     with generation_fakes(service, payload, {number: item.id for number, item in items.items()}):
         if fill_day:
-            return await service.top_up_day(
+            return await service.day_options(
                 user, get_user_today(user), "casual", weather_override=weather()
             )
         return await service.generate_recommendations(

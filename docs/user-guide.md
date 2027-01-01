@@ -677,6 +677,8 @@ Ask chat to show you wearing an outfit. You need a front photo of yourself and a
 
 If a card says the outfit or plan has changed, ask chat again for a new card.
 
+Ask chat for **More suggestions** to fill a day or **New suggestions** to replace its open options. Choose today or a day up to seven days ahead. The card shows the date and how many options it will replace. It also says **New suggestions cost money.** Tap once to start. Your plan stays, and your old options remain if the run fails. Reopen the chat to see the result, then select **Wear today** or **Plan this** on an option.
+
 Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.
 
 Set up a connection under **Settings > Account > Chat** before sending a message. If the connection is missing or has changed, open **Settings > Account > Chat** or start a new chat. If the key is refused or the model is unavailable, check the connection in Settings.

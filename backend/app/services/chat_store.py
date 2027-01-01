@@ -32,6 +32,7 @@ from app.services.chat_connection import (
     SavedTurn,
     selected_history,
 )
+from app.services.chat_day_suggestions import day_suggestions_result
 from app.services.chat_inspiration import inspiration_result
 from app.services.chat_photos import MAX_PHOTOS
 from app.services.chat_tools import OutfitOffer, action_was_undone
@@ -458,6 +459,16 @@ class ChatStore:
                             else "offered"
                         )
                         text = "\nOutfit picture card: " + str(visible) + "\n"
+                        if history and history[-1][0] == "assistant":
+                            history[-1] = ("assistant", history[-1][1] + text)
+                        else:
+                            history.append(("assistant", text))
+                        continue
+                    if isinstance(card, dict) and card.get("kind") == "day_suggestions":
+                        result = day_suggestions_result(payload.get("result"))
+                        visible = {key: card[key] for key in ("mode", "day") if key in card}
+                        visible["outcome"] = result.get("reason", result.get("status", "offered"))
+                        text = "\nDay suggestions card: " + str(visible) + "\n"
                         if history and history[-1][0] == "assistant":
                             history[-1] = ("assistant", history[-1][1] + text)
                         else:

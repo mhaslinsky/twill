@@ -24,6 +24,9 @@ from app.logging_config import configure_logging
 from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
 from app.services.chat_connection import ChatConnection, ScriptedConnection
+from app.services.chat_day_suggestions import KIND as DAY_SUGGESTIONS_KIND
+from app.services.chat_day_suggestions import DaySuggestionsRunner
+from app.services.chat_paid_card import interrupt_paid_cards
 from app.services.chat_picture import PictureRunner, interrupt_pictures
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher
@@ -56,14 +59,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await interrupt_previews(database.async_session_maker)
         async with database.async_session_maker.begin() as db:
             await interrupt_pictures(db)
+            await interrupt_paid_cards(db, DAY_SUGGESTIONS_KIND)
     except ProgrammingError as error:
         if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:
             raise
         logger.warning("Preview recovery skipped before database migrations")
     runner = None
     pictures = None
+    day_suggestions = None
     if settings.chat_enabled:
         pictures = PictureRunner(database.async_session_maker)
+        day_suggestions = DaySuggestionsRunner(database.async_session_maker)
         connections: dict[ConnectionKind, ChatConnection] = {
             ConnectionKind.OWN_KEY: OwnKeyConnection(database.async_session_maker, cipher)
         }
@@ -79,16 +85,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await runner.start()
     app.state.chat_runner = runner
     app.state.picture_runner = pictures
+    app.state.day_suggestions_runner = day_suggestions
     try:
         yield
     finally:
         try:
             if runner is not None:
-                closing_pictures = asyncio.create_task(pictures.close())
+                closing_cards = asyncio.gather(pictures.close(), day_suggestions.close())
                 try:
                     await runner.close()
                 finally:
-                    await closing_pictures
+                    await closing_cards
         finally:
             try:
                 await drain_recordings()
