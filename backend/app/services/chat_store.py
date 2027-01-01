@@ -32,6 +32,7 @@ from app.services.chat_connection import (
     SavedTurn,
     selected_history,
 )
+from app.services.chat_inspiration import inspiration_result
 from app.services.chat_photos import MAX_PHOTOS
 from app.services.chat_tools import OutfitOffer, action_was_undone
 from app.services.wear_service import wear_was_undone
@@ -449,17 +450,23 @@ class ChatStore:
                     if (
                         isinstance(card, dict)
                         and card.get("version") == 1
-                        and card.get("kind") == "clear_out"
+                        and card.get("kind")
+                        in ("clear_out", "inspiration_add", "inspiration_delete")
                     ):
                         text = "\nOffered the requested action."
                         result = payload.get("result")
                         if result:
-                            result = await clear_out_result(db, chat.user_id, result)
+                            if card["kind"] == "clear_out":
+                                result = await clear_out_result(db, chat.user_id, result)
+                            elif card["kind"] == "inspiration_add":
+                                result = inspiration_result(result)
                             if result.get("undone"):
                                 text += " The person undid it."
                             elif result.get("changed"):
                                 text += " The answer changed."
-                            else:
+                            elif result.get("status") == "failed":
+                                text += " The action failed."
+                            elif result.get("status") != "running":
                                 text += " The person confirmed it."
                         if history and history[-1][0] == "assistant":
                             history[-1] = ("assistant", history[-1][1] + text)

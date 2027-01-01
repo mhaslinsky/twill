@@ -2,6 +2,7 @@ import asyncio
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -9,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from PIL import Image
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
@@ -18,6 +20,7 @@ from app.main import app
 from app.models.chat import (
     Chat,
     ChatEvent,
+    ChatPhoto,
     ChatTurn,
     ConnectionKind,
     EventKind,
@@ -28,9 +31,10 @@ from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
 from app.models.item_review import ItemReview
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
-from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
+from app.models.outfit_record import InspirationImport, OutfitIdMap, OutfitSuggestion, OutfitWear
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
+from app.services.ai_service import AIService
 from app.services.chat_store import ChatStore
 from app.services.chat_tools import bind_tools
 from app.services.fit_profile_service import FitProfileService
@@ -47,6 +51,8 @@ from tests.test_day_options import day_generation as day_generation
 from tests.test_day_options import forecast as forecast
 from tests.test_day_options import http_ai as http_ai
 from tests.test_day_options import scheduled_batch as scheduled_batch
+from tests.test_inspiration import inspiration as inspiration
+from tests.test_inspiration import slot
 from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
 
@@ -266,6 +272,104 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_inspiration_card_charges_once_and_keeps_its_photo(
+    api, db_session, session_maker, test_user, inspiration, monkeypatch, fails
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    turn = await db_session.get(ChatTurn, event.turn_id)
+    user_id, chat_id = test_user.id, turn.chat_id
+    buffer = BytesIO()
+    Image.new("RGB", (30, 40), "blue").save(buffer, format="PNG")
+    photo = ChatPhoto(turn_id=turn.id, position=0, data=buffer.getvalue())
+    db_session.add(photo)
+    await db_session.flush()
+    event.payload = {"card": {"version": 1, "kind": "inspiration_add", "photo_id": str(photo.id)}}
+    await db_session.commit()
+    called, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def vision(self, messages, task_name):
+        calls.append(task_name)
+        called.set()
+        await release.wait()
+        if fails:
+            raise RuntimeError("Unavailable")
+        return json.dumps({"slots": [slot()], "allowed_item_ids": []})
+
+    monkeypatch.setattr(AIService, "call_vision_once", vision)
+    path = f"/api/v1/chats/cards/{event_id}"
+    first = asyncio.create_task(api.post(f"{path}/log"))
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        await called.wait()
+        second = await api.post(f"{path}/log")
+        release.set()
+        completed = await first
+    assert second.status_code == completed.status_code == 200
+    assert second.json()["status"] == "running"
+    assert completed.json()["status"] == ("failed" if fails else "saved")
+    if fails:
+        assert completed.json()["error_status"] == 502
+    assert (await api.post(f"{path}/log")).json() == completed.json()
+    assert (await api.get(f"{path}/result")).json() == completed.json()
+    assert len(calls) == 1
+    if not fails:
+        import_id = UUID(completed.json()["import_id"])
+        db_session.expire_all()
+        look = await db_session.get(InspirationImport, import_id)
+        image_path = inspiration.path / look.image_path
+        assert image_path.is_file()
+        await db_session.commit()
+        await ChatStore(session_maker).delete(user_id, chat_id)
+        assert image_path.is_file()
+        assert (await api.get(f"/api/v1/inspiration/{import_id}/image")).status_code == 200
+
+
+async def test_inspiration_delete_rejects_a_newer_equal_look_and_keeps_chat_photo(
+    api, db_session, session_maker, test_user, inspiration, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    uploaded = await inspiration.upload()
+    assert uploaded.status_code == 201
+    import_id = UUID(uploaded.json()["id"])
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    photo = ChatPhoto(turn_id=event.turn_id, position=0, data=b"chat photo")
+    db_session.add(photo)
+    await db_session.commit()
+    photo_id = photo.id
+    offered = []
+
+    async def emit(card, _):
+        offered.append(card["card"])
+
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    assert (await tools["offer_inspiration_delete"].run({"import_id": str(import_id)}))["data"][
+        "shown"
+    ]
+    event.payload = {"card": offered[0]}
+    await db_session.commit()
+    await db_session.execute(
+        text("UPDATE inspiration_imports SET payload = payload WHERE id = :look_id"),
+        {"look_id": import_id},
+    )
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    await tools["offer_inspiration_delete"].run({"import_id": str(import_id)})
+    event.payload = {"card": offered[-1]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    deleted = await api.post(f"{path}/log")
+    assert deleted.status_code == 200
+    assert (await api.post(f"{path}/log")).json() == deleted.json()
+    db_session.expire_all()
+    assert await db_session.get(InspirationImport, import_id) is None
+    assert (await db_session.get(ChatPhoto, photo_id)).data == b"chat photo"
 
 
 @pytest.mark.parametrize("outcome", ["keep", "wear_more", "sell", "donate"])

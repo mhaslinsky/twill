@@ -469,6 +469,40 @@ class AIService:
         )
         return tags
 
+    async def call_vision_once(self, messages: list, task_name: str) -> str:
+        if not self._endpoints:
+            raise RuntimeError("No AI endpoint configured")
+        endpoint = self._endpoints[0]
+        client, base_url = await self._connect(endpoint, self.timeout)
+        if isinstance(client, httpx.AsyncClient):
+            client.follow_redirects = False
+        async with client:
+            body = {
+                "model": endpoint.vision_model,
+                "messages": messages,
+                "stream": False,
+                "max_tokens": self.settings.ai_max_tokens,
+            }
+            response = await record_ai_call(
+                client,
+                f"{base_url}/chat/completions",
+                headers=self._get_headers(endpoint),
+                body=body,
+                model=body["model"],
+                context=self.telemetry,
+            )
+            endpoint.check_response(response)
+            data = response.json()
+            if _provider_error_message(data) is not None:
+                raise RuntimeError("Image analysis failed")
+            choice = data["choices"][0]
+            error = _empty_response_error(
+                choice, endpoint.name, body["model"], self.settings.ai_max_tokens
+            )
+            if error is not None:
+                raise error
+            return choice["message"]["content"]
+
     async def _call_with_fallback(
         self,
         messages: list,

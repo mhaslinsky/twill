@@ -23,6 +23,7 @@ from app.models.item import ClothingItem, ItemStatus
 from app.models.item_review import ReviewOutcome
 from app.models.item_rule import ItemRule
 from app.models.outfit import Outfit
+from app.models.outfit_record import InspirationImport
 from app.models.preference import UserPreference
 from app.models.trip import Trip
 from app.models.user import User
@@ -42,6 +43,47 @@ from tests.test_trips import capture
 from tests.test_wear_undo_feedback import record, worn
 
 HANG_TIMEOUT = 20
+
+
+async def test_harborwall_can_offer_inspiration_deletion(db_session, session_maker, test_user):
+    look = InspirationImport(user_id=test_user.id, payload={"items": [], "slots": []})
+    db_session.add(look)
+    await db_session.commit()
+    offered = []
+
+    async def emit(event, _):
+        offered.append(event)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL
+    )
+    result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
+    assert result["data"]["shown"] is True
+    assert offered[0]["card"]["import_id"] == str(look.id)
+
+
+@pytest.mark.parametrize("other_owner", [False, True])
+async def test_inspiration_card_refuses_photo_from_another_chat(
+    db_session, session_maker, test_user, other_owner
+):
+    store = ChatStore(session_maker)
+    other = await another_user(db_session) if other_owner else test_user
+    source = await store.create(other.id, ConnectionKind.OWN_KEY, "https://example.com")
+    await store.accept(other.id, source, uuid4(), "Photo", (b"photo",))
+    _latest, events = await store.poll(other.id, source)
+    photo_id = events[0].payload["photo_ids"][0]
+    chat = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    offered = []
+
+    async def emit(event, _):
+        offered.append(event)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=chat, connection_kind=ConnectionKind.OWN_KEY
+    )
+    result = await tools["offer_inspiration_add"].run({"photo_id": photo_id})
+    assert result["reason"] == "photo_unavailable"
+    assert offered == []
 
 
 async def test_chat_photos_are_private_deleted_and_not_duplicated(
@@ -317,6 +359,8 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
         ("offer_clear_out", "limit", "card_limit"),
+        ("offer_inspiration_add", "limit", "card_limit"),
+        ("offer_inspiration_delete", "limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
         ("offer_clear_out", "answer_archived", None),
@@ -353,6 +397,10 @@ async def test_chat_refuses_ineligible_log_offers(
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
     if tool == "offer_clear_out":
         arguments = {"item_id": str(shirt.id), "outcome": "keep"}
+    if tool == "offer_inspiration_add":
+        arguments = {"photo_id": str(uuid4())}
+    if tool == "offer_inspiration_delete":
+        arguments = {"import_id": str(uuid4())}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -376,7 +424,13 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
             set()
-            if tool in ("offer_outfit_action", "offer_preference_change")
+            if tool
+            in (
+                "offer_outfit_action",
+                "offer_preference_change",
+                "offer_inspiration_add",
+                "offer_inspiration_delete",
+            )
             or (tool == "offer_clear_out" and case == "limit")
             else set(piece_ids)
         )
