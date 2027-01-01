@@ -848,7 +848,7 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
                             className="bg-primary text-primary-foreground rounded-full p-0.5 hover:bg-primary/90"
                             title={t('titles.setAsPrimary')}
                             disabled={setPrimary.isPending || deleteImage.isPending}
-                            onClick={() => { void setPrimary.mutateAsync({ itemId: item.id, imageId: img.id }).then(() => setActiveImageIndex(0), () => {}); }}
+                            onClick={() => { void setPrimary.mutateAsync({ itemId: item.id, imageId: img.id }).then(() => setActiveImageIndex(0), () => toast.error(t('actions.imageReplaceError'))); }}
                           >
                             <Star className="h-2.5 w-2.5" />
                           </button>

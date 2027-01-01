@@ -54,7 +54,8 @@ export function ChatPiecePhotoCard({ id, card, photo, onClose }: { id: number; c
   const missing = card.kind === 'piece_photo_attach' && pieces.settled && !pieces.failed && !pieces.found.has(card.item_id);
   const run = async () => {
     setError('');
-    await send('log', (failure) => setError(failure instanceof ApiError && [404, 409].includes(failure.status)
+    await send('log', (failure) => setError(failure instanceof ApiError && failure.status === 409 && card.kind === 'piece_photo_attach' && card.purpose === 'primary'
+      ? detail('actions.imageReplaceError') : failure instanceof ApiError && [404, 409].includes(failure.status)
       ? chat('actionChanged') : failure instanceof ApiError && failure.status === 400 && card.kind === 'piece_photo_attach'
         ? detail('titles.photoLimit') : chat('networkError')));
   };

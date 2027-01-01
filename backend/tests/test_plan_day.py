@@ -632,6 +632,40 @@ async def test_chat_photo_keeps_files_when_rollback_fails(monkeypatch):
     fresh.assert_not_called()
 
 
+async def test_chat_photo_recovery_waits_for_the_card_commit(db_session, session_maker, test_user):
+    from app.services.chat_piece_photo import recover_photo_commit
+
+    event_id = await log_card(db_session, test_user, "wear", [])
+    image_path = f"{test_user.id}/{uuid4()}.jpg"
+    image_file = Path(get_settings().storage_path) / image_path
+    image_file.parent.mkdir(parents=True, exist_ok=True)
+    image_file.write_bytes(b"photo")
+    item_id = uuid4()
+    result = {"kind": "piece_photo_create", "status": "created", "item_id": str(item_id)}
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        async with session_maker() as holder, session_maker() as failed:
+            pid = await holder.scalar(text("SELECT pg_backend_pid()"))
+            event = await holder.scalar(
+                select(ChatEvent).where(ChatEvent.id == event_id).with_for_update()
+            )
+            event.payload = {**event.payload, "result": result}
+            holder.add(
+                ClothingItem(id=item_id, user_id=test_user.id, type="shirt", image_path=image_path)
+            )
+            await holder.flush()
+            recovery = asyncio.create_task(
+                recover_photo_commit(
+                    failed, test_user.id, event_id, {"image_path": image_path}, result
+                )
+            )
+            blocked = await while_blocked(session_maker, pid, recovery)
+            await holder.commit()
+            recovered = await recovery
+    assert blocked
+    assert recovered == result
+    assert image_file.is_file()
+
+
 async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
     from app.services.chat_photos import prepare_photo
     from app.services.image_service import ImageService
@@ -724,11 +758,14 @@ async def test_chat_photo_creates_piece_once(
             await db_session.commit()
         if scenario == "multiple_duplicates":
             existing = await db_session.get(ClothingItem, UUID(existing_id))
+            other_image = await ImageService().process_and_store(
+                test_user.id, buffer.getvalue(), "other.jpg"
+            )
             db_session.add(
                 ClothingItem(
                     user_id=test_user.id,
                     type="shirt",
-                    image_path="other.jpg",
+                    image_path=other_image["image_path"],
                     image_hash=existing.image_hash,
                 )
             )
@@ -834,6 +871,11 @@ async def test_chat_photo_creates_piece_once(
         "chat_deleted_before",
         "chat_deleted_after",
         "piece_deleted_after",
+        "archived_after_offer",
+        "wishlist_after_offer",
+        "job_rotate",
+        "job_background_removal",
+        "job_extra",
     ],
 )
 async def test_chat_photo_adds_to_existing_piece(
@@ -906,6 +948,8 @@ async def test_chat_photo_adds_to_existing_piece(
             "primary_changed_back",
             "source_changed",
             "commit_changed",
+            "job_rotate",
+            "job_background_removal",
         )
         else "extra"
     )
@@ -919,6 +963,20 @@ async def test_chat_photo_adds_to_existing_piece(
     client_chat_id = (await db_session.get(Chat, chat_id)).client_id
     photo_id = photo.id
     await db_session.commit()
+    if scenario in ("archived_after_offer", "wishlist_after_offer"):
+        piece = await db_session.get(ClothingItem, UUID(item_id))
+        if scenario == "archived_after_offer":
+            piece.is_archived = True
+        else:
+            db_session.add(ItemPurchase(item_id=piece.id, state="considering"))
+        await db_session.commit()
+    if scenario in ("job_rotate", "job_background_removal", "job_extra"):
+        piece = await db_session.get(ClothingItem, UUID(item_id))
+        piece.status = ItemStatus.processing
+        piece.processing_kind = (
+            "background_removal" if scenario == "job_background_removal" else "rotate"
+        )
+        await db_session.commit()
     if scenario == "full":
         for _index in range(4):
             added = await api.post(
@@ -980,11 +1038,32 @@ async def test_chat_photo_adds_to_existing_piece(
 
         monkeypatch.setattr(AsyncSession, "commit", commit_then_fail)
     first, second = await asyncio.gather(api.post(path), api.post(path))
-    if scenario in ("primary_changed", "source_changed", "chat_deleted_before", "full"):
+    if scenario in (
+        "primary_changed",
+        "source_changed",
+        "chat_deleted_before",
+        "full",
+        "archived_after_offer",
+        "wishlist_after_offer",
+        "job_rotate",
+        "job_background_removal",
+    ):
         assert first.status_code == (
             404 if scenario == "chat_deleted_before" else 400 if scenario == "full" else 409
         )
         assert second.status_code == first.status_code
+        if scenario in (
+            "archived_after_offer",
+            "wishlist_after_offer",
+            "job_rotate",
+            "job_background_removal",
+        ):
+            assert (
+                await db_session.scalar(
+                    select(func.count()).where(ItemImage.item_id == UUID(item_id))
+                )
+                == 0
+            )
         return
     assert first.status_code == 200, first.text
     assert second.json() == first.json()

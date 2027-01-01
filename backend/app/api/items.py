@@ -2387,9 +2387,15 @@ async def add_item_image(
             detail="Item not found",
         )
 
-    await photos.lock_photo(db, item)
-    current_count = await additional_image_position(db, item_id)
     image_paths = await store_uploaded_image(db, current_user, image, check_duplicate=False)
+    try:
+        await photos.lock_photo(db, item)
+        current_count = await additional_image_position(db, item_id)
+    except HTTPException:
+        ImageService().delete_images(
+            {field: image_paths.get(field) for field in photos.PHOTO_FIELDS}
+        )
+        raise
     item_image = await create_additional_image(db, item_id, image_paths, current_count)
     return ItemImageResponse.model_validate(item_image)
 
@@ -2519,6 +2525,7 @@ async def set_primary_image(
         )
 
     item = await photos.lock_photo(db, item)
+    _refuse_during_image_job(item)
     result = await db.execute(
         select(ItemImage)
         .where(ItemImage.id == image_id, ItemImage.item_id == item_id)
