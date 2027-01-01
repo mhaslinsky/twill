@@ -15,7 +15,7 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from sqlalchemy import cast, func, select, update
+from sqlalchemy import cast, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.models.chat import ChatEvent, EventKind
@@ -26,7 +26,7 @@ from app.models.preview import OutfitPreview, PreviewRequest
 from app.services.chat_connection import BoundTool
 from app.services.image_service import ImageService
 from app.services.outfit_repoint import redirected_outfit_id
-from app.services.outfit_tries import TRY_KEY, lock_user_and_outfit, only_try
+from app.services.outfit_tries import lock_user_and_outfit, only_try
 from app.services.outfit_try_service import TRY_KEPT_FOR, OutfitTryService
 from app.services.photo_redraw_service import photo_redraw_enabled
 from app.services.preview_refusal import PreviewRefused
@@ -82,7 +82,7 @@ class PictureCard(BaseModel):
     outfit_id: UUID | None = None
     wish: Wish | None = None
     try_pieces: bool = False
-    try_revision: str | None = None
+    small_pieces_differ: bool = False
     preview_revision: str | None = None
     cached_revision: str | None = None
 
@@ -205,9 +205,7 @@ def bind_picture_tool(lookups, user_id, emit, seen_outfits, card_limit, card_add
                     piece_ids=piece_ids,
                     wish=args.wish or None,
                     try_pieces=try_pieces,
-                    try_revision=outfit.source_payload.get(TRY_KEY)
-                    if try_pieces and outfit
-                    else None,
+                    small_pieces_differ=bool(requested and set(requested) != set(piece_ids)),
                 )
                 if outfit:
                     stored = await db.get(OutfitPreview, outfit.id)
@@ -239,14 +237,22 @@ def bind_picture_tool(lookups, user_id, emit, seen_outfits, card_limit, card_add
         )
         offered.add(identity)
         card_added()
+        instruction = (
+            "The existing picture is shown on the card."
+            if card.cached_revision
+            else "Drawing starts only when the person taps the card."
+        )
+        if card.small_pieces_differ:
+            instruction += " The saved outfit has other small pieces; the card shows these IDs."
         return {
             "data": {
                 "shown": True,
-                "instruction": (
-                    "The existing picture is shown on the card."
-                    if card.cached_revision
-                    else "Drawing starts only when the person taps the card."
+                **(
+                    {"small_pieces_differ": True, "piece_ids": [str(piece) for piece in piece_ids]}
+                    if card.small_pieces_differ
+                    else {}
                 ),
+                "instruction": instruction,
             }
         }
 
@@ -260,6 +266,7 @@ def ready_picture(preview: OutfitPreview, *, paid: bool, request_id=None) -> dic
         "may_have_paid": paid,
         "outfit_id": str(preview.outfit_id),
         "revision": picture_revision(preview),
+        "image_path": preview.paths["image_path"],
         **({"request_id": str(request_id)} if request_id else {}),
     }
 
@@ -283,7 +290,10 @@ async def picture_result(db, user_id, card: PictureCard, result) -> dict:
         row = await db.get(PreviewRequest, (UUID(request_id), user_id))
         if row:
             outfit_id = row.outfit_id
-            if result["status"] == "running" and row.status in ("failed", "refused"):
+            if result["status"] == "running" and (
+                row.status in ("failed", "refused")
+                or row.started_at <= datetime.now(UTC) - CLAIM_LIFETIME
+            ):
                 reason = "refused" if row.status == "refused" else "interrupted"
                 return picture_failure(reason, result["may_have_paid"])
         elif result["status"] == "running":
@@ -294,6 +304,15 @@ async def picture_result(db, user_id, card: PictureCard, result) -> dict:
         return result
     outfit_id = await redirected_outfit_id(db, user_id, outfit_id) or outfit_id
     preview = await db.get(OutfitPreview, outfit_id)
+    if preview is None and result.get("image_path"):
+        preview = await db.scalar(
+            select(OutfitPreview).where(
+                OutfitPreview.user_id == user_id,
+                OutfitPreview.paths["image_path"].astext == result["image_path"],
+            )
+        )
+        if preview is not None:
+            outfit_id = preview.outfit_id
     paths = preview.paths if preview and preview.user_id == user_id else {}
     current = {
         "kind": KIND,
@@ -390,18 +409,8 @@ class PictureRunner:
 
     async def launch(self, db, savepoint, event_id, request_id, plan):
         async with self.admission:
-            drawing = await db.scalar(
-                select(func.count())
-                .select_from(OutfitPreview)
-                .where(
-                    OutfitPreview.claim_id != plan.claim_id,
-                    OutfitPreview.started_at > datetime.now(UTC) - CLAIM_LIFETIME,
-                )
-            )
             if not self.accepting:
                 raise PictureDeclined("interrupted")
-            if drawing >= MAX_DRAWINGS:
-                raise PictureDeclined("too_many")
             await savepoint.commit()
             await db.commit()
             started = asyncio.Event()
@@ -461,11 +470,8 @@ async def prepare_picture(db, user, card):
     await WearService(db).begin(user)
     if outfit_id:
         await lock_user_and_outfit(db, user_id, outfit_id)
-        outfit = await service.outfit(outfit_id, user_id)
-        if card.try_pieces and (
-            not await only_try(db, outfit_id)
-            or outfit.source_payload.get(TRY_KEY) != card.try_revision
-        ):
+        await service.outfit(outfit_id, user_id)
+        if card.try_pieces and not await only_try(db, outfit_id):
             raise PictureDeclined("pieces_changed")
     else:
         await service.lock_user(user_id, key_share=True)

@@ -18,6 +18,7 @@ export type PictureCard = {
   piece_ids: string[];
   wish?: string;
   cached_revision?: string;
+  small_pieces_differ?: boolean;
 };
 
 type Reason = 'no_photo' | 'pieces_changed' | 'already_drawing' | 'too_many'
@@ -35,7 +36,8 @@ export function isPictureCard(value: unknown): value is PictureCard {
   return card.version === 1 && card.kind === 'picture' && Array.isArray(card.piece_ids)
     && card.piece_ids.every((id) => typeof id === 'string')
     && (card.wish == null || typeof card.wish === 'string')
-    && (card.cached_revision == null || typeof card.cached_revision === 'string');
+    && (card.cached_revision == null || typeof card.cached_revision === 'string')
+    && (card.small_pieces_differ == null || typeof card.small_pieces_differ === 'boolean');
 }
 
 export function ChatPictureCard({ id, card, onClose }: {
@@ -45,6 +47,7 @@ export function ChatPictureCard({ id, card, onClose }: {
 }) {
   const chat = useTranslations('dashboard.chat');
   const picture = useTranslations('dashboard.chat.picture');
+  const build = useTranslations('outfits.build');
   const client = useQueryClient();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
   const { result, pending, send } = useChatCardResult<Result>(
@@ -64,6 +67,7 @@ export function ChatPictureCard({ id, card, onClose }: {
   return <ChatCardFrame>
     <h3 className="font-semibold">{picture('title')}</h3>
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
+    {card.small_pieces_differ && <p>{build('otherSmallPieces')}</p>}
     {card.wish && <p className="whitespace-pre-wrap break-words">{card.wish}</p>}
     {!drawn && !card.cached_revision && <>
       <p>{picture('cost')}</p>

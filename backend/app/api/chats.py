@@ -68,6 +68,8 @@ from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_read_service import OutfitReadService
 from app.services.outfit_service import OutfitService
 from app.services.outfit_tries import lock_user_and_outfit
+from app.services.photo_redraw_service import photo_redraw_enabled
+from app.services.preview_service import PreviewService
 from app.services.studio_service import StudioService
 from app.services.suggestion_cache import clear_suggestions
 from app.services.suggestion_service import SuggestionService
@@ -330,7 +332,7 @@ async def log_card_event(db: DbSession, user_id: UUID, event_id: int, *, lock: b
     )
     if lock:
         query = query.with_for_update(of=ChatEvent)
-    event = await db.scalar(query)
+    event = await db.scalar(query.execution_options(populate_existing=lock))
     card = event.payload.get("card") if event is not None else None
     if (
         not isinstance(card, dict)
@@ -599,6 +601,14 @@ CARD_HANDLERS = {
 @router.post("/cards/{event_id}/log")
 @wear_http()
 async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Request) -> dict:
+    candidate, picture = await log_card_event(db, user.id, event_id)
+    if (
+        isinstance(picture, PictureCard)
+        and not candidate.payload.get("result")
+        and not picture.cached_revision
+        and photo_redraw_enabled()
+    ):
+        await PreviewService(db).warm_face(user.id)
     event, offer = await log_card_event(db, user.id, event_id, lock=True)
     if isinstance(offer, PictureCard):
         return await start_picture_card(
