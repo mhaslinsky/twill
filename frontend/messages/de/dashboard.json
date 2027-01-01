@@ -26,6 +26,7 @@
       "tryExpiry": "Dieses Bild wird nach {days} Tagen gelöscht, wenn du das Outfit nicht speicherst.",
       "open": "Outfit öffnen"
     },
+    "buyCheckCost": "Diese Prüfung kann Geld kosten.",
     "paid": {
       "maybePaid": "Dabei können Kosten entstanden sein.",
       "free": "Es sind keine Kosten entstanden."

@@ -30,6 +30,12 @@ const resultSchema = z.object({
   .refine(result => result.outfits.status !== 'known' || (result.outfits.count !== undefined && result.outfits.ideas !== undefined));
 export type BuyCheckReason = z.infer<typeof reasonSchema>;
 export type BuyCheckResult = z.infer<typeof resultSchema>;
+export type BuyCheckSummary = Omit<BuyCheckResult, 'outfits' | 'pluses' | 'minuses' | 'unknowns'> & {
+  [Group in 'pluses' | 'minuses' | 'unknowns']: {
+    kind: BuyCheckReason['kind'];
+    citations: Pick<BuyCheckReason['citations'][number], 'item_id' | 'quote' | 'value'>[];
+  }[];
+};
 
 /**
  * Changes when what the check looked at changes, which drops the answer on screen.
@@ -51,11 +57,11 @@ export function useConsideringBuyCheck(itemId: string) {
   });
 }
 
-export function useBuyCheckItems(result: BuyCheckResult | undefined, itemId: string) {
+export function useBuyCheckItems(result: (BuyCheckSummary & Partial<Pick<BuyCheckResult, 'outfits'>>) | undefined, itemId: string) {
   const { data: session } = useSession();
   const ids = Array.from(new Set([
     ...(result ? [...result.pluses, ...result.minuses, ...result.unknowns].flatMap(reason => reason.citations.flatMap(citation => citation.item_id ? [citation.item_id] : [])) : []),
-    ...(result?.outfits.ideas?.flatMap(idea => idea.item_ids) ?? []),
+    ...(result?.outfits?.ideas?.flatMap(idea => idea.item_ids) ?? []),
   ])).filter(id => id !== itemId);
   const items = useQueries({ queries: ids.map(id => ({
     queryKey: queryKeys.item(id),

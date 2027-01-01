@@ -26,6 +26,7 @@
       "tryExpiry": "如果未儲存穿搭，這張圖片將在 {days} 天後刪除。",
       "open": "開啟穿搭"
     },
+    "buyCheckCost": "這項檢查可能收費。",
     "paid": {
       "maybePaid": "可能已產生費用。",
       "free": "未產生費用。"

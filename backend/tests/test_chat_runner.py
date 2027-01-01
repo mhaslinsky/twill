@@ -206,6 +206,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         "offer_inspiration_delete",
         "offer_picture",
         "offer_day_suggestions",
+        "offer_buy_check",
     ],
 )
 async def test_photo_tools_report_database_failure(
@@ -232,6 +233,8 @@ async def test_photo_tools_report_database_failure(
         if name in ("offer_inspiration_add", "offer_piece_from_photo")
         else {"import_id": str(uuid4())}
         if name == "offer_inspiration_delete"
+        else {"item_id": str(uuid4())}
+        if name == "offer_buy_check"
         else {"piece_ids": [str(uuid4())]}
         if name == "offer_picture"
         else {"day": get_user_today(test_user).isoformat(), "mode": "new"}

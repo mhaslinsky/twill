@@ -26,6 +26,7 @@
       "tryExpiry": "如果不保存穿搭，这张图片将在 {days} 天后删除。",
       "open": "打开穿搭"
     },
+    "buyCheckCost": "此检查可能收费。",
     "paid": {
       "maybePaid": "可能已产生费用。",
       "free": "未产生费用。"

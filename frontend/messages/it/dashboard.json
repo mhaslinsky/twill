@@ -26,6 +26,7 @@
       "tryExpiry": "L’immagine viene rimossa dopo {days} giorni se non salvi l’abbinamento.",
       "open": "Apri l’abbinamento"
     },
+    "buyCheckCost": "Questa verifica potrebbe avere un costo.",
     "paid": {
       "maybePaid": "Potrebbero esserci stati addebiti.",
       "free": "Nessun addebito."
