@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -431,7 +431,7 @@ def base_prompt(
     return prompt + "".join(data_block(name, value) for name, value in blocks.items() if value)
 
 
-async def request_preview_image(provider, images, prompt, usage, call_ids, note):
+async def request_preview_image(provider, images, prompt, usage, call_ids, note, *, one_off=False):
     refusable = {"also_text": True, "refusal": partial(refusal_reason, note=note)} if note else {}
     payload = await provider.request(
         images,
@@ -467,8 +467,7 @@ async def request_preview_image(provider, images, prompt, usage, call_ids, note)
             usage[name] = list(details.values())
     if provider.telemetry.last_call_id:
         call_ids.append(str(provider.telemetry.last_call_id))
-    # Without a note there are no words to change, so a block stays a failure.
-    if note and refusal_reason(payload, note) is not None:
+    if (note or one_off) and refusal_reason(payload, note) is not None:
         raise PreviewRefused
     inline = next(
         part["inlineData"]["data"]
@@ -984,7 +983,7 @@ class PreviewService:
             if claim != plan.claim_id:
                 raise HTTPException(409, "Preview changed")
 
-    async def run(self, plan: DrawPlan) -> DrawOutput:
+    async def run(self, plan: DrawPlan, *, one_off: bool = False) -> DrawOutput:
         outfit_id, user_id = plan.outfit_id, plan.user_id
         regenerate, note, purchase_state = plan.regenerate, plan.note, plan.purchase_state
         images, records, layers = plan.images, plan.records, plan.layers
@@ -1016,7 +1015,9 @@ class PreviewService:
 
         async def send(images, prompt):
             await self.check_claim(plan)
-            return await request_preview_image(provider, images, prompt, usage, call_ids, note)
+            return await request_preview_image(
+                provider, images, prompt, usage, call_ids, note, one_off=one_off
+            )
 
         if plan.dressed_photo is not None:
             output = await draw_dressed(
@@ -1102,14 +1103,21 @@ class PreviewService:
             },
         )
 
-    async def settle(self, plan: DrawPlan, output: DrawOutput, request_id=None):
+    async def settle(
+        self,
+        plan: DrawPlan,
+        output: DrawOutput,
+        request_id=None,
+        *,
+        card_ready: Callable[[OutfitPreview], Awaitable[None]] | None = None,
+    ):
         paths = {}
         committing = False
         user_id, claim_id = plan.user_id, plan.claim_id
         note, learn = plan.note, False
         try:
             paths = await asyncio.to_thread(store_photo, user_id, output.image, "preview.png")
-            await self.lock_user(user_id)
+            await self.lock_user(user_id, key_share=card_ready is not None)
             # A merge while the picture was drawn moves the claimed row to the surviving outfit.
             outfit_id = await self.db.scalar(
                 select(OutfitPreview.outfit_id).where(
@@ -1159,7 +1167,7 @@ class PreviewService:
             record.preferences_key = plan.preferences_key
             record.created_at, record.usage = datetime.now(UTC), output.usage
             record.claim_id, record.started_at = None, None
-            if note and (plan.regenerate or first_picture):
+            if card_ready is None and note and (plan.regenerate or first_picture):
                 last_note = await self.db.scalar(
                     select(PreviewFeedback.note)
                     .where(
@@ -1190,6 +1198,8 @@ class PreviewService:
                 preferences_hash(await self.preview_preferences(user_id)),
             )
             await self.finish_request(request_id, user_id, "ready")
+            if card_ready is not None:
+                await card_ready(record)
             await self.db.flush()
             committing = True
             await self.db.commit()
@@ -1222,7 +1232,15 @@ class PreviewService:
                 .values(status=status, finished_at=datetime.now(UTC))
             )
 
-    async def fail(self, user_id, request_id, claim_id, error):
+    async def fail(
+        self,
+        user_id,
+        request_id,
+        claim_id,
+        error,
+        *,
+        card_failed: Callable[[], Awaitable[None]] | None = None,
+    ):
         await self.db.rollback()
         if claim_id is not None:
             await self.db.execute(
@@ -1238,6 +1256,8 @@ class PreviewService:
             else "failed"
         )
         await self.finish_request(request_id, user_id, outcome)
+        if card_failed is not None:
+            await card_failed()
         await self.db.commit()
 
     async def generate(

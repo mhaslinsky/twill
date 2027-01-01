@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "Image de la tenue",
+      "cost": "Dessiner une image coûte de l’argent.",
+      "draw": "Dessiner l’image",
+      "running": "Dessin de votre tenue…",
+      "no_photo": "Ajoutez une photo de vous de face.",
+      "pieces_changed": "Les pièces ont changé. Demandez à nouveau.",
+      "already_drawing": "Cette tenue est déjà en cours de dessin.",
+      "too_many": "Trop d’images sont en cours de dessin.",
+      "outfit_deleted": "La tenue a été supprimée.",
+      "refused": "L’image a été refusée.",
+      "failed": "Le dessin a échoué. Demandez à nouveau.",
+      "interrupted": "Le dessin a été interrompu. Demandez à nouveau.",
+      "deleted": "L’image a été supprimée.",
+      "redrawn": "L’image a été redessinée.",
+      "tryExpiry": "Cette image sera supprimée après {days} jours si vous n’enregistrez pas la tenue.",
+      "open": "Ouvrir la tenue",
+      "maybePaid": "Des frais ont pu être facturés.",
+      "free": "Aucuns frais n’ont été facturés."
+    },
     "earlierAnswer": "Réponse précédente : {answer}",
     "inspirationCost": "L'analyse de cette photo est payante.",
     "inspirationMatched": "Une tenue existante correspond.",

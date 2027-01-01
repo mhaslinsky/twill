@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from app.logging_config import configure_logging
 from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
 from app.services.chat_connection import ChatConnection, ScriptedConnection
+from app.services.chat_picture import PictureRunner, interrupt_pictures
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
@@ -50,8 +52,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Auth mode: %s", settings.get_auth_mode())
     async with database.async_session_maker.begin() as db:
         await interrupt_previews(db)
+        await interrupt_pictures(db)
     runner = None
+    pictures = None
     if settings.chat_enabled:
+        pictures = PictureRunner(database.async_session_maker)
         connections: dict[ConnectionKind, ChatConnection] = {
             ConnectionKind.OWN_KEY: OwnKeyConnection(database.async_session_maker, cipher)
         }
@@ -66,12 +71,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         runner = ChatRunner(ChatStore(database.async_session_maker), connections)
         await runner.start()
     app.state.chat_runner = runner
+    app.state.picture_runner = pictures
     try:
         yield
     finally:
         try:
             if runner is not None:
-                await runner.close()
+                closing_pictures = asyncio.create_task(pictures.close())
+                try:
+                    await runner.close()
+                finally:
+                    await closing_pictures
         finally:
             try:
                 await drain_recordings()

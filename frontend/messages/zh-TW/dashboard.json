@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "穿搭圖",
+      "cost": "繪製圖片需要付費。",
+      "draw": "繪製圖片",
+      "running": "正在繪製穿搭…",
+      "no_photo": "請新增一張自己的正面照片。",
+      "pieces_changed": "單品已變更，請重新提出要求。",
+      "already_drawing": "這套穿搭已在繪製中。",
+      "too_many": "同時繪製的圖片太多。",
+      "outfit_deleted": "穿搭已刪除。",
+      "refused": "圖片繪製要求遭拒。",
+      "failed": "繪製失敗，請重新提出要求。",
+      "interrupted": "繪製已中斷，請重新提出要求。",
+      "deleted": "圖片已刪除。",
+      "redrawn": "圖片已重新繪製。",
+      "tryExpiry": "如果未儲存穿搭，這張圖片將在 {days} 天後刪除。",
+      "open": "開啟穿搭",
+      "maybePaid": "可能已產生費用。",
+      "free": "未產生費用。"
+    },
     "earlierAnswer": "之前的回答：{answer}",
     "inspirationCost": "分析這張照片會產生費用。",
     "inspirationMatched": "與現有搭配相符。",

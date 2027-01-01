@@ -39,6 +39,7 @@ from app.services.chat_inspiration import (
     inspiration_result,
 )
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
+from app.services.chat_picture import PictureCard, picture_result, start_picture_card
 from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
@@ -348,6 +349,8 @@ async def log_card_event(db: DbSession, user_id: UUID, event_id: int, *, lock: b
 async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id)
     result = event.payload.get("result")
+    if isinstance(offer, PictureCard):
+        return await picture_result(db, user.id, offer, result)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):
@@ -587,13 +590,18 @@ CARD_HANDLERS = {
     "clear_out": (ClearOutOffer, apply_clear_out_card),
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
+    "picture": (PictureCard, start_picture_card),
 }
 
 
 @router.post("/cards/{event_id}/log")
 @wear_http()
-async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
+async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Request) -> dict:
     event, offer = await log_card_event(db, user.id, event_id, lock=True)
+    if isinstance(offer, PictureCard):
+        return await start_picture_card(
+            db, user, event, offer, getattr(request.app.state, "picture_runner", None)
+        )
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):
             return await clear_out_result(db, user.id, result)

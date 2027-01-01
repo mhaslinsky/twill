@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "Outfitbild",
+      "cost": "Das Zeichnen eines Bildes kostet Geld.",
+      "draw": "Bild zeichnen",
+      "running": "Dein Outfit wird gezeichnet…",
+      "no_photo": "Füge ein Foto von dir von vorne hinzu.",
+      "pieces_changed": "Die Teile haben sich geändert. Frag erneut.",
+      "already_drawing": "Dieses Outfit wird bereits gezeichnet.",
+      "too_many": "Es werden zu viele Bilder gleichzeitig gezeichnet.",
+      "outfit_deleted": "Das Outfit wurde gelöscht.",
+      "refused": "Das Bild wurde abgelehnt.",
+      "failed": "Zeichnen fehlgeschlagen. Frag erneut.",
+      "interrupted": "Zeichnen unterbrochen. Frag erneut.",
+      "deleted": "Das Bild wurde gelöscht.",
+      "redrawn": "Das Bild wurde neu gezeichnet.",
+      "tryExpiry": "Dieses Bild wird nach {days} Tagen gelöscht, wenn du das Outfit nicht speicherst.",
+      "open": "Outfit öffnen",
+      "maybePaid": "Dabei können Kosten entstanden sein.",
+      "free": "Es sind keine Kosten entstanden."
+    },
     "earlierAnswer": "Frühere Antwort: {answer}",
     "inspirationCost": "Die Analyse dieses Fotos kostet Geld.",
     "inspirationMatched": "Ein vorhandenes Outfit passt dazu.",

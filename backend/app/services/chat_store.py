@@ -447,6 +447,22 @@ class ChatStore:
             for event_id, turn_id, kind, payload in rows:
                 if kind == EventKind.CARD:
                     card = payload.get("card")
+                    if isinstance(card, dict) and card.get("kind") == "picture":
+                        result = payload.get("result")
+                        visible = {key: card[key] for key in ("piece_ids", "wish") if key in card}
+                        visible["outcome"] = (
+                            result.get("reason", result["status"])
+                            if result
+                            else "ready"
+                            if card.get("cached_revision")
+                            else "offered"
+                        )
+                        text = "\nOutfit picture card: " + str(visible) + "\n"
+                        if history and history[-1][0] == "assistant":
+                            history[-1] = ("assistant", history[-1][1] + text)
+                        else:
+                            history.append(("assistant", text))
+                        continue
                     if (
                         isinstance(card, dict)
                         and card.get("version") == 1

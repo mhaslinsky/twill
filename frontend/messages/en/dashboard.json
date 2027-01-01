@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "Outfit picture",
+      "cost": "Drawing a picture costs money.",
+      "draw": "Draw picture",
+      "running": "Drawing your outfit…",
+      "no_photo": "Add a front photo of yourself.",
+      "pieces_changed": "The pieces changed. Ask again.",
+      "already_drawing": "This outfit is already being drawn.",
+      "too_many": "Too many pictures are being drawn.",
+      "outfit_deleted": "The outfit was deleted.",
+      "refused": "The picture was refused.",
+      "failed": "Drawing failed. Ask again.",
+      "interrupted": "Drawing was interrupted. Ask again.",
+      "deleted": "The picture was deleted.",
+      "redrawn": "The picture was redrawn.",
+      "tryExpiry": "This picture is removed after {days} days unless you save the outfit.",
+      "open": "Open outfit",
+      "maybePaid": "This may have cost money.",
+      "free": "Nothing was paid."
+    },
     "earlierAnswer": "Earlier answer: {answer}",
     "inspirationCost": "Analyzing this photo costs money.",
     "inspirationMatched": "Matched an existing outfit.",

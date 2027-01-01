@@ -1,5 +1,25 @@
 {
   "chat": {
+    "picture": {
+      "title": "Immagine dell’abbinamento",
+      "cost": "Disegnare un’immagine costa.",
+      "draw": "Disegna l’immagine",
+      "running": "Disegno dell’abbinamento in corso…",
+      "no_photo": "Aggiungi una tua foto frontale.",
+      "pieces_changed": "I capi sono cambiati. Chiedi di nuovo.",
+      "already_drawing": "Questo abbinamento è già in fase di disegno.",
+      "too_many": "Ci sono troppi disegni in corso.",
+      "outfit_deleted": "L’abbinamento è stato eliminato.",
+      "refused": "L’immagine è stata rifiutata.",
+      "failed": "Disegno non riuscito. Chiedi di nuovo.",
+      "interrupted": "Disegno interrotto. Chiedi di nuovo.",
+      "deleted": "L’immagine è stata eliminata.",
+      "redrawn": "L’immagine è stata ridisegnata.",
+      "tryExpiry": "L’immagine viene rimossa dopo {days} giorni se non salvi l’abbinamento.",
+      "open": "Apri l’abbinamento",
+      "maybePaid": "Potrebbero esserci stati addebiti.",
+      "free": "Nessun addebito."
+    },
     "earlierAnswer": "Risposta precedente: {answer}",
     "inspirationCost": "L'analisi di questa foto è a pagamento.",
     "inspirationMatched": "Corrisponde a un outfit esistente.",
