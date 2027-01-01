@@ -661,7 +661,7 @@ Include a unit when changing a measurement or temperature threshold. A location 
 
 Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.
 
-Ask chat to save a photo sent in the conversation as inspiration. Check the photo and cost warning, then select **Confirm**. Analysis may incur a charge. If it fails, ask again for a new card. You can also ask chat to delete an inspiration look. Check the photo and pieces before confirming. Deletion cannot be undone. On Harborwall, chat cannot use photos, but it can delete a saved inspiration look.
+Ask chat to save a photo sent in the conversation as inspiration. Check the photo and cost warning, then select **Confirm**. Analysis may incur a charge. If it fails, ask again for a new card. You can also ask chat to delete an inspiration look. Check the photo and pieces before confirming. The card says if the outfit will stay. Deletion cannot be undone. On Harborwall, chat cannot use photos, but it can delete a saved inspiration look.
 
 If a card says the outfit or plan has changed, ask chat again for a new card.
 

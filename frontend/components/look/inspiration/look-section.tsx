@@ -23,7 +23,7 @@ function plate(image: string | undefined, fallback?: string) {
 }
 
 /** The inspiration photo, with the person's own pieces beside or below it. */
-export function LookSection({ look, busy, onDelete }: { look: InspirationLook; busy: boolean; onDelete?: () => void }) {
+export function LookSection({ look, busy, onDelete, onOpen }: { look: InspirationLook; busy: boolean; onDelete?: () => void; onOpen?: () => void }) {
   const t = useTranslations('inspiration');
   const common = useTranslations('common');
   const colorLabel = useColorLabel();
@@ -36,7 +36,7 @@ export function LookSection({ look, busy, onDelete }: { look: InspirationLook; b
     <article>
       <div className="flex items-center justify-between gap-4 border-t py-1">
         {look.outfit_id !== null && (
-          <Link className={WORD_BUTTON} href={`/dashboard/outfits/${look.outfit_id ?? look.id}`}>{t('open')}</Link>
+          <Link className={WORD_BUTTON} href={`/dashboard/outfits/${look.outfit_id ?? look.id}`} onClick={onOpen}>{t('open')}</Link>
         )}
         {onDelete && <button type="button" className={cn(WORD_BUTTON, 'ml-auto min-w-11 justify-end text-destructive')} disabled={busy} onClick={onDelete}>
           {common('delete')}
