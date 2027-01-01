@@ -15,12 +15,12 @@ from app.services.harborwall_connection import (
     REQUEST_TIMEOUT,
     HarborwallConnection,
 )
-from app.services.harborwall_photos import MAX_BODY_BYTES, MEDIA_TYPES, PHOTO_DEFINITION_VERSION
+from app.services.harborwall_photos import MAX_BODY_BYTES, MEDIA_TYPES
 from app.services.own_key_connection import MAX_LOOKUPS
 from app.utils.prompts import load_prompt
 
 DEFINITION_PATH = Path(__file__).parents[1] / "twill-harborwall.json"
-DEFINITION_VERSION = PHOTO_DEFINITION_VERSION
+DEFINITION_VERSION = 24
 MODEL = "claude-sonnet-5-6"
 NOTES_PROMPT = (
     "Use the twill-notes section to look up the person's clothing notes when relevant.\n"

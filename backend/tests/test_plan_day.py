@@ -55,7 +55,6 @@ from app.services.chat_tools import bind_tools
 from app.services.chat_wishlist import wishlist_snapshot
 from app.services.fit_profile_service import FitProfileService
 from app.services.harborwall_connection import HarborwallConnection
-from app.services.harborwall_photos import PHOTO_DEFINITION_VERSION
 from app.services.inspiration_service import InspirationService
 from app.services.learning_service import LearningService
 from app.services.pinned_ai import AddressNotAllowed
@@ -625,6 +624,7 @@ async def api(session_maker, auth_headers):
         ("turn_body_limit", "harborwall_photo_size"),
         ("convert_photo", None),
         ("upload", None),
+        ("newer_definition", None),
     ],
 )
 async def test_harborwall_chat_attachments(
@@ -635,8 +635,9 @@ async def test_harborwall_chat_attachments(
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     monkeypatch.setattr(app.state, "chat_runner", runner, raising=False)
     peer.photos = scenario not in {"disabled", "old_chat"}
+    first_photo_version = 24
     if peer.photos:
-        peer.version = PHOTO_DEFINITION_VERSION
+        peer.version = first_photo_version
 
     async def before_start(_message):
         pass
@@ -661,7 +662,7 @@ async def test_harborwall_chat_attachments(
             if scenario == "old_chat":
                 await runner.send(test_user.id, chat_id, uuid4(), MESSAGE)
                 await runner.wait_idle()
-                peer.photos, peer.version = True, PHOTO_DEFINITION_VERSION
+                peer.photos, peer.version = True, first_photo_version
 
             capabilities = await api.get("/api/v1/chats/harborwall-capabilities")
             assert capabilities.json() == {"images": scenario != "disabled"}
@@ -696,6 +697,18 @@ async def test_harborwall_chat_attachments(
                 saved = (await api.get(f"{path}/photos/{photo_id}")).content
                 sent = json.loads(next(iter(peer.turns.values()))[0])["images"][0]
                 assert sent["mediaType"] == "image/jpeg" and b64decode(sent["data"]) == saved
+                return
+            if scenario == "newer_definition":
+                await runner.send(test_user.id, chat_id, uuid4(), MESSAGE)
+                await runner.wait_idle()
+                peer.version += 1
+                await runner.send(test_user.id, chat_id, uuid4(), MESSAGE, photos)
+                await runner.wait_idle()
+                latest, _events = await runner.store.poll(test_user.id, chat_id)
+                assert latest.status == TurnStatus.FINISHED
+                sent = json.loads(next(reversed(peer.turns.values()))[0])
+                assert sent["expectedDefinitionVersion"] == first_photo_version
+                assert sent["images"] == images
                 return
             if scenario == "lost_then_expired":
                 peer.scenario = "lost"
@@ -739,7 +752,7 @@ async def test_harborwall_chat_attachments(
             assert body == {
                 "clientMessageId": str(first.turn_id),
                 "text": MESSAGE,
-                "expectedDefinitionVersion": PHOTO_DEFINITION_VERSION,
+                "expectedDefinitionVersion": first_photo_version,
                 "contextNote": body["contextNote"],
                 "images": images,
             }

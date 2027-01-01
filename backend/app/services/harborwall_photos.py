@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from app.services.chat_connection import ProviderError, wire
 from app.services.chat_photos import MAX_PHOTO_BYTES, MAX_PHOTOS, prepare_photo_limited
 
-PHOTO_DEFINITION_VERSION = 24
+# Existing conversations stay pinned to their original definition after new imports.
+FIRST_PHOTO_DEFINITION_VERSION = 24
 MEDIA_TYPES = ("image/jpeg", "image/png")
 MAX_BODY_BYTES = 256 * 1024
 MAX_CONVERSATION_PHOTOS = 20
@@ -16,7 +17,7 @@ def photos_enabled(reply: dict) -> bool:
 
 
 def require_photo_version(version: int) -> None:
-    if version < PHOTO_DEFINITION_VERSION:
+    if version < FIRST_PHOTO_DEFINITION_VERSION:
         raise ProviderError("harborwall_photo_chat_old")
 
 
