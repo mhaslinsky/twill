@@ -20,6 +20,9 @@
       "maybePaid": "This may have cost money.",
       "free": "Nothing was paid."
     },
+    "tripDays": "{count, plural, one {# planned day} other {# planned days}}",
+    "tripOutfits": "{count, plural, one {# unused outfit will be deleted} other {# unused outfits will be deleted}}",
+    "tripDeleted": "Trip deleted.",
     "earlierAnswer": "Earlier answer: {answer}",
     "inspirationCost": "Analyzing this photo costs money.",
     "inspirationMatched": "Matched an existing outfit.",

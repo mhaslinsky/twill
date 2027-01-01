@@ -45,18 +45,20 @@ ARGUMENT_BYTES = 8 * 1024
 JSON_NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")
 
 
-def remove_schema_titles(schema: dict) -> None:
+def compact_schema(schema: dict) -> None:
     schema.pop("title", None)
+    if "default" in schema and schema["default"] is None:
+        del schema["default"]
     for key in ("properties", "patternProperties", "$defs"):
         for child in schema.get(key, {}).values():
-            remove_schema_titles(child)
+            compact_schema(child)
     for key in ("items", "additionalProperties", "not", "if", "then", "else"):
         child = schema.get(key)
         if isinstance(child, dict):
-            remove_schema_titles(child)
+            compact_schema(child)
     for key in ("anyOf", "allOf", "oneOf", "prefixItems"):
         for child in schema.get(key, []):
-            remove_schema_titles(child)
+            compact_schema(child)
 
 
 def history_messages(history: History) -> list[dict]:
@@ -286,7 +288,7 @@ class OwnKeyConnection:
             for name, tool in tools.items()
         ]
         for schema in schemas:
-            remove_schema_titles(schema["function"]["parameters"])
+            compact_schema(schema["function"]["parameters"])
         token_field = "max_tokens"
         remaining = TURN_BYTES
         lookups_left = MAX_LOOKUPS

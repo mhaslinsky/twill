@@ -20,6 +20,9 @@
       "maybePaid": "Des frais ont pu être facturés.",
       "free": "Aucuns frais n’ont été facturés."
     },
+    "tripDays": "{count, plural, one {# jour prévu} other {# jours prévus}}",
+    "tripOutfits": "{count, plural, one {# tenue inutilisée sera supprimée} other {# tenues inutilisées seront supprimées}}",
+    "tripDeleted": "Voyage supprimé.",
     "earlierAnswer": "Réponse précédente : {answer}",
     "inspirationCost": "L'analyse de cette photo est payante.",
     "inspirationMatched": "Une tenue existante correspond.",

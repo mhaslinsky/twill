@@ -35,6 +35,7 @@ export function useChatCardResult<Result>(
     } catch (failure) {
       onError(failure);
       await result.refetch();
+      if (invalidateOnSend) void client.invalidateQueries();
     } finally {
       sending.current = false;
       setPending(false);

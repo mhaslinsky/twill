@@ -13,7 +13,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.config import get_settings
@@ -42,6 +42,7 @@ from app.models.outfit_record import (
     OutfitWear,
 )
 from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
+from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
 from app.services.ai_service import AIService
@@ -55,6 +56,7 @@ from app.services.learning_service import LearningService
 from app.services.pinned_ai import AddressNotAllowed
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import SuggestionService
+from app.services.trip_service import TripService
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherService
 from app.utils.timezone import get_user_today
@@ -73,6 +75,329 @@ from tests.test_outfit_preview import provider as provider
 from tests.test_outfit_regroup_purchase import belt_pair
 from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
+from tests.test_trip_delete import seed_suggested_trip
+from tests.test_trip_delete_key_move import adopted as adopted
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_trip_card_deletes_once_and_refuses_changed_days(
+    api, db_session, session_maker, test_user, monkeypatch, changed
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    today = get_user_today(test_user)
+    trip = Trip(
+        user_id=test_user.id,
+        destination="Paris",
+        start_date=today,
+        end_date=today,
+        occasions=["casual"],
+        days=[{"date": today.isoformat()}],
+        packing=[],
+    )
+    db_session.add(trip)
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    assert (await tools["offer_trip_delete"].run({"trip_id": str(trip.id)}))["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    if changed:
+        trip.days = [{"date": today.isoformat(), "occasion": "work"}]
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    response = await api.post(path)
+    assert response.status_code == (409 if changed else 200), response.text
+    if not changed:
+        assert (await api.post(path)).json() == response.json()
+    remaining = await db_session.scalar(select(Trip.id).where(Trip.id == trip.id))
+    assert (remaining is not None) == changed
+
+
+async def test_trip_card_keeps_worn_outfit(api, db_session, session_maker, test_user, monkeypatch):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    trip, outfit, legacy_id, suggestion = await seed_suggested_trip(db_session, test_user.id)
+    db_session.add(
+        OutfitWear(
+            user_id=test_user.id,
+            outfit_id=outfit.id,
+            local_date=trip.start_date,
+            suggestion_id=suggestion.id,
+        )
+    )
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    assert (await tools["offer_trip_delete"].run({"trip_id": str(trip.id)}))["data"]["shown"]
+    assert offered[0]["card"]["unused_outfits"] == 1
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 200, response.text
+    assert await db_session.scalar(select(Outfit.id).where(Outfit.id == outfit.id)) == outfit.id
+    assert await db_session.scalar(select(Outfit.id).where(Outfit.id == legacy_id)) is None
+
+
+async def test_trip_delete_preview_keeps_outfit_pictures_after_commit(
+    api, db_session, test_user, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(get_settings(), "storage_path", str(tmp_path))
+    trip, drawn_outfit, unused_outfit_id, _suggestion = await seed_suggested_trip(
+        db_session, test_user.id
+    )
+    unused_outfit = await db_session.get(Outfit, unused_outfit_id)
+    unused_outfit.image_path = "unused-outfit.jpg"
+    db_session.add(
+        OutfitPreview(
+            outfit_id=drawn_outfit.id,
+            user_id=test_user.id,
+            paths={"image_path": "drawn-outfit.jpg"},
+        )
+    )
+    await db_session.commit()
+    picture_paths = [tmp_path / "drawn-outfit.jpg", tmp_path / "unused-outfit.jpg"]
+    for picture_path in picture_paths:
+        Image.new("RGB", (1, 1), "red").save(picture_path)
+
+    response = await api.get(f"/api/v1/trips/{trip.id}/delete-preview")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["unused_outfits"] == 1
+    assert picture_paths[0].is_file()
+    assert picture_paths[1].is_file()
+    assert await db_session.get(Outfit, unused_outfit_id, populate_existing=True) is not None
+    assert await db_session.get(OutfitPreview, drawn_outfit.id, populate_existing=True) is not None
+
+
+async def test_trip_card_refuses_outfit_changed_back_to_same_values(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    trip, outfit, _legacy_id, _suggestion = await seed_suggested_trip(db_session, test_user.id)
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    assert (await tools["offer_trip_delete"].run({"trip_id": str(trip.id)}))["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    outfit.name = "Changed"
+    await db_session.commit()
+    outfit.name = None
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 409
+    assert await db_session.scalar(select(Trip.id).where(Trip.id == trip.id)) == trip.id
+
+
+@pytest.mark.usefixtures("before_cutover")
+async def test_trip_card_moves_shared_outfit_to_the_next_trip(
+    api, db_session, session_maker, test_user, monkeypatch, adopted
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    heir = await adopted.dated_outfit(adopted.next_date)
+    remaining = await adopted.suggest(adopted.next_date)
+    other_trip = await adopted.plan(remaining, legacy=heir)
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    assert (await tools["offer_trip_delete"].run({"trip_id": str(adopted.trip.id)}))["data"][
+        "shown"
+    ]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 200, response.text
+    await db_session.refresh(other_trip)
+    assert other_trip.days[0]["outfit_id"] == str(heir.id)
+
+
+async def test_trip_screen_refuses_stale_deletion(api, db_session, test_user):
+    trip, _outfit, _legacy_id, _suggestion = await seed_suggested_trip(db_session, test_user.id)
+    preview = await api.get(f"/api/v1/trips/{trip.id}/delete-preview")
+    assert preview.status_code == 200
+    trip.days = [{"date": trip.start_date.isoformat()}]
+    await db_session.commit()
+    response = await api.delete(
+        f"/api/v1/trips/{trip.id}",
+        params={
+            "revision": preview.json()["revision"],
+            "outfits_hash": preview.json()["outfits_hash"],
+        },
+    )
+    assert response.status_code == 409
+    assert await db_session.scalar(select(Trip.id).where(Trip.id == trip.id)) == trip.id
+
+
+@pytest.mark.parametrize("entry", ["card", "screen"])
+async def test_trip_delete_accepts_a_viewed_suggestion(
+    api, db_session, session_maker, test_user, monkeypatch, entry
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    trip, _outfit, _legacy_id, suggestion = await seed_suggested_trip(db_session, test_user.id)
+    if entry == "card":
+        offered = []
+
+        async def emit(payload, state):
+            offered.append(payload)
+
+        tools = bind_tools(session_maker, test_user.id, emit)
+        await tools["find_trips"].run({})
+        assert (await tools["offer_trip_delete"].run({"trip_id": str(trip.id)}))["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[0]["card"]}
+        await db_session.commit()
+    else:
+        preview = (await api.get(f"/api/v1/trips/{trip.id}/delete-preview")).json()
+
+    await SuggestionService(db_session).mark_viewed(test_user.id, [suggestion.id])
+    await db_session.commit()
+    await db_session.refresh(suggestion)
+    assert suggestion.status == "viewed"
+    if entry == "card":
+        response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    else:
+        response = await api.delete(
+            f"/api/v1/trips/{trip.id}",
+            params={"revision": preview["revision"], "outfits_hash": preview["outfits_hash"]},
+        )
+    assert response.status_code == (200 if entry == "card" else 204), response.text
+    assert await db_session.scalar(select(Trip.id).where(Trip.id == trip.id)) is None
+
+
+@pytest.mark.parametrize("entry", ["card", "screen"])
+@pytest.mark.parametrize("change", ["rating", "suggestion"])
+async def test_trip_delete_rolls_back_if_actual_deletion_changes(
+    api, db_session, session_maker, test_user, monkeypatch, tmp_path, entry, change
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "storage_path", str(tmp_path))
+    trip, outfit, kept_id, suggestion = await seed_suggested_trip(db_session, test_user.id)
+    kept = await db_session.get(Outfit, kept_id)
+    kept.rating = 4
+    outfit.image_path = "trip-outfit.jpg"
+    await db_session.commit()
+    picture = tmp_path / outfit.image_path
+    Image.new("RGB", (1, 1), "red").save(picture)
+    trip_id, outfit_id, suggestion_id = trip.id, outfit.id, suggestion.id
+    if entry == "card":
+        offered = []
+
+        async def emit(payload, state):
+            offered.append(payload)
+
+        tools = bind_tools(session_maker, test_user.id, emit)
+        await tools["find_trips"].run({})
+        assert (await tools["offer_trip_delete"].run({"trip_id": str(trip_id)}))["data"]["shown"]
+        event_id = await log_card(db_session, test_user, "wear", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": offered[0]["card"]}
+        await db_session.commit()
+    else:
+        preview = (await api.get(f"/api/v1/trips/{trip_id}/delete-preview")).json()
+    original_delete = TripService.delete
+    updated = False
+
+    async def change_before_real_delete(service, user, requested_id, *, commit=True):
+        nonlocal updated
+        if not service.db.in_nested_transaction() and not updated:
+            async with session_maker() as other_session:
+                if change == "rating":
+                    statement = update(Outfit).where(Outfit.id == kept_id).values(rating=None)
+                else:
+                    statement = (
+                        update(OutfitSuggestion)
+                        .where(OutfitSuggestion.id == suggestion_id)
+                        .values(outfit_id=kept_id)
+                    )
+                await other_session.execute(statement)
+                await other_session.commit()
+            updated = True
+        return await original_delete(service, user, requested_id, commit=commit)
+
+    monkeypatch.setattr(TripService, "delete", change_before_real_delete)
+    if entry == "card":
+        response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    else:
+        response = await api.delete(
+            f"/api/v1/trips/{trip_id}",
+            params={"revision": preview["revision"], "outfits_hash": preview["outfits_hash"]},
+        )
+    assert updated
+    assert response.status_code == 409, response.text
+    assert await db_session.scalar(select(Trip.id).where(Trip.id == trip_id)) == trip_id
+    assert await db_session.scalar(select(Outfit.id).where(Outfit.id == outfit_id)) == outfit_id
+    assert await db_session.scalar(select(Outfit.id).where(Outfit.id == kept_id)) == kept_id
+    assert (
+        await db_session.scalar(
+            select(OutfitSuggestion.id).where(OutfitSuggestion.id == suggestion_id)
+        )
+        == suggestion_id
+    )
+    expected_suggestion_outfit = kept_id if change == "suggestion" else outfit_id
+    assert (
+        await db_session.scalar(
+            select(OutfitSuggestion.outfit_id).where(OutfitSuggestion.id == suggestion_id)
+        )
+        == expected_suggestion_outfit
+    )
+    assert picture.is_file()
+
+
+async def test_trip_card_cannot_delete_another_users_trip(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    other = User(external_id=str(uuid4()), email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    trip, _outfit, _legacy_id, _suggestion = await seed_suggested_trip(db_session, other.id)
+    owned, _outfit, _legacy_id, _suggestion = await seed_suggested_trip(db_session, test_user.id)
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    assert (await tools["offer_trip_delete"].run({"trip_id": str(owned.id)}))["data"]["shown"]
+    own_event_id = await log_card(db_session, test_user, "wear", [])
+    own_event = await db_session.get(ChatEvent, own_event_id)
+    own_event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{own_event_id}/log")).status_code == 200
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": {"version": 1, "kind": "trip_delete", "trip_id": str(trip.id)}}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 404
+    assert await db_session.scalar(select(Trip.id).where(Trip.id == trip.id)) == trip.id
+
 
 SUGGESTIONS = "/api/v1/suggestions"
 PLAN = f"{SUGGESTIONS}/plan"
