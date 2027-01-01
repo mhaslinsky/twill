@@ -21,6 +21,8 @@ from app.models.item_rule import ItemRule
 from app.models.user import User
 from app.schemas.item import ItemTags, ItemUpdate
 from app.schemas.item_rule import ItemRuleCreate, RuleKind
+from app.services.item_delete_preview import deletion_snapshot, snapshot_token
+from app.services.item_delete_service import LOCK_TIMEOUT, ItemArchiveOnly, delete_item
 from app.services.item_rule_service import ItemRuleService
 from app.services.item_service import ItemService
 from app.services.item_type_regroup import combined_and_split, regroup_after_type_change
@@ -136,8 +138,13 @@ class RemovePieceRule(PieceChange):
     rule_id: UUID
 
 
+class DeletePiece(PieceChange):
+    kind: Literal["delete"]
+    piece_id: UUID
+
+
 PieceAction = Annotated[
-    EditPiece | FavoritePiece | ChangePieceStatus | AddPieceRule | RemovePieceRule,
+    EditPiece | FavoritePiece | ChangePieceStatus | AddPieceRule | RemovePieceRule | DeletePiece,
     Field(discriminator="kind"),
 ]
 
@@ -327,6 +334,8 @@ async def manual_piece_wash(db, user_id, item, action):
 
 
 async def action_values(db, user_id, item, action):
+    if action.kind == "delete":
+        return await deletion_snapshot(db, item)
     if action.kind == "edit":
         return edit_values(item, action.changes)
     if action.kind == "favorite":
@@ -376,9 +385,12 @@ async def action_values(db, user_id, item, action):
 
 
 async def apply_piece_card(db, user, offer, card):
-    retypes = offer.action.kind == "edit" and "type" in offer.action.changes.model_fields_set
+    retypes = offer.action.kind == "delete" or (
+        offer.action.kind == "edit" and "type" in offer.action.changes.model_fields_set
+    )
     try:
-        async with busy_if_locked(db) if retypes else nullcontext():
+        timeout = LOCK_TIMEOUT if offer.action.kind == "delete" else None
+        async with busy_if_locked(db, timeout) if retypes else nullcontext():
             return await _apply_piece_card(db, user, offer, card)
     except RegroupBusy:
         await db.rollback()
@@ -436,13 +448,21 @@ async def _apply_piece_card(db, user, offer, card):
                 raise HTTPException(409, "This has changed. Ask again.")
     if await manual_piece_wash(db, user.id, item, action):
         raise HTTPException(409, "This has changed. Ask again.")
+    if action.kind == "delete":
+        from app.services.outfit_regroup_service import _lock_rows
+
+        await _lock_rows(db, user.id)
     current_values = await action_values(db, user.id, item, action)
-    if "old_hashes" in card:
+    if action.kind == "delete" and "token" in card["old_values"]:
+        if snapshot_token(current_values) != card["old_values"]["token"]:
+            raise HTTPException(409, "This has changed. Ask again.")
+    elif "old_hashes" in card:
         current_values, current_hashes = bounded_values(current_values)
         if current_hashes != card["old_hashes"]:
             raise HTTPException(409, "This has changed. Ask again.")
-    if current_values != card["old_values"]:
-        raise HTTPException(409, "This has changed. Ask again.")
+    if action.kind != "delete" or "token" not in card["old_values"]:
+        if current_values != card["old_values"]:
+            raise HTTPException(409, "This has changed. Ask again.")
     result = {"kind": "piece_action", "action": action.kind}
     if action.kind in ("edit", "favorite"):
         values = (
@@ -482,4 +502,14 @@ async def _apply_piece_card(db, user, offer, card):
         await ItemRuleService(db).remove(
             user.id, UUID(card["old_values"]["piece_id"]), action.rule_id
         )
+    elif action.kind == "delete":
+        try:
+            deletion = await delete_item(db, user, item.id)
+        except ItemArchiveOnly as refusal:
+            from app.api.items import archive_only_error
+
+            raise archive_only_error(refusal) from None
+        if deletion is None:
+            raise HTTPException(404, "Item not found")
+        db.info["chat_piece_delete"] = (user.id, deletion.pairs)
     return result, None

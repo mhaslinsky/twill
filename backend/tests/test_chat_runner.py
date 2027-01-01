@@ -464,6 +464,8 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_piece_action", "still_clean_before_quantity", "combine_actions"),
         ("offer_piece_action", "name_before_in_the_wash", None),
         ("offer_piece_action", "still_clean_before_name", None),
+        ("offer_piece_action", "delete_before_delete", "delete_limit"),
+        ("offer_piece_action", "name_before_delete", "combine_actions"),
         ("offer_piece_action", "archive_archived", "already_archived"),
         ("offer_piece_action", "restore_active", "not_archived"),
         ("offer_piece_action", "invalid_piece_type", "invalid_piece_type"),

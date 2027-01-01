@@ -46,6 +46,7 @@ from app.services.chat_preferences import (
 )
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
+from app.services.item_delete_preview import deletion_summary
 from app.services.item_rule_service import ItemRuleService, first_clash, rules_in_force
 from app.services.item_service import (
     ItemService,
@@ -127,6 +128,9 @@ OfferReason = Literal[
     "already_archived",
     "not_archived",
     "invalid_piece_type",
+    "archive_only_worn",
+    "archive_only_rated",
+    "delete_limit",
 ]
 
 
@@ -1433,6 +1437,7 @@ def bind_tools(
     seen_rules: set[str] = set()
     offered_piece_fields: dict[UUID, set[str]] = {}
     offered_rule_pairs: set[tuple[str, str]] = set()
+    offered_delete = False
 
     original_closet = tools["search_closet"]
 
@@ -1756,7 +1761,7 @@ def bind_tools(
     )
 
     async def offer_piece(arguments: dict) -> dict:
-        nonlocal offered
+        nonlocal offered, offered_delete
         if offered >= MAX_CARDS_PER_TURN:
             return offer_refusal(OfferRefused("card_limit", []))
         try:
@@ -1764,6 +1769,8 @@ def bind_tools(
         except ValidationError:
             return failure("invalid_arguments")
         action = args.action
+        if action.kind == "delete" and offered_delete:
+            return offer_refusal(OfferRefused("delete_limit", [action.piece_id]))
         if (
             action.kind == "edit"
             and "type" in action.changes.model_fields_set
@@ -1873,6 +1880,21 @@ def bind_tools(
                             "instruction": refusal.detail["message"],
                         }
                 old_values = await action_values(db, user_id, item, args.action)
+                if args.action.kind == "delete" and old_values["archive_reasons"]:
+                    reason = (
+                        "archive_only_worn"
+                        if "worn" in old_values["archive_reasons"]
+                        else "archive_only_rated"
+                    )
+                    instruction = "This piece can only be archived."
+                    if not item.is_archived:
+                        instruction += " Offer the archive card."
+                    return {
+                        **offer_refusal(OfferRefused(reason, [item.id])),
+                        "instruction": instruction,
+                    }
+                if args.action.kind == "delete":
+                    old_values = deletion_summary(item, old_values)
                 old_values, old_hashes = bounded_values(old_values)
                 effects = (
                     edit_effects(item, args.action.changes) if args.action.kind == "edit" else {}
@@ -1900,6 +1922,8 @@ def bind_tools(
                 if rule_pair in offered_rule_pairs:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 previous_fields = offered_piece_fields.get(item.id, set())
+                if (action.kind == "delete" and previous_fields) or "delete" in previous_fields:
+                    return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 if ("quantity" in fields and "wash_status" in previous_fields) or (
                     "wash_status" in fields and "quantity" in previous_fields
                 ):
@@ -1910,6 +1934,7 @@ def bind_tools(
                 if fields & previous_fields:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 piece_name = item.name or item.type
+                piece_type = item.type if args.action.kind == "delete" and not item.name else None
                 subtype_type = (
                     item.type
                     if args.action.kind == "edit"
@@ -1934,11 +1959,14 @@ def bind_tools(
                     **({"subtype_type": subtype_type} if subtype_type is not None else {}),
                     "effects": effects,
                     "piece_name": piece_name,
+                    **({"piece_type": piece_type} if piece_type is not None else {}),
                 },
             },
             None,
         )
         offered += 1
+        if action.kind == "delete":
+            offered_delete = True
         offered_piece_fields.setdefault(args.action.piece_id, set()).update(fields)
         if rule_pair is not None:
             offered_rule_pairs.add(rule_pair)
