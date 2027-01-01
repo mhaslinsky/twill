@@ -27,6 +27,15 @@ export interface TripDeletePreview {
   unused_outfits: number;
 }
 
+export function isTripDeletePreview(value: unknown): value is TripDeletePreview {
+  if (!value || typeof value !== 'object') return false;
+  const preview = value as Record<string, unknown>;
+  return typeof preview.revision === 'string' && preview.revision.length > 0
+    && typeof preview.outfits_hash === 'string' && preview.outfits_hash.length > 0
+    && Number.isInteger(preview.planned_days) && Number(preview.planned_days) >= 0
+    && Number.isInteger(preview.unused_outfits) && Number(preview.unused_outfits) >= 0;
+}
+
 export function useTrips() {
   const { data: session, status } = useSession();
   const client = useQueryClient();

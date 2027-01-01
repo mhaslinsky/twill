@@ -6,7 +6,7 @@ import { PlaceScreen } from '@/components/look/place-screen';
 import { TripForm } from '@/components/look/trips/trip-form';
 import { TripSection } from '@/components/look/trips/trip-section';
 import { api, ApiError } from '@/lib/api';
-import { useTrips, type TripDeletePreview } from '@/lib/hooks/use-trips';
+import { isTripDeletePreview, useTrips } from '@/lib/hooks/use-trips';
 
 function errorKey(error: unknown): string {
   if (!(error instanceof ApiError)) return 'failed';
@@ -44,7 +44,8 @@ export default function TripsPage() {
     resetErrors();
     setPreviewBusy(true);
     try {
-      const preview = await api.get<TripDeletePreview>(`/trips/${id}/delete-preview`);
+      const preview = await api.get<unknown>(`/trips/${id}/delete-preview`);
+      if (!isTripDeletePreview(preview)) throw new Error('Invalid deletion preview');
       const message = [t('deleteConfirm'), chat('tripDays', { count: preview.planned_days }),
         chat('tripOutfits', { count: preview.unused_outfits }), chat('deleteFinal')].join('\n');
       if (confirm(message)) remove.mutate({ id, preview });
