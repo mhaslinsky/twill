@@ -1303,6 +1303,12 @@ async def delete_outfit(
         bool, Query(description="Undo the outfit's wears too, instead of refusing")
     ] = False,
 ) -> None:
+    user_id, occasion, pairs = await prepare_outfit_delete(db, current_user, outfit_id, undo_wears)
+    await db.commit()
+    await finish_outfit_delete(db, user_id, outfit_id, occasion, pairs, undo_wears)
+
+
+async def prepare_outfit_delete(db, current_user, outfit_id, undo_wears):
     await WearService(db).begin(current_user)
     query = (
         select(Outfit)
@@ -1325,7 +1331,10 @@ async def delete_outfit(
     if undo_wears:
         await UndoWearService(db).undo_before_delete(current_user, outfit.id)
     await SuggestionService(db).delete_outfit(outfit)
-    await db.commit()
+    return user_id, occasion, pairs
+
+
+async def finish_outfit_delete(db, user_id, outfit_id, occasion, pairs, undo_wears):
     if not undo_wears:
         await _relearn_safely(db, user_id, pairs)
         return

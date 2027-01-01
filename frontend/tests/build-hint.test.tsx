@@ -42,6 +42,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: {
     get: async (url: string) => {
       if (url === '/items') return { items: [], page: 1, has_more: false, total: 0, page_size: 20 };
+      if (url.includes('/edit-warning?')) return { separates: false };
       if (!url.startsWith('/outfit-hints?')) return { id: url.split('/').pop(), type: 'socks', name: url.split('/').pop() };
       const pieces = new URLSearchParams(url.split('?')[1]).getAll('items').join();
       state.asked.push(pieces);
@@ -188,7 +189,9 @@ describe('the bubble in Build', () => {
   const place = () => document.querySelector('[data-hint-place]');
   async function savedPieces() {
     fireEvent.click(screen.getByRole('button', { name: 'save' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'saveChanges' }));
+    const save = within(await screen.findByRole('dialog')).getByRole('button', { name: 'saveChanges' });
+    await waitFor(() => expect(save).toBeEnabled(), HANG);
+    fireEvent.click(save);
     await waitFor(() => expect(state.patch).toHaveBeenCalled(), HANG);
     return state.patch.mock.calls[0][0].payload.items;
   }

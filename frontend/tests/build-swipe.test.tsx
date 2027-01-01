@@ -77,6 +77,11 @@ vi.mock('@/lib/api', async (importOriginal) => ({
       return { items: state.suggested };
     },
     get: async (url: string, options?: { params: Record<string, string> }) => {
+      if (url.includes('/edit-warning?')) {
+        const record = state.outfitRecord as { wears: unknown[]; rating: number | null; pieces: { id: string; counts: boolean }[] } | null;
+        const ids = new URLSearchParams(url.split('?')[1]).getAll('item_id');
+        return { separates: !!record && (record.wears.length > 0 || record.rating !== null) && record.pieces.some((piece) => piece.counts && !ids.includes(piece.id)) };
+      }
       if (url.startsWith('/outfits/')) return { image_url: '/tried.jpg', medium_url: '/tried.jpg', created_at: '1', stale: !!state.record?.stale, stale_reasons: ['clothes'], comment: '' };
       if (url !== '/items') {
         const id = url.split('/').pop()!;
@@ -616,7 +621,7 @@ it.each([
   swipeTo('shoes', 'Runners');
   await waitFor(() => expect(shown('shoes')).toBe('Runners'));
   const { sheet } = await openSheet();
-  expect(within(sheet).queryAllByText('separates')).toHaveLength(words === 'savedSeparately' ? 1 : 0);
+  await waitFor(() => expect(within(sheet).queryAllByText('separates')).toHaveLength(words === 'savedSeparately' ? 1 : 0));
   fireEvent.click(within(sheet).getByRole('button', { name: 'saveChanges' }));
   await waitFor(() => expect(state.told).toHaveBeenCalledWith(words));
 });

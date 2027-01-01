@@ -40,7 +40,9 @@ from app.services.item_service import (
     suggestion_restriction,
 )
 from app.services.outfit_rating_service import OutfitRatingService
+from app.services.outfit_read_service import OutfitReadService
 from app.services.outfit_references import trip_day_ids
+from app.services.outfit_service import OutfitListFilters, OutfitService
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import (
     OPEN_STATUSES,
@@ -94,6 +96,7 @@ OfferReason = Literal[
     "outfit_unavailable",
     "suggestion_unavailable",
     "plan_changed",
+    "combine_actions",
     "color_conflict",
     "manual_wash",
     "location_unavailable",
@@ -173,6 +176,10 @@ class DaySuggestions(Arguments):
     suggestion_id: UUID | None = None
 
 
+class OutfitSearch(OffsetQuery):
+    name: str | None = Field(default=None, max_length=50)
+
+
 class OutfitOffer(Arguments):
     day: date
     piece_ids: list[UUID] = Field(min_length=1, max_length=20)
@@ -224,8 +231,40 @@ class RemovePlanAction(Arguments):
     day: date
 
 
+class SaveAction(Arguments):
+    kind: Literal["save"]
+    outfit_id: UUID
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class RenameAction(Arguments):
+    kind: Literal["rename"]
+    outfit_id: UUID
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ChangePiecesAction(Arguments):
+    kind: Literal["change_pieces"]
+    outfit_id: UUID
+    piece_ids: list[UUID] = Field(min_length=1, max_length=20)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class DeleteAction(Arguments):
+    kind: Literal["delete"]
+    outfit_id: UUID
+
+
 OutfitAction = Annotated[
-    RateAction | NoteAction | NotTodayAction | NeverAction | RemovePlanAction,
+    RateAction
+    | NoteAction
+    | NotTodayAction
+    | NeverAction
+    | RemovePlanAction
+    | SaveAction
+    | RenameAction
+    | ChangePiecesAction
+    | DeleteAction,
     Field(discriminator="kind"),
 ]
 
@@ -337,6 +376,17 @@ class SuggestionsResult(TrimmedResult):
     trimmable_fields = ("suggestions",)
     date: date
     suggestions: list[Suggestion]
+
+
+class SavedOutfit(BaseModel):
+    id: UUID
+    untrusted_text: PieceText
+    pieces: list[OutfitPiece]
+
+
+class SavedOutfitsResult(PagedResult):
+    rows_field = "outfits"
+    outfits: list[SavedOutfit]
 
 
 class TripText(BaseModel):
@@ -526,13 +576,14 @@ async def action_state_matches(db, user_id, outfit, action, card, suggestion=Non
     )
     if set(current) != set(shown):
         return False
-    available = await db.scalars(
-        select(ClothingItem.id).where(
-            ClothingItem.user_id == user_id, ClothingItem.id.in_(shown_ids), owned_item()
+    if not isinstance(action, (SaveAction, RenameAction, ChangePiecesAction, DeleteAction)):
+        available = await db.scalars(
+            select(ClothingItem.id).where(
+                ClothingItem.user_id == user_id, ClothingItem.id.in_(shown_ids), owned_item()
+            )
         )
-    )
-    if {str(item_id) for item_id in available} != set(shown):
-        return False
+        if {str(item_id) for item_id in available} != set(shown):
+            return False
     if isinstance(action, (RateAction, NoteAction)):
         feedback = await action_feedback(db, user_id, outfit, action, lock=True)
         keys = (
@@ -562,6 +613,36 @@ class Lookups:
         if user is None:
             raise NotFound
         return user
+
+    async def saved_outfits(self, args: OutfitSearch) -> SavedOutfitsResult:
+        async with self.read() as db:
+            filters = OutfitListFilters(user_id=self.user_id, is_lookbook=True, search=args.name)
+            clauses = await OutfitService(db)._build_filter_clauses(filters)
+            total = await db.scalar(select(func.count()).select_from(Outfit).where(*clauses))
+            outfits = list(
+                await db.scalars(
+                    select(Outfit)
+                    .where(*clauses)
+                    .order_by(Outfit.created_at.desc(), Outfit.id.asc())
+                    .offset(args.offset)
+                    .limit(PAGE_LIMIT)
+                )
+            )
+            pieces = await self.outfit_pieces(
+                db, [outfit.id for outfit in outfits], include_unowned=True
+            )
+            return SavedOutfitsResult(
+                outfits=[
+                    SavedOutfit(
+                        id=outfit.id,
+                        untrusted_text=PieceText(name=untrusted(outfit.name)),
+                        pieces=pieces.get(outfit.id, []),
+                    )
+                    for outfit in outfits
+                ],
+                total=total,
+                offset=args.offset,
+            )
 
     async def outfit_action(self, args: OutfitActionOffer) -> dict | OfferRefused:
         action = args.action
@@ -598,11 +679,52 @@ class Lookups:
             if suggestion is not None:
                 piece_ids = [item["item_id"] for item in suggestion.proposed_items]
             else:
-                pieces = await self.outfit_pieces(db, [outfit_id])
                 piece_ids = await action_wear_pieces(db, user.id, outfit, action) or [
-                    str(item.id) for item in pieces.get(outfit_id, [])
+                    str(item_id)
+                    for item_id in await db.scalars(
+                        select(OutfitItem.item_id).where(OutfitItem.outfit_id == outfit_id)
+                    )
                 ]
             card = {"piece_ids": piece_ids, "outfit_id": str(outfit_id)}
+            if isinstance(action, (RenameAction, DeleteAction)):
+                card["old_name"] = outfit.name
+            if isinstance(action, SaveAction):
+                record = await OutfitRatingService(db).record_for(outfit)
+                card.update(
+                    old_name=record.name,
+                    save_target=str(record.id),
+                )
+            if isinstance(action, ChangePiecesAction):
+                if action.name is not None:
+                    card["old_name"] = outfit.name
+                if len(set(action.piece_ids)) != len(action.piece_ids):
+                    return OfferRefused("repeated_piece", action.piece_ids)
+                added = set(action.piece_ids) - {UUID(item_id) for item_id in piece_ids}
+                available = set(
+                    await db.scalars(
+                        select(ClothingItem.id).where(
+                            ClothingItem.id.in_(added),
+                            ClothingItem.user_id == user.id,
+                            owned_item(),
+                            ClothingItem.is_archived.is_(False),
+                        )
+                    )
+                )
+                if available != added:
+                    return OfferRefused("piece_unavailable", list(added - available))
+                card["separates"] = await OutfitReadService(db).edit_separates(
+                    user.id, outfit.id, action.piece_ids, keep_unavailable=True
+                )
+            if isinstance(action, DeleteAction):
+                wear_ids = list(
+                    await db.scalars(
+                        select(OutfitWear.id).where(
+                            OutfitWear.outfit_id == outfit.id, OutfitWear.user_id == user.id
+                        )
+                    )
+                )
+                card["wear_ids"] = [str(wear_id) for wear_id in wear_ids]
+                card["wear_count"] = len(wear_ids)
             if isinstance(action, (RateAction, NoteAction)):
                 feedback = await action_feedback(db, user.id, outfit, action)
                 if feedback is None:
@@ -752,7 +874,7 @@ class Lookups:
         }
 
     async def outfit_pieces(
-        self, db: AsyncSession, ids: Collection[UUID]
+        self, db: AsyncSession, ids: Collection[UUID], *, include_unowned: bool = False
     ) -> dict[UUID, list[OutfitPiece]]:
         pieces = defaultdict(list)
         if ids:
@@ -764,7 +886,7 @@ class Lookups:
                     OutfitItem.outfit_id.in_(ids),
                     Outfit.user_id == self.user_id,
                     ClothingItem.user_id == self.user_id,
-                    owned_item(),
+                    True if include_unowned else owned_item(),
                 )
                 .order_by(OutfitItem.position)
             )
@@ -1135,6 +1257,12 @@ class Tool(Generic[Args]):
 
 REGISTRY = (
     Tool(
+        "saved_outfits",
+        "Find saved outfits by name. Pass next_offset as offset to see more.",
+        OutfitSearch,
+        Lookups.saved_outfits,
+    ),
+    Tool(
         "search_closet",
         "Find owned clothes by words like blue, or filter by type, closet group, season or wash status. "
         "To see more, pass next_offset as offset.",
@@ -1184,8 +1312,9 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     seen_outfits: set[str] = set()
     seen_wears: set[tuple[str, str]] = set()
     seen_suggestions: set[str] = set()
+    offered_edits: dict[UUID, set[str]] = {}
 
-    for name in ("recent_wears", "suggestions_for_day"):
+    for name in ("recent_wears", "suggestions_for_day", "saved_outfits"):
         original = tools[name]
 
         async def remember(arguments: dict, *, tool=original, lookup=name) -> dict:
@@ -1195,10 +1324,12 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 for wear in data.get("wears", []):
                     seen_outfits.add(wear["outfit_id"])
                     seen_wears.add((wear["outfit_id"], wear["id"]))
-            else:
+            elif lookup == "suggestions_for_day":
                 for suggestion in data.get("suggestions", []):
                     seen_suggestions.add(suggestion["id"])
                     seen_outfits.add(suggestion["outfit_id"])
+            else:
+                seen_outfits.update(outfit["id"] for outfit in data.get("outfits", []))
             return result
 
         tools[name] = BoundTool(original.description, original.arguments, remember)
@@ -1317,9 +1448,25 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         except ValidationError:
             return failure("invalid_arguments")
         action = args.action
-        if isinstance(action, (RateAction, NoteAction)):
+        changes_name = isinstance(action, RenameAction) or (
+            isinstance(action, SaveAction) and action.name is not None
+        )
+        if changes_name or isinstance(action, ChangePiecesAction):
+            edits = offered_edits.get(action.outfit_id, set())
+            if (changes_name and "change_pieces" in edits) or (
+                isinstance(action, ChangePiecesAction) and action.name is None and "name" in edits
+            ):
+                return {
+                    **offer_refusal(OfferRefused("combine_actions", [])),
+                    "instruction": "Combine the name and pieces in one change_pieces card.",
+                }
+        if isinstance(
+            action,
+            (RateAction, NoteAction, SaveAction, RenameAction, ChangePiecesAction, DeleteAction),
+        ):
             if str(action.outfit_id) not in seen_outfits or (
-                action.wear_id is not None
+                isinstance(action, (RateAction, NoteAction))
+                and action.wear_id is not None
                 and (str(action.outfit_id), str(action.wear_id)) not in seen_wears
             ):
                 return {
@@ -1356,6 +1503,10 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             None,
         )
         offered += 1
+        if changes_name or isinstance(action, ChangePiecesAction):
+            offered_edits.setdefault(action.outfit_id, set()).add(
+                "name" if changes_name else "change_pieces"
+            )
         return {
             "data": {
                 "shown": True,
