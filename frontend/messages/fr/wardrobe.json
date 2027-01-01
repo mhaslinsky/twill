@@ -272,6 +272,9 @@
   },
   "favorites": "Favoris",
   "itemDetail": {
+    "washDefault": "Par défaut",
+    "colors": "Couleurs",
+    "typeChangeWarning": "Changer le type peut regrouper les tenues et déplacer les notes.",
     "legLength": "Longueur de jambe",
     "sockHeight": "Hauteur des chaussettes",
     "lengthAutomatic": "Automatique",

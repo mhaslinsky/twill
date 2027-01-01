@@ -272,6 +272,9 @@
   },
   "favorites": "收藏",
   "itemDetail": {
+    "washDefault": "預設",
+    "colors": "顏色",
+    "typeChangeWarning": "更改類型可能重新組合穿搭並移動評分。",
     "legLength": "褲長",
     "sockHeight": "襪子高度",
     "lengthAutomatic": "自動",

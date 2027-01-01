@@ -598,6 +598,7 @@ async def harborwall(session_maker, db_session, test_user, monkeypatch):
         "accepted_then_missing",
         "card",
         "color_conflict",
+        "piece_unavailable",
     ],
 )
 async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
@@ -621,6 +622,9 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
                 "scope": "near_face",
             }
         }
+    if scenario == "piece_unavailable":
+        peer.tool_name = "offer_piece_action"
+        peer.tool_args = {"action": {"kind": "archive", "piece_id": str(uuid4())}}
     runner = make_runner()
     await runner.start()
     try:
@@ -650,6 +654,10 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
             assert result["ok"] is True
             assert result["result"]["reason"] == "color_conflict"
             assert "instruction" in result["result"]
+        if scenario == "piece_unavailable":
+            result = json.loads(peer.results[0])
+            assert result["ok"] is True
+            assert result["result"]["reason"] == "piece_unavailable"
         if scenario == "accepted_then_missing":
             assert latest.status == TurnStatus.FAILED and len(creates) == 1
         else:
