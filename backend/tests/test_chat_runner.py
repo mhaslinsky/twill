@@ -46,6 +46,78 @@ from tests.test_wear_undo_feedback import record, worn
 HANG_TIMEOUT = 20
 
 
+async def test_wishlist_lookup_keeps_private_fields_and_other_users_out(
+    db_session, session_maker, test_user
+):
+    other = User(external_id=str(uuid4()), email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    pieces = [
+        ClothingItem(
+            user_id=test_user.id,
+            name="Coat",
+            brand="Maker",
+            type="coat",
+            notes="private note",
+            image_path="test/coat.jpg",
+            status=ItemStatus.ready,
+        ),
+        ClothingItem(
+            user_id=other.id,
+            name="Other coat",
+            type="coat",
+            image_path="test/other.jpg",
+            status=ItemStatus.ready,
+        ),
+    ]
+    db_session.add_all(pieces)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            ItemPurchase(
+                item_id=pieces[0].id,
+                state="passed",
+                price=Decimal("12.00"),
+                currency="USD",
+                planned_size="private size",
+                passed_reason="private reason",
+            ),
+            ItemPurchase(item_id=pieces[1].id, state="considering"),
+        ]
+    )
+    await db_session.commit()
+
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    result = await tools["wishlist"].run({})
+
+    assert result["data"]["total"] == 1
+    assert result["data"]["pieces"][0]["id"] == str(pieces[0].id)
+    assert result["data"]["pieces"][0]["state"] == "passed"
+    assert "private" not in str(result)
+    assert str(pieces[1].id) not in str(result)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"kind": "passed"},
+        {"kind": "passed", "reason": None},
+        {"kind": "passed", "reason": ""},
+        {"kind": "passed", "reason": "   "},
+        {"kind": "bought", "reason": "Not now"},
+        {"kind": "bought", "reason": None},
+        {"kind": "restore", "reason": "Not now"},
+        {"kind": "restore", "reason": None},
+    ],
+)
+async def test_wishlist_actions_require_a_reason_only_for_passing(session_maker, test_user, action):
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    result = await tools["offer_wishlist_action"].run(
+        {"action": {**action, "piece_id": str(uuid4())}}
+    )
+    assert result == {"error": "invalid_arguments"}
+
+
 async def test_harborwall_can_offer_inspiration_deletion(db_session, session_maker, test_user):
     look = InspirationImport(user_id=test_user.id, payload={"items": [], "slots": []})
     db_session.add(look)

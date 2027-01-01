@@ -6,6 +6,7 @@ import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-prefe
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
+import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
 import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -47,6 +48,20 @@ it('clears an error once the inspiration card has a result', async () => {
   fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('shows a saved purchase after its confirmation response is lost', async () => {
+  let reads = 0;
+  vi.mocked(api.get).mockImplementation(async () => (++reads === 1 ? { result: null } : { kind: 'wishlist_action', combined: 2 }) as never);
+  vi.spyOn(api, 'post').mockRejectedValue(new Error('connection lost'));
+  const card: WishlistCard = { version: 1, kind: 'wishlist_action', action: { kind: 'bought', piece_id: 'piece' }, piece_name: 'Coat', old_values: {} };
+  render(<ChatWishlistCard id={7} card={card} />);
+  const confirm = await screen.findByRole('button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('inWardrobe')).toBeInTheDocument();
 });
 const earlier = [
   { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
