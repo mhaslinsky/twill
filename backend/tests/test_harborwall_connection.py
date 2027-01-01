@@ -41,16 +41,34 @@ MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
     [
         ("", "", 200, "application/json", b"{}", None),
         ("test-id", "test-secret", 200, "application/json", b"{}", None),
+        (" test-id ", " test-secret ", 200, "application/json", b"{}", None),
         ("test-id", "test-secret", 302, "text/html", b"sign in", "service_down"),
         ("test-id", "test-secret", 403, "text/html", b"sign in", "service_down"),
-        ("test-id", "test-secret", 401, "application/json", b"{}", "key_refused"),
+        ("test-id", "test-secret", 401, "application/json", b"{}", "service_down"),
+        ("test-id", "test-secret", 403, "application/json", b"{}", "service_down"),
         (
             "test-id",
             "test-secret",
             403,
             "application/json",
-            b'{"error":{"code":"key_revoked"}}',
+            b'{"error":{"code":"access_denied","message":"Denied"}}',
+            "service_down",
+        ),
+        (
+            "test-id",
+            "test-secret",
+            401,
+            "application/json",
+            json.dumps(EXAMPLES["httpError"][0]).encode(),
             "key_refused",
+        ),
+        (
+            "test-id",
+            "test-secret",
+            403,
+            "application/json",
+            b'{"error":{"code":"corpus_not_granted","message":"Denied"}}',
+            "bad_reply",
         ),
     ],
 )
@@ -72,20 +90,26 @@ async def test_access_headers_and_responses(
         base = harborwall_origin(settings)
         async with await harborwall_client(settings, base) as client:
             api = HarborwallAPI(base, client, harborwall_headers(settings, user_id, KEY), "", "")
-            if expected is None:
-                assert await api.request("GET", "/capabilities") == {}
-            else:
-                with pytest.raises(ProviderError) as error:
-                    await api.request("GET", "/capabilities")
-                assert error.value.code == expected
-        assert len(peer.request_headers) == 1
-        assert peer.request_headers[0].get("cf-access-client-id") == (access_id or None)
-        assert peer.request_headers[0].get("cf-access-client-secret") == (access_secret or None)
+            methods = ("GET", "DELETE") if status in {401, 403} else ("GET",)
+            for method in methods:
+                if expected is None:
+                    assert await api.request(method, "/capabilities") == {}
+                else:
+                    with pytest.raises(ProviderError) as error:
+                        await api.request(method, "/capabilities")
+                    assert error.value.code == expected
+        assert len(peer.request_headers) == len(methods)
+        for headers in peer.request_headers:
+            assert headers.get("cf-access-client-id") == (access_id.strip() or None)
+            assert headers.get("cf-access-client-secret") == (access_secret.strip() or None)
         if access_secret:
             assert access_secret not in repr(settings)
 
 
-@pytest.mark.parametrize(("access_id", "access_secret"), [("test-id", ""), ("", "test-secret")])
+@pytest.mark.parametrize(
+    ("access_id", "access_secret"),
+    [("test-id", ""), ("", "test-secret"), ("test-id", "  "), ("  ", "test-secret")],
+)
 async def test_partial_access_token_is_not_configured(access_id, access_secret):
     settings = Settings(
         chat_harborwall_origin="https://harborwall.test",

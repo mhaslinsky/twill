@@ -172,7 +172,7 @@ class PinnedClient:
         return response
 
     async def delete(self, url: httpx.URL, *, headers: Mapping[str, str]) -> httpx.Response:
-        response, _ = await self._request("DELETE", url, headers=headers, read_body=False)
+        response, _ = await self._request("DELETE", url, headers=headers)
         return response
 
     async def _request(
