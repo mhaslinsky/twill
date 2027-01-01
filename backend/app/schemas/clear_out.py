@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -38,3 +38,4 @@ class ClearOutAnswerResponse(BaseModel):
     outcome: ReviewOutcome
     reason: ReviewReason | None
     ask_again_on: date | None
+    answered_at: datetime

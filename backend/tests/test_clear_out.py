@@ -329,6 +329,7 @@ async def test_an_answer_that_keeps_the_piece_hides_it_until_its_day(
 
     saved = await answer(item, outcome)
 
+    assert datetime.fromisoformat(saved.pop("answered_at")).tzinfo is not None
     assert saved == {
         "item_id": str(item.id),
         "outcome": outcome,

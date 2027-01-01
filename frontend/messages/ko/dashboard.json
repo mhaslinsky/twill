@@ -1,5 +1,6 @@
 {
   "chat": {
+    "earlierAnswer": "이전 답변: {answer}",
     "preferenceTitle": "설정을 변경할까요?",
     "preferenceBefore": "변경 전: {value}",
     "preferenceAfter": "변경 후: {value}",

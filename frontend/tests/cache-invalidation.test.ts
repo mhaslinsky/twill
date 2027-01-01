@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import React from 'react'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { api } from '@/lib/api'
@@ -36,6 +36,7 @@ import {
   usePatchOutfit,
 } from '@/lib/hooks/use-studio'
 import { useLogDayWear } from '@/lib/hooks/use-day-outfits'
+import { useAnswerClearOut, useUndoClearOut } from '@/lib/hooks/use-clear-out'
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -104,7 +105,7 @@ describe('mutation cache invalidation', () => {
       [...ITEM_ONLY, ...VIEWS, ['item-rules']],
     ],
     ['useArchiveItem', () => invalidatedKeys(useArchiveItem, { id: 'i1' }), [['item-types'], ...PHOTO_CHANGE]],
-    ['useRestoreItem', () => invalidatedKeys(useRestoreItem, 'i1'), [['item-types'], ...PHOTO_CHANGE]],
+    ['useRestoreItem', () => invalidatedKeys(useRestoreItem, 'i1'), [['item-types'], ...PHOTO_CHANGE, queryKeys.chatCardResult.all]],
     [
       'useSplitItem',
       () => invalidatedKeys(useSplitItem, { itemId: 'i1', boxes: [] }),
@@ -228,3 +229,46 @@ describe('mutation cache invalidation', () => {
     expect(distinct(keys)).toEqual(distinct(expected))
   })
 })
+
+const screenChanges = {
+  answer: () => {
+    const mutation = useAnswerClearOut()
+    return () => mutation.mutateAsync({ id: 'i1', answer: { outcome: 'keep' } })
+  },
+  undo: () => {
+    const mutation = useUndoClearOut()
+    return () => mutation.mutateAsync({ item_id: 'i1', answered_at: '2026-03-04T12:00:00Z' })
+  },
+  restore: () => {
+    const mutation = useRestoreItem()
+    return () => mutation.mutateAsync('i1')
+  },
+}
+
+it.each(Object.keys(screenChanges) as (keyof typeof screenChanges)[])(
+  'refreshes the chat card after a screen %s',
+  async (change) => {
+    let undone = false
+    vi.mocked(api.get).mockImplementation(async () => ({ undone }) as never)
+    const save = async () => { undone = true; return {} as never }
+    vi.mocked(api.put).mockImplementation(save)
+    vi.mocked(api.delete).mockImplementation(save)
+    vi.mocked(api.post).mockImplementation(save)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children)
+    const { result, unmount } = renderHook(() => {
+      const card = useQuery({
+        queryKey: queryKeys.chatCardResult.card(7),
+        queryFn: () => api.get<{ undone: boolean }>('/chats/cards/7/result'),
+        staleTime: Infinity,
+      })
+      return { card, change: screenChanges[change]() }
+    }, { wrapper })
+    await waitFor(() => expect(result.current.card.data?.undone).toBe(false))
+    await act(async () => { await result.current.change() })
+    expect(client.getQueryData<{ undone: boolean }>(queryKeys.chatCardResult.card(7))?.undone).toBe(true)
+    unmount()
+    client.clear()
+  },
+)
