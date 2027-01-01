@@ -292,11 +292,21 @@ class AIHandler(BaseHTTPRequestHandler):
                 pieces = results["search_closet"]["data"]["pieces"]
                 assert "data" in results["my_rules"]
                 offered = next(
-                    (name for name in ("offer_outfit", "offer_wear") if name in results), None
+                    (
+                        name
+                        for name in ("offer_outfit", "offer_wear", "offer_picture")
+                        if name in results
+                    ),
+                    None,
                 )
                 if offered:
-                    assert results[offered]["data"]["shown"]
-                    reply = {"content": "Here is an outfit."}
+                    if offered == "offer_picture" and not results[offered].get("data", {}).get(
+                        "shown"
+                    ):
+                        reply = {"content": "I could not offer the card."}
+                    else:
+                        assert results[offered]["data"]["shown"]
+                        reply = {"content": "Here is an outfit."}
                 else:
                     request = next(
                         message["content"]
@@ -308,12 +318,12 @@ class AIHandler(BaseHTTPRequestHandler):
                         request = next(
                             part["text"] for part in request if part.get("type") == "text"
                         )
-                    day = re.search(r"\d{4}-\d{2}-\d{2}", request).group()
-                    offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
-                    arguments = {
-                        "day": day,
-                        "piece_ids": [piece["id"] for piece in pieces],
-                    }
+                    arguments = {"piece_ids": [piece["id"] for piece in pieces]}
+                    if request == "Show me in these pieces":
+                        offer = "offer_picture"
+                    else:
+                        offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
+                        arguments["day"] = re.search(r"\d{4}-\d{2}-\d{2}", request).group()
                     if offer == "offer_outfit":
                         arguments.update(name="A daily outfit", reason="For the day")
                     reply = {

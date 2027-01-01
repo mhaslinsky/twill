@@ -66,9 +66,15 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
 @pytest.mark.parametrize("failure", ["unavailable", "timed_out"])
 @pytest.mark.parametrize(
     "name",
-    ["chat_photos", "inspiration_looks", "offer_inspiration_add", "offer_inspiration_delete"],
+    [
+        "chat_photos",
+        "inspiration_looks",
+        "offer_inspiration_add",
+        "offer_inspiration_delete",
+        "offer_picture",
+    ],
 )
-async def test_inspiration_tools_report_database_failure(
+async def test_photo_tools_report_database_failure(
     session_maker, test_user, monkeypatch, name, failure
 ):
     @asynccontextmanager
@@ -90,6 +96,8 @@ async def test_inspiration_tools_report_database_failure(
         if name == "offer_inspiration_add"
         else {"import_id": str(uuid4())}
         if name == "offer_inspiration_delete"
+        else {"piece_ids": [str(uuid4())]}
+        if name == "offer_picture"
         else {}
     )
     assert await tools[name].run(arguments) == {"error": failure}
@@ -473,6 +481,9 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_clear_out", "limit", "card_limit"),
         ("offer_inspiration_add", "limit", "card_limit"),
         ("offer_inspiration_delete", "limit", "card_limit"),
+        ("offer_picture", "limit", "card_limit"),
+        ("offer_picture", "no_picture_photo", "no_photo"),
+        ("offer_picture", "unseen_outfit", "outfit_unavailable"),
         ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
@@ -480,7 +491,7 @@ async def test_chat_refuses_ineligible_outfit_offers(
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
-    db_session, session_maker, test_user, tool, case, reason
+    db_session, session_maker, test_user, tool, case, reason, monkeypatch
 ):
     shirt = (await wardrobe(db_session, test_user.id, "t-shirt"))["t-shirt"]
     if case == "mixed_limit":
@@ -533,6 +544,11 @@ async def test_chat_refuses_ineligible_log_offers(
         arguments = {"photo_id": str(uuid4())}
     if tool == "offer_inspiration_delete":
         arguments = {"import_id": str(uuid4())}
+    if tool == "offer_picture":
+        monkeypatch.setattr(get_settings(), "ai_image_model", "test-image-model")
+        monkeypatch.setattr(get_settings(), "ai_api_key", "fake")
+        if case == "unseen_outfit":
+            arguments = {"outfit_id": str(uuid4())}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -607,6 +623,7 @@ async def test_chat_refuses_ineligible_log_offers(
             and case
             not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")
             or (tool == "offer_clear_out" and case in ("limit", "mixed_limit"))
+            or (tool == "offer_picture" and case in ("limit", "unseen_outfit"))
             else set(piece_ids)
         )
 

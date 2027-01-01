@@ -273,6 +273,32 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         assert chat_request(owner, "POST", f"{CHATS}/cards/{rate_card['id']}/log") == result
         rated = request(owner, "GET", f"/outfits/{wear['outfit_id']}/feedback")
         assert rated["rating"] == 4
+        image = BytesIO()
+        Image.new("RGB", (600, 900), "blue").save(image, "JPEG")
+        request(
+            owner,
+            "PUT",
+            "/users/me/preview-photo",
+            files={"image": ("front.jpg", image.getvalue(), "image/jpeg")},
+        )
+        _, _, picture_turn = send("Show me in these pieces", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, picture_turn["turn_id"])
+        )
+        picture_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == picture_turn["turn_id"] and event["kind"] == "card"
+        )
+        assert picture_card["payload"]["card"]["kind"] == "picture"
+        drawing = f"{CHATS}/cards/{picture_card['id']}"
+        assert chat_request(owner, "POST", f"{drawing}/log")["status"] == "running"
+        picture = wait_for_page(
+            owner, f"{drawing}/result", lambda result: result["status"] != "running"
+        )
+        assert picture["status"] == "ready" and picture["may_have_paid"]
+        assert chat_request(owner, "POST", f"{drawing}/log") == picture
+        assert owner.get(picture["image_url"].replace("/photos", "/api/v1", 1)).status_code == 200
         chat_request(
             owner,
             "PUT",
