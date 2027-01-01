@@ -63,7 +63,7 @@ async def probe_harborwall(
         return ProbeResult(unavailable or "no_key")
     async with await harborwall_client(settings, base) as client:
         await check_revision()
-        api = HarborwallAPI(base, client, harborwall_headers(user_id, key), model, "")
+        api = HarborwallAPI(base, client, harborwall_headers(settings, user_id, key), model, "")
         try:
             remote = await api.capabilities()
         except ProviderError as error:

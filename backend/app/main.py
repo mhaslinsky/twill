@@ -42,6 +42,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     cipher = chat_cipher(settings.chat_secrets_key)
     if (settings.chat_enabled or settings.chat_secrets_key) and cipher is None:
         logger.error("CHAT_SECRETS_KEY is missing or invalid")
+    access_id, access_secret = settings.harborwall_access_token
+    if bool(access_id) != bool(access_secret):
+        missing = "CHAT_HARBORWALL_ACCESS_ID" if not access_id else "CHAT_HARBORWALL_ACCESS_SECRET"
+        logger.error("%s is missing", missing)
     logger.info("Auth mode: %s", settings.get_auth_mode())
     runner = None
     if settings.chat_enabled:
