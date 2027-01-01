@@ -1,0 +1,54 @@
+'use client';
+
+import { useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
+import { useChatCardResult } from '@/components/use-chat-card-result';
+import { Button } from '@/components/ui/button';
+import { ApiError } from '@/lib/api';
+import { useEachById } from '@/lib/hooks/use-trips';
+import { queryKeys } from '@/lib/hooks/query-keys';
+import type { Item } from '@/lib/types';
+
+type Outcome = 'keep' | 'not_logged' | 'saving' | 'wear_more' | 'sell' | 'donate';
+type Reason = 'doesnt_fit' | 'not_my_style';
+type Answer = { outcome: Outcome; reason: Reason | null };
+export type ClearOutCard = Answer & { version: 1; kind: 'clear_out'; item_id: string; old_answer: Answer | null };
+type Result = { result: null } | { kind: 'clear_out'; undone?: boolean; changed?: boolean };
+
+const outcomes: Record<Outcome, string> = { keep: 'keep', not_logged: 'iWearIt', saving: 'saving', wear_more: 'wearMore', sell: 'sell', donate: 'donate' };
+const reasons: Record<Reason, string> = { doesnt_fit: 'doesntFit', not_my_style: 'notMyStyle' };
+
+export function isClearOutCard(value: unknown): value is ClearOutCard {
+  if (!value || typeof value !== 'object') return false;
+  const card = value as Record<string, unknown>;
+  return card.version === 1 && card.kind === 'clear_out' && typeof card.item_id === 'string'
+    && typeof card.outcome === 'string' && Object.hasOwn(outcomes, card.outcome);
+}
+
+export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard }) {
+  const words = useTranslations('wardrobe.clearOut');
+  const chat = useTranslations('dashboard.chat');
+  const common = useTranslations('common');
+  const day = useTranslations('outfits.day');
+  const pieces = useEachById<Item>([card.item_id], queryKeys.item, '/items', true);
+  const { result, pending, send } = useChatCardResult<Result>(id);
+  const [error, setError] = useState('');
+  const done = result.data && 'kind' in result.data ? result.data : null;
+  const describe = (answer: Answer) => [words(outcomes[answer.outcome]), answer.reason && words(reasons[answer.reason])].filter(Boolean).join(' · ');
+  const run = async (action: 'log' | 'undo') => {
+    setError('');
+    await send(action, (failure) => setError(failure instanceof ApiError && failure.status === 409
+      ? chat('actionChanged') : chat('networkError')));
+  };
+  return <ChatCardFrame>
+    <ChatCardPieces pieces={Array.from(pieces.found.values())} />
+    {card.old_answer && <p>{chat('earlierAnswer', { answer: describe(card.old_answer) })}</p>}
+    <p>{describe(card)}</p>
+    {done ? <>
+      <p>{done.changed ? chat('actionChanged') : done.undone ? chat('actionUndone') : words('saved')}</p>
+      {!done.changed && !done.undone && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => void run('undo')}>{day('undo')}</Button>}
+    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed} onClick={() => void run('log')}>{common('confirm')}</Button>}
+    {(result.isError || pieces.failed || error) && <p role="alert">{error || chat('networkError')}</p>}
+  </ChatCardFrame>;
+}
