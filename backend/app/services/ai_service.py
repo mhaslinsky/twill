@@ -493,13 +493,25 @@ class AIService:
     async def call_vision_once(self, messages: list, task_name: str) -> str:
         return (await self._completion_once(messages, vision=True)).content
 
-    async def generate_text_once(self, prompt: str, on_attempt) -> TextGenerationResult:
+    async def generate_text_once(
+        self, prompt: str, on_attempt, *, before_request=None, retry_effort=True
+    ) -> TextGenerationResult:
         return await self._completion_once(
-            [{"role": "user", "content": prompt}], vision=False, on_attempt=on_attempt
+            [{"role": "user", "content": prompt}],
+            vision=False,
+            on_attempt=on_attempt,
+            before_request=before_request,
+            retry_effort=retry_effort,
         )
 
     async def _completion_once(
-        self, messages: list, *, vision: bool, on_attempt=None
+        self,
+        messages: list,
+        *,
+        vision: bool,
+        on_attempt=None,
+        before_request=None,
+        retry_effort=True,
     ) -> TextGenerationResult:
         if not self._endpoints:
             raise RuntimeError("No AI endpoint configured")
@@ -519,6 +531,8 @@ class AIService:
             if self.settings.ai_reasoning_effort:
                 body["reasoning_effort"] = self.settings.ai_reasoning_effort
             while True:
+                if before_request is not None:
+                    await before_request()
                 if on_attempt is not None:
                     on_attempt(None)
                 response = await record_ai_call(
@@ -535,7 +549,8 @@ class AIService:
                     endpoint.check_response(response)
                 except httpx.HTTPStatusError:
                     if (
-                        "reasoning_effort" in body
+                        retry_effort
+                        and "reasoning_effort" in body
                         and _response_rejects_reasoning_effort(response)
                         and _identifies_reasoning_effort(response.text)
                     ):

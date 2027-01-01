@@ -299,6 +299,7 @@ class AIHandler(BaseHTTPRequestHandler):
                             "offer_wear",
                             "offer_picture",
                             "offer_day_suggestions",
+                            "offer_trip_plan",
                         )
                         if name in results
                     ),
@@ -329,6 +330,10 @@ class AIHandler(BaseHTTPRequestHandler):
                     elif request.startswith("New options for "):
                         offer = "offer_day_suggestions"
                         arguments = {"day": request.removeprefix("New options for "), "mode": "new"}
+                    elif request.startswith("Plan a trip to Paris on "):
+                        offer = "offer_trip_plan"
+                        day = request.removeprefix("Plan a trip to Paris on ")
+                        arguments = {"destination": "Paris", "start_date": day, "end_date": day}
                     else:
                         offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
                         arguments["day"] = re.search(r"\d{4}-\d{2}-\d{2}", request).group()

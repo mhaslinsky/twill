@@ -67,6 +67,7 @@ from app.services.chat_tools import (
     action_was_undone,
 )
 from app.services.chat_trip_delete import TripDeleteOffer, apply_trip_delete_card
+from app.services.chat_trip_plan import start_trip_plan_card, trip_plan_result
 from app.services.chat_wishlist import WishlistOffer, apply_wishlist_card
 from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
@@ -79,6 +80,7 @@ from app.services.preview_service import PreviewService
 from app.services.studio_service import StudioService
 from app.services.suggestion_cache import clear_suggestions
 from app.services.suggestion_service import SuggestionService
+from app.services.trip_service import TripRequest
 from app.services.wear_service import (
     AlreadyThis,
     ItemOwnershipError,
@@ -367,6 +369,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
         return await picture_result(db, user.id, offer, result)
     if isinstance(offer, DaySuggestionsCard):
         return day_suggestions_result(result)
+    if isinstance(offer, TripRequest):
+        return trip_plan_result(offer, result)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):
@@ -610,6 +614,7 @@ CARD_HANDLERS = {
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
     "picture": (PictureCard, start_picture_card),
     "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
+    "trip_plan": (TripRequest, start_trip_plan_card),
 }
 
 
@@ -631,6 +636,10 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
         )
     if isinstance(offer, DaySuggestionsCard):
         return await start_day_suggestions_card(
+            db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
+        )
+    if isinstance(offer, TripRequest):
+        return await start_trip_plan_card(
             db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
         )
     if result := event.payload.get("result"):

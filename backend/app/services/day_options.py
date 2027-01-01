@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -25,15 +26,20 @@ DayReason = Literal[
 ]
 
 
-@dataclass
-class DayGeneration:
-    shown_revision: str | None
+@dataclass(kw_only=True)
+class GenerationAttempt:
     ai_sent: bool = False
     provider_status: int | None = None
+    before_request: Callable[[], Awaitable[None]] | None = None
 
     def note_attempt(self, status: int | None) -> None:
         self.ai_sent = True
         self.provider_status = status
+
+
+@dataclass
+class DayGeneration(GenerationAttempt):
+    shown_revision: str | None
 
 
 @dataclass
