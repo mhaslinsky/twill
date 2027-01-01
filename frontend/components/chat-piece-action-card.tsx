@@ -96,7 +96,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
   const flattened = Object.entries(changes).flatMap(([field, value]) => field === 'tags' && value && typeof value === 'object'
     ? Object.entries(value as Record<string, unknown>).map(([tag, next]) => ({ field: tag, next, old: (card.old_values.tags as Record<string, unknown> | undefined)?.[tag] }))
     : [{ field, next: value, old: card.old_values[field] }]);
-  flattened.push(...Object.entries(card.effects || {}).map(([field, next]) => ({ field, next, old: card.old_values[field] })));
+  flattened.push(...Object.entries(card.effects || {}).filter(([field]) => field !== 'clean_count').map(([field, next]) => ({ field, next, old: card.old_values[field] })));
   function display(value: unknown, field: string): string {
     if (value == null && field === 'wash_interval') return detail('washDefault');
     if (value == null || value === '') return detail('tagsEditor.none');
@@ -116,8 +116,13 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
       <p>{chat('preferenceBefore', { value: display(before, field) })}</p>
       <p>{chat('preferenceAfter', { value: display(next, field) })}</p>
     </div>)}
+    {action.kind === 'edit' && typeof card.effects?.clean_count === 'number' && <div>
+      <p>{chat('preferenceBefore', { value: wardrobe('cleanCount', { clean: Number(card.old_values.clean_count), total: Number(card.old_values.quantity) }) })}</p>
+      <p>{chat('preferenceAfter', { value: wardrobe('cleanCount', { clean: card.effects.clean_count, total: Number(action.changes.quantity) }) })}</p>
+    </div>}
     {action.kind === 'edit' && 'type' in action.changes && <p>{detail('typeChangeWarning')}</p>}
     {(action.kind === 'add_rule' || action.kind === 'remove_rule') && <p>{detail(`rules.${action.kind === 'add_rule' ? action.rule_kind : old.kind}`)} {targetType && targetName}</p>}
+    {action.kind === 'remove_rule' && oldOwner !== action.piece_id && targetType && <p>{detail('rules.theirsForType', { type: detail('rules.anyType', { type: typeLabel(targetType) }) })}</p>}
     {done ? <>
       <p>{completed[action.kind]}</p>
       {Boolean(done.combined || done.split) && <p>{detail('actions.outfitsRegrouped', { combined: done.combined || 0, split: done.split || 0 })}</p>}
