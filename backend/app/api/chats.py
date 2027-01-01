@@ -654,7 +654,7 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
         )
     if isinstance(offer, BuyCheckOffer):
         return await start_buy_check_card(
-            db, user, event, offer, getattr(request.app.state, "buy_check_runner", None)
+            db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
         )
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):

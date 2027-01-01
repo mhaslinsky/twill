@@ -627,8 +627,8 @@ async def test_buy_check_card_keeps_its_result_private_and_runs_once(
     api, db_session, session_maker, test_user, shelf, monkeypatch, scenario
 ):
     from app.services import buy_check_service
-    from app.services.chat_buy_check import KIND, BuyCheckRunner
-    from app.services.chat_paid_card import interrupt_paid_cards
+    from app.services.chat_buy_check import KIND
+    from app.services.chat_paid_card import PaidCardRunner, interrupt_paid_cards
 
     settings = get_settings()
     monkeypatch.setattr(settings, "chat_enabled", True)
@@ -637,8 +637,8 @@ async def test_buy_check_card_keeps_its_result_private_and_runs_once(
     )
     shelf.notes += " | Works: collar stays flat"
     await db_session.commit()
-    runner = BuyCheckRunner(session_maker)
-    monkeypatch.setattr(app.state, "buy_check_runner", runner, raising=False)
+    runner = PaidCardRunner(session_maker)
+    monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
     entered, release = asyncio.Event(), asyncio.Event()
     requests = []
 

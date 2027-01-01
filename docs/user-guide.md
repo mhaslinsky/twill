@@ -659,7 +659,7 @@ Ask chat to edit a piece, change its favorite or laundry status, archive or rest
 
 Ask chat to mark a wishlist piece bought or passed, move a passed piece back, or change its name, notes, price, currency, or planned size. Give a reason when you ask to pass a piece. Check the card and select **Confirm**. A purchase card shows how many outfits were combined. If the piece changes before confirmation, ask for a new card.
 
-Ask chat whether to buy a piece on your wishlist. Read the cost warning and press **Check** on the **Should I buy this?** card. The card shows the answer with **Pluses**, **Minuses** and **Unknowns**. You can reopen the chat to see the answer again.
+Ask chat whether to buy a piece on your wishlist. Read the cost warning and select **Check** on the **Should I buy this?** card. The card shows the answer with **For**, **Against**, and **Unknowns**. You can reopen the chat to see the answer again.
 
 Ask chat to delete a trip, including a past trip. Check the planned days and unused outfits on the card, then select **Confirm**. Worn days are kept, and the deletion can't be undone. If the trip or affected outfits change, ask for a new card. On the Trips screen, the same counts appear before you confirm deletion. You can still delete the trip if its details can't be loaded.
 

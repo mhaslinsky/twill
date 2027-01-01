@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from functools import partial
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -19,7 +20,6 @@ from app.services.chat_connection import BoundTool
 from app.services.chat_paid_card import (
     OTHER_STEPS_SECONDS,
     SETTLEMENT_GRACE,
-    PaidCardRunner,
     end_paid_card,
     mark_paid_attempt,
     paid_card_result,
@@ -139,55 +139,56 @@ def card_answer(card, answer, sent):
     return result
 
 
-class BuyCheckRunner(PaidCardRunner):
-    async def check(self, event_id, user_id, card, started):
-        started.set()
+async def run_buy_check(sessions, event_id, user_id, card, started):
+    started.set()
 
-        async def before_send():
-            async with self.sessions.begin() as db:
-                if not await mark_paid_attempt(db, event_id):
-                    raise asyncio.CancelledError
+    async def before_send():
+        async with sessions.begin() as db:
+            if not await mark_paid_attempt(db, event_id):
+                raise asyncio.CancelledError
 
-        attempt = BuyCheckAttempt(before_send)
-        try:
-            async with asyncio.timeout(TIMEOUT), self.sessions() as db:
-                await limit_buy_check(user_id)
-                answer = await get_buy_check(db, user_id, UUID(card["item_id"]), attempt=attempt)
-                result = card_answer(card, answer, attempt.sent)
-                if answer["error"] == "unavailable":
-                    logger.warning(
-                        "Chat buy check failed: %s status=%s",
-                        attempt.provider_error,
-                        attempt.provider_status,
-                    )
-        except HTTPException as error:
-            reason = {404: "piece_unavailable", 429: "busy"}.get(error.status_code, "failed")
-            result = paid_failure(KIND, reason, attempt.sent)
-        except (Exception, asyncio.CancelledError) as error:
-            logger.warning(
-                "Chat buy check failed: %s status=%s", type(error).__name__, attempt.provider_status
-            )
-            interrupted = isinstance(error, (TimeoutError, asyncio.CancelledError))
-            result = paid_failure(KIND, "interrupted" if interrupted else "failed", attempt.sent)
-            if isinstance(error, asyncio.CancelledError):
-                await self.settle(event_id, result)
-                raise
-        await self.settle(event_id, result)
+    attempt = BuyCheckAttempt(before_send)
+    try:
+        async with asyncio.timeout(TIMEOUT), sessions() as db:
+            await limit_buy_check(user_id)
+            answer = await get_buy_check(db, user_id, UUID(card["item_id"]), attempt=attempt)
+            result = card_answer(card, answer, attempt.sent)
+            if answer["error"] == "unavailable":
+                logger.warning(
+                    "Chat buy check failed: %s status=%s",
+                    attempt.provider_error,
+                    attempt.provider_status,
+                )
+    except HTTPException as error:
+        reason = {404: "piece_unavailable", 429: "busy"}.get(error.status_code, "failed")
+        result = paid_failure(KIND, reason, attempt.sent)
+    except (Exception, asyncio.CancelledError) as error:
+        logger.warning(
+            "Chat buy check failed: %s status=%s", type(error).__name__, attempt.provider_status
+        )
+        interrupted = isinstance(error, (TimeoutError, asyncio.CancelledError))
+        result = paid_failure(KIND, "interrupted" if interrupted else "failed", attempt.sent)
+        if isinstance(error, asyncio.CancelledError):
+            await settle_buy_check(sessions, event_id, result)
+            raise
+    await settle_buy_check(sessions, event_id, result)
 
-    async def settle(self, event_id, result):
-        try:
-            async with (
-                asyncio.timeout(SETTLEMENT_GRACE.total_seconds()),
-                self.sessions.begin() as db,
-            ):
-                await end_paid_card(db, event_id, result)
-        except Exception as error:
-            logger.warning("Chat buy check result could not be saved: %s", type(error).__name__)
+
+async def settle_buy_check(sessions, event_id, result):
+    try:
+        async with (
+            asyncio.timeout(SETTLEMENT_GRACE.total_seconds()),
+            sessions.begin() as db,
+        ):
+            await end_paid_card(db, event_id, result)
+    except Exception as error:
+        logger.warning("Chat buy check result could not be saved: %s", type(error).__name__)
 
 
 async def start_buy_check_card(db, user, event, offer, runner):
     if result := event.payload.get("result"):
         return buy_check_result(result)
+    card = event.payload["card"]
 
     async def refusal():
         await WearService(db).begin(user)
@@ -195,15 +196,17 @@ async def start_buy_check_card(db, user, event, offer, runner):
         item = await db.scalar(
             considering_evidence_item(user.id, offer.item_id).with_for_update(of=ItemPurchase)
         )
-        return "piece_unavailable" if item is None else None
+        if item is None or (item.name or item.type) != (card["name"] or card["type"]):
+            return "piece_unavailable"
+        return None
 
     return await start_paid_card(
         db,
         user,
         event,
-        event.payload["card"],
+        card,
         runner,
-        runner.check if runner else None,
+        partial(run_buy_check, runner.sessions) if runner else None,
         KIND,
         may_have_paid=False,
         refusal=refusal,
