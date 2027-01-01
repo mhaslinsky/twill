@@ -272,6 +272,9 @@
   },
   "favorites": "Preferiti",
   "itemDetail": {
+    "washDefault": "Predefinito",
+    "colors": "Colori",
+    "typeChangeWarning": "Cambiare il tipo può raggruppare i completi e spostare le valutazioni.",
     "legLength": "Lunghezza gamba",
     "sockHeight": "Altezza dei calzini",
     "lengthAutomatic": "Automatica",

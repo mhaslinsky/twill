@@ -272,6 +272,9 @@
   },
   "favorites": "Favoriten",
   "itemDetail": {
+    "washDefault": "Standard",
+    "colors": "Farben",
+    "typeChangeWarning": "Ein anderer Typ kann Outfits neu gruppieren und Bewertungen verschieben.",
     "legLength": "Beinlänge",
     "sockHeight": "Sockenhöhe",
     "lengthAutomatic": "Automatisch",

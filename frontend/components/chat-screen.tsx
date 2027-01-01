@@ -14,6 +14,7 @@ import { ChatOutfitCard, isOutfitCard, type OutfitCard } from '@/components/chat
 import { ChatLogCard, isLogCard, type LogCard } from '@/components/chat-log-card';
 import { ChatOutfitActionCard, isOutfitActionCard, type OutfitActionCard } from '@/components/chat-outfit-action-card';
 import { ChatPreferenceCard, isPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
+import { ChatPieceActionCard, isPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ACCEPTED_IMAGE_INPUT } from '@/lib/image-types';
 import { ImagePlus } from 'lucide-react';
 
@@ -41,7 +42,7 @@ type Turn = {
   tools: string[];
   outcome: 'stopped' | 'interrupted' | null;
   error: ErrorCode | null;
-  cards: { id: number; card: OutfitCard | LogCard | OutfitActionCard | PreferenceCard }[];
+  cards: { id: number; card: OutfitCard | LogCard | OutfitActionCard | PreferenceCard | PieceActionCard }[];
 };
 const ACTIVE: Status[] = ['queued', 'running'];
 const POLL_INTERVAL_MS = 1000;
@@ -356,7 +357,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       if (event.kind === 'text') turn.answer += event.payload.text;
       if (event.kind === 'question') turn.question += event.payload.text;
       if (event.kind === 'tool_call' && turn.tools.at(-1) !== event.payload.name) turn.tools.push(event.payload.name);
-      if (event.kind === 'card' && (isOutfitCard(event.payload.card) || isLogCard(event.payload.card) || isOutfitActionCard(event.payload.card) || isPreferenceCard(event.payload.card))) {
+      if (event.kind === 'card' && (isOutfitCard(event.payload.card) || isLogCard(event.payload.card) || isOutfitActionCard(event.payload.card) || isPreferenceCard(event.payload.card) || isPieceActionCard(event.payload.card))) {
         turn.cards.push({ id: event.id, card: event.payload.card });
       }
       if (event.kind === 'error') turn.error = ERROR_CODES.find((code) => code === event.payload.code) ?? 'unknown';
@@ -421,7 +422,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           {turn.user && <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2">{turn.user}</p>}
           {turn.answer && <p>{turn.answer}</p>}
           {turn.question && <p>{turn.question}</p>}
-          {turn.cards.map(({ id, card }) => card.kind === 'outfit' ? <ChatOutfitCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'outfit_action' ? <ChatOutfitActionCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'preference_change' ? <ChatPreferenceCard key={id} id={id} card={card} /> : <ChatLogCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} />)}
+          {turn.cards.map(({ id, card }) => card.kind === 'outfit' ? <ChatOutfitCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'outfit_action' ? <ChatOutfitActionCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} /> : card.kind === 'preference_change' ? <ChatPreferenceCard key={id} id={id} card={card} /> : card.kind === 'piece_action' ? <ChatPieceActionCard key={id} id={id} card={card} /> : <ChatLogCard key={id} id={id} card={card} onClose={() => onOpenChange(false)} />)}
           {active && latest?.id === turn.id && turn.tools.map((name, index) => (
             <p key={index} className="text-sm text-muted-foreground">{toolStatus(name)}</p>
           ))}

@@ -3,6 +3,7 @@ import { act, fireEvent, render as renderComponent, screen, waitFor } from '@tes
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
+import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { api, ApiError } from '@/lib/api';
 
 vi.mock('next-intl', () => ({
@@ -90,6 +91,29 @@ it.each([
   await waitFor(() => expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled());
   expect(screen.getByText(before as string)).toBeInTheDocument();
   expect(screen.getByText(after as string)).toBeInTheDocument();
+});
+
+it('confirms a piece change and keeps its result after reopening', async () => {
+  let savedResult = false;
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/items/piece') return { id: 'piece', type: 't-shirt', name: 'Old name' } as never;
+    if (path === '/chats/cards/7/result') return (savedResult ? { kind: 'piece_action', action: 'edit' } : { result: null }) as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  vi.spyOn(api, 'post').mockImplementation(async () => {
+    savedResult = true;
+    return { kind: 'piece_action', action: 'edit' } as never;
+  });
+  const card: PieceActionCard = { version: 1, kind: 'piece_action', action: { kind: 'edit', piece_id: 'piece', changes: { name: 'New name' } }, old_values: { name: 'Old name' }, piece_name: 'Old name' };
+  const view = render(<ChatPieceActionCard id={7} card={card} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled());
+  expect(screen.getByText('New name')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  expect(api.post).toHaveBeenCalledWith('/chats/cards/7/log');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument());
+  view.unmount();
+  render(<ChatPieceActionCard id={7} card={card} />);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument());
 });
 
 it('joins paged answer pieces once and restores them when reopening the chat', async () => {

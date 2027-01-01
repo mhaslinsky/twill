@@ -272,6 +272,9 @@
   },
   "favorites": "收藏",
   "itemDetail": {
+    "washDefault": "默认",
+    "colors": "颜色",
+    "typeChangeWarning": "更改类型可能重新组合穿搭并移动评分。",
     "legLength": "裤长",
     "sockHeight": "袜子高度",
     "lengthAutomatic": "自动",
