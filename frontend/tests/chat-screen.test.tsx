@@ -123,7 +123,7 @@ it('keeps the deleted piece name after reopening', () => {
   client.setQueryData(queryKeys.chatCardResult.card(7), { kind: 'piece_action', action: 'delete' });
   const card: PieceActionCard = {
     version: 1, kind: 'piece_action', action: { kind: 'delete', piece_id: 'piece' },
-    old_values: { outfits: [], members: [], images: [], washes: [], history: [] }, piece_name: 'Torn shirt',
+    old_values: { token: 'snapshot', outfits: [], more_outfits: 0, photo_count: 1, history_count: 0 }, piece_name: 'Torn shirt',
   };
   renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
   expect(screen.getByText('Torn shirt')).toBeInTheDocument();

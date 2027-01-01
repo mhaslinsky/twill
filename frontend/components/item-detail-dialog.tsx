@@ -212,6 +212,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
       return preview;
     },
     enabled: open && showDeleteConfirm && Boolean(item?.id),
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
   const [showDeleteDrawing, setShowDeleteDrawing] = useState(false);
   const [redrawItemId, setRedrawItemId] = useState<string | null>(null);
@@ -436,8 +438,8 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
   const handleDelete = async () => {
     try {
-      if (!deletePreview.data) return;
-      await deleteItem.mutateAsync({ id: item.id, snapshot: deletePreview.data.token });
+      const preview = deletePreview.isSuccess ? deletePreview.data : undefined;
+      await deleteItem.mutateAsync(preview ? { id: item.id, snapshot: preview.token } : item.id);
       onItemLeft?.(item.id);
       setShowDeleteConfirm(false);
       onOpenChange(false);
@@ -445,6 +447,9 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
         description: item.name ? t('actions.deletedWithName', { name: item.name }) : t('actions.deletedFallback'),
       });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        queryClient.removeQueries({ queryKey: ['item-delete-preview', item.id], exact: true });
+      }
       const reasons = archiveOnlyReasons(error);
       if (reasons) {
         setShowDeleteConfirm(false);
@@ -1524,15 +1529,15 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
             <AlertDialogDescription>
               {t('actions.deleteDescription', { name: item.name || typeLabel(item.type) })}
             </AlertDialogDescription>
-            {deletePreview.data && <ItemDeleteEffects preview={deletePreview.data} pieceId={item.id} />}
-            {deletePreview.isError && <p role="alert">{t('actions.deleteError')}</p>}
+            {deletePreview.isSuccess && !deletePreview.isFetching && <ItemDeleteEffects preview={deletePreview.data} />}
+            {deletePreview.isError && <p role="alert">{t('actions.deletePreviewError')}</p>}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDelete}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleteItem.isPending || deletePreview.isFetching || !deletePreview.data}
+              disabled={deleteItem.isPending || deletePreview.isFetching || (!deletePreview.data && !deletePreview.isError)}
             >
               {deleteItem.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />

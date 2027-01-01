@@ -659,6 +659,8 @@ Ask chat to edit a piece, change its favorite or laundry status, archive or rest
 
 Ask chat to delete a piece. Check the affected outfits, photos and history, then select **Delete**. Deletion cannot be undone. Worn pieces and pieces in rated outfits can only be archived. Ask for a new card if the piece or its history changes before you delete it.
 
+On the piece page, you can still select **Delete** if the effects can't be loaded.
+
 Include a unit when changing a measurement or temperature threshold. A location card shows the place found and keeps the current time zone. Change the time zone under **Settings > Account** if needed. To change a washing interval for a type set to **I'll mark it**, first change its laundry mode to **Count wears**.
 
 Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.

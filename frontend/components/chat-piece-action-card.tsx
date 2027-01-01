@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChatCardFrame, ChatCardPieces } from '@/components/chat-card-pieces';
-import { ItemDeleteEffects, type ItemDeletePreview } from '@/components/item-delete-preview';
+import { ItemDeleteEffects, isItemDeletePreview, type ItemDeletePreview } from '@/components/item-delete-preview';
 import { REFUSALS } from '@/components/item-rules';
 import { useChatCardResult } from '@/components/use-chat-card-result';
 import { Button } from '@/components/ui/button';
@@ -38,11 +38,7 @@ export function isPieceActionCard(value: unknown): value is PieceActionCard {
     case 'edit': return !!action.changes && typeof action.changes === 'object' && !Array.isArray(action.changes);
     case 'favorite': return typeof action.value === 'boolean';
     case 'archive': case 'restore': case 'in_the_wash': case 'still_clean': return true;
-    case 'delete': return Array.isArray((card.old_values as Record<string, unknown>).outfits)
-      && Array.isArray((card.old_values as Record<string, unknown>).members)
-      && Array.isArray((card.old_values as Record<string, unknown>).images)
-      && Array.isArray((card.old_values as Record<string, unknown>).washes)
-      && Array.isArray((card.old_values as Record<string, unknown>).history);
+    case 'delete': return isItemDeletePreview(card.old_values);
     case 'add_rule': return ['with', 'never'].includes(String(action.rule_kind)) && (typeof action.target_piece_id === 'string' || typeof action.target_type === 'string');
     case 'remove_rule': {
       const old = card.old_values as Record<string, unknown>;
@@ -133,7 +129,7 @@ export function ChatPieceActionCard({ id, card }: { id: number; card: PieceActio
     {action.kind === 'edit' && 'type' in action.changes && <p>{detail('typeChangeWarning')}</p>}
     {action.kind === 'delete' && !done && <>
       <p>{detail('actions.deleteDescription', { name: card.piece_name })}</p>
-      <ItemDeleteEffects preview={card.old_values as ItemDeletePreview} pieceId={action.piece_id} />
+      <ItemDeleteEffects preview={card.old_values as ItemDeletePreview} />
     </>}
     {(action.kind === 'add_rule' || action.kind === 'remove_rule') && <p>{detail(`rules.${action.kind === 'add_rule' ? action.rule_kind : old.kind}`)} {targetType && targetName}</p>}
     {action.kind === 'remove_rule' && oldOwner !== action.piece_id && targetType && <p>{detail('rules.theirsForType', { type: detail('rules.anyType', { type: typeLabel(targetType) }) })}</p>}

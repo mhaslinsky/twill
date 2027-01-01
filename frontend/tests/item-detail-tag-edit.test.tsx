@@ -402,7 +402,7 @@ describe('deleting an item while outfits are being written', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(api.get).mockImplementation((path) => path.endsWith('/delete-preview')
-      ? Promise.resolve({ token: 'snapshot', outfits: [], members: [], images: [], washes: [], history: [], wears: [] })
+      ? Promise.resolve({ token: 'snapshot', outfits: [], more_outfits: 0, photo_count: 1, history_count: 0 })
       : emptyApiGet(path))
   })
 
