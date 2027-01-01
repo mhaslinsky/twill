@@ -313,6 +313,7 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
+        ("offer_piece_action", "limit", "card_limit"),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -339,6 +340,8 @@ async def test_chat_refuses_ineligible_log_offers(
         )
     if tool == "offer_preference_change":
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
+    if tool == "offer_piece_action":
+        arguments = {"action": {"kind": "archive", "piece_id": piece_ids[0]}}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -361,7 +364,9 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["error"] == "outfit_refused"
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
-            set() if tool in ("offer_outfit_action", "offer_preference_change") else set(piece_ids)
+            set()
+            if tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
+            else set(piece_ids)
         )
 
 
@@ -424,6 +429,28 @@ async def test_chat_searches_own_clean_blue_closet(db_session, session_maker, te
     }
     assert results["notes"] == {"data": {"pieces": [], "total": 0}}
     assert results["end"] == {"data": {"pieces": [], "total": 1}}
+
+
+async def test_chat_finds_archived_pieces_and_their_rules(db_session, session_maker, test_user):
+    items = await wardrobe(db_session, test_user.id, "jeans", "t-shirt")
+    jeans, shirt = items.values()
+    jeans.is_archived = True
+    jeans.status = ItemStatus.archived
+    rule = ItemRule(item_id=shirt.id, kind="never", target_item_id=jeans.id)
+    db_session.add(rule)
+    await db_session.commit()
+
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("archived", "search_closet", archived=True),
+            lookup("rules", "piece_rules", piece_id=str(jeans.id)),
+        ),
+    )
+
+    assert [piece["id"] for piece in results["archived"]["data"]["pieces"]] == [str(jeans.id)]
+    assert results["rules"]["data"]["rules"][0]["id"] == str(rule.id)
 
 
 async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):

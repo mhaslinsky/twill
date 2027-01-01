@@ -26,6 +26,7 @@ from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
+from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
@@ -565,6 +566,7 @@ CARD_HANDLERS = {
     "wash": (WashOffer, log_wash_card),
     "outfit_action": (OutfitActionOffer, log_outfit_action),
     "preference_change": (PreferenceOffer, apply_preference_card),
+    "piece_action": (PieceActionOffer, apply_piece_card),
 }
 
 
@@ -579,6 +581,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result, worn_outfit = await handler(db, user, offer, card)
     event.payload = {**event.payload, "result": result}
     await db.commit()
+    piece_relearn = db.info.pop("chat_piece_relearn", None)
+    if piece_relearn:
+        from app.api.items import relearn_after_type_change
+
+        await relearn_after_type_change(db, *piece_relearn)
     if isinstance(offer, WearOffer):
         await after_wore(db, user, worn_outfit, result["already_logged"])
     elif isinstance(offer, OutfitActionOffer):

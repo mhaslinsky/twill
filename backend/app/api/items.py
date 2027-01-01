@@ -1543,6 +1543,13 @@ async def get_item(
     return ItemResponse.model_validate(item)
 
 
+def item_regroup_busy_error() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"error_code": "REGROUP_BUSY", "message": "Try again in a moment"},
+    )
+
+
 @router.patch("/{item_id}", response_model=ItemUpdateResponse)
 async def update_item(
     item_id: UUID,
@@ -1578,10 +1585,7 @@ async def update_item(
             )
     except RegroupBusy:
         await db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={"error_code": "REGROUP_BUSY", "message": "Try again in a moment"},
-        ) from None
+        raise item_regroup_busy_error() from None
 
     if regrouped is None:
         return ItemUpdateResponse.model_validate(item)
@@ -1590,12 +1594,18 @@ async def update_item(
     item = await item_service.get_by_id(item_id, user_id)
     response = ItemUpdateResponse.model_validate(item)
     response.outfits_combined, response.outfits_split = combined, split
+    await relearn_after_type_change(db, user_id, regrouped.pairs)
+    return response
+
+
+async def relearn_after_type_change(
+    db: AsyncSession, user_id: UUID, pairs: set[tuple[UUID, UUID]]
+) -> None:
     try:
-        await LearningService(db).relearn(user_id, regrouped.pairs)
+        await LearningService(db).relearn(user_id, pairs)
     except Exception:
         await db.rollback()
         logger.exception("learning rebuild failed after a type change for user %s", user_id)
-    return response
 
 
 async def _apply_edit(
