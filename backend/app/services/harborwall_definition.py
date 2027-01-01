@@ -28,7 +28,7 @@ NOTES_PROMPT = (
 )
 PHOTO_PROMPT = (
     "Use photos attached to the message to answer the person's questions. "
-    "To save a chat photo as inspiration or add it to the closet or wishlist, "
+    "To save a chat photo as inspiration, add it to a piece, or add it to the closet or wishlist, "
     "tell the person to use a chat with their own AI key. "
     "If asked to delete a saved inspiration look, use inspiration_looks to find it and "
     "offer_inspiration_delete with the returned ID. Never claim it is done before they tap."
@@ -40,7 +40,7 @@ def build_definition() -> dict:
     prompt = "\n".join(
         PHOTO_PROMPT if line.startswith("Use chat_photos ") else line
         for line in load_prompt("chat").splitlines()
-        if "offer_piece_from_photo" not in line
+        if not any(name in line for name in ("offer_piece_from_photo", "offer_photo_for_piece"))
     )
     content = {
         "appId": APP_ID,

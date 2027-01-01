@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "Already on your wishlist.",
     "piecePhotoAdded": "Added to your closet.",
     "piecePhotoOpen": "Open piece",
+    "piecePhotoExtraTitle": "Add another photo?",
+    "piecePhotoPrimaryTitle": "Make this the main photo?",
+    "piecePhotoSaved": "Photo saved.",
     "picture": {
       "title": "Outfit picture",
       "cost": "Drawing a picture costs money.",

@@ -242,6 +242,9 @@ class AIHandler(BaseHTTPRequestHandler):
                 tools = (
                     ("recent_wears",)
                     if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("chat_photos", "search_closet")
+                    if isinstance(request, str)
+                    and request == "Add this photo to my Nightly t-shirt"
                     else ("wishlist",)
                     if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
@@ -285,19 +288,32 @@ class AIHandler(BaseHTTPRequestHandler):
                     self.respond({"choices": [{"message": reply}]})
                     return
                 if "chat_photos" in results:
-                    if "offer_piece_from_photo" in results:
-                        assert results["offer_piece_from_photo"]["data"]["shown"]
+                    offer = (
+                        "offer_photo_for_piece"
+                        if "search_closet" in results
+                        else "offer_piece_from_photo"
+                    )
+                    if offer in results:
+                        assert results[offer]["data"]["shown"]
                         reply = {"content": "Here is the card."}
                     else:
                         photo_id = results["chat_photos"]["data"]["photos"][-1]["id"]
+                        arguments = {"photo_id": photo_id}
+                        if offer == "offer_photo_for_piece":
+                            piece = next(
+                                piece
+                                for piece in results["search_closet"]["data"]["pieces"]
+                                if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                            )
+                            arguments.update(item_id=piece["id"], purpose="extra")
                         reply = {
                             "tool_calls": [
                                 {
-                                    "id": "offer_piece_from_photo",
+                                    "id": offer,
                                     "type": "function",
                                     "function": {
-                                        "name": "offer_piece_from_photo",
-                                        "arguments": json.dumps({"photo_id": photo_id}),
+                                        "name": offer,
+                                        "arguments": json.dumps(arguments),
                                     },
                                 }
                             ]

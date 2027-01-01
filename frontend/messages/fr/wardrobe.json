@@ -367,6 +367,8 @@
       "rotateLeft": "Rotation à gauche",
       "rotateRight": "Rotation à droite",
       "setAsPrimary": "Définir comme image principale",
+      "primaryPhotoEffect": "La photo actuelle rejoint les autres photos. Toute image IA est conservée.",
+      "photoLimit": "Cette pièce a déjà quatre autres photos.",
       "splitPhoto": "Diviser la photo",
       "suggestOutfit": "Créer une tenue avec cet article",
       "toggleFavorite": "Basculer le favori",
