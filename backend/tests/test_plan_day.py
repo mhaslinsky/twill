@@ -29,7 +29,8 @@ from app.models.item_review import ItemReview
 from app.models.item_rule import ItemRule
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
-from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
+from app.models.outfit_record import OutfitIdMap, OutfitPhoto, OutfitSuggestion, OutfitWear
+from app.models.preview import OutfitPreview
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
 from app.services.chat_store import ChatStore
@@ -1384,18 +1385,37 @@ async def test_delete_card_fits_when_piece_is_in_many_outfits(
     assert (await api.get(f"/api/v1/items/{shirt.id}/delete-preview")).json() == summary
 
 
+@pytest.mark.parametrize("mirrored", [False, True, "legacy"])
 async def test_delete_preview_omits_tries_and_shows_affected_outfits(
-    api, db_session, test_user, closet
+    api, db_session, test_user, closet, mirrored
 ):
     from app.services.outfit_tries import try_mark
 
     shirt = closet["shirt"]
-    await make_outfit(db_session, test_user, closet, ["shirt"], name="Solo")
+    solo = await make_outfit(db_session, test_user, closet, ["shirt"], name="Solo")
     merged = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"], name="With jeans")
     survivor = await make_outfit(db_session, test_user, closet, ["jeans"], name="Jeans")
     await make_outfit(db_session, test_user, closet, ["shirt", "boots"], source_payload=try_mark())
+    removed_photos = [
+        OutfitPhoto(
+            outfit_id=solo.id, user_id=test_user.id, paths={"image_path": f"test/{index}.jpg"}
+        )
+        for index in range(2)
+    ]
+    kept_photo = OutfitPhoto(
+        outfit_id=merged.id, user_id=test_user.id, paths={"image_path": "test/kept.jpg"}
+    )
+    db_session.add_all([*removed_photos, kept_photo])
+    if mirrored == "legacy":
+        solo.selfie_paths = {"image_path": "test/legacy.jpg"}
+    elif mirrored:
+        survivor.selfie_paths = removed_photos[0].paths
+    await db_session.commit()
+    removed_ids = [photo.id for photo in removed_photos]
+    kept_id = kept_photo.id
     response = await api.get(f"/api/v1/items/{shirt.id}/delete-preview")
     assert response.status_code == 200
+    assert response.json()["photo_count"] == (4 if mirrored == "legacy" else 2 if mirrored else 3)
     assert {row["name"]: row["effect"] for row in response.json()["outfits"]} == {
         "Solo": "delete",
         "With jeans": "change",
@@ -1405,15 +1425,34 @@ async def test_delete_preview_omits_tries_and_shows_affected_outfits(
     ).status_code == 204
     assert await db_session.get(Outfit, merged.id, populate_existing=True) is None
     assert await db_session.get(Outfit, survivor.id, populate_existing=True) is not None
+    for photo_id in removed_ids[1 if mirrored is True else 0 :]:
+        assert await db_session.get(OutfitPhoto, photo_id, populate_existing=True) is None
+    if mirrored is True:
+        assert (
+            await db_session.get(OutfitPhoto, removed_ids[0], populate_existing=True)
+        ).outfit_id == survivor.id
+    assert (
+        await db_session.get(OutfitPhoto, kept_id, populate_existing=True)
+    ).outfit_id == survivor.id
 
 
-@pytest.mark.parametrize("case", ["outfits", "photos", "try"])
+@pytest.mark.parametrize(
+    "case", ["outfits", "photos", "try", "outfit_photo", "preview", "answer", "same_answer"]
+)
 async def test_delete_card_refuses_replacement_with_the_same_count(
     api, db_session, session_maker, test_user, closet, monkeypatch, case
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     shirt = closet["shirt"]
-    if case == "try":
+    if case in ("answer", "same_answer"):
+        if case == "same_answer":
+            assert (
+                await api.put(f"/api/v1/clear-out/{shirt.id}", json={"outcome": "keep"})
+            ).status_code == 200
+        previous = None
+    elif case in ("outfit_photo", "preview"):
+        previous = await make_outfit(db_session, test_user, closet, ["shirt"], name="Solo")
+    elif case == "try":
         from app.services.outfit_tries import try_mark
 
         previous = await make_outfit(
@@ -1440,7 +1479,27 @@ async def test_delete_card_refuses_replacement_with_the_same_count(
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
-    if case == "try":
+    if case in ("answer", "same_answer"):
+        assert (
+            await api.put(f"/api/v1/clear-out/{shirt.id}", json={"outcome": "keep"})
+        ).status_code == 200
+    elif case == "outfit_photo":
+        db_session.add(
+            OutfitPhoto(
+                outfit_id=previous.id, user_id=test_user.id, paths={"image_path": "test/new.jpg"}
+            )
+        )
+        await db_session.commit()
+    elif case == "preview":
+        db_session.add(
+            OutfitPreview(
+                outfit_id=previous.id,
+                user_id=test_user.id,
+                paths={"image_path": "test/drawing.jpg"},
+            )
+        )
+        await db_session.commit()
+    elif case == "try":
         await add_row(db_session, previous, get_user_today(test_user))
     else:
         await db_session.delete(previous)
