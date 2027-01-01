@@ -681,6 +681,8 @@ You can also ask chat to add a photo to an existing piece or make it the main ph
 
 Wait for rotation or background removal to finish before setting a main photo.
 
+Ask chat to rotate a piece photo left or right, remove its background, undo photo edits, or switch between your photo and the AI picture. This also works with wishlist pieces and on Harborwall. Check the current photo and action, then select **Confirm**. Background removal leaves the background see-through unless you ask for a solid color. The card shows when removal finishes. If it couldn't start, you can confirm again. Undo is available when the piece has an original photo to restore. If the photo changed, ask for a fresh card.
+
 Ask chat to show you wearing an outfit. You need a front photo of yourself and a photo of each piece. The card shows a current picture for free when you give no wish. Otherwise check the pieces and cost warning, then select **Draw picture** once. If a saved outfit has different small pieces, the card says **Shown with other small pieces**. The picture appears on the card when it is ready, even if you leave and return. A wish on the card applies to this picture only. If the drawing fails, ask for a new card. Select **Open outfit** to save a try-on within seven days if you want to keep its picture.
 
 If a card says the outfit or plan has changed, ask chat again for a new card.

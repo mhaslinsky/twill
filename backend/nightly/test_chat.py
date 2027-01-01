@@ -285,6 +285,20 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         assert saved_photo["item_id"] == pieces[0]["id"]
         assert chat_request(owner, "POST", f"{CHATS}/cards/{photo_card['id']}/log") == saved_photo
         assert len(request(owner, "GET", f"/items/{pieces[0]['id']}")["additional_images"]) == 1
+        before_rotate = request(owner, "GET", f"/items/{pieces[0]['id']}")["image_url"]
+        _, _, rotate_turn = send("Rotate my Nightly t-shirt right", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, rotate_turn["turn_id"])
+        )
+        rotate_card = next(
+            event
+            for event in page["events"]
+            if (event["turn_id"] == rotate_turn["turn_id"] and event["kind"] == "card")
+        )
+        rotation = f"{CHATS}/cards/{rotate_card['id']}"
+        assert chat_request(owner, "POST", f"{rotation}/log")["status"] == "done"
+        assert chat_request(owner, "GET", f"{rotation}/result")["status"] == "done"
+        assert request(owner, "GET", f"/items/{pieces[0]['id']}")["image_url"] != before_rotate
         worn_day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
         _, _, wear_turn = send(f"I wore these on {worn_day}", f"{CHATS}/{own_id}")
         page = wait_for_page(

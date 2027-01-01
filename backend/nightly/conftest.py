@@ -242,6 +242,8 @@ class AIHandler(BaseHTTPRequestHandler):
                 tools = (
                     ("recent_wears",)
                     if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("search_closet",)
+                    if request == "Rotate my Nightly t-shirt right"
                     else ("chat_photos", "search_closet")
                     if isinstance(request, str)
                     and request == "Add this photo to my Nightly t-shirt"
@@ -267,6 +269,37 @@ class AIHandler(BaseHTTPRequestHandler):
                     for message in messages
                     if message["role"] == "tool"
                 }
+                if "search_closet" in results and (
+                    results.keys() <= {"search_closet", "offer_photo_edit"}
+                ):
+                    if "offer_photo_edit" in results:
+                        assert results["offer_photo_edit"]["data"]["shown"]
+                        reply = {"content": "Here is the card."}
+                    else:
+                        piece = next(
+                            piece
+                            for piece in results["search_closet"]["data"]["pieces"]
+                            if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                        )
+                        reply = {
+                            "tool_calls": [
+                                {
+                                    "id": "offer_photo_edit",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "offer_photo_edit",
+                                        "arguments": json.dumps(
+                                            {
+                                                "item_id": piece["id"],
+                                                "action": "rotate_right",
+                                            }
+                                        ),
+                                    },
+                                }
+                            ]
+                        }
+                    self.respond({"choices": [{"message": reply}]})
+                    return
                 if "wishlist" in results:
                     if "offer_buy_check" in results:
                         assert results["offer_buy_check"]["data"]["shown"]

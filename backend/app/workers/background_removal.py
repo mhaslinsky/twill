@@ -38,4 +38,5 @@ async def remove_item_background_job(
         "Background removal",
         remove,
         card_event_id=card_event_id,
+        fresh_copy=card_event_id is not None and bg_color is not None,
     )

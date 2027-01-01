@@ -17,6 +17,7 @@ from app.schemas.item import RemoveBackgroundRequest
 from app.services import item_photo_edit as edits
 from app.services import photo_redraw_service as photos
 from app.services.chat_connection import BoundTool
+from app.services.image_service import ImageService
 from app.services.item_service import ItemService
 from app.services.wear_service import WearService
 from app.utils.photo_urls import image_url
@@ -50,7 +51,15 @@ class PhotoEditOffer(RemoveBackgroundRequest):
 
 def photo_hash(item):
     source = photos.active_photo_source(item.photo_redraw or {})
-    return sha256(f"{item.image_path}\0{source}".encode()).hexdigest()
+    edits.require_image(item)
+    try:
+        revision = ImageService().get_image_path(item.image_path).stat()
+    except FileNotFoundError:
+        raise HTTPException(400, edits.NO_IMAGE) from None
+    # Some piece-page edits replace an image atomically at the same path.
+    return sha256(
+        f"{item.image_path}\0{source}\0{revision.st_ino}\0{revision.st_mtime_ns}".encode()
+    ).hexdigest()
 
 
 def check_photo_edit(item, action):
@@ -101,7 +110,7 @@ def bind_photo_edit_tool(lookups, user_id, emit, seen, offered, card_limit, card
                     "piece_name": item.name,
                     "piece_type": item.type,
                     "piece_image_url": image_url(item.image_path),
-                    "expected_image_hash": photo_hash(item),
+                    "expected_image_hash": await asyncio.to_thread(photo_hash, item),
                 }
         except HTTPException as error:
             reason = {
@@ -220,7 +229,13 @@ async def apply_photo_edit_card(db, user, event, offer):
     if item is None:
         raise HTTPException(404, "Item not found")
     item = await photos.lock_photo(db, item)
-    if item.is_archived or photo_hash(item) != event.payload["card"].get("expected_image_hash"):
+    if item.is_archived:
+        raise HTTPException(409, CHANGED)
+    try:
+        current_hash = await asyncio.to_thread(photo_hash, item)
+    except HTTPException:
+        raise HTTPException(409, CHANGED) from None
+    if current_hash != event.payload["card"].get("expected_image_hash"):
         raise HTTPException(409, CHANGED)
     check_photo_edit(item, offer.action)
     owned = await db.scalar(select(owned_item()).where(ClothingItem.id == item.id))
@@ -231,7 +246,7 @@ async def apply_photo_edit_card(db, user, event, offer):
     if offer.action in ROTATIONS:
         await edits.rotate_photo(db, item, ROTATIONS[offer.action])
     elif offer.action == "restore_original":
-        await edits.restore_photo(db, item)
+        await edits.restore_photo(db, item, fresh_copy=True)
     else:
         await edits.choose_photo(db, item, CHOICES[offer.action])
     return result

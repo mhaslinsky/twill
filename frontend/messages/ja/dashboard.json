@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "写真の編集を元に戻す",
+    "photoEditSelected": "メイン画像を変更しました。",
+    "photoEditBusy": "画像を処理中です。",
     "piecePhotoTitle": "このアイテムを追加しますか？",
     "piecePhotoDuplicate": "すでにクローゼットにあります。",
     "piecePhotoWishlistDuplicate": "ウィッシュリストにあります。",

@@ -572,6 +572,7 @@ class HarborwallConnection:
                 "offer_clear_out",
                 "offer_inspiration_add",
                 "offer_inspiration_delete",
+                "offer_photo_edit",
                 "offer_picture",
                 "offer_day_suggestions",
             }

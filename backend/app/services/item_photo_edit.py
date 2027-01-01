@@ -107,11 +107,11 @@ async def rotate_photo(db, item, direction):
         ) from None
 
 
-async def restore_photo(db, item):
+async def restore_photo(db, item, *, fresh_copy=False):
     require_backup(item)
     try:
         image_service = ImageService()
-        async with photos.edit_photo(db, item) as created:
+        async with photos.edit_photo(db, item, fresh_copy=fresh_copy) as created:
             backup_path = item.original_image_path
             photos.retain_backup(item)
             restored = await asyncio.to_thread(
@@ -150,7 +150,30 @@ async def choose_photo(db, item, choice):
     item_id = item.id
     old_live = photos.live_paths(item)
     paths = await asyncio.to_thread(photos.select_photo, item, choice)
+    obsolete = {}
     try:
+        if paths and old_live:
+            redraw = item.photo_redraw
+            protected = {
+                *redraw.get("original", {}).values(),
+                *redraw.get("redrawn", {}).values(),
+                *redraw.get("live", {}).values(),
+                *redraw.get("retained", []),
+                *(
+                    getattr(image, field)
+                    for image in item.additional_images
+                    for field in photos.PHOTO_FIELDS
+                ),
+            }
+            obsolete = await photos.obsolete_photo_paths(db, item, old_live, protected)
+            item.photo_redraw = {
+                **redraw,
+                **{
+                    field: [path for path in redraw[field] if path not in obsolete.values()]
+                    for field in ("files", "photo_files", "drawing_files")
+                    if field in redraw
+                },
+            }
         await db.commit()
     except BaseException:
         await db.rollback()
@@ -160,7 +183,7 @@ async def choose_photo(db, item, choice):
             {field: path for field, path in paths.items() if path not in owned}
         )
         raise
-    if paths and old_live:
+    if obsolete:
         current = await photos.lock_photo(db, item_id, missing_ok=True)
         protected = set(photos.retained_paths(current).values()) if current else set()
         if current is not None:
@@ -170,5 +193,5 @@ async def choose_photo(db, item, choice):
                 for field in photos.PHOTO_FIELDS
             )
         ImageService().delete_images(
-            {field: path for field, path in old_live.items() if path not in protected}
+            {field: path for field, path in obsolete.items() if path not in protected}
         )

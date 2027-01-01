@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "復原相片編輯",
+    "photoEditSelected": "主圖已更新。",
+    "photoEditBusy": "圖片正在處理。",
     "piecePhotoTitle": "新增這件衣物？",
     "piecePhotoDuplicate": "衣櫥中已有這件衣物。",
     "piecePhotoWishlistDuplicate": "願望清單中已有這件衣物。",

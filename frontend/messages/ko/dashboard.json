@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "사진 편집 취소",
+    "photoEditSelected": "대표 이미지가 변경되었습니다.",
+    "photoEditBusy": "이미지를 처리 중입니다.",
     "piecePhotoTitle": "이 아이템을 추가할까요?",
     "piecePhotoDuplicate": "이미 옷장에 있어요.",
     "piecePhotoWishlistDuplicate": "이미 위시리스트에 있어요.",

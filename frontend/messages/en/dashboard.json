@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "Undo photo edits",
+    "photoEditSelected": "Main picture updated.",
+    "photoEditBusy": "An image job is in progress.",
     "piecePhotoTitle": "Add this piece?",
     "piecePhotoDuplicate": "Already in your closet.",
     "piecePhotoWishlistDuplicate": "Already on your wishlist.",

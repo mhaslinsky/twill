@@ -1477,6 +1477,129 @@ async def test_chat_photo_cards_for_one_piece_work_in_either_order(
 
 
 @pytest.mark.parametrize(
+    "scenario", ["two_taps", "changed", "same_path", "lost_commit", "queue_failed"]
+)
+async def test_chat_photo_edits_are_saved_once(
+    api, db_session, session_maker, test_user, monkeypatch, scenario
+):
+    from arq import create_pool
+    from arq.jobs import Job
+
+    from app.workers.background_removal import remove_item_background_job
+    from app.workers.queues import IMAGE_QUEUE
+    from app.workers.settings import get_redis_settings
+    from tests.image_job_helpers import remove_background_on_worker
+    from tests.test_image_undo_replace import _mock_provider
+
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    image = BytesIO()
+    Image.new("RGB", (30, 40), "red").save(image, format="JPEG")
+    upload = await api.post(
+        "/api/v1/items",
+        files={"image": ("red.jpg", image.getvalue(), "image/jpeg")},
+        data={"type": "t-shirt", "skip_ai": "true"},
+    )
+    assert upload.status_code == 201
+    item_id = upload.json()["id"]
+    piece_path = f"/api/v1/items/{item_id}"
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    cards = []
+
+    async def emit(payload, _state):
+        cards.append(payload["card"])
+
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    assert item_id in [
+        piece["id"] for piece in (await tools["search_closet"].run({}))["data"]["pieces"]
+    ]
+    action = "remove_background" if scenario == "queue_failed" else "rotate_right"
+    arguments = {"item_id": item_id, "action": action}
+    result = await tools["offer_photo_edit"].run(arguments)
+    assert result["data"]["shown"]
+    assert cards[0]["piece_image_url"] not in json.dumps(result)
+    assert (await tools["offer_photo_edit"].run(arguments))["reason"] == "combine_actions"
+    event.payload = {"card": cards[0]}
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    if scenario in ("changed", "same_path"):
+        if scenario == "same_path":
+            with patch(
+                "app.services.background_removal.get_provider", return_value=_mock_provider()
+            ):
+                changed, worker = await remove_background_on_worker(
+                    api, api.headers, db_session, item_id, {"bg_color": "#0000ff"}
+                )
+            assert worker["status"] == "success"
+            assert changed.json()["image_path"] == upload.json()["image_path"]
+        else:
+            changed = await api.post(f"{piece_path}/rotate")
+        assert changed.status_code == 200
+        assert (await api.post(f"{path}/log")).status_code == 409
+        assert (await api.get(piece_path)).json()["image_path"] == changed.json()["image_path"]
+        return
+    if scenario == "queue_failed":
+        with patch("app.services.chat_photo_edit.create_pool", side_effect=OSError("no redis")):
+            assert (await api.post(f"{path}/log")).json()["status"] == "not_started"
+        assert (await api.get(f"{path}/result")).json()["status"] == "not_started"
+        assert (await api.get(piece_path)).json()["status"] == "ready"
+        started = (await api.post(f"{path}/log")).json()
+        assert started["status"] == "started"
+        assert (await api.get(f"{path}/result")).json() == started
+        redis = await create_pool(get_redis_settings())
+        job_id = started["job_id"]
+        try:
+            queued = await Job(job_id, redis, _queue_name=IMAGE_QUEUE).info()
+            assert queued is not None
+            async with session_maker() as worker_db:
+                with (
+                    patch("app.workers.background_removal.get_db_session", return_value=worker_db),
+                    patch(
+                        "app.services.background_removal.get_provider",
+                        return_value=_mock_provider(),
+                    ),
+                ):
+                    response = await remove_item_background_job(
+                        {"job_id": job_id}, *queued.args, **queued.kwargs
+                    )
+            assert response["status"] == "success"
+        finally:
+            await redis.zrem(IMAGE_QUEUE, job_id)
+            await redis.aclose()
+        assert (await api.get(f"{path}/result")).json()["status"] == "done"
+        return
+    if scenario == "lost_commit":
+        commit = AsyncSession.commit
+        lost = False
+
+        async def lose_commit_reply(session):
+            nonlocal lost
+            target = any(
+                isinstance(row, ChatEvent) and row.id == event_id and row.payload.get("result")
+                for row in session.dirty
+            )
+            await commit(session)
+            if target and not lost:
+                lost = True
+                raise RuntimeError("commit reply lost")
+
+        monkeypatch.setattr(AsyncSession, "commit", lose_commit_reply)
+        assert (await api.post(f"{path}/log")).status_code == 500
+        assert lost
+        after_loss = (await api.get(piece_path)).json()["image_path"]
+        assert (await api.post(f"{path}/log")).json()["status"] == "done"
+        assert (await api.get(piece_path)).json()["image_path"] == after_loss
+    else:
+        first, second = await asyncio.gather(api.post(f"{path}/log"), api.post(f"{path}/log"))
+        assert first.json() == second.json()
+        assert first.json()["status"] == "done"
+    assert (await api.get(f"{path}/result")).json()["status"] == "done"
+    path_on_disk = ImageService().get_image_path((await api.get(piece_path)).json()["image_path"])
+    with Image.open(path_on_disk) as rotated:
+        assert rotated.size == (40, 30)
+
+
+@pytest.mark.parametrize(
     "scenario, reason, calls",
     [
         ("two_taps", None, 1),
