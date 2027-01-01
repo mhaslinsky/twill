@@ -29,6 +29,7 @@ from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_day_suggestions import bind_day_suggestions_tool
 from app.services.chat_inspiration import bind_inspiration_tools
+from app.services.chat_photo_edit import bind_photo_edit_tool
 from app.services.chat_picture import bind_picture_tool
 from app.services.chat_piece_actions import (
     PieceActionOffer,
@@ -126,6 +127,10 @@ OfferReason = Literal[
     "manual_wash",
     "location_unavailable",
     "photo_unavailable",
+    "no_original_photo",
+    "image_job_running",
+    "redraw_running",
+    "photo_already_shown",
     "inspiration_unavailable",
     "drawing_unavailable",
     "no_photo",
@@ -1556,6 +1561,8 @@ def bind_tools(
     offered_piece_fields: dict[UUID, set[str]] = {}
     offered_rule_pairs: set[tuple[str, str]] = set()
     offered_delete = False
+    offered_main_photos: set[UUID] = set()
+    seen_wishlist_photos: set[str] = set()
 
     original_closet = tools["search_closet"]
 
@@ -2154,6 +2161,27 @@ def bind_tools(
         offered += 1
 
     tools.update(bind_wishlist_tools(tools, lookups, user_id, emit, card_limit, card_added))
+    wishlist = tools["wishlist"]
+
+    async def remember_wishlist_photos(arguments: dict) -> dict:
+        result = await wishlist.run(arguments)
+        seen_wishlist_photos.update(
+            piece["id"] for piece in result.get("data", {}).get("pieces", [])
+        )
+        return result
+
+    tools["wishlist"] = BoundTool(
+        wishlist.description, wishlist.arguments, remember_wishlist_photos
+    )
+    tools["offer_photo_edit"] = bind_photo_edit_tool(
+        lookups,
+        user_id,
+        emit,
+        lambda item_id: item_id in seen_pieces or item_id in seen_wishlist_photos,
+        offered_main_photos,
+        card_limit,
+        card_added,
+    )
     tools["offer_buy_check"] = bind_buy_check_tool(lookups, user_id, emit, card_limit, card_added)
     tools.update(
         bind_trip_delete_tools(tools, lookups, sessions, user_id, emit, card_limit, card_added)
@@ -2166,7 +2194,14 @@ def bind_tools(
     )
     tools.update(
         bind_piece_photo_tools(
-            lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
+            lookups,
+            user_id,
+            emit,
+            chat_id,
+            connection_kind,
+            card_limit,
+            card_added,
+            offered_main_photos,
         )
     )
     tools["offer_picture"] = bind_picture_tool(

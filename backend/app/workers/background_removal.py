@@ -8,7 +8,12 @@ from app.workers.image_job import run_image_job
 
 
 async def remove_item_background_job(
-    ctx: dict, item_id: str, bg_color_hex: str | None, *, final_status: str = ItemStatus.ready
+    ctx: dict,
+    item_id: str,
+    bg_color_hex: str | None,
+    *,
+    final_status: str = ItemStatus.ready,
+    card_event_id: int | None = None,
 ) -> dict:
     bg_color = None
     if bg_color_hex:
@@ -26,5 +31,11 @@ async def remove_item_background_job(
         item.original_image_path = out["original_backup_path"]
 
     return await run_image_job(
-        get_db_session(ctx), ctx, item_id, final_status, "Background removal", remove
+        get_db_session(ctx),
+        ctx,
+        item_id,
+        final_status,
+        "Background removal",
+        remove,
+        card_event_id=card_event_id,
     )

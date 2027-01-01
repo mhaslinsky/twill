@@ -45,6 +45,7 @@ from app.services.chat_inspiration import (
     delete_inspiration_card,
     inspiration_result,
 )
+from app.services.chat_photo_edit import PhotoEditOffer, apply_photo_edit_card, photo_edit_result
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
 from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH, PieceActionOffer, apply_piece_card
@@ -387,6 +388,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
         return buy_check_result(result)
     if isinstance(offer, TripRequest):
         return trip_plan_result(offer, result)
+    if isinstance(offer, PhotoEditOffer):
+        return await photo_edit_result(db, user.id, event, result)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):
@@ -630,6 +633,7 @@ CARD_HANDLERS = {
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
     "piece_photo_create": (PiecePhotoOffer, None),
     "piece_photo_attach": (ExistingPiecePhotoOffer, None),
+    "photo_edit": (PhotoEditOffer, apply_photo_edit_card),
     "picture": (PictureCard, start_picture_card),
     "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
     BUY_CHECK_KIND: (BuyCheckOffer, start_buy_check_card),
@@ -670,6 +674,8 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
         return await start_trip_plan_card(
             db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
         )
+    if isinstance(offer, PhotoEditOffer):
+        return await finish_before_cancel(apply_photo_edit_card(db, user, event, offer))
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):
             return await clear_out_result(db, user.id, result)
