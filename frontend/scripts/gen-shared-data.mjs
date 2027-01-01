@@ -93,6 +93,8 @@ function renderScales({
   temperature_thresholds_celsius: thresholds,
   avoid_repeat_days: avoidRepeat,
   style_score: styleScore,
+  measurement_conversion: measurementConversion,
+  temperature_conversion: temperatureConversion,
 }) {
   const bound = ({ min, max, default: fallback }) =>
     `{ min: ${min}, max: ${max}, default: ${fallback} }`;
@@ -107,6 +109,8 @@ function renderScales({
     '',
     `export const AVOID_REPEAT_DAYS = ${bound(avoidRepeat)} as const;`,
     `export const STYLE_SCORE = ${bound(styleScore)} as const;`,
+    `export const MEASUREMENT_CONVERSION = ${JSON.stringify(measurementConversion)} as const;`,
+    `export const TEMPERATURE_CONVERSION = ${JSON.stringify(temperatureConversion)} as const;`,
   ];
 }
 

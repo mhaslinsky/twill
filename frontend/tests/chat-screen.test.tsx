@@ -2,12 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
+import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
 import { api, ApiError } from '@/lib/api';
 
 vi.mock('next-intl', () => ({
   useLocale: () => 'en',
   useTranslations: () => {
-    const translate = (key: string) => key;
+    const translate = (key: string, values?: { value?: string }) => values?.value ?? key;
+    translate.has = () => true;
     translate.rich = (_key: string, values: { settings: (label: string) => React.ReactNode }) => values.settings('settings');
     return translate;
   },
@@ -69,6 +71,25 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  localStorage.clear();
+});
+
+it.each([
+  [{ kind: 'body_measurement', name: 'waist', value: 32, unit: 'in' }, 76.2, 81.3, '30 in', '32 in'],
+  [{ kind: 'cold_threshold', value: 30, unit: 'F' }, 10, -1, '50°F', '30°F'],
+])('shows preference values in Settings units', async (change, oldValue, newValue, before, after) => {
+  localStorage.setItem('wardrowbe_unit_system', 'imperial');
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/users/me') return { id: 'person' } as never;
+    if (path === '/users/me/preferences') return { temperature_unit: 'fahrenheit' } as never;
+    if (path === '/chats/cards/7/result') return { result: null } as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  const card = { version: 1, kind: 'preference_change', change, old_value: oldValue, new_value: newValue } as PreferenceCard;
+  render(<ChatPreferenceCard id={7} card={card} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled());
+  expect(screen.getByText(before as string)).toBeInTheDocument();
+  expect(screen.getByText(after as string)).toBeInTheDocument();
 });
 
 it('joins paged answer pieces once and restores them when reopening the chat', async () => {

@@ -19,7 +19,9 @@ class FitProfileService:
         )
         return FitProfile.model_validate(stored if stored is not None else {"rev": "new"})
 
-    async def update(self, user_id: uuid.UUID, profile: FitProfile) -> FitProfile:
+    async def update(
+        self, user_id: uuid.UUID, profile: FitProfile, *, commit: bool = True
+    ) -> FitProfile:
         changes = {**profile.model_dump(exclude_unset=True), "rev": uuid.uuid4().hex}
         if profile.rev == "new":
             statement = (
@@ -41,5 +43,6 @@ class FitProfileService:
         if stored is None:
             await self.db.rollback()
             raise HTTPException(409, "Fit profile changed")
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
         return FitProfile.model_validate(stored)

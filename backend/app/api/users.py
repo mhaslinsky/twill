@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from app.database import DbSession
 from app.models.user import User
@@ -13,10 +13,12 @@ from app.schemas.user import DisplayName, Latitude, Longitude, PlaceName
 from app.services.user_service import UserService
 from app.utils.auth import get_current_user
 from app.utils.locale import SUPPORTED_LOCALES, is_supported_locale
-from app.utils.numbers import is_finite_number
 from app.utils.timezone import is_valid_timezone
 
 router = APIRouter(prefix="/users/me", tags=["Users"])
+BODY_MEASUREMENT_KEYS = ("chest", "waist", "hips", "inseam", "height", "weight")
+BodyMeasurement = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+BODY_MEASUREMENT = TypeAdapter(BodyMeasurement)
 
 
 class OnboardingCompleteResponse(BaseModel):
@@ -76,6 +78,12 @@ async def update_profile(
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> UserProfileResponse:
+    await apply_profile_update(data, db, current_user)
+    await db.commit()
+    return _user_response(current_user)
+
+
+async def apply_profile_update(data: UserProfileUpdate, db: DbSession, current_user: User) -> None:
     update_data = data.model_dump(exclude_unset=True)
 
     # update_data is applied with a blanket setattr below, so an unsupported locale
@@ -96,26 +104,24 @@ async def update_profile(
         )
 
     if "body_measurements" in update_data and update_data["body_measurements"] is not None:
-        numeric_keys = {"chest", "waist", "hips", "inseam", "height", "weight"}
         for key, value in update_data["body_measurements"].items():
-            if key not in numeric_keys or value is None:
+            if key not in BODY_MEASUREMENT_KEYS or value is None:
                 continue
             # Numeric fields are interpolated into the AI prompt, so anything other than a
             # real positive number (strings, bools, NaN/inf) is rejected, not just <= 0.
-            if not is_finite_number(value) or value <= 0:
+            try:
+                BODY_MEASUREMENT.validate_python(value)
+            except ValidationError:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"{key} must be a positive number",
-                )
+                ) from None
 
     for field, value in update_data.items():
         setattr(current_user, field, value)
 
     await db.flush()
     await db.refresh(current_user)
-    await db.commit()
-
-    return _user_response(current_user)
 
 
 def _user_response(user: User) -> UserProfileResponse:

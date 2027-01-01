@@ -15,7 +15,7 @@ const LIMITS: Record<Coordinate, number> = { location_lat: 90, location_lon: 180
 const measurementUnitsByUser = new Map<string, UnitSystem>();
 
 /** Metric or imperial, the same on every page that shows measurements. */
-function useMeasurementUnits(owner?: string) {
+export function useMeasurementUnits(owner?: string) {
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => {
     if (owner && measurementUnitsByUser.has(owner)) return measurementUnitsByUser.get(owner)!;
     if (typeof window !== 'undefined') {
