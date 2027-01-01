@@ -303,13 +303,19 @@ it('joins paged answer pieces once and restores them when reopening the chat', a
   expect(screen.getAllByRole('button', { name: 'new' })).toHaveLength(2);
 });
 
-it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message ID', async (kind) => {
+it.each([
+  ['own_key', true],
+  ['harborwall', false],
+  ['harborwall', true],
+] as const)('retries a new %s chat with the same message ID (photos: %s)', async (kind, images) => {
   if (kind === 'harborwall') {
     const get = vi.mocked(api.get);
     const read = get.getMockImplementation()!;
-    get.mockImplementation((path, options) => path === '/users/me/chat-connections'
-      ? Promise.resolve([...saved, { kind: 'harborwall', key_status: 'saved', preferred: true }]) as never
-      : read(path, options));
+    get.mockImplementation(async (path, options) => {
+      if (path === '/users/me/chat-connections') return [...saved, { kind: 'harborwall', key_status: 'saved', preferred: true }] as never;
+      if (path === '/chats/harborwall-capabilities') return { images } as never;
+      return read(path, options);
+    });
   }
   const originalTimeout = globalThis.setTimeout;
   let retrySend: (() => void) | undefined;
@@ -328,9 +334,11 @@ it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message 
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'message' })).toBeEnabled());
-  if (kind === 'own_key') {
+  if (images) {
     const photo = new File(['made-up picture'], 'jacket.jpg', { type: 'image/jpeg' });
-    fireEvent.change(screen.getByLabelText('addPhoto'), { target: { files: [photo] } });
+    fireEvent.change(await screen.findByLabelText('addPhoto'), { target: { files: [photo] } });
+  } else {
+    expect(screen.queryByLabelText('addPhoto')).toBeNull();
   }
   fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
@@ -341,7 +349,7 @@ it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message 
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
   expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: kind });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
-  if (kind === 'own_key') {
+  if (images) {
     const first = bodies[0] as FormData;
     const second = bodies[1] as FormData;
     expect(second.get('client_message_id')).toEqual(first.get('client_message_id'));
@@ -349,6 +357,35 @@ it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message 
   } else {
     expect(bodies[1]).toEqual(bodies[0]);
   }
+});
+
+it('keeps the draft when a pinned Harborwall chat refuses photos', async () => {
+  const get = vi.mocked(api.get);
+  const read = get.getMockImplementation()!;
+  let showPhotos: (value: { images: boolean }) => void = () => {};
+  const capability = new Promise<{ images: boolean }>((resolve) => { showPhotos = resolve; });
+  get.mockImplementation(async (path, options) => {
+    if (path === '/users/me/chat-connections') return [{ kind: 'harborwall', key_status: 'saved' }] as never;
+    if (path === '/chats/harborwall-capabilities') return await capability as never;
+    return read(path, options);
+  });
+  vi.spyOn(api, 'post').mockImplementation(async (path) => {
+    if (path.endsWith('/messages')) throw new ApiError('harborwall_photo_chat_old', 422, {});
+    return {} as never;
+  });
+  render(<ChatScreen open onOpenChange={vi.fn()} />);
+  const message = screen.getByRole('textbox', { name: 'message' });
+  await waitFor(() => expect(message).toBeEnabled());
+  fireEvent.change(message, { target: { value: 'What color is this?' } });
+  expect(screen.getByRole('button', { name: 'send' })).toBeEnabled();
+  expect(screen.queryByLabelText('addPhoto')).toBeNull();
+  await act(async () => showPhotos({ images: true }));
+  const photo = new File(['made-up picture'], 'jacket.jpg', { type: 'image/jpeg' });
+  fireEvent.change(await screen.findByLabelText('addPhoto'), { target: { files: [photo] } });
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await screen.findByRole('button', { name: 'removePhoto' });
+  expect(message).toHaveValue('What color is this?');
+  expect(screen.getByRole('alert')).toBeInTheDocument();
 });
 
 it('closes the delete question on navigation and keeps the newly opened chat after deletion', async () => {

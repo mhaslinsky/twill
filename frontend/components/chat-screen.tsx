@@ -31,8 +31,12 @@ type Status = 'queued' | 'running' | 'finished' | 'failed' | 'stopped' | 'interr
 const ERROR_CODES = [
   'not_configured', 'timed_out', 'person_wait_expired', 'connection_failed', 'limit_exceeded',
   'key_refused', 'quota_reached', 'model_unavailable', 'service_down', 'bad_reply', 'setup_missing', 'photos_unsupported',
+  'harborwall_photos_disabled', 'harborwall_photo_chat_old', 'harborwall_photo_chat_full',
+  'harborwall_photo_size', 'harborwall_photo_rejected', 'harborwall_photo_busy',
 ] as const;
 type ErrorCode = typeof ERROR_CODES[number] | 'unknown';
+type SendError = 'dailyLimit' | 'sendLater' | 'tooLong' | 'invalidPhoto'
+  | 'harborwall_photos_disabled' | 'harborwall_photo_chat_old' | 'harborwall_unreachable';
 type Event = { id: number; turn_id: string } & (
   | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string; photo_ids?: string[] } }
   | { kind: 'tool_call'; payload: { name: string; call_id: string } }
@@ -121,7 +125,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const [drafts, setDrafts] = useState(new Map<string | null, string>());
   const [photoDrafts, setPhotoDrafts] = useState(new Map<string | null, File[]>());
   const [largePhoto, setLargePhoto] = useState<string | null>(null);
-  const [sendErrors, setSendErrors] = useState(new Map<string, 'dailyLimit' | 'sendLater' | 'tooLong' | 'invalidPhoto'>());
+  const [sendErrors, setSendErrors] = useState(new Map<string, SendError>());
   const [error, setError] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -162,7 +166,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         void queryClient.cancelQueries(chatConnectionsQuery);
         queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.filter((connection) => connection.kind !== connectionKind));
       } else {
-        const reason = !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
+        const detail = failure instanceof ApiError ? failure.message : undefined;
+        const reason = detail === 'harborwall_photos_disabled' || detail === 'harborwall_photo_chat_old' || detail === 'harborwall_unreachable' ? detail
+          : !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
           : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong'
           : failure instanceof ApiError && [413, 422].includes(failure.status) && send.photos.length ? 'invalidPhoto' : 'sendLater';
         setSendErrors((previous) => new Map(previous).set(send.chatId, reason));
@@ -379,6 +385,15 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
   const pinnedConnection = chatId && (localChats.get(chatId) ?? chats.find(({ id }) => id === chatId))?.connection_kind;
   const connectionKind = pinnedConnection || newChatConnection(connections ?? []);
   const configured = connections?.some(({ kind, key_status }) => kind === connectionKind && (kind === 'own_key' || key_status === 'saved')) ?? false;
+  const { data: harborwallCapabilities } = useQuery({
+    queryKey: ['chat-harborwall-capabilities'],
+    queryFn: ({ signal }) => api.get<{ images: boolean }>('/chats/harborwall-capabilities', { signal, cache: 'no-store' }),
+    enabled: open && configured && connectionKind === 'harborwall',
+    retry: false,
+  });
+  const canAddPhoto = connectionKind === 'own_key' || (
+    connectionKind === 'harborwall' && harborwallCapabilities?.images === true
+  );
   const errorCode = (code: ErrorCode) => translate(`errors.${pinnedConnection === 'harborwall' && code === 'service_down' ? 'harborwall_unreachable' : code}`);
   const toolStatus = (name: string) => {
     switch (name) {
@@ -446,7 +461,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
             {(turn.error === 'not_configured' || turn.error === 'key_refused' || turn.error === 'model_unavailable' || turn.error === 'setup_missing') && <p>{translate.rich('configure', {
               settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
             })}</p>}
-            {turn.error === 'not_configured' ? (
+            {['not_configured', 'harborwall_photo_chat_old', 'harborwall_photo_chat_full'].includes(turn.error) ? (
               <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
             ) : (
               <Button variant="link" disabled={!configured || !!active || !!pending || preparingRetry} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>
@@ -483,7 +498,9 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         </div>
       </div>}
       {(error || connectionsFailed) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
-      {sendError && <p role="alert" className="px-4 text-sm text-danger">{translate(sendError)}</p>}
+      {sendError && <p role="alert" className="px-4 text-sm text-danger">
+        {translate(sendError.startsWith('harborwall_') ? `errors.${sendError}` : sendError)}
+      </p>}
       {(error || connectionsFailed) && !connections && <Button variant="link" onClick={() => { void reloadConnections(); void loadLists(); }}>{common('tryAgain')}</Button>}
       {connections && !configured && (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -492,7 +509,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           })}
         </p>
       )}
-      {connectionKind === 'harborwall' && <p className="px-4 text-sm text-muted-foreground">{translate('photosOwnKey')}</p>}
+      {connectionKind === 'harborwall' && harborwallCapabilities?.images === false && <p className="px-4 text-sm text-muted-foreground">{translate('photosOwnKey')}</p>}
       {!!draftPhotos.length && <div className="flex flex-wrap gap-2 px-4" data-posthog-secret>
         {draftPhotos.map((photo, index) => <Photo key={index} kind="draft" file={photo} remove={() => {
           setPhotoDrafts((previous) => new Map(previous).set(chatId,
@@ -501,7 +518,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       </div>}
       {draftPhotos.length > MAX_PHOTOS && <p role="alert" className="px-4 text-sm text-danger">{translate('photoLimit')}</p>}
       {(!connections || configured || draft !== '' || draftPhotos.length > 0) && <form className="flex items-end gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" onSubmit={(event) => { event.preventDefault(); send(draft, true); }}>
-        {connectionKind === 'own_key' && <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
+        {canAddPhoto && <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
           <ImagePlus aria-hidden="true" />
           <input type="file" accept={`image/*,${ACCEPTED_IMAGE_INPUT}`} multiple className="sr-only"
             aria-label={translate('addPhoto')} disabled={!!pending || !!active || draftPhotos.length >= MAX_PHOTOS}
