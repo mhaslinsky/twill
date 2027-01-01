@@ -12,6 +12,7 @@
     "done_change_pieces": "Pièces modifiées.",
     "done_delete": "Tenue supprimée.",
     "oldName": "Nom actuel : {name}",
+    "noName": "Sans nom",
     "newName": "Nouveau nom : {name}",
     "oldPieces": "Pièces actuelles",
     "newPieces": "Nouvelles pièces",

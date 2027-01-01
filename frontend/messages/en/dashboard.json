@@ -12,6 +12,7 @@
     "done_change_pieces": "Pieces changed.",
     "done_delete": "Outfit deleted.",
     "oldName": "Current name: {name}",
+    "noName": "No name",
     "newName": "New name: {name}",
     "oldPieces": "Current pieces",
     "newPieces": "New pieces",

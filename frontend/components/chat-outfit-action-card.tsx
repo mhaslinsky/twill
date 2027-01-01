@@ -87,7 +87,7 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
     </>}
     {((showPieces && missing) || newMissing) && <p>{translate('pieceGone')}</p>}
     {(action.kind === 'rename' || action.kind === 'save') && <>
-      {card.old_name && <p>{translate('oldName', { name: card.old_name })}</p>}
+      <p>{translate('oldName', { name: card.old_name || translate('noName') })}</p>
       {action.name && <p>{translate('newName', { name: action.name })}</p>}
     </>}
     {action.kind === 'delete' && <>
