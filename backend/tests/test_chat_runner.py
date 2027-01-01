@@ -409,14 +409,13 @@ async def test_piece_photo_refuses_an_oversized_card(session_maker, test_user):
     emit.assert_not_awaited()
 
 
+@pytest.mark.parametrize("kind", [ConnectionKind.OWN_KEY, ConnectionKind.HARBORWALL])
 async def test_chat_photos_are_private_deleted_and_not_duplicated(
-    session_maker, db_session, test_user
+    session_maker, db_session, test_user, kind
 ):
     store = ChatStore(session_maker)
     client_id = uuid4()
-    chat_id = await store.create(
-        test_user.id, ConnectionKind.OWN_KEY, "https://example.com", client_id=client_id
-    )
+    chat_id = await store.create(test_user.id, kind, "https://example.com", client_id=client_id)
     message_id = uuid4()
     first, created = await store.accept(
         test_user.id, chat_id, message_id, "Hello", (b"made-up jpeg",)
@@ -443,10 +442,10 @@ async def test_chat_photos_are_private_deleted_and_not_duplicated(
     with pytest.raises(HTTPException) as denied:
         await store.photo(other.id, client_id, photo_id)
     assert denied.value.status_code == 404
-    harborwall = await store.create(test_user.id, ConnectionKind.HARBORWALL, "https://example.com")
-    with pytest.raises(HTTPException) as refused:
-        await store.accept(test_user.id, harborwall, uuid4(), "Hello", (b"made-up jpeg",))
-    assert refused.value.status_code == 422
+    if kind == ConnectionKind.HARBORWALL:
+        with pytest.raises(HTTPException) as refused:
+            await store.accept(test_user.id, chat_id, message_id, "Hello", (b"different photo",))
+        assert refused.value.status_code == 409
     await store.delete(test_user.id, chat_id)
     async with session_maker() as db:
         assert (

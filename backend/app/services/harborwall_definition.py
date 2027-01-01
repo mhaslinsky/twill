@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.services.chat_connection import PERSON_WAIT_TIMEOUT
+from app.services.chat_photos import MAX_PHOTO_BYTES, MAX_PHOTOS
 from app.services.chat_tools import bind_tools
 from app.services.harborwall_connection import (
     APP_ID,
@@ -14,22 +15,32 @@ from app.services.harborwall_connection import (
     REQUEST_TIMEOUT,
     HarborwallConnection,
 )
+from app.services.harborwall_photos import MAX_BODY_BYTES, MEDIA_TYPES, PHOTO_DEFINITION_VERSION
 from app.services.own_key_connection import MAX_LOOKUPS
 from app.utils.prompts import load_prompt
 
 DEFINITION_PATH = Path(__file__).parents[1] / "twill-harborwall.json"
-DEFINITION_VERSION = 20
+DEFINITION_VERSION = PHOTO_DEFINITION_VERSION
 MODEL = "claude-sonnet-5-6"
 NOTES_PROMPT = (
     "Use the twill-notes section to look up the person's clothing notes when relevant.\n"
     "Use Twill's tools for current closet information. Do not look up or disclose body measurements."
+)
+PHOTO_PROMPT = (
+    "Use photos attached to the message to answer the person's questions. "
+    "To save a chat photo as inspiration or add it to the closet or wishlist, "
+    "tell the person to use a chat with their own AI key. "
+    "If asked to delete a saved inspiration look, use inspiration_looks to find it and "
+    "offer_inspiration_delete with the returned ID. Never claim it is done before they tap."
 )
 
 
 def build_definition() -> dict:
     tools = bind_tools(async_sessionmaker(), UUID(int=0))
     prompt = "\n".join(
-        line for line in load_prompt("chat").splitlines() if "offer_piece_from_photo" not in line
+        PHOTO_PROMPT if line.startswith("Use chat_photos ") else line
+        for line in load_prompt("chat").splitlines()
+        if "offer_piece_from_photo" not in line
     )
     content = {
         "appId": APP_ID,
@@ -47,13 +58,18 @@ def build_definition() -> dict:
             for name, tool in tools.items()
         ],
         "corpusGrants": [{"sectionId": "twill-notes", "access": "read"}],
+        "images": {
+            "maxCount": MAX_PHOTOS,
+            "maxBytes": MAX_PHOTO_BYTES,
+            "mediaTypes": list(MEDIA_TYPES),
+        },
         "limits": {
             "maxToolCalls": MAX_LOOKUPS,
             "turnTimeoutMs": int((HarborwallConnection.time_limit - 2 * REQUEST_TIMEOUT) * 1000),
             "questionTimeoutMs": int(PERSON_WAIT_TIMEOUT * 1000),
             "idleStopMs": 300_000,
             "maxConcurrentTurns": 1,
-            "maxBodyBytes": 256 * 1024,
+            "maxBodyBytes": MAX_BODY_BYTES,
             "maxContextNoteBytes": MAX_CONTEXT_NOTE_BYTES,
         },
     }

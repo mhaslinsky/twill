@@ -33,6 +33,7 @@ from app.services.chat_clear_out import (
     clear_out_result,
     undo_clear_out_card,
 )
+from app.services.chat_connection import ConnectionNotConfigured, ProviderError, SavedConversation
 from app.services.chat_day_suggestions import (
     DaySuggestionsCard,
     day_suggestions_result,
@@ -76,7 +77,7 @@ from app.services.chat_tools import (
 from app.services.chat_trip_delete import TripDeleteOffer, apply_trip_delete_card
 from app.services.chat_trip_plan import start_trip_plan_card, trip_plan_result
 from app.services.chat_wishlist import WishlistOffer, apply_wishlist_card
-from app.services.harborwall_connection import harborwall_owner
+from app.services.harborwall_connection import HarborwallConnection, harborwall_owner
 from app.services.item_service import ItemService
 from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_read_service import OutfitReadService
@@ -238,6 +239,19 @@ async def list_chats(user_id: ChatUserID, runner: Runner) -> list[ChatListItem]:
     ]
 
 
+@router.get("/harborwall-capabilities")
+async def harborwall_capabilities(user_id: ChatUserID, runner: Runner) -> dict[str, bool]:
+    connection = runner.connections.get(ConnectionKind.HARBORWALL)
+    if isinstance(connection, HarborwallConnection):
+        try:
+            return {"images": await connection.allows_photos(SavedConversation(user_id, None, {}))}
+        except ConnectionNotConfigured:
+            pass
+        except (ProviderError, TimeoutError):
+            raise HTTPException(503, "harborwall_unreachable") from None
+    return {"images": False}
+
+
 @router.get("/{chat_id}")
 async def open_chat(chat_id: UUID, user_id: ChatUserID, runner: Runner) -> ChatDetail:
     chat, turns = await runner.store.chat_detail(user_id, chat_id)
@@ -284,7 +298,25 @@ async def send_message(
         raise HTTPException(422, "Invalid message or photo") from None
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    internal_id = await runner.store.resolve(user_id, chat_id)
+    if photos:
+        chat, exists = await runner.store.photo_admission(user_id, chat_id, body.client_message_id)
+        internal_id = chat.id
+        if chat.connection_kind == ConnectionKind.HARBORWALL and not exists:
+            connection = runner.connections.get(ConnectionKind.HARBORWALL)
+            saved = SavedConversation(user_id, chat.connection_address, chat.connection_state)
+            try:
+                if not isinstance(
+                    connection, HarborwallConnection
+                ) or not await connection.allows_photos(saved, check_pin=True):
+                    raise HTTPException(422, "harborwall_photos_disabled")
+            except ConnectionNotConfigured:
+                raise HTTPException(422, "harborwall_photos_disabled") from None
+            except (ProviderError, TimeoutError) as error:
+                if isinstance(error, ProviderError) and error.code == "harborwall_photo_chat_old":
+                    raise HTTPException(422, error.code) from None
+                raise HTTPException(503, "harborwall_unreachable") from None
+    else:
+        internal_id = await runner.store.resolve(user_id, chat_id)
     ref = await runner.send(
         user_id, internal_id, body.client_message_id, body.message, tuple(photos)
     )

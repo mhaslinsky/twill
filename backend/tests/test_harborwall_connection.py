@@ -43,6 +43,9 @@ from tests.test_chat_runner import HANG_TIMEOUT, another_user
 from tests.test_outfit_read_api import wardrobe
 
 EXAMPLES = json.loads((Path(__file__).parent / "fixtures/harborwall/examples.json").read_text())
+PHOTO_EXAMPLES = json.loads(
+    (Path(__file__).parent / "fixtures/harborwall/photo-fixtures.json").read_text()
+)["valid"]
 KEY = "hwapp_v1_local_test"
 CONVERSATION = EXAMPLES["conversation"][0]["conversationId"]
 MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
@@ -394,6 +397,10 @@ class StandIn:
     records: list = field(default_factory=list)
     conversation_id: str = CONVERSATION
     version: int = EXAMPLES["capabilities"][0]["definitionVersion"]
+    pinned_version: int = EXAMPLES["conversation"][0]["definitionVersion"]
+    photos: bool = False
+    photo_error: tuple[int, str] | None = None
+    limit_overrides: dict = field(default_factory=dict)
     started: asyncio.Event = field(default_factory=asyncio.Event)
     tool_name: str = "search_closet"
     tool_args: dict = field(default_factory=dict)
@@ -453,15 +460,23 @@ class StandIn:
         if path == "/capabilities":
             if self.scenario == "setup_missing":
                 return 404, {"error": {"code": "not_found", "message": "Not found"}}
+            example = (PHOTO_EXAMPLES if self.photos else EXAMPLES)["capabilities"][0]
             return 200, {
-                **EXAMPLES["capabilities"][0],
+                **example,
                 "appId": "other" if self.scenario == "wrong_app" else "twill",
                 "definitionVersion": self.version,
+                "limits": {**example["limits"], **self.limit_overrides},
             }
         if (method, path) == ("POST", "/conversations"):
             assert not self.conversation
             self.conversation = True
-            return 201, {**EXAMPLES["conversation"][0], "conversationId": self.conversation_id}
+            if self.photos:
+                self.pinned_version = self.version
+            return 201, {
+                **EXAMPLES["conversation"][0],
+                "conversationId": self.conversation_id,
+                "definitionVersion": self.pinned_version,
+            }
         current = f"/conversations/{self.conversation_id}"
         if not self.conversation:
             return 404, {}
@@ -470,13 +485,17 @@ class StandIn:
                 **EXAMPLES["conversation"][int(bool(self.active))],
                 "activeTurnId": self.active,
                 "conversationId": self.conversation_id,
+                "definitionVersion": self.pinned_version,
             }
         if (method, path) == ("DELETE", current):
             self.conversation, self.active = False, None
             return 200, EXAMPLES["deleteConversationResponse"][0]
         if path == f"{current}/turns":
             message = json.loads(body)
-            if message.get("expectedDefinitionVersion", 1) != 1:
+            if self.photos and "images" in message and self.photo_error:
+                status, code = self.photo_error
+                return status, {"error": {"code": code, "message": "Refused"}}
+            if message.get("expectedDefinitionVersion", self.pinned_version) != self.pinned_version:
                 return 409, {"error": {"code": "definition_mismatch", "message": "Failed"}}
             message_id = message["clientMessageId"]
             if message_id in self.turns:

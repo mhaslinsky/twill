@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -31,12 +32,14 @@ from app.services.chat_connection import (
 )
 from app.services.chat_secrets import open_key
 from app.services.chat_store import queue_remote_deletion
+from app.services.harborwall_photos import PhotoLimits, photos_enabled, require_photo_version
 from app.services.own_key_connection import JSON_NUL, history_messages, wire
 from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address, origin
 from app.utils.locale import language_name
 from app.utils.timezone import resolve_timezone
 
 API = "/api/app/v1"
+logger = logging.getLogger(__name__)
 APP_ID = "twill"
 KEY_PREFIX = "hwapp_v1_"
 POLL_INTERVAL = 0.25
@@ -217,7 +220,7 @@ class HarborwallAPI:
                 return None
             raise ConversationMissing
         if status == 429:
-            raise ProviderError("quota_reached")
+            raise ProviderError("quota_reached", http_status=status)
         if response.is_success and not reply:
             return None
         try:
@@ -238,8 +241,8 @@ class HarborwallAPI:
             if status == 401:
                 raise ProviderError("key_refused")
         if status >= 500 and code != "claude_route_unavailable":
-            raise ProviderError("service_down")
-        raise ProviderError(response_code(code))
+            raise ProviderError("service_down", http_status=status)
+        raise ProviderError(response_code(code), http_status=status)
 
     async def retry(
         self,
@@ -371,6 +374,9 @@ class HarborwallConnection:
             options = {"expectedDefinitionVersion": definition_version(capabilities)}
             if len(api.context_note.encode()) <= cap:
                 options["contextNote"] = api.context_note
+            photos = context.turn.photos.get(len(context.history) - 1, [])
+            if photos and not photos_enabled(capabilities):
+                raise ProviderError("harborwall_photos_disabled")
             conversation_id = context.turn.state.get("conversation_id")
             cursor = None
             recreate = False
@@ -383,6 +389,28 @@ class HarborwallConnection:
             if context.stop.is_set():
                 return
             created = conversation_id is None or recreate
+            version = options["expectedDefinitionVersion"]
+            if photos:
+                require_photo_version(version)
+            saved = {} if created else context.turn.state
+            photo_limits = saved.get("photo_limits")
+            photo_text_body_limit = saved.get("photo_text_body_limit", body_cap)
+            if version == definition_version(capabilities) and photos_enabled(capabilities):
+                photo_limits = limits.get("images")
+                photo_text_body_limit = body_cap
+            photos_sent = saved.get("photos_sent", 0)
+            fields = {
+                **options,
+                "clientMessageId": str(context.turn.turn_id),
+                "text": context.history[-1][1],
+            }
+            body = (
+                await PhotoLimits.from_reply(
+                    limits.get("images") if photo_limits is None else photo_limits
+                ).turn_body(fields, photos, photo_text_body_limit, photos_sent)
+                if photos
+                else wire(fields)
+            )
             if created:
                 history = context.history if recreate else []
                 conversation = object_reply(
@@ -397,6 +425,11 @@ class HarborwallConnection:
                 "local_turn_id": str(context.turn.turn_id),
                 "origin": str(api.base),
             }
+            if photo_limits is not None:
+                state["photo_limits"] = photo_limits
+                state["photo_text_body_limit"] = photo_text_body_limit
+            if photos_sent:
+                state["photos_sent"] = photos_sent
             status = {"kind": EventKind.STATUS, "text": "Working"}
             try:
                 await context.emit(status, state)
@@ -444,7 +477,9 @@ class HarborwallConnection:
             # Keep the start reply available to stop a turn accepted after Stop.
             context.starting.set()
             try:
-                turn_id = await self._send(api, path, context, options)
+                turn_id = await self._send(api, path, context, body, has_photos=bool(photos))
+                if photos:
+                    state["photos_sent"] = photos_sent + len(photos)
                 await context.emit(None, {**state, "remote_turn_id": turn_id})
                 if context.stop.is_set():
                     await api.stop_turn(path, turn_id)
@@ -453,21 +488,40 @@ class HarborwallConnection:
                 context.starting.clear()
             await self._read_events(api, path, turn_id, cursor, context, tools)
 
-    async def _send(self, api: HarborwallAPI, path: str, context: RunContext, options: dict) -> str:
-        body = wire(
-            {
-                **options,
-                "clientMessageId": str(context.turn.turn_id),
-                "text": context.history[-1][1],
-            }
-        )
+    async def allows_photos(self, saved: SavedConversation, *, check_pin: bool = False) -> bool:
+        async with asyncio.timeout(REQUEST_TIMEOUT), self._connect(saved) as api:
+            if not photos_enabled(await api.capabilities()):
+                return False
+            if check_pin and (conversation_id := saved.state.get("conversation_id")) is not None:
+                path = conversation_path(remote_id(conversation_id))
+                conversation = await api.request("GET", path, missing_ok=True)
+                if conversation is not None:
+                    require_photo_version(definition_version(conversation))
+            return True
+
+    async def _send(
+        self, api: HarborwallAPI, path: str, context: RunContext, body: bytes, *, has_photos: bool
+    ) -> str:
         created_at, started = datetime.now(UTC), monotonic()
         code: ProviderErrorCode | Literal["cancelled"] | None = None
+        http_status = None
         try:
             response = await api.retry("POST", f"{path}/turns", body, stop=context.stop)
             return remote_id(response.get("turnId"))
         except ProviderError as error:
             code = error.code
+            http_status = error.http_status
+            if has_photos:
+                match http_status:
+                    case 400:
+                        code = "harborwall_photo_rejected"
+                    case 413:
+                        code = "harborwall_photo_size"
+                    case 429:
+                        code = "harborwall_photo_busy"
+                logger.warning("Harborwall photo turn failed (%s, HTTP %s)", code, http_status)
+                if code != error.code:
+                    raise ProviderError(code, http_status=http_status) from None
             raise
         except asyncio.CancelledError:
             code = "cancelled"
@@ -481,7 +535,7 @@ class HarborwallConnection:
                 request=body,
                 messages=[],
                 latency_ms=(monotonic() - started) * 1000,
-                http_status=None,
+                http_status=http_status,
                 error_code=code,
                 usage=None,
                 provider="harborwall",
