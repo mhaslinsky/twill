@@ -2,13 +2,11 @@ import asyncio
 import logging
 from uuid import UUID
 
-from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 
 from app.models.user import User
-from app.services.trip_delete_preview import preview_trip_delete, trip_snapshot
-from app.services.trip_service import TripService
+from app.services.trip_delete_preview import delete_trip_checked, preview_trip_delete, trip_snapshot
 from app.services.wear_service import WearService
 
 logger = logging.getLogger(__name__)
@@ -20,20 +18,14 @@ class TripDeleteOffer(BaseModel):
 
 
 async def apply_trip_delete_card(db, user, offer, card):
-    await WearService(db).begin(user)
-    await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
-    snapshot = await trip_snapshot(db, user.id, offer.trip_id, lock=True)
-    if snapshot is None:
-        raise HTTPException(404, "Trip not found")
-    _trip, revision = snapshot
-    if revision != card.get("revision"):
-        raise HTTPException(409, "This has changed. Ask again.")
-    preview = await preview_trip_delete(db, user, offer.trip_id)
-    if preview is None or any(card.get(key) != value for key, value in preview.items()):
-        raise HTTPException(409, "This has changed. Ask again.")
-    service = TripService(db)
-    if not await service.delete(user, offer.trip_id, commit=False):
-        raise HTTPException(404, "Trip not found")
+    service = await delete_trip_checked(
+        db,
+        user,
+        offer.trip_id,
+        card.get("revision"),
+        card.get("outfits_hash"),
+        card.get("unused_outfits"),
+    )
     db.info["chat_trip_delete"] = service
     return {"kind": "trip_delete"}, None
 

@@ -328,15 +328,23 @@ class TripService:
                 for outfit_id in trip_day_ids([day], "outfit_id")
             }
             adopted_ids = {outfit_id for outfit_id, _ in adopted_dates}
-            removed_suggestions = await self.db.scalars(
-                delete(OutfitSuggestion)
-                .where(
-                    OutfitSuggestion.id.in_(suggestion_ids),
-                    OutfitSuggestion.user_id == user_id,
+            removed_suggestions = (
+                await self.db.execute(
+                    delete(OutfitSuggestion)
+                    .where(
+                        OutfitSuggestion.id.in_(suggestion_ids),
+                        OutfitSuggestion.user_id == user_id,
+                    )
+                    .returning(OutfitSuggestion.id, OutfitSuggestion.outfit_id)
                 )
-                .returning(OutfitSuggestion.outfit_id)
+            ).all()
+            self.deleted_suggestions = sorted(
+                (str(suggestion_id), str(outfit_id))
+                for suggestion_id, outfit_id in removed_suggestions
             )
-            outfit_ids = departing_ids.union(removed_suggestions)
+            outfit_ids = departing_ids.union(
+                outfit_id for _suggestion_id, outfit_id in removed_suggestions
+            )
             other_trips = list(
                 await self.db.scalars(
                     select(Trip)

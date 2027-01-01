@@ -11,7 +11,7 @@ from app.database import DbSession
 from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.recommendation_service import AIRecommendationError, InsufficientWardrobeError
-from app.services.trip_delete_preview import preview_trip_delete, trip_snapshot
+from app.services.trip_delete_preview import delete_trip_checked, preview_trip_delete, trip_snapshot
 from app.services.trip_service import TripOverlapError, TripService, packing_for_days
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherServiceError
@@ -107,8 +107,8 @@ async def delete_trip(
     outfits_hash: str | None = None,
 ) -> None:
     if revision is not None or outfits_hash is not None:
-        preview = await preview_delete_trip(trip_id, user, db)
-        if revision != preview["revision"] or outfits_hash != preview["outfits_hash"]:
-            raise HTTPException(409, detail="This has changed. Ask again.")
-    if not await TripService(db).delete(user, trip_id):
+        service = await delete_trip_checked(db, user, trip_id, revision, outfits_hash)
+        await db.commit()
+        service.finish_delete()
+    elif not await TripService(db).delete(user, trip_id):
         raise HTTPException(404, detail="Trip not found")
