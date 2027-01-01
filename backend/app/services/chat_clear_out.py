@@ -1,8 +1,10 @@
 from uuid import UUID
 
 from fastapi import HTTPException
+from pydantic import ConfigDict
 from sqlalchemy import select
 
+from app.models.considering import owned_item
 from app.models.item import ClothingItem
 from app.models.item_review import ItemReview
 from app.models.user import User
@@ -12,6 +14,7 @@ from app.services.wear_service import WearService
 
 
 class ClearOutOffer(ClearOutAnswer):
+    model_config = ConfigDict(extra="forbid")
     item_id: UUID
 
 
@@ -19,6 +22,17 @@ def answer_snapshot(review):
     if review is None:
         return None
     return {"outcome": review.outcome, "reason": review.reason}
+
+
+async def offer_snapshot(db, user_id, item_id):
+    item = await db.scalar(
+        select(ClothingItem.id).where(
+            ClothingItem.id == item_id, ClothingItem.user_id == user_id, owned_item()
+        )
+    )
+    if item is None:
+        return False, None
+    return True, answer_snapshot(await db.get(ItemReview, item_id))
 
 
 async def lock_answer(db, user, item_id):

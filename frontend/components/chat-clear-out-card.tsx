@@ -19,11 +19,18 @@ type Result = { result: null } | { kind: 'clear_out'; undone?: boolean; changed?
 const outcomes: Record<Outcome, string> = { keep: 'keep', not_logged: 'iWearIt', saving: 'saving', wear_more: 'wearMore', sell: 'sell', donate: 'donate' };
 const reasons: Record<Reason, string> = { doesnt_fit: 'doesntFit', not_my_style: 'notMyStyle' };
 
+function isAnswer(value: unknown): value is Answer {
+  if (!value || typeof value !== 'object') return false;
+  const answer = value as Record<string, unknown>;
+  return typeof answer.outcome === 'string' && Object.hasOwn(outcomes, answer.outcome)
+    && (answer.reason == null || typeof answer.reason === 'string' && Object.hasOwn(reasons, answer.reason));
+}
+
 export function isClearOutCard(value: unknown): value is ClearOutCard {
   if (!value || typeof value !== 'object') return false;
   const card = value as Record<string, unknown>;
   return card.version === 1 && card.kind === 'clear_out' && typeof card.item_id === 'string'
-    && typeof card.outcome === 'string' && Object.hasOwn(outcomes, card.outcome);
+    && (card.old_answer === null || isAnswer(card.old_answer)) && isAnswer(card);
 }
 
 export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard }) {
@@ -34,6 +41,7 @@ export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard 
   const pieces = useEachById<Item>([card.item_id], queryKeys.item, '/items', true);
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
+  const missing = pieces.settled && !pieces.failed && !pieces.found.has(card.item_id);
   const done = result.data && 'kind' in result.data ? result.data : null;
   const describe = (answer: Answer) => [words(outcomes[answer.outcome]), answer.reason && words(reasons[answer.reason])].filter(Boolean).join(' · ');
   const run = async (action: 'log' | 'undo') => {
@@ -43,12 +51,13 @@ export function ChatClearOutCard({ id, card }: { id: number; card: ClearOutCard 
   };
   return <ChatCardFrame>
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />
+    {missing && <p>{chat('pieceGone')}</p>}
     {card.old_answer && <p>{chat('earlierAnswer', { answer: describe(card.old_answer) })}</p>}
     <p>{describe(card)}</p>
     {done ? <>
       <p>{done.changed ? chat('actionChanged') : done.undone ? chat('actionUndone') : words('saved')}</p>
       {!done.changed && !done.undone && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => void run('undo')}>{day('undo')}</Button>}
-    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed} onClick={() => void run('log')}>{common('confirm')}</Button>}
+    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed || missing} onClick={() => void run('log')}>{common('confirm')}</Button>}
     {(result.isError || pieces.failed || error) && <p role="alert">{error || chat('networkError')}</p>}
   </ChatCardFrame>;
 }

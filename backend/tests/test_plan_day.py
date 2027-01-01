@@ -15,9 +15,17 @@ from sqlalchemy.exc import DBAPIError
 from app.config import get_settings
 from app.database import get_db
 from app.main import app
-from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.models.chat import (
+    Chat,
+    ChatEvent,
+    ChatTurn,
+    ConnectionKind,
+    EventKind,
+    TurnStatus,
+)
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemHistory, ItemStatus, WashHistory
+from app.models.item_review import ItemReview
 from app.models.learning import ItemPairScore, OutfitPerformance
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus, UserFeedback
 from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
@@ -258,6 +266,118 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+@pytest.mark.parametrize("outcome", ["keep", "wear_more", "sell", "donate"])
+@pytest.mark.parametrize("via_screen", [False, True])
+async def test_clear_out_card_answer_once_and_undo(
+    api, db_session, test_user, closet, monkeypatch, outcome, via_screen
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item_id = closet["shirt"].id
+    event_id = await log_card(db_session, test_user, "clear_out", [item_id])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {
+        "card": {
+            "version": 1,
+            "kind": "clear_out",
+            "item_id": str(item_id),
+            "outcome": outcome,
+            "reason": None,
+            "old_answer": None,
+        }
+    }
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    first, second = await asyncio.gather(api.post(f"{path}/log"), api.post(f"{path}/log"))
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json() == (await api.get(f"{path}/result")).json()
+    db_session.expire_all()
+    assert (await db_session.get(ItemReview, item_id)).outcome == outcome
+    if via_screen:
+        assert (await api.delete(f"/api/v1/clear-out/{item_id}")).status_code == 204
+        undone = await api.get(f"{path}/result")
+    else:
+        undone = await api.post(f"{path}/undo")
+    assert undone.status_code == 200
+    assert undone.json()["undone"] is True
+    if not via_screen:
+        assert (await api.post(f"{path}/undo")).json() == undone.json()
+    db_session.expire_all()
+    assert await db_session.get(ItemReview, item_id) is None
+    assert not (await db_session.get(ClothingItem, item_id)).is_archived
+
+
+@pytest.mark.parametrize("change_before_tap", [True, False])
+async def test_clear_out_card_preserves_a_newer_screen_answer(
+    api, db_session, test_user, closet, monkeypatch, change_before_tap
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item_id = closet["shirt"].id
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {
+        "card": {
+            "version": 1,
+            "kind": "clear_out",
+            "item_id": str(item_id),
+            "outcome": "keep",
+            "reason": None,
+            "old_answer": None,
+        }
+    }
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    if not change_before_tap:
+        assert (await api.post(f"{path}/log")).status_code == 200
+    assert (
+        await api.put(f"/api/v1/clear-out/{item_id}", json={"outcome": "sell"})
+    ).status_code == 200
+    if change_before_tap:
+        assert (await api.post(f"{path}/log")).status_code == 409
+    else:
+        assert (await api.get(f"{path}/result")).json()["changed"] is True
+        assert (await api.post(f"{path}/undo")).status_code == 409
+    db_session.expire_all()
+    assert (await db_session.get(ItemReview, item_id)).outcome == "sell"
+
+
+async def test_clear_out_offer_shows_previous_answer_privately(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item_id = closet["shirt"].id
+    assert (
+        await api.put(
+            f"/api/v1/clear-out/{item_id}", json={"outcome": "keep", "reason": "doesnt_fit"}
+        )
+    ).status_code == 200
+    events = []
+
+    async def emit(payload, state):
+        events.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    offered = await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": "wear_more"})
+    assert offered["data"]["shown"]
+    assert "doesnt_fit" not in json.dumps(offered)
+    assert events[0]["card"]["old_answer"] == {"outcome": "keep", "reason": "doesnt_fit"}
+    reply = await HarborwallConnection._lookup(
+        None,
+        SimpleNamespace(emit=emit, stop=asyncio.Event()),
+        tools,
+        "call",
+        {"name": "offer_clear_out", "args": {"item_id": str(item_id), "outcome": "sell"}},
+    )
+    assert json.loads(reply)["result"]["reason"] == "already_answered"
+    assert "doesnt_fit" not in reply.decode()
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": events[0]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 200
+    db_session.expire_all()
+    assert (await db_session.get(ItemReview, item_id)).outcome == "wear_more"
 
 
 @pytest.mark.parametrize("action", ["save", "rename", "change_pieces", "delete"])

@@ -313,6 +313,7 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
+        ("offer_clear_out", "limit", "card_limit"),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -339,6 +340,8 @@ async def test_chat_refuses_ineligible_log_offers(
         )
     if tool == "offer_preference_change":
         arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
+    if tool == "offer_clear_out":
+        arguments = {"item_id": str(shirt.id), "outcome": "keep"}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -361,8 +364,39 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["error"] == "outfit_refused"
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
-            set() if tool in ("offer_outfit_action", "offer_preference_change") else set(piece_ids)
+            set()
+            if tool in ("offer_outfit_action", "offer_preference_change", "offer_clear_out")
+            else set(piece_ids)
         )
+
+
+async def test_clear_out_lookup_pages_through_screen_pieces(
+    db_session, session_maker, test_user, monkeypatch
+):
+    now = datetime(2026, 7, 15, 12, tzinfo=UTC)
+    monkeypatch.setattr("app.services.clear_out_service.get_user_now", lambda user: now)
+    added = now - timedelta(days=60)
+    db_session.add_all(
+        [
+            ClothingItem(
+                id=uuid4(),
+                user_id=test_user.id,
+                type="shirt",
+                image_path="test/shirt.jpg",
+                status=ItemStatus.ready,
+                created_at=added,
+            )
+            for index in range(31)
+        ]
+    )
+    await db_session.commit()
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    first = (await tools["clear_out"].run({}))["data"]
+    second = (await tools["clear_out"].run({"offset": first["next_offset"]}))["data"]
+    pieces = first["pieces"] + second["pieces"]
+    assert len(pieces) == 31
+    assert len({piece["piece"]["id"] for piece in pieces}) == 31
+    assert {piece["no_wear_since"] for piece in pieces} == {added.date().isoformat()}
 
 
 def trip_for(user, outfit, day, **extra_day_data):
