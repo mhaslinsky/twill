@@ -225,7 +225,7 @@ async def test_day_top_up_records_each_option(db_session, test_user, proposal_ba
     monkeypatch.setattr(
         service.weather_service, "get_forecast_weather", AsyncMock(return_value=weather)
     )
-    outfits = await service.top_up_day(test_user, tomorrow, "casual")
+    outfits = await service.day_options(test_user, tomorrow, "casual")
     _, suggestions = await saved_batch(db_session, test_user.id)
     assert len(outfits) == len(suggestions) == 2
     assert {(row.origin, row.suggested_for) for row in suggestions} == {("on_demand", tomorrow)}

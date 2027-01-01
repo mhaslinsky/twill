@@ -201,6 +201,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         "offer_inspiration_add",
         "offer_inspiration_delete",
         "offer_picture",
+        "offer_day_suggestions",
     ],
 )
 async def test_photo_tools_report_database_failure(
@@ -227,6 +228,8 @@ async def test_photo_tools_report_database_failure(
         if name == "offer_inspiration_delete"
         else {"piece_ids": [str(uuid4())]}
         if name == "offer_picture"
+        else {"day": get_user_today(test_user).isoformat(), "mode": "new"}
+        if name == "offer_day_suggestions"
         else {}
     )
     assert await tools[name].run(arguments) == {"error": failure}
@@ -613,6 +616,9 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_picture", "limit", "card_limit"),
         ("offer_picture", "no_picture_photo", "no_photo"),
         ("offer_picture", "unseen_outfit", "outfit_unavailable"),
+        ("offer_day_suggestions", "limit", "card_limit"),
+        ("offer_day_suggestions", "no_location", "no_location"),
+        ("offer_day_suggestions", "ai_off", "ai_off"),
         ("offer_trip_delete", "limit", "card_limit"),
         ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
@@ -681,6 +687,13 @@ async def test_chat_refuses_ineligible_log_offers(
             arguments = {"outfit_id": str(uuid4())}
     if tool == "offer_trip_delete":
         arguments = {"trip_id": str(uuid4())}
+    if tool == "offer_day_suggestions":
+        arguments = {"day": get_user_today(test_user).isoformat(), "mode": "new"}
+        if case == "ai_off":
+            test_user.location_lat = 40
+            test_user.location_lon = -74
+            await db_session.commit()
+            monkeypatch.setattr(get_settings(), "ai_text_enabled", False)
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -756,6 +769,7 @@ async def test_chat_refuses_ineligible_log_offers(
             not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")
             or (tool == "offer_clear_out" and case in ("limit", "mixed_limit"))
             or (tool == "offer_picture" and case in ("limit", "unseen_outfit"))
+            or tool == "offer_day_suggestions"
             else set(piece_ids)
         )
 

@@ -193,6 +193,22 @@ def _identifies_reasoning_effort(message: str) -> bool:
     return "reasoning_effort" in text or "think value" in text
 
 
+def _refuses_effort_field(message: str, data: object) -> bool:
+    error = data.get("error") if isinstance(data, dict) else None
+    if isinstance(error, dict) and error.get("param") is not None:
+        return error["param"] == "reasoning_effort"
+    message = _provider_error_message(data) or message
+    return bool(
+        re.search(
+            r"(?:unsupported|unknown|unrecognized|unexpected|invalid)\s+"
+            r"(?:parameter\s*:?\s*)?['\x22`]?reasoning_effort\b"
+            r"|\breasoning_effort['\x22`]?\s+(?:is\s+)?(?:not supported|unsupported|not allowed)"
+            r"|\binvalid think value\b",
+            message.lower(),
+        )
+    )
+
+
 _CONFIDENCE_FIELDS = {"type", "primary_color", "pattern", "material", "formality"}
 
 
@@ -475,6 +491,16 @@ class AIService:
         return tags
 
     async def call_vision_once(self, messages: list, task_name: str) -> str:
+        return (await self._completion_once(messages, vision=True)).content
+
+    async def generate_text_once(self, prompt: str, on_attempt) -> TextGenerationResult:
+        return await self._completion_once(
+            [{"role": "user", "content": prompt}], vision=False, on_attempt=on_attempt
+        )
+
+    async def _completion_once(
+        self, messages: list, *, vision: bool, on_attempt=None
+    ) -> TextGenerationResult:
         if not self._endpoints:
             raise RuntimeError("No AI endpoint configured")
         endpoint = self._endpoints[0]
@@ -483,14 +509,18 @@ class AIService:
             client.follow_redirects = False
         async with client:
             body = {
-                "model": endpoint.vision_model,
+                "model": endpoint.vision_model if vision else endpoint.text_model,
                 "messages": messages,
                 "stream": False,
                 "max_tokens": self.settings.ai_max_tokens,
             }
+            if not vision:
+                body["temperature"] = 0.4
             if self.settings.ai_reasoning_effort:
                 body["reasoning_effort"] = self.settings.ai_reasoning_effort
             while True:
+                if on_attempt is not None:
+                    on_attempt(None)
                 response = await record_ai_call(
                     client,
                     f"{base_url}/chat/completions",
@@ -499,6 +529,8 @@ class AIService:
                     model=body["model"],
                     context=self.telemetry,
                 )
+                if on_attempt is not None:
+                    on_attempt(response.status_code)
                 try:
                     endpoint.check_response(response)
                 except httpx.HTTPStatusError:
@@ -513,6 +545,8 @@ class AIService:
                             rejection = None
                         if isinstance(rejection, dict) and rejection.get("choices"):
                             raise
+                        if not vision and not _refuses_effort_field(response.text, rejection):
+                            raise
                         del body["reasoning_effort"]
                         continue
                     raise
@@ -525,10 +559,13 @@ class AIService:
                         "reasoning_effort" in body
                         and _message_rejects_reasoning_effort(provider_error)
                         and _identifies_reasoning_effort(provider_error)
+                        and (vision or _refuses_effort_field(provider_error, data))
                     ):
                         del body["reasoning_effort"]
                         continue
-                    raise RuntimeError("Image analysis failed")
+                    if vision:
+                        raise RuntimeError("Image analysis failed")
+                    raise _AIProviderResponseError("Provider refused the request")
                 break
             choice = data["choices"][0]
             error = _empty_response_error(
@@ -536,7 +573,11 @@ class AIService:
             )
             if error is not None:
                 raise error
-            return choice["message"]["content"]
+            return TextGenerationResult(
+                content=choice["message"]["content"],
+                model=body["model"] if vision else data.get("model") or body["model"],
+                endpoint=endpoint.name,
+            )
 
     async def _call_with_fallback(
         self,

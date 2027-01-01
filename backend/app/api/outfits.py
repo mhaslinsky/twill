@@ -748,7 +748,7 @@ async def suggest_outfit_options(
 
     try:
         if request.target_date is not None:
-            outfits = await service.top_up_day(
+            outfits = await service.day_options(
                 user=current_user,
                 day=request.target_date,
                 occasion=occasion,

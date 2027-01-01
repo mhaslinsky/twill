@@ -47,6 +47,7 @@ export function ChatPictureCard({ id, card, onClose }: {
 }) {
   const chat = useTranslations('dashboard.chat');
   const picture = useTranslations('dashboard.chat.picture');
+  const paid = useTranslations('dashboard.chat.paid');
   const build = useTranslations('outfits.build');
   const client = useQueryClient();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
@@ -86,7 +87,7 @@ export function ChatPictureCard({ id, card, onClose }: {
       <Link href={`/dashboard/outfits/${drawn.outfit_id}`} onClick={onClose}
         className="inline-flex min-h-11 items-center underline">{picture('open')}</Link>
     </>}
-    {drawn && drawn.status !== 'running' && <p>{picture(drawn.may_have_paid ? 'maybePaid' : 'free')}</p>}
+    {drawn && drawn.status !== 'running' && <p>{paid(drawn.may_have_paid ? 'maybePaid' : 'free')}</p>}
     {!drawn && (result.isError || error) && <p role="alert">{chat('networkError')}</p>}
   </ChatCardFrame>;
 }

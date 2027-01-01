@@ -16,7 +16,7 @@ export function useChatCardResult<Result>(
   const key = queryKeys.chatCardResult.card(id);
   const result = useQuery({
     queryKey: key,
-    queryFn: () => api.get<Result>(`/chats/cards/${id}/result`),
+    queryFn: ({ signal }) => api.get<Result>(`/chats/cards/${id}/result`, { signal }),
     meta: { toastsOwnErrors: true },
     ...(staleTime !== undefined && { staleTime }),
     refetchInterval: ({ state }) => isRunning?.(state.data) ? 2000 : false,
@@ -30,6 +30,7 @@ export function useChatCardResult<Result>(
     setPending(true);
     try {
       const saved = await api.post<Result>(`/chats/cards/${id}/${action}`);
+      await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData(key, saved);
       if (invalidateOnSend) void client.invalidateQueries();
     } catch (failure) {

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -61,7 +62,7 @@ from app.services.wear_service import WearService
 from app.services.weather_service import WeatherService
 from app.utils.timezone import get_user_today
 from app.workers.worker import expire_old_suggestions
-from tests.test_day_options import TEST_HANG_CEILING_SECONDS, prepare
+from tests.test_day_options import TEST_HANG_CEILING_SECONDS, prepare, seed_day_option
 from tests.test_day_options import day_generation as day_generation
 from tests.test_day_options import forecast as forecast
 from tests.test_day_options import http_ai as http_ai
@@ -615,6 +616,236 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+@pytest.mark.parametrize(
+    "scenario, reason, calls",
+    [
+        ("two_taps", None, 1),
+        ("logged", "logged", 0),
+        ("logged_during", "logged", 1),
+        ("other_day_during", None, 1),
+        ("two_runs", None, 1),
+        ("stale_running", "interrupted", 0),
+        ("full", "full", 0),
+        ("planned", None, 1),
+        ("planned_fallback", "nothing_found", 1),
+        ("failed", "failed", 1),
+        ("unrelated_refusal", "failed", 1),
+        ("restart", "interrupted", 1),
+        ("replaced", "options_changed", 0),
+        ("restored", "options_changed", 0),
+        ("same_pieces", "nothing_found", 1),
+        ("effort_refused", None, 2),
+    ],
+)
+async def test_day_suggestions_card_keeps_the_day_consistent(
+    scenario,
+    reason,
+    calls,
+    api,
+    db_session,
+    session_maker,
+    test_user,
+    http_ai,
+    forecast,
+    monkeypatch,
+):
+    from app.services.chat_day_suggestions import (
+        KIND,
+        SETTLEMENT_GRACE,
+        DaySuggestionsRunner,
+        day_suggestions_timeout,
+    )
+    from app.services.chat_paid_card import interrupt_paid_cards
+    from app.services.recommendation_service import RecommendationService
+
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_reasoning_effort", "low")
+    runner = DaySuggestionsRunner(session_maker)
+    monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
+    day = get_user_today(test_user)
+    held = scenario in ("two_taps", "restart", "logged_during", "other_day_during", "two_runs")
+    forecast(RecommendationService(db_session), day)
+    suggestions = SuggestionService(db_session)
+    if scenario in ("same_pieces", "restored", "planned_fallback"):
+        http_ai["count"] = 1
+        (first,) = await RecommendationService(db_session).day_options(test_user, day, "casual")
+        old = await db_session.get(OutfitSuggestion, first.suggestion_id)
+        if scenario == "planned_fallback":
+            await suggestions.plan(
+                test_user, await db_session.get(Outfit, old.outfit_id), day, old.proposed_items
+            )
+            suggestions.mark_skipped([old])
+            old = None
+            http_ai["count"] = 3
+    else:
+        old = None if scenario == "full" else await seed_day_option(db_session, test_user, day)
+    await db_session.commit()
+    cards = []
+
+    async def emit(event, _state):
+        cards.append(event["card"])
+
+    arguments = {"day": day.isoformat(), "mode": "more" if scenario == "full" else "new"}
+    offer = bind_tools(session_maker, test_user.id, emit)["offer_day_suggestions"]
+    assert (await offer.run(arguments))["data"]["shown"]
+    assert (await offer.run({**arguments, "mode": "more"}))["reason"] == "already_answered"
+    (card,) = cards
+    assert card["replace_count"] == (0 if old is None else 1)
+    event_id = await log_card(db_session, test_user, KIND, [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": card}
+    if scenario == "stale_running":
+        event.payload = {
+            **event.payload,
+            "result": {
+                "kind": KIND,
+                "status": "running",
+                "may_have_paid": True,
+                "started_at": (
+                    datetime.now(UTC)
+                    - SETTLEMENT_GRACE
+                    - timedelta(seconds=day_suggestions_timeout() + 1)
+                ).isoformat(),
+            },
+        }
+    second_path = None
+    if scenario == "two_runs":
+        second_id = await log_card(db_session, test_user, KIND, [])
+        second = await db_session.get(ChatEvent, second_id)
+        second.payload = {"card": card}
+        second_path = f"/api/v1/chats/cards/{second_id}"
+    outfit_id = None
+    status_after_wear = None
+    if scenario in ("logged_during", "other_day_during"):
+        pieces = await db_session.scalars(
+            select(ClothingItem.id).where(
+                ClothingItem.user_id == test_user.id, ClothingItem.type.in_(["shirt", "pants"])
+            )
+        )
+        outfit = Outfit(
+            user_id=test_user.id,
+            occasion="casual",
+            items=[
+                OutfitItem(item_id=item_id, position=position)
+                for position, item_id in enumerate(pieces)
+            ],
+        )
+        db_session.add(outfit)
+        await db_session.flush()
+        outfit_id = outfit.id
+    plan_id = None
+    if scenario == "full":
+        for _slot in range(3):
+            await seed_day_option(db_session, test_user, day)
+    if scenario == "logged":
+        db_session.add(OutfitWear(user_id=test_user.id, outfit_id=old.outfit_id, local_date=day))
+    if scenario == "planned":
+        plan = await suggestions.record(
+            test_user, [], "manual", day, None, "casual", None, None, identity_key=None
+        )
+        plan_id = plan.id
+    if scenario == "replaced":
+        suggestions.mark_skipped([old])
+        old = await seed_day_option(db_session, test_user, day)
+    if scenario == "restored":
+        await suggestions.dismiss(test_user, old.id, never=False, comment=None)
+        await db_session.commit()
+        await suggestions.undo_dismiss(test_user, old.id)
+        await db_session.commit()
+        await suggestions.mark_viewed(test_user.id, [old.id])
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    entered, release = asyncio.Event(), asyncio.Event()
+    http_ai["prompts"].clear()
+
+    async def provider(url, body):
+        if held:
+            entered.set()
+            await release.wait()
+        if scenario == "failed":
+            return httpx.Response(502, request=httpx.Request("POST", url), text="provider failed")
+        if scenario == "unrelated_refusal":
+            return httpx.Response(
+                400,
+                request=httpx.Request("POST", url),
+                json={
+                    "error": {"message": "Unsupported parameter: temperature with reasoning_effort"}
+                },
+            )
+        if scenario == "effort_refused" and "reasoning_effort" in body:
+            return httpx.Response(
+                400,
+                request=httpx.Request("POST", url),
+                json={"error": {"param": "reasoning_effort", "message": "Unsupported parameter"}},
+            )
+
+    http_ai["before_response"] = provider
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        try:
+            posted = await api.post(f"{path}/log")
+            assert posted.status_code == 200, posted.text
+            assert posted.json()["status"] == (
+                "failed" if scenario == "stale_running" else "running"
+            )
+            job = runner.tasks.get(event_id)
+            if held:
+                await entered.wait()
+                assert (await api.post(f"{path}/log")).json() == posted.json()
+                if scenario == "restart":
+                    async with session_maker.begin() as db:
+                        await interrupt_paid_cards(db, KIND)
+                    assert (await api.get(f"{path}/result")).json()["reason"] == "interrupted"
+                if outfit_id is not None:
+                    wear_day = day - timedelta(days=scenario == "other_day_during")
+                    worn = await api.post(
+                        f"/api/v1/outfits/{outfit_id}/wore", json={"date": wear_day.isoformat()}
+                    )
+                    assert worn.status_code == 200 and worn.json()["wear_id"], worn.text
+                    async with session_maker() as db:
+                        status_after_wear = await db.scalar(
+                            select(OutfitSuggestion.status).where(OutfitSuggestion.id == old.id)
+                        )
+                if second_path is not None:
+                    assert (await api.post(f"{second_path}/log")).json()["status"] == "running"
+                    second_job = runner.tasks.get(second_id)
+                    if second_job is not None:
+                        await second_job
+                    refused = (await api.get(f"{second_path}/result")).json()
+                    assert refused["reason"] == "busy" and not refused["may_have_paid"]
+                release.set()
+            if job is not None:
+                await job
+        finally:
+            await runner.close()
+    result = (await api.get(f"{path}/result")).json()
+    assert (await api.post(f"{path}/log")).json() == result
+    assert len(http_ai["prompts"]) == calls
+    assert result.get("reason") == reason, result
+    assert result["may_have_paid"] is bool(calls or scenario == "stale_running")
+    if old is not None:
+        await db_session.refresh(old)
+        expected_status = "skipped" if reason is None else status_after_wear
+        assert old.status == (
+            expected_status or ("viewed" if scenario == "restored" else "suggested")
+        )
+    if plan_id is not None:
+        assert (
+            await db_session.get(OutfitSuggestion, plan_id, populate_existing=True)
+        ).status == "suggested"
+    listed = (await api.get("/api/v1/suggestions", params={"date": day.isoformat()})).json()
+    if reason is None:
+        assert result["status"] == "ready" and result["suggestion_ids"]
+        assert set(result["suggestion_ids"]) == {
+            row["id"] for row in listed if row["origin"] == "on_demand"
+        }
+    else:
+        assert result["status"] == "failed" and not any(
+            row["origin"] == "on_demand"
+            for row in listed
+            if scenario not in ("same_pieces", "restored")
+        )
 
 
 @pytest.mark.parametrize(

@@ -16,9 +16,23 @@
       "deleted": "L’immagine è stata eliminata.",
       "redrawn": "L’immagine è stata ridisegnata.",
       "tryExpiry": "L’immagine viene rimossa dopo {days} giorni se non salvi l’abbinamento.",
-      "open": "Apri l’abbinamento",
+      "open": "Apri l’abbinamento"
+    },
+    "paid": {
       "maybePaid": "Potrebbero esserci stati addebiti.",
       "free": "Nessun addebito."
+    },
+    "daySuggestions": {
+      "more": "Altri suggerimenti",
+      "cost": "I nuovi suggerimenti hanno un costo.",
+      "replace": "{count, plural, =0 {Nessuna opzione da sostituire.} one {Sostituisce # opzione.} other {Sostituisce # opzioni.}}",
+      "ready": "Suggerimenti pronti.",
+      "open": "Vedi giorno",
+      "full": "Ci sono già abbastanza opzioni per questo giorno.",
+      "busy": "Attendi un attimo e riprova.",
+      "location": "Imposta la posizione nelle impostazioni.",
+      "date": "Scegli oggi o uno dei prossimi sette giorni.",
+      "interrupted": "Suggerimenti interrotti. Riprova."
     },
     "tripDays": "{count, plural, one {# giorno programmato} other {# giorni programmati}}",
     "tripOutfits": "{count, plural, one {# outfit inutilizzato sarà eliminato} other {# outfit inutilizzati saranno eliminati}}",

@@ -113,7 +113,7 @@ async def test_no_top_up_after_a_wear(db_session, test_user, clothes):
     service = RecommendationService(db_session)
 
     with patch.object(service, "generate_recommendations", new_callable=AsyncMock) as generate:
-        await service.top_up_day(test_user, today, "casual")
+        await service.day_options(test_user, today, "casual")
 
     generate.assert_not_awaited()
 

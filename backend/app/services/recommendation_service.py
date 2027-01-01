@@ -3,7 +3,8 @@ import json
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
@@ -30,7 +31,13 @@ from app.models.outfit import (
 from app.models.outfit_record import OutfitSuggestion, OutfitWear, ProposedItem
 from app.models.preference import UserPreference
 from app.models.user import User
-from app.services.ai_service import AIResponseTruncatedError, AIService, require_internal_ai
+from app.schemas.outfit import stored_occasion_or_default
+from app.services.ai_service import (
+    AIDisabledError,
+    AIResponseTruncatedError,
+    AIService,
+    require_internal_ai,
+)
 from app.services.ai_telemetry_service import CallContext
 from app.services.color_preferences import (
     SOFT_SEASON_RULE,
@@ -38,6 +45,18 @@ from app.services.color_preferences import (
     color_season_line,
     is_soft_season,
     near_face_color_is_liked,
+)
+from app.services.day_options import (
+    DAY_OPTION_ORIGINS,
+    SUGGEST_AHEAD_DAYS,
+    DayBusyError,
+    DayCapacity,
+    DayGeneration,
+    DayLocationError,
+    DayTopUp,
+    has_location,
+    in_suggestion_range,
+    options_revision,
 )
 from app.services.item_rule_service import rules_in_force
 from app.services.item_scorer import (
@@ -112,6 +131,10 @@ logger = logging.getLogger(__name__)
 # reading, is regenerated rather than served.
 CACHED_SUGGESTION_TEMP_TOLERANCE = 3.0
 DAY_LOCK_TIMEOUT_MS = 1500
+DAY_SAVE_LOCK_TIMEOUT_MS = 10_000
+AI_UNAVAILABLE = (
+    "AI service is not available. Please check your AI endpoint configuration in Settings."
+)
 DAY_FORECAST_DAYS = 10
 WEEKLY_WEAR_CAP = 2
 WEEKLY_WEAR_WINDOW_DAYS = 7
@@ -416,6 +439,7 @@ class RecommendationService:
         self.db = db
         self.weather_service = WeatherService()
         self._defer_commit = False
+        self._ai_sent = False
         self.telemetry_feature = "outfit_suggestion"
 
     async def _day_suggestions(self, user_id: UUID, day: date) -> list[SuggestedOutfit]:
@@ -432,7 +456,7 @@ class RecommendationService:
                     OutfitSuggestion.user_id == user_id,
                     OutfitSuggestion.suggested_for == day,
                     OutfitSuggestion.status.in_(statuses),
-                    OutfitSuggestion.origin.in_(["scheduled", "on_demand", "external"]),
+                    OutfitSuggestion.origin.in_(DAY_OPTION_ORIGINS),
                     # Pieces already worn that day are not offered again.
                     ~OutfitSuggestion.outfit.has(Outfit.wears.any(OutfitWear.local_date == day)),
                 )
@@ -502,65 +526,173 @@ class RecommendationService:
         }
         return [suggestion for suggestion in suggestions if suggestion.outfit_id in eligible_ids]
 
+    async def replaceable_options(self, user: User, day: date, *, lock=False):
+        query = (
+            select(OutfitSuggestion)
+            .where(
+                OutfitSuggestion.user_id == user.id,
+                OutfitSuggestion.suggested_for == day,
+                OutfitSuggestion.status.in_(OPEN_STATUSES),
+                OutfitSuggestion.origin.in_(DAY_OPTION_ORIGINS),
+            )
+            .order_by(OutfitSuggestion.created_at, OutfitSuggestion.id)
+        )
+        if lock:
+            query = query.with_for_update()
+        return list(await self.db.scalars(query.execution_options(populate_existing=True)))
+
+    async def day_room(self, user: User, day: date, preferences, existing) -> int:
+        target = preferences.options_per_day if preferences else None
+        listed = {outfit.suggestion_id for outfit in existing}
+        return (target if target is not None else 3) - sum(
+            suggestion.id in listed
+            for suggestion in await self._eligible_open_suggestions(user, day)
+        )
+
+    async def day_logged(self, user: User, day: date) -> bool:
+        return (
+            await self.db.scalar(
+                select(OutfitWear.id)
+                .where(OutfitWear.user_id == user.id, OutfitWear.local_date == day)
+                .limit(1)
+            )
+            is not None
+        )
+
+    async def day_options(
+        self, user: User, day: date, occasion: str, **kwargs
+    ) -> list[SuggestedOutfit]:
+        try:
+            result = await self.top_up_day(user, day, occasion, **kwargs)
+            if result.problem is not None:
+                raise result.problem
+            await self.db.commit()
+            return result.outfits
+        except DBAPIError as error:
+            await self.db.rollback()
+            raise AIRecommendationError(AI_UNAVAILABLE) from error
+        except BaseException:
+            await self.db.rollback()
+            raise
+
+    async def _day_capacity(self, user, day, generation, *, lock=False) -> DayCapacity:
+        if not in_suggestion_range(user, day):
+            return DayCapacity([], 0, [], "day_out_of_range")
+        existing = await self._day_suggestions(user.id, day)
+        if await self.day_logged(user, day):
+            return DayCapacity(existing, 0, [], "logged")
+        replacing = generation is not None and generation.shown_revision is not None
+        skipped = await self.replaceable_options(user, day, lock=lock) if replacing else []
+        if replacing and options_revision(skipped) != generation.shown_revision:
+            return DayCapacity(existing, 0, [], "options_changed")
+        count = await self.day_room(user, day, user.preferences, [] if replacing else existing)
+        if count <= 0:
+            return DayCapacity(existing, 0, [], "full")
+        if generation is not None and not has_location(user):
+            return DayCapacity(existing, 0, [], "no_location")
+        return DayCapacity(existing, count, skipped)
+
+    @asynccontextmanager
+    async def _day_lock_timeout(self, timeout_ms: int):
+        try:
+            async with self.db.begin_nested():
+                await self.db.execute(
+                    text("SELECT set_config('lock_timeout', :timeout, true)"),
+                    {"timeout": f"{timeout_ms}ms"},
+                )
+                yield
+                await self.db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03":
+                raise
+            raise DayBusyError from error
+
+    async def _reserve_day_generation(self, user_id: UUID, day: date) -> bool:
+        key = {"key": f"{user_id}:{day.isoformat()}:suggest"}
+        async with self._day_lock_timeout(DAY_LOCK_TIMEOUT_MS):
+            if await self.db.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"), key
+            ):
+                return True
+            # Refresh the result of the run already in progress without starting another.
+            await self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), key
+            )
+        return False
+
+    async def _lock_day_for_suggestions(
+        self, user: User, day: date, generation: DayGeneration | None
+    ) -> DayCapacity:
+        wears = WearService(self.db)
+        async with self._day_lock_timeout(DAY_SAVE_LOCK_TIMEOUT_MS):
+            await wears.begin(user)
+            current = await self.db.scalar(
+                select(User)
+                .where(User.id == user.id)
+                .options(selectinload(User.preferences))
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            if current is None:
+                raise LookupError("User not found")
+            await wears.lock_day(user.id, day)
+            return await self._day_capacity(current, day, generation, lock=True)
+
     async def top_up_day(
         self,
         user: User,
         day: date,
-        occasion: str,
+        occasion: str | None,
         exclude_items: list[UUID] | None = None,
         include_items: list[UUID] | None = None,
         weather_override: WeatherData | None = None,
         *,
         mood: str | None = None,
-    ) -> list[SuggestedOutfit]:
-        """Top up a day to the preferred number of options, or return existing options on lock timeout.
-
-        Past days are read-only; invalid dates or unavailable forecasts raise ValueError.
-        A weather override replaces the forecast, so it needs no location.
-        """
+        generation: DayGeneration | None = None,
+    ) -> DayTopUp:
+        """Fill the day or replace the options on a confirmed card. The caller commits."""
+        user_id = user.id
         today = get_user_today(user)
-        if day > today + timedelta(days=7):
+        if day > today + timedelta(days=SUGGEST_AHEAD_DAYS) and generation is None:
             raise ValueError("Choose a date within 7 days")
-        if day < today:
-            return await self._day_suggestions(user.id, day)
+        if day < today and generation is None:
+            return DayTopUp(await self._day_suggestions(user_id, day), reason="day_out_of_range")
 
+        self._ai_sent = False
         try:
-            async with self.db.begin_nested():
-                await self.db.execute(
-                    text("SELECT set_config('lock_timeout', :timeout, true)"),
-                    {"timeout": f"{DAY_LOCK_TIMEOUT_MS}ms"},
+            if not await self._reserve_day_generation(user_id, day):
+                return DayTopUp(await self._day_suggestions(user_id, day), reason="busy")
+            user = await self.db.get(
+                User, user_id, options=[selectinload(User.preferences)], populate_existing=True
+            )
+            if user is None:
+                raise LookupError("User not found")
+            capacity = await self._day_capacity(user, day, generation)
+            if capacity.reason is not None:
+                return DayTopUp(capacity.outfits, reason=capacity.reason)
+            if generation is not None:
+                require_internal_ai("text")
+            weather = weather_override or await self._forecast_for_day(user, day, user.preferences)
+            require_internal_ai("text")
+            occasion = occasion or stored_occasion_or_default(
+                user.preferences.default_occasion if user.preferences else None
+            )
+            blocked = (
+                await self._blocked_day_options(user, day) if generation is not None else set()
+            )
+
+            async def before_save():
+                nonlocal capacity
+                capacity = await self._lock_day_for_suggestions(user, day, generation)
+                fresh_blocked = (
+                    await self._blocked_day_options(user, day)
+                    if generation is not None and capacity.reason is None
+                    else set()
                 )
-                await WearService(self.db).lock_day(user.id, day)
-                await self.db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
-        except DBAPIError as error:
-            if getattr(error.orig, "sqlstate", None) != "55P03":
-                raise
-            return await self._day_suggestions(user.id, day)
+                return capacity.count, fresh_blocked
 
-        try:
-            preferences = await PreferenceService(self.db).get_preferences(user.id)
-            target_count = (
-                preferences.options_per_day
-                if preferences and preferences.options_per_day is not None
-                else 3
-            )
-            existing = await self._day_suggestions(user.id, day)
-            listed = {outfit.suggestion_id for outfit in existing}
-            open_count = sum(
-                suggestion.id in listed
-                for suggestion in await self._eligible_open_suggestions(user, day)
-            )
-            logged = await self.db.scalar(
-                select(OutfitWear.id)
-                .where(OutfitWear.user_id == user.id, OutfitWear.local_date == day)
-                .limit(1)
-            )
-            if logged is not None or open_count >= target_count:
-                await self.db.commit()
-                return existing
-            weather = weather_override or await self._forecast_for_day(user, day, preferences)
             self._defer_commit = True
-            await self.generate_recommendations(
+            generated = await self.generate_recommendations(
                 user=user,
                 occasion=occasion,
                 scheduled_date=day,
@@ -568,20 +700,60 @@ class RecommendationService:
                 time_of_day=TimeOfDay.full_day,
                 exclude_items=exclude_items,
                 include_items=include_items,
-                count=target_count - open_count,
+                count=capacity.count,
                 origin="on_demand",
                 mood=mood,
+                generation=generation,
+                blocked_options=blocked,
+                replacing=generation is not None and generation.shown_revision is not None,
+                before_save=before_save,
             )
-            await self.db.flush()
-            outfits = await self._day_suggestions(user.id, day)
-            await self.db.commit()
-            return outfits
-        except BaseException:
-            await self.db.rollback()
-            raise
+        except DayBusyError:
+            return DayTopUp(
+                await self._day_suggestions(user_id, day),
+                ai_sent=generation.ai_sent if generation is not None else self._ai_sent,
+                reason="busy",
+            )
+        except DayLocationError as error:
+            return DayTopUp([], reason="no_location", problem=error)
+        except AIDisabledError as error:
+            return DayTopUp([], reason="ai_off", problem=error)
+        except (EmptyOutfitError, InsufficientWardrobeError) as error:
+            if generation is None:
+                raise
+            if generation.ai_sent:
+                logger.warning(
+                    "Chat suggestions failed: %s status=%s",
+                    type(error).__name__,
+                    generation.provider_status,
+                )
+            return DayTopUp(capacity.outfits, ai_sent=generation.ai_sent, reason="nothing_found")
         finally:
             self._defer_commit = False
             self.telemetry_feature = "outfit_suggestion"
+        sent = generation.ai_sent if generation is not None else self._ai_sent
+        if capacity.reason is not None:
+            return DayTopUp(capacity.outfits, ai_sent=sent, reason=capacity.reason)
+        existing_ids = {outfit.suggestion_id for outfit in capacity.outfits}
+        new_ids = tuple(
+            outfit.suggestion_id for outfit in generated if outfit.suggestion_id not in existing_ids
+        )
+        if new_ids:
+            SuggestionService.mark_skipped(capacity.replace)
+        await self.db.flush()
+        return DayTopUp(
+            await self._day_suggestions(user_id, day),
+            new_ids,
+            sent,
+            None if new_ids else "nothing_found",
+            tuple(dict.fromkeys(row.occasion for row in capacity.replace)) if new_ids else (),
+        )
+
+    async def _blocked_day_options(self, user, day):
+        return {
+            frozenset(UUID(piece["item_id"]) for piece in row.proposed_items)
+            for row in await SuggestionService(self.db).open_for_day(user, day)
+        }
 
     async def _forecast_for_day(
         self, user: User, day: date, preferences: UserPreference | None
@@ -591,11 +763,11 @@ class RecommendationService:
             try:
                 location = await self.weather_service.geocode_location_name(user.location_name)
             except GeocodingServiceError as error:
-                raise ValueError("Could not resolve location") from error
+                raise DayLocationError("Could not resolve location") from error
             if location:
                 lat, lon, _ = location
         if lat is None or lon is None:
-            raise ValueError("Set your location in settings")
+            raise DayLocationError("Set your location in settings")
         try:
             forecasts = await self.weather_service.get_daily_forecast(
                 float(lat), float(lon), days=DAY_FORECAST_DAYS
@@ -1468,6 +1640,7 @@ class RecommendationService:
         rules: Sequence[PieceRule] = (),
         spare_ids: Collection[UUID] = (),
         refused: Collection[frozenset[UUID]] = (),
+        blocked_options: Collection[frozenset[UUID]] = (),
         needs_coat: bool = False,
     ) -> Outfit | SuggestedOutfit:
         # Checked before anything is written: every reply that shows these expects text.
@@ -1623,6 +1796,8 @@ class RecommendationService:
             outfit_data = _without_text(
                 outfit_data, lambda text: _mentions_removed_piece(text, gone, kept)
             )
+        if frozenset(valid_ids) in blocked_options:
+            raise IneligibleOutfitError("These pieces are already suggested", frozenset(valid_ids))
         # The AI was told what is open that day, but a repair can end on one of those.
         if (
             repaired is not None
@@ -1686,7 +1861,7 @@ class RecommendationService:
                 if (
                     self._defer_commit
                     and origin == "on_demand"
-                    and not allow_three_stars
+                    and (not allow_three_stars or blocked_options)
                     and any(
                         suggestion.is_plan and suggestion.outfit_id == resolved.id
                         for suggestion in await suggestion_service.open_for_day(
@@ -1835,6 +2010,10 @@ class RecommendationService:
         check_eligibility: bool = False,
         planned: list[frozenset[UUID]] | None = None,
         mood: str | None = None,
+        generation: DayGeneration | None = None,
+        blocked_options: Collection[frozenset[UUID]] = (),
+        replacing: bool = False,
+        before_save: Callable[[], Awaitable[tuple[int, set[frozenset[UUID]]]]] | None = None,
     ) -> list[Outfit]:
         mood = mood.strip() if mood else None
         preferences = user.preferences
@@ -2006,6 +2185,7 @@ class RecommendationService:
             rules=rules,
             spare_ids=[item.id for item in candidates],
             needs_coat=needs_outerwear(weather, preferences),
+            blocked_options=blocked_options,
         )
         fallbacks: list[tuple[bool, dict, dict[int, UUID], list[UUID] | None]] = []
         rejected_ineligible = False
@@ -2133,7 +2313,9 @@ class RecommendationService:
             user, hours=12
         )
         # `planned` holds options the caller has chosen and not recorded yet.
-        avoid_combinations = worn_combinations | suggested_combinations | set(planned or [])
+        avoid_combinations = (
+            worn_combinations | suggested_combinations | set(planned or []) | set(blocked_options)
+        )
 
         preferences_text = self._format_preferences_for_prompt(
             preferences,
@@ -2230,12 +2412,17 @@ class RecommendationService:
         )
 
         try:
-            result = await ai_service.generate_text(prompt, return_metadata=True)
+            if generation is None:
+                self._ai_sent = True
+                result = await ai_service.generate_text(prompt, return_metadata=True)
+            else:
+                result = await ai_service.generate_text_once(prompt, generation.note_attempt)
             call_id = str(call_context.last_call_id) if call_context.last_call_id else None
             logger.info(
                 f"AI recommendation generated (model: {result.model}, endpoint: {result.endpoint})"
             )
-            logger.debug(f"AI raw response: {result.content[:500]}")
+            if generation is None:
+                logger.debug(f"AI raw response: {result.content[:500]}")
 
             if single_outfit:
                 outfit_data = self._parse_ai_response(result.content)
@@ -2246,6 +2433,12 @@ class RecommendationService:
                 outfit_list = [outfit_data]
             else:
                 outfit_list = self._parse_multi_outfit_response(result.content)
+            if before_save is not None:
+                available, fresh_blocked = await before_save()
+                if not available:
+                    return []
+                count = min(count, available)
+                materialize = partial(materialize, blocked_options=fresh_blocked)
             # Options that mix very casual and dressy pieces go last rather than being dropped,
             # so a wardrobe that can only make such outfits still gets one. Saving can change an
             # option's pieces, so the saved outfits are ordered again below.
@@ -2274,17 +2467,22 @@ class RecommendationService:
                 except EmptyOutfitError:
                     if single_outfit:
                         raise
-                    logger.warning("AI outfit option has nothing left to wear, skipping")
+                    if generation is None:
+                        logger.warning("AI outfit option has nothing left to wear, skipping")
                     continue
                 # Two options can share an outfit and differ in socks.
                 if all(not _same_option(chosen, outfit) for chosen in outfits):
                     outfits.append(outfit)
             if not outfits and fallbacks:
-                if origin in ("on_demand", "scheduled") and any(
-                    # A person's own plan is not one of the day's options.
-                    not suggestion.is_plan
-                    for suggestion in await self._eligible_open_suggestions(
-                        user, scheduled_date or get_user_today(user)
+                if (
+                    not replacing
+                    and origin in ("on_demand", "scheduled")
+                    and any(
+                        # A person's own plan is not one of the day's options.
+                        not suggestion.is_plan
+                        for suggestion in await self._eligible_open_suggestions(
+                            user, scheduled_date or get_user_today(user)
+                        )
                     )
                 ):
                     return []
@@ -2301,7 +2499,7 @@ class RecommendationService:
                             sock_ids=proposal_sock_ids,
                             allow_three_stars=True,
                         )
-                    except IneligibleOutfitError:
+                    except (IneligibleOutfitError, OpenOutfitError):
                         rejected_ineligible = True
                         continue
                     if all(not _same_option(chosen, outfit) for chosen in outfits):
@@ -2309,7 +2507,7 @@ class RecommendationService:
                     if len(outfits) == count:
                         break
             if not outfits:
-                raise AIRecommendationError(
+                raise EmptyOutfitError(
                     "No eligible outfit was found"
                     if rejected_ineligible
                     else "AI did not select any valid items"
@@ -2335,19 +2533,21 @@ class RecommendationService:
 
             return outfits
 
-        except AIRecommendationError:
+        except (AIRecommendationError, DayBusyError):
             raise
         except AIResponseTruncatedError as e:
+            if generation is not None:
+                raise
             # Preserve the specific, actionable cause instead of the generic message
             # below — the AI endpoint responded successfully, it just didn't produce
             # any output content (see AIResponseTruncatedError for why).
             logger.error(f"AI recommendation failed: {e}")
             raise AIRecommendationError(str(e)) from e
         except Exception as e:
+            if generation is not None:
+                raise
             logger.exception("AI recommendation failed")
-            raise AIRecommendationError(
-                "AI service is not available. Please check your AI endpoint configuration in Settings."
-            ) from e
+            raise AIRecommendationError(AI_UNAVAILABLE) from e
 
     async def generate_recommendation(
         self,
