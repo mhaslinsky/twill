@@ -22,6 +22,14 @@
       "maybePaid": "可能已產生費用。",
       "free": "未產生費用。"
     },
+    "tripPlan": {
+      "cost": "規劃 {count} 天。每天都會產生費用。",
+      "past": "出發日期須為今天或之後。",
+      "destination": "找不到目的地。",
+      "wardrobe": "衣物不足，無法搭配整趟旅程。",
+      "interrupted": "行程規劃已中斷。",
+      "viewOutfit": "查看穿搭"
+    },
     "daySuggestions": {
       "more": "更多搭配建議",
       "cost": "產生新建議需要付費。",

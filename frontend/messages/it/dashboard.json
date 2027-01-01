@@ -22,6 +22,14 @@
       "maybePaid": "Potrebbero esserci stati addebiti.",
       "free": "Nessun addebito."
     },
+    "tripPlan": {
+      "cost": "{count, plural, one {Pianifica # giorno.} other {Pianifica # giorni.}} Ogni giorno ha un costo.",
+      "past": "La partenza deve essere oggi o più avanti.",
+      "destination": "Destinazione non trovata.",
+      "wardrobe": "Non ci sono abbastanza vestiti per tutto il viaggio.",
+      "interrupted": "La pianificazione è stata interrotta.",
+      "viewOutfit": "Vedi outfit"
+    },
     "daySuggestions": {
       "more": "Altri suggerimenti",
       "cost": "I nuovi suggerimenti hanno un costo.",
