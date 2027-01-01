@@ -472,8 +472,8 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
                     await delete_merged_outfits(db_session, user_id, [outfit_id])
                     await db_session.commit()
                 if scenario == "restart":
+                    await interrupt_previews(session_maker)
                     async with session_maker.begin() as db:
-                        await interrupt_previews(db)
                         await interrupt_pictures(db)
                 if scenario in ("cancel", "restart"):
                     await runner.close()

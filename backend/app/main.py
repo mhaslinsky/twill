@@ -53,8 +53,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.error("%s is missing", missing)
     logger.info("Auth mode: %s", settings.get_auth_mode())
     try:
+        await interrupt_previews(database.async_session_maker)
         async with database.async_session_maker.begin() as db:
-            await interrupt_previews(db)
             await interrupt_pictures(db)
     except ProgrammingError as error:
         if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:
