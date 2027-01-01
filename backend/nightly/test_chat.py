@@ -259,6 +259,20 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
             owner, "GET", "/wears", params={"date_from": worn_day, "date_to": worn_day}
         )
         assert any(row["wear_id"] == wear["wear_id"] for row in listed["wears"])
+        _, _, rate_turn = send("Rate yesterday's outfit 4", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, rate_turn["turn_id"])
+        )
+        rate_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == rate_turn["turn_id"] and event["kind"] == "card"
+        )
+        result = chat_request(owner, "POST", f"{CHATS}/cards/{rate_card['id']}/log")
+        assert result["outfit_id"] == wear["outfit_id"]
+        assert chat_request(owner, "POST", f"{CHATS}/cards/{rate_card['id']}/log") == result
+        rated = request(owner, "GET", f"/outfits/{wear['outfit_id']}/feedback")
+        assert rated["rating"] == 4
         chat_request(
             owner,
             "PUT",

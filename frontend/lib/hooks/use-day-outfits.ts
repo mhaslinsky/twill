@@ -91,6 +91,7 @@ export function useUndoNotToday() {
     onSettled: async (_data, error) => {
       if (error && (!(error instanceof ApiError) || ![404, 409].includes(error.status))) return;
       await readDaysAgain(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chatCardResult.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.learning.all });
     },
   });

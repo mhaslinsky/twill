@@ -522,7 +522,7 @@ class HarborwallConnection:
                 {"kind": EventKind.TOOL_RESULT, "call_id": call_id, "result": result}, None
             )
         if "error" in result and not (
-            name in {"offer_outfit", "offer_wear", "offer_wash"}
+            name in {"offer_outfit", "offer_wear", "offer_wash", "offer_outfit_action"}
             and result["error"] == "outfit_refused"
         ):
             return wire({"ok": False, "error": result["error"]})
