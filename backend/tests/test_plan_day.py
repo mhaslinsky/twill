@@ -253,6 +253,157 @@ async def log_card(db, user, kind, piece_ids, day=None):
     return event.id
 
 
+@pytest.mark.parametrize("action", ["save", "rename", "change_pieces", "delete"])
+async def test_edit_outfit_card_applies_once_and_is_private(
+    api, db_session, session_maker, test_user, closet, monkeypatch, action
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    await add_row(db_session, outfit, get_user_today(test_user))
+    if action != "save":
+        outfit.name = "Dinner"
+        outfit.saved_at = datetime.now(UTC)
+    if action == "delete":
+        db_session.add(
+            OutfitWear(
+                user_id=test_user.id, outfit_id=outfit.id, local_date=get_user_today(test_user)
+            )
+        )
+    await db_session.commit()
+    fields = {
+        "save": {"name": "Friday dinner"},
+        "rename": {"name": "Friday dinner"},
+        "change_pieces": {"piece_ids": [str(closet["shirt"].id), str(closet["boots"].id)]},
+        "delete": {},
+    }[action]
+    expected_pieces = {closet["shirt"].id, closet["boots"].id}
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    if action == "save":
+        await tools["suggestions_for_day"].run({})
+    else:
+        found = await tools["saved_outfits"].run({"name": "Dinner"})
+        assert any(entry["id"] == str(outfit.id) for entry in found["data"]["outfits"])
+    result = await tools["offer_outfit_action"].run(
+        {"action": {"kind": action, "outfit_id": str(outfit.id), **fields}}
+    )
+    assert result["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "outfit_action", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    other = User(email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.commit()
+    foreign_id = await log_card(db_session, other, "outfit_action", [])
+    foreign = await db_session.get(ChatEvent, foreign_id)
+    foreign.payload = event.payload
+    await db_session.commit()
+    path = f"/api/v1/chats/cards/{event_id}"
+    first, second = await asyncio.gather(api.post(f"{path}/log"), api.post(f"{path}/log"))
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json() == (await api.get(f"{path}/result")).json()
+    assert (await api.post(f"/api/v1/chats/cards/{foreign_id}/log")).status_code == 404
+    db_session.expire_all()
+    saved = await db_session.get(Outfit, UUID(first.json()["outfit_id"]))
+    if action == "delete":
+        assert saved is None
+        assert (
+            await db_session.scalar(
+                select(func.count())
+                .select_from(OutfitWear)
+                .where(OutfitWear.outfit_id == UUID(first.json()["outfit_id"]))
+            )
+            == 0
+        )
+    elif action in ("save", "rename"):
+        assert saved.name == "Friday dinner"
+        if action == "save":
+            assert saved.saved_at is not None
+    else:
+        pieces = await db_session.scalars(
+            select(OutfitItem.item_id).where(OutfitItem.outfit_id == saved.id)
+        )
+        assert set(pieces) == expected_pieces
+
+
+async def test_delete_card_refuses_a_new_wear(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    outfit_id = outfit.id
+    await add_row(db_session, outfit, get_user_today(test_user))
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["suggestions_for_day"].run({})
+    assert (
+        await tools["offer_outfit_action"].run(
+            {"action": {"kind": "delete", "outfit_id": str(outfit_id)}}
+        )
+    )["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "outfit_action", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    db_session.add(
+        OutfitWear(user_id=test_user.id, outfit_id=outfit_id, local_date=get_user_today(test_user))
+    )
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 409
+    assert await db_session.get(Outfit, outfit_id) is not None
+    assert (
+        await db_session.scalar(
+            select(func.count()).select_from(OutfitWear).where(OutfitWear.outfit_id == outfit_id)
+        )
+        == 1
+    )
+
+
+async def test_rename_and_change_pieces_cards_both_apply(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    outfit = await make_outfit(db_session, test_user, closet, ["shirt", "jeans"])
+    outfit.name = "Dinner"
+    outfit.saved_at = datetime.now(UTC)
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["saved_outfits"].run({"name": "Dinner"})
+    for action in (
+        {"kind": "rename", "outfit_id": str(outfit.id), "name": "Lunch"},
+        {
+            "kind": "change_pieces",
+            "outfit_id": str(outfit.id),
+            "piece_ids": [str(closet["shirt"].id), str(closet["boots"].id)],
+        },
+    ):
+        assert (await tools["offer_outfit_action"].run({"action": action}))["data"]["shown"]
+    event_ids = []
+    for payload in offered:
+        event_id = await log_card(db_session, test_user, "outfit_action", [])
+        event = await db_session.get(ChatEvent, event_id)
+        event.payload = {"card": payload["card"]}
+        event_ids.append(event_id)
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/chats/cards/{event_ids[1]}/log")).status_code == 200
+    assert (await api.post(f"/api/v1/chats/cards/{event_ids[0]}/log")).status_code == 200
+    await db_session.refresh(outfit)
+    assert outfit.name == "Lunch"
+
+
 @pytest.mark.parametrize("action", ["rate", "note", "not_today", "never", "remove_plan"])
 async def test_outfit_action_card_applies_once_and_is_private(
     api, db_session, session_maker, test_user, closet, monkeypatch, action

@@ -4,10 +4,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from starlette.datastructures import UploadFile
 
-from app.api.outfits import FeedbackRequest, _run_learning_safely, after_wore, prepare_feedback
+from app.api.outfits import (
+    FeedbackRequest,
+    _check_studio_kill_switch,
+    _run_learning_safely,
+    after_wore,
+    finish_outfit_delete,
+    prepare_feedback,
+    prepare_outfit_delete,
+)
 from app.api.suggestions import begin_plan, save_plan
 from app.config import get_settings
 from app.database import DbSession
@@ -20,6 +28,8 @@ from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import (
+    ChangePiecesAction,
+    DeleteAction,
     NeverAction,
     NoteAction,
     NotTodayAction,
@@ -27,6 +37,8 @@ from app.services.chat_tools import (
     OutfitOffer,
     RateAction,
     RemovePlanAction,
+    RenameAction,
+    SaveAction,
     WashOffer,
     WearOffer,
     action_state_matches,
@@ -35,6 +47,7 @@ from app.services.chat_tools import (
 from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
 from app.services.outfit_rating_service import OutfitRatingService
+from app.services.outfit_service import OutfitService
 from app.services.studio_service import StudioService
 from app.services.suggestion_cache import clear_suggestions
 from app.services.suggestion_service import SuggestionService
@@ -444,6 +457,8 @@ async def log_outfit_action(db, user, offer, card):
         raise HTTPException(409, "Outfit unavailable")
     if not await action_state_matches(db, user.id, outfit, action, card, suggestion):
         raise HTTPException(409, "This has changed. Ask again.")
+    if isinstance(action, (SaveAction, RenameAction, ChangePiecesAction, DeleteAction)):
+        return await log_outfit_edit(db, user, outfit, action, card)
     if isinstance(action, RateAction):
         await OutfitRatingService(db).set_rating(outfit, action.rating)
     elif isinstance(action, NoteAction):
@@ -464,6 +479,46 @@ async def log_outfit_action(db, user, offer, card):
     if plans:
         result["occasions"] = list({plan.occasion for plan in plans})
     return result, None
+
+
+async def log_outfit_edit(db, user, outfit, action, card):
+    if isinstance(action, (RenameAction, DeleteAction)):
+        if "old_name" not in card or card["old_name"] != outfit.name:
+            raise HTTPException(409, "This has changed. Ask again.")
+    if isinstance(action, (ChangePiecesAction, DeleteAction)):
+        count = await db.scalar(
+            select(func.count())
+            .select_from(OutfitWear)
+            .where(OutfitWear.outfit_id == outfit.id, OutfitWear.user_id == user.id)
+        )
+        if card.get("wear_count") != count:
+            raise HTTPException(409, "This has changed. Ask again.")
+    service = OutfitService(db)
+    if isinstance(action, (RenameAction, ChangePiecesAction)) or (
+        isinstance(action, SaveAction) and action.name is not None
+    ):
+        _check_studio_kill_switch()
+    if isinstance(action, SaveAction):
+        record = await OutfitRatingService(db).record_for(outfit)
+        if (
+            card.get("save_target") != str(record.id)
+            or "old_name" not in card
+            or card["old_name"] != record.name
+            or card.get("was_saved") != (record.saved_at is not None)
+        ):
+            raise HTTPException(409, "This has changed. Ask again.")
+        outfit = await service.save(user, outfit.id)
+        if action.name is not None:
+            outfit = await service.patch_outfit(user, outfit.id, None, {"name": action.name})
+    elif isinstance(action, RenameAction):
+        outfit = await service.patch_outfit(user, outfit.id, None, {"name": action.name})
+    elif isinstance(action, ChangePiecesAction):
+        outfit = await service.patch_outfit(user, outfit.id, action.piece_ids, {})
+    else:
+        undo_wears = count > 0
+        user_id, occasion, pairs = await prepare_outfit_delete(db, user, outfit.id, undo_wears)
+        db.info["chat_outfit_delete"] = (user_id, outfit.id, occasion, pairs, undo_wears)
+    return {"kind": "outfit_action", "action": action.kind, "outfit_id": str(outfit.id)}, None
 
 
 CARD_HANDLERS = {
@@ -487,7 +542,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     if isinstance(offer, WearOffer):
         await after_wore(db, user, worn_outfit, result["already_logged"])
     elif isinstance(offer, OutfitActionOffer):
-        await _run_learning_safely(db, UUID(result["outfit_id"]), user.id)
+        deletion = db.info.pop("chat_outfit_delete", None)
+        if deletion:
+            await finish_outfit_delete(db, *deletion)
+        elif not isinstance(offer.action, (SaveAction, RenameAction, ChangePiecesAction)):
+            await _run_learning_safely(db, UUID(result["outfit_id"]), user.id)
         if "suggestion_id" in result:
             for occasion in result.get("occasions", [result["occasion"]]):
                 await clear_suggestions(user.id, occasion)
