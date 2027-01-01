@@ -242,6 +242,8 @@ class AIHandler(BaseHTTPRequestHandler):
                 tools = (
                     ("recent_wears",)
                     if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("chat_photos",)
+                    if isinstance(request, str) and request == "Add this photo to my closet"
                     else ("search_closet", "my_rules")
                 )
                 reply = {
@@ -260,6 +262,26 @@ class AIHandler(BaseHTTPRequestHandler):
                     for message in messages
                     if message["role"] == "tool"
                 }
+                if "chat_photos" in results:
+                    if "offer_piece_from_photo" in results:
+                        assert results["offer_piece_from_photo"]["data"]["shown"]
+                        reply = {"content": "Here is the card."}
+                    else:
+                        photo_id = results["chat_photos"]["data"]["photos"][-1]["id"]
+                        reply = {
+                            "tool_calls": [
+                                {
+                                    "id": "offer_piece_from_photo",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "offer_piece_from_photo",
+                                        "arguments": json.dumps({"photo_id": photo_id}),
+                                    },
+                                }
+                            ]
+                        }
+                    self.respond({"choices": [{"message": reply}]})
+                    return
                 if "recent_wears" in results:
                     if "offer_outfit_action" in results:
                         assert results["offer_outfit_action"]["data"]["shown"]

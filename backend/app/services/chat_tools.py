@@ -39,6 +39,7 @@ from app.services.chat_piece_actions import (
     prepare_color_edit,
     prepare_type_edit,
 )
+from app.services.chat_piece_photo import bind_piece_photo_tools
 from app.services.chat_preferences import (
     PreferenceOffer,
     color_conflict,
@@ -136,6 +137,7 @@ OfferReason = Literal[
     "already_archived",
     "not_archived",
     "invalid_piece_type",
+    "invalid_color",
     "archive_only_worn",
     "archive_only_rated",
     "delete_limit",
@@ -2157,6 +2159,11 @@ def bind_tools(
 
     tools.update(
         bind_inspiration_tools(
+            lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
+        )
+    )
+    tools.update(
+        bind_piece_photo_tools(
             lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
         )
     )

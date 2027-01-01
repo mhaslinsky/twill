@@ -1,5 +1,10 @@
 {
   "chat": {
+    "piecePhotoTitle": "このアイテムを追加しますか？",
+    "piecePhotoDuplicate": "すでにクローゼットにあります。",
+    "piecePhotoWishlistDuplicate": "ウィッシュリストにあります。",
+    "piecePhotoAdded": "クローゼットに追加しました。",
+    "piecePhotoOpen": "アイテムを開く",
     "picture": {
       "title": "コーディネート画像",
       "cost": "画像の作成には料金がかかります。",

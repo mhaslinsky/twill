@@ -343,7 +343,7 @@ class ItemService:
                 )
             )
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def find_by_upload_key(
         self,

@@ -1,5 +1,10 @@
 {
   "chat": {
+    "piecePhotoTitle": "Ajouter cette pièce ?",
+    "piecePhotoDuplicate": "Déjà dans votre dressing.",
+    "piecePhotoWishlistDuplicate": "Déjà dans votre liste de souhaits.",
+    "piecePhotoAdded": "Ajoutée à votre dressing.",
+    "piecePhotoOpen": "Ouvrir la pièce",
     "picture": {
       "title": "Image de la tenue",
       "cost": "Dessiner une image coûte de l’argent.",

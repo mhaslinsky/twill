@@ -1,5 +1,10 @@
 {
   "chat": {
+    "piecePhotoTitle": "이 아이템을 추가할까요?",
+    "piecePhotoDuplicate": "이미 옷장에 있어요.",
+    "piecePhotoWishlistDuplicate": "이미 위시리스트에 있어요.",
+    "piecePhotoAdded": "옷장에 추가했어요.",
+    "piecePhotoOpen": "아이템 열기",
     "picture": {
       "title": "코디 이미지",
       "cost": "이미지를 그리면 비용이 듭니다.",
