@@ -366,7 +366,7 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     if isinstance(offer, PictureCard):
         return await picture_result(db, user.id, offer, result)
     if isinstance(offer, DaySuggestionsCard):
-        return day_suggestions_result(event)
+        return day_suggestions_result(result)
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
     if result and isinstance(offer, InspirationAddOffer):

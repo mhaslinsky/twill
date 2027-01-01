@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.config import get_settings
 from app.models.chat import EventKind
 from app.models.user import User
 from app.services.ai_service import AIDisabledError, require_internal_ai
@@ -29,7 +30,7 @@ from app.services.suggestion_cache import clear_suggestions
 
 logger = logging.getLogger(__name__)
 KIND = "day_suggestions"
-SUGGESTION_SECONDS = 120
+OTHER_STEPS_SECONDS = 60
 SETTLEMENT_GRACE = timedelta(minutes=1)
 
 
@@ -44,14 +45,17 @@ class DaySuggestionsCard(DaySuggestionsOffer):
     revision: str | None = None
 
 
-def day_suggestions_result(event):
-    result = event.payload.get("result")
+def day_suggestions_timeout() -> int:
+    return 2 * get_settings().ai_timeout + OTHER_STEPS_SECONDS
+
+
+def day_suggestions_result(result):
     if result and result["status"] == "running":
         started_at = (
             datetime.fromisoformat(result["started_at"]) if "started_at" in result else None
         )
         if started_at is None or datetime.now(UTC) - started_at > (
-            timedelta(seconds=SUGGESTION_SECONDS) + SETTLEMENT_GRACE
+            timedelta(seconds=day_suggestions_timeout()) + SETTLEMENT_GRACE
         ):
             return paid_failure(KIND, "interrupted", True)
     return result or {"result": None, "day_logged": False}
@@ -127,7 +131,7 @@ class DaySuggestionsRunner(PaidCardRunner):
         generation = DayGeneration(card.revision)
         committed = False
         try:
-            async with asyncio.timeout(SUGGESTION_SECONDS), self.sessions() as db:
+            async with asyncio.timeout(day_suggestions_timeout()), self.sessions() as db:
                 user = await db.scalar(
                     select(User).where(User.id == user_id).options(selectinload(User.preferences))
                 )
@@ -184,7 +188,7 @@ class DaySuggestionsRunner(PaidCardRunner):
 
 async def start_day_suggestions_card(db, user, event, card, runner):
     if event.payload.get("result"):
-        return day_suggestions_result(event)
+        return day_suggestions_result(event.payload["result"])
     if runner is None:
         result = paid_failure(KIND, "interrupted", False)
         event.payload = {**event.payload, "result": result}

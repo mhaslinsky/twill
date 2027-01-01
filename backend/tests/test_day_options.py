@@ -8,6 +8,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
@@ -325,8 +326,17 @@ async def test_missing_forecast_writes_nothing(db_session, test_user, day_genera
     assert day_generation == []
 
 
+@pytest.mark.parametrize("save_error", ["generation", "database"])
 async def test_generation_failure_rolls_back_and_resets(
-    db_session, session_maker, test_user, http_ai, monkeypatch, forecast
+    db_session,
+    session_maker,
+    test_user,
+    http_ai,
+    monkeypatch,
+    forecast,
+    client,
+    auth_headers,
+    save_error,
 ):
     await prepare(db_session, test_user)
     user_id = test_user.id
@@ -334,6 +344,28 @@ async def test_generation_failure_rolls_back_and_resets(
     service = RecommendationService(db_session)
     forecast(service, day)
     original = service.generate_recommendations
+    if save_error == "database":
+
+        async def failed_write(*args, **kwargs):
+            raise DBAPIError(None, None, RuntimeError("save failed"))
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(RecommendationService, "_materialize_outfit", failed_write)
+            response = await client.post(
+                "/api/v1/outfits/suggest-options",
+                headers=auth_headers,
+                json={"date": day.isoformat()},
+            )
+        assert response.status_code == 503, response.text
+        assert (
+            await db_session.scalar(
+                select(func.count())
+                .select_from(OutfitSuggestion)
+                .where(OutfitSuggestion.user_id == user_id)
+            )
+            == 0
+        )
+        return
 
     async def fail_after_materializing(**kwargs):
         await original(**kwargs)
@@ -575,9 +607,10 @@ async def test_day_lock_survives_savepoint_until_commit(
     )
 
     async def observed_begin(service, *args, **kwargs):
-        pids[asyncio.current_task().get_name()] = await service.db.scalar(
-            text("SELECT pg_backend_pid()")
-        )
+        task_name = asyncio.current_task().get_name()
+        if task_name == "first-topup":
+            assert await service.db.scalar(text("SHOW lock_timeout")) == "10s"
+        pids[task_name] = await service.db.scalar(text("SELECT pg_backend_pid()"))
         await begin(service, *args, **kwargs)
 
     async def held_write(service, *args):

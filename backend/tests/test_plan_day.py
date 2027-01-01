@@ -629,6 +629,7 @@ async def log_card(db, user, kind, piece_ids, day=None):
         ("stale_running", "interrupted", 0),
         ("full", "full", 0),
         ("planned", None, 1),
+        ("planned_fallback", "nothing_found", 1),
         ("failed", "failed", 1),
         ("unrelated_refusal", "failed", 1),
         ("restart", "interrupted", 1),
@@ -653,8 +654,8 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     from app.services.chat_day_suggestions import (
         KIND,
         SETTLEMENT_GRACE,
-        SUGGESTION_SECONDS,
         DaySuggestionsRunner,
+        day_suggestions_timeout,
     )
     from app.services.chat_paid_card import interrupt_paid_cards
     from app.services.recommendation_service import RecommendationService
@@ -667,10 +668,17 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
     held = scenario in ("two_taps", "restart", "logged_during", "other_day_during", "two_runs")
     forecast(RecommendationService(db_session), day)
     suggestions = SuggestionService(db_session)
-    if scenario in ("same_pieces", "restored"):
+    if scenario in ("same_pieces", "restored", "planned_fallback"):
         http_ai["count"] = 1
         (first,) = await RecommendationService(db_session).day_options(test_user, day, "casual")
         old = await db_session.get(OutfitSuggestion, first.suggestion_id)
+        if scenario == "planned_fallback":
+            await suggestions.plan(
+                test_user, await db_session.get(Outfit, old.outfit_id), day, old.proposed_items
+            )
+            suggestions.mark_skipped([old])
+            old = None
+            http_ai["count"] = 3
     else:
         old = None if scenario == "full" else await seed_day_option(db_session, test_user, day)
     await db_session.commit()
@@ -696,7 +704,9 @@ async def test_day_suggestions_card_keeps_the_day_consistent(
                 "status": "running",
                 "may_have_paid": True,
                 "started_at": (
-                    datetime.now(UTC) - SETTLEMENT_GRACE - timedelta(seconds=SUGGESTION_SECONDS + 1)
+                    datetime.now(UTC)
+                    - SETTLEMENT_GRACE
+                    - timedelta(seconds=day_suggestions_timeout() + 1)
                 ).isoformat(),
             },
         }

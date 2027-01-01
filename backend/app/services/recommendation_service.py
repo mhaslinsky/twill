@@ -49,6 +49,7 @@ from app.services.color_preferences import (
 from app.services.day_options import (
     DAY_OPTION_ORIGINS,
     SUGGEST_AHEAD_DAYS,
+    DayBusyError,
     DayCapacity,
     DayGeneration,
     DayLocationError,
@@ -130,6 +131,10 @@ logger = logging.getLogger(__name__)
 # reading, is regenerated rather than served.
 CACHED_SUGGESTION_TEMP_TOLERANCE = 3.0
 DAY_LOCK_TIMEOUT_MS = 1500
+DAY_SAVE_LOCK_TIMEOUT_MS = 10_000
+AI_UNAVAILABLE = (
+    "AI service is not available. Please check your AI endpoint configuration in Settings."
+)
 DAY_FORECAST_DAYS = 10
 WEEKLY_WEAR_CAP = 2
 WEEKLY_WEAR_WINDOW_DAYS = 7
@@ -563,6 +568,9 @@ class RecommendationService:
                 raise result.problem
             await self.db.commit()
             return result.outfits
+        except DBAPIError as error:
+            await self.db.rollback()
+            raise AIRecommendationError(AI_UNAVAILABLE) from error
         except BaseException:
             await self.db.rollback()
             raise
@@ -585,18 +593,23 @@ class RecommendationService:
         return DayCapacity(existing, count, skipped)
 
     @asynccontextmanager
-    async def _day_lock_timeout(self):
-        async with self.db.begin_nested():
-            await self.db.execute(
-                text("SELECT set_config('lock_timeout', :timeout, true)"),
-                {"timeout": f"{DAY_LOCK_TIMEOUT_MS}ms"},
-            )
-            yield
-            await self.db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+    async def _day_lock_timeout(self, timeout_ms: int):
+        try:
+            async with self.db.begin_nested():
+                await self.db.execute(
+                    text("SELECT set_config('lock_timeout', :timeout, true)"),
+                    {"timeout": f"{timeout_ms}ms"},
+                )
+                yield
+                await self.db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03":
+                raise
+            raise DayBusyError from error
 
     async def _reserve_day_generation(self, user_id: UUID, day: date) -> bool:
         key = {"key": f"{user_id}:{day.isoformat()}:suggest"}
-        async with self._day_lock_timeout():
+        async with self._day_lock_timeout(DAY_LOCK_TIMEOUT_MS):
             if await self.db.scalar(
                 text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"), key
             ):
@@ -607,9 +620,11 @@ class RecommendationService:
             )
         return False
 
-    async def _lock_day_for_suggestions(self, user: User, day: date) -> User:
+    async def _lock_day_for_suggestions(
+        self, user: User, day: date, generation: DayGeneration | None
+    ) -> DayCapacity:
         wears = WearService(self.db)
-        async with self._day_lock_timeout():
+        async with self._day_lock_timeout(DAY_SAVE_LOCK_TIMEOUT_MS):
             await wears.begin(user)
             current = await self.db.scalar(
                 select(User)
@@ -618,10 +633,10 @@ class RecommendationService:
                 .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
+            if current is None:
+                raise LookupError("User not found")
             await wears.lock_day(user.id, day)
-        if current is None:
-            raise LookupError("User not found")
-        return current
+            return await self._day_capacity(current, day, generation, lock=True)
 
     async def top_up_day(
         self,
@@ -668,11 +683,10 @@ class RecommendationService:
 
             async def before_save():
                 nonlocal capacity
-                current = await self._lock_day_for_suggestions(user, day)
-                capacity = await self._day_capacity(current, day, generation, lock=True)
+                capacity = await self._lock_day_for_suggestions(user, day, generation)
                 fresh_blocked = (
-                    await self._blocked_day_options(current, day)
-                    if generation is not None
+                    await self._blocked_day_options(user, day)
+                    if generation is not None and capacity.reason is None
                     else set()
                 )
                 return capacity.count, fresh_blocked
@@ -694,9 +708,7 @@ class RecommendationService:
                 replacing=generation is not None and generation.shown_revision is not None,
                 before_save=before_save,
             )
-        except DBAPIError as error:
-            if getattr(error.orig, "sqlstate", None) != "55P03":
-                raise
+        except DayBusyError:
             return DayTopUp(
                 await self._day_suggestions(user_id, day),
                 ai_sent=generation.ai_sent if generation is not None else self._ai_sent,
@@ -2487,7 +2499,7 @@ class RecommendationService:
                             sock_ids=proposal_sock_ids,
                             allow_three_stars=True,
                         )
-                    except IneligibleOutfitError:
+                    except (IneligibleOutfitError, OpenOutfitError):
                         rejected_ineligible = True
                         continue
                     if all(not _same_option(chosen, outfit) for chosen in outfits):
@@ -2521,7 +2533,7 @@ class RecommendationService:
 
             return outfits
 
-        except AIRecommendationError:
+        except (AIRecommendationError, DayBusyError):
             raise
         except AIResponseTruncatedError as e:
             if generation is not None:
@@ -2532,14 +2544,10 @@ class RecommendationService:
             logger.error(f"AI recommendation failed: {e}")
             raise AIRecommendationError(str(e)) from e
         except Exception as e:
-            if before_save is not None and isinstance(e, DBAPIError):
-                raise
             if generation is not None:
                 raise
             logger.exception("AI recommendation failed")
-            raise AIRecommendationError(
-                "AI service is not available. Please check your AI endpoint configuration in Settings."
-            ) from e
+            raise AIRecommendationError(AI_UNAVAILABLE) from e
 
     async def generate_recommendation(
         self,

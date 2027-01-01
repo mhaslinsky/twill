@@ -58,6 +58,10 @@ class DayLocationError(ValueError):
     pass
 
 
+class DayBusyError(Exception):
+    pass
+
+
 def in_suggestion_range(user: User, day: date) -> bool:
     today = get_user_today(user)
     return today <= day <= today + timedelta(days=SUGGEST_AHEAD_DAYS)
