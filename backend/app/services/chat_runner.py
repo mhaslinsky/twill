@@ -4,10 +4,13 @@ import logging
 from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import UUID, uuid4
 
-from app.models.chat import ConnectionKind, EventKind, TurnStatus
+from sqlalchemy import select
+
+from app.models.chat import ChatRemoteDeletion, ConnectionKind, EventKind, TurnStatus
 from app.services.chat_connection import (
     ChatConnection,
     ConnectionEvent,
@@ -33,6 +36,10 @@ TRUNCATED = " [truncated]"
 HEARTBEAT_INTERVAL = 1.0
 STOP_TIMEOUT = 2.0
 SHUTDOWN_TIMEOUT = 3.0
+DELETION_POLL_INTERVAL = 30.0
+DELETION_INITIAL_DELAY = timedelta(seconds=30)
+DELETION_MAX_DELAY = timedelta(hours=1)
+DELETION_ALERT_AFTER = timedelta(days=1)
 
 
 class TurnClosed(Exception):
@@ -136,8 +143,10 @@ class ChatRunner:
         self,
         store: ChatStore,
         connections: dict[ConnectionKind, ChatConnection],
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.store, self.connections = store, connections
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.store.clean_remote = self._clean_remote
         self.pending: dict[TurnRef, None] = {}
         self.running: dict[asyncio.Task, Job] = {}
@@ -145,12 +154,15 @@ class ChatRunner:
         self.idle = asyncio.Event()
         self.idle.set()
         self.monitor: asyncio.Task[None] | None = None
+        self.deletion_monitor: asyncio.Task[None] | None = None
+        self.deletion_lock = asyncio.Lock()
         self.admission = asyncio.Lock()
         self.accepting: set[asyncio.Task[TurnRef]] = set()
 
     async def start(self) -> None:
         await self.store.interrupt_all()
         self.monitor = asyncio.create_task(self._heartbeat(), name="chat-heartbeat")
+        self.deletion_monitor = asyncio.create_task(self._deletion_loop(), name="chat-deletions")
 
     async def send(
         self,
@@ -199,6 +211,9 @@ class ChatRunner:
             async with asyncio.timeout(SHUTDOWN_TIMEOUT):
                 async with self.admission:
                     tasks = [monitor, *self.running]
+                    if self.deletion_monitor is not None:
+                        tasks.append(self.deletion_monitor)
+                        self.deletion_monitor = None
                     for task in tasks:
                         task.cancel()
                     self.pending.clear()
@@ -321,15 +336,59 @@ class ChatRunner:
 
     async def _clean_remote(self, snapshot: RemoteAction) -> None:
         kind, saved = snapshot
+        if isinstance(saved, SavedConversation):
+            try:
+                await self._retry_deletions(self.clock())
+            except Exception:
+                logger.warning("Chat deletion retry failed")
+            return
         connection = self.connections.get(kind)
         if connection is not None:
             try:
-                if isinstance(saved, SavedConversation):
-                    if isinstance(connection, DeletesConversation):
-                        async with asyncio.timeout(connection.delete_timeout):
-                            await connection.delete(saved)
-                else:
-                    async with asyncio.timeout(STOP_TIMEOUT):
-                        await connection.stop(saved)
+                async with asyncio.timeout(STOP_TIMEOUT):
+                    await connection.stop(saved)
             except Exception:
                 logger.warning("Chat connection cleanup failed")
+
+    async def _deletion_loop(self) -> None:
+        while True:
+            try:
+                await self._retry_deletions(self.clock())
+            except Exception:
+                logger.warning("Chat deletion retry failed")
+            await asyncio.sleep(DELETION_POLL_INTERVAL)
+
+    async def _retry_deletions(self, now: datetime) -> None:
+        async with self.deletion_lock:
+            await self._deliver_deletions(now)
+
+    async def _deliver_deletions(self, now: datetime) -> None:
+        while True:
+            async with self.store.sessions.begin() as db:
+                pending = await db.scalar(
+                    select(ChatRemoteDeletion)
+                    .where(ChatRemoteDeletion.next_attempt <= now)
+                    .order_by(ChatRemoteDeletion.next_attempt, ChatRemoteDeletion.id)
+                    .with_for_update(skip_locked=True)
+                    .limit(1)
+                )
+                if pending is None:
+                    return
+                connection = self.connections.get(ConnectionKind.HARBORWALL)
+                try:
+                    if not isinstance(connection, DeletesConversation):
+                        raise ConnectionNotConfigured
+                    saved = SavedConversation(pending.user_id, pending.address, pending.state)
+                    async with asyncio.timeout(connection.delete_timeout):
+                        await connection.delete(saved)
+                except Exception:
+                    pending.attempts += 1
+                    delay = DELETION_INITIAL_DELAY * 2 ** min(pending.attempts - 1, 7)
+                    pending.next_attempt = now + min(delay, DELETION_MAX_DELAY)
+                    if not pending.alerted and now - pending.created_at >= DELETION_ALERT_AFTER:
+                        pending.alerted = True
+                        logger.error("Chat deletion has failed for a day")
+                    else:
+                        logger.warning("Chat deletion failed")
+                else:
+                    await db.delete(pending)
