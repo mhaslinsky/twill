@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -301,9 +301,11 @@ class TripService:
         rows = (await self.db.execute(query.order_by(Trip.start_date, Trip.id).limit(5))).all()
         return [trip for trip, _total in rows], rows[0][1] if rows else 0
 
-    async def delete(self, user: User, trip_id: UUID) -> bool:
+    async def delete(self, user: User, trip_id: UUID, *, commit: bool = True) -> bool:
         """Remove this trip's suggestions and unused outfits in one transaction."""
         deleted_outfits = []
+        deleted_revisions = []
+        self.moved_revisions = []
         try:
             wear = WearService(self.db)
             await wear.begin(user)
@@ -326,15 +328,23 @@ class TripService:
                 for outfit_id in trip_day_ids([day], "outfit_id")
             }
             adopted_ids = {outfit_id for outfit_id, _ in adopted_dates}
-            removed_suggestions = await self.db.scalars(
-                delete(OutfitSuggestion)
-                .where(
-                    OutfitSuggestion.id.in_(suggestion_ids),
-                    OutfitSuggestion.user_id == user_id,
+            removed_suggestions = (
+                await self.db.execute(
+                    delete(OutfitSuggestion)
+                    .where(
+                        OutfitSuggestion.id.in_(suggestion_ids),
+                        OutfitSuggestion.user_id == user_id,
+                    )
+                    .returning(OutfitSuggestion.id, OutfitSuggestion.outfit_id)
                 )
-                .returning(OutfitSuggestion.outfit_id)
+            ).all()
+            self.deleted_suggestions = sorted(
+                (str(suggestion_id), str(outfit_id))
+                for suggestion_id, outfit_id in removed_suggestions
             )
-            outfit_ids = departing_ids.union(removed_suggestions)
+            outfit_ids = departing_ids.union(
+                outfit_id for _suggestion_id, outfit_id in removed_suggestions
+            )
             other_trips = list(
                 await self.db.scalars(
                     select(Trip)
@@ -384,6 +394,18 @@ class TripService:
                         select(OutfitSuggestion).where(OutfitSuggestion.outfit_id == outfit.id)
                     )
                 )
+                revision = await self.db.scalar(
+                    select(literal_column("outfits.xmin::text"))
+                    .select_from(Outfit)
+                    .where(Outfit.id == outfit.id)
+                )
+                members = (
+                    await self.db.execute(
+                        select(OutfitItem.item_id, literal_column("outfit_items.xmin::text"))
+                        .where(OutfitItem.outfit_id == outfit.id)
+                        .order_by(OutfitItem.item_id)
+                    )
+                ).all()
                 if remaining:
                     if (
                         outfit.scheduled_for is None
@@ -402,14 +424,31 @@ class TripService:
                         raise
                     continue
                 deleted_outfits.append(outfit)
+                deleted_revisions.append(
+                    (
+                        str(outfit.id),
+                        revision,
+                        [(str(item_id), version) for item_id, version in members],
+                    )
+                )
             await self.db.delete(trip)
-            await self.db.commit()
+            if commit:
+                await self.db.commit()
+            else:
+                await self.db.flush()
         except Exception:
-            await self.db.rollback()
+            if commit:
+                await self.db.rollback()
             raise
-        for outfit in deleted_outfits:
-            InspirationService(self.db).cleanup_image(outfit)
+        self.deleted_outfits = deleted_outfits
+        self.deleted_revisions = sorted(deleted_revisions)
+        if commit:
+            self.finish_delete()
         return True
+
+    def finish_delete(self):
+        for outfit in self.deleted_outfits:
+            InspirationService(self.db).cleanup_image(outfit)
 
     async def _move_adopted_outfit(
         self,
@@ -470,6 +509,21 @@ class TripService:
         ):
             return False
 
+        revision = await self.db.scalar(
+            select(literal_column("outfits.xmin::text"))
+            .select_from(Outfit)
+            .where(Outfit.id == heir.id)
+        )
+        members = (
+            await self.db.execute(
+                select(OutfitItem.item_id, literal_column("outfit_items.xmin::text"))
+                .where(OutfitItem.outfit_id == heir.id)
+                .order_by(OutfitItem.item_id)
+            )
+        ).all()
+        self.moved_revisions.append(
+            (str(heir.id), revision, [(str(item_id), version) for item_id, version in members])
+        )
         outfit.identity_key = None
         await self.db.flush()
         heir.identity_key = key

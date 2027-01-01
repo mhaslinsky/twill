@@ -1,5 +1,8 @@
 {
   "chat": {
+    "tripDays": "予定日数: {count}日",
+    "tripOutfits": "削除する未使用のコーデ: {count}件",
+    "tripDeleted": "旅行を削除しました。",
     "earlierAnswer": "前の回答: {answer}",
     "inspirationCost": "この写真の分析には料金がかかります。",
     "inspirationMatched": "既存のコーディネートと一致しました。",

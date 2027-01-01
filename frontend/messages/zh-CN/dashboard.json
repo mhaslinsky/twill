@@ -1,5 +1,8 @@
 {
   "chat": {
+    "tripDays": "计划天数：{count} 天",
+    "tripOutfits": "将删除未使用的搭配：{count} 套",
+    "tripDeleted": "旅行已删除。",
     "earlierAnswer": "之前的回答：{answer}",
     "inspirationCost": "分析这张照片会产生费用。",
     "inspirationMatched": "与现有搭配匹配。",

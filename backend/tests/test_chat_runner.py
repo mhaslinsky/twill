@@ -46,6 +46,63 @@ from tests.test_wear_undo_feedback import record, worn
 HANG_TIMEOUT = 20
 
 
+async def test_trip_lookup_includes_past_trips_and_excludes_other_users(
+    db_session, session_maker, test_user
+):
+    other = User(external_id=str(uuid4()), email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    past = get_user_today(test_user) - timedelta(days=30)
+    trips = [
+        Trip(
+            user_id=owner.id,
+            destination=destination,
+            start_date=past,
+            end_date=past,
+            occasions=["casual"],
+            days=[],
+            packing=[],
+        )
+        for owner, destination in ((test_user, "Paris"), (other, "Private"))
+    ]
+    db_session.add_all(trips)
+    await db_session.commit()
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    result = await tools["find_trips"].run({})
+    assert [trip["id"] for trip in result["data"]["trips"]] == [str(trips[0].id)]
+    assert str(trips[1].id) not in str(result)
+
+
+async def test_chat_offers_only_one_trip_deletion(db_session, session_maker, test_user):
+    today = get_user_today(test_user)
+    trips = [
+        Trip(
+            user_id=test_user.id,
+            destination=destination,
+            start_date=today,
+            end_date=today,
+            occasions=["casual"],
+            days=[],
+            packing=[],
+        )
+        for destination in ("Paris", "Rome")
+    ]
+    db_session.add_all(trips)
+    await db_session.commit()
+    cards = []
+
+    async def emit(payload, state):
+        cards.append(payload)
+
+    tools = chat_tools.bind_tools(session_maker, test_user.id, emit)
+    await tools["find_trips"].run({})
+    first = await tools["offer_trip_delete"].run({"trip_id": str(trips[0].id)})
+    second = await tools["offer_trip_delete"].run({"trip_id": str(trips[1].id)})
+    assert first["data"]["shown"]
+    assert second["reason"] == "delete_limit"
+    assert len(cards) == 1
+
+
 async def test_wishlist_lookup_keeps_private_fields_and_other_users_out(
     db_session, session_maker, test_user
 ):
@@ -545,6 +602,7 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_clear_out", "limit", "card_limit"),
         ("offer_inspiration_add", "limit", "card_limit"),
         ("offer_inspiration_delete", "limit", "card_limit"),
+        ("offer_trip_delete", "limit", "card_limit"),
         ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
@@ -605,6 +663,8 @@ async def test_chat_refuses_ineligible_log_offers(
         arguments = {"photo_id": str(uuid4())}
     if tool == "offer_inspiration_delete":
         arguments = {"import_id": str(uuid4())}
+    if tool == "offer_trip_delete":
+        arguments = {"trip_id": str(uuid4())}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -673,7 +733,7 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
             set()
-            if tool in ("offer_inspiration_add", "offer_inspiration_delete")
+            if tool in ("offer_inspiration_add", "offer_inspiration_delete", "offer_trip_delete")
             or tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
             and "_before_" not in case
             and case

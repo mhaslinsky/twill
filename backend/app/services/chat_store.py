@@ -456,6 +456,7 @@ class ChatStore:
                             "inspiration_add",
                             "inspiration_delete",
                             "wishlist_action",
+                            "trip_delete",
                         )
                     ):
                         text = "\nOffered the requested action."

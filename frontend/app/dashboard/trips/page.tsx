@@ -5,8 +5,8 @@ import { useTranslations } from 'next-intl';
 import { PlaceScreen } from '@/components/look/place-screen';
 import { TripForm } from '@/components/look/trips/trip-form';
 import { TripSection } from '@/components/look/trips/trip-section';
-import { ApiError } from '@/lib/api';
-import { useTrips } from '@/lib/hooks/use-trips';
+import { api, ApiError } from '@/lib/api';
+import { isTripDeletePreview, useTrips } from '@/lib/hooks/use-trips';
 
 function errorKey(error: unknown): string {
   if (!(error instanceof ApiError)) return 'failed';
@@ -23,9 +23,12 @@ function errorKey(error: unknown): string {
 
 export default function TripsPage() {
   const t = useTranslations('trips');
+  const chat = useTranslations('dashboard.chat');
+  const detail = useTranslations('wardrobe.itemDetail');
   const { trips, plan, remove } = useTrips();
   const [validationError, setValidationError] = useState(false);
-  const busy = plan.isPending || remove.isPending;
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const busy = plan.isPending || remove.isPending || previewBusy;
   const requestError = plan.error || remove.error;
   const resetErrors = () => {
     plan.reset();
@@ -35,6 +38,24 @@ export default function TripsPage() {
   const error = validationError
     ? 'validation'
     : requestError && (remove.error && !plan.error ? 'deleteFailed' : errorKey(requestError));
+
+  const deleteTrip = async (id: string) => {
+    if (busy) return;
+    resetErrors();
+    setPreviewBusy(true);
+    try {
+      const preview = await api.get<unknown>(`/trips/${id}/delete-preview`);
+      if (!isTripDeletePreview(preview)) throw new Error('Invalid deletion preview');
+      const message = [t('deleteConfirm'), chat('tripDays', { count: preview.planned_days }),
+        chat('tripOutfits', { count: preview.unused_outfits }), chat('deleteFinal')].join('\n');
+      if (confirm(message)) remove.mutate({ id, preview });
+    } catch {
+      const message = [t('deleteConfirm'), detail('actions.deletePreviewError'), chat('deleteFinal')].join('\n');
+      if (confirm(message)) remove.mutate(id);
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
 
   return (
     <PlaceScreen
@@ -59,11 +80,7 @@ export default function TripsPage() {
           key={trip.id}
           trip={trip}
           busy={busy}
-          onDelete={() => {
-            if (busy || !confirm(t('deleteConfirm'))) return;
-            resetErrors();
-            remove.mutate(trip.id);
-          }}
+          onDelete={() => { void deleteTrip(trip.id); }}
         />
       ))}
     </PlaceScreen>

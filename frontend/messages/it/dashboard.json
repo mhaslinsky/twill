@@ -1,5 +1,8 @@
 {
   "chat": {
+    "tripDays": "{count, plural, one {# giorno programmato} other {# giorni programmati}}",
+    "tripOutfits": "{count, plural, one {# outfit inutilizzato sarà eliminato} other {# outfit inutilizzati saranno eliminati}}",
+    "tripDeleted": "Viaggio eliminato.",
     "earlierAnswer": "Risposta precedente: {answer}",
     "inspirationCost": "L'analisi di questa foto è a pagamento.",
     "inspirationMatched": "Corrisponde a un outfit esistente.",
