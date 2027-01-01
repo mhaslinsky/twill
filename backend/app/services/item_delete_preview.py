@@ -57,6 +57,7 @@ async def deletion_snapshot(db, item):
         )
     }
     _, _, matches = await outfits_after_removing(db, item.user_id, item.id, holders)
+    matching_tries = await tries_among(db, matches.values())
     tries = await tries_among(db, [row.id for row in outfits])
     members = (
         await db.execute(
@@ -131,6 +132,7 @@ async def deletion_snapshot(db, item):
         ],
         "tries": sorted(str(outfit_id) for outfit_id in tries),
         "matching_outfits": sorted(str(outfit_id) for outfit_id in matches.values()),
+        "matching_tries": sorted(str(outfit_id) for outfit_id in matching_tries),
         "members": [[str(outfit_id), str(piece_id)] for outfit_id, piece_id in members],
         "images": [str(image.id) for image in images],
         "outfit_photos": [

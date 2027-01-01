@@ -31,6 +31,13 @@ from app.services.chat_clear_out import (
     clear_out_result,
     undo_clear_out_card,
 )
+from app.services.chat_inspiration import (
+    InspirationAddOffer,
+    InspirationDeleteOffer,
+    add_inspiration_card,
+    delete_inspiration_card,
+    inspiration_result,
+)
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
@@ -343,6 +350,8 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result = event.payload.get("result")
     if result and isinstance(offer, ClearOutOffer):
         return await clear_out_result(db, user.id, result)
+    if result and isinstance(offer, InspirationAddOffer):
+        return inspiration_result(result)
     if result and result.get("wear_id"):
         return {**result, "undone": await wear_was_undone(db, UUID(result["wear_id"]))}
     if result and await action_was_undone(db, user.id, result):
@@ -576,6 +585,8 @@ CARD_HANDLERS = {
     "preference_change": (PreferenceOffer, apply_preference_card),
     "piece_action": (PieceActionOffer, apply_piece_card),
     "clear_out": (ClearOutOffer, apply_clear_out_card),
+    "inspiration_add": (InspirationAddOffer, None),
+    "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
 }
 
 
@@ -586,7 +597,9 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):
             return await clear_out_result(db, user.id, result)
-        return result
+        return inspiration_result(result) if isinstance(offer, InspirationAddOffer) else result
+    if isinstance(offer, InspirationAddOffer):
+        return await add_inspiration_card(db, user, event, offer)
     card = event.payload["card"]
     _model, handler = CARD_HANDLERS[card["kind"]]
     result, worn_outfit = await handler(db, user, offer, card)
@@ -597,6 +610,10 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
         from app.api.items import _relearn_after_delete
 
         await _relearn_after_delete(db, *piece_delete)
+    if isinstance(offer, InspirationDeleteOffer):
+        image_path = db.info.pop("chat_inspiration_image", None)
+        if image_path:
+            image_path.unlink(missing_ok=True)
     piece_relearn = db.info.pop("chat_piece_relearn", None)
     if piece_relearn:
         from app.api.items import relearn_after_type_change

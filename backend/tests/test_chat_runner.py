@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections import Counter
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -23,6 +24,7 @@ from app.models.item import ClothingItem, ItemStatus
 from app.models.item_review import ReviewOutcome
 from app.models.item_rule import ItemRule
 from app.models.outfit import Outfit
+from app.models.outfit_record import InspirationImport
 from app.models.preference import UserPreference
 from app.models.trip import Trip
 from app.models.user import User
@@ -42,6 +44,144 @@ from tests.test_trips import capture
 from tests.test_wear_undo_feedback import record, worn
 
 HANG_TIMEOUT = 20
+
+
+async def test_harborwall_can_offer_inspiration_deletion(db_session, session_maker, test_user):
+    look = InspirationImport(user_id=test_user.id, payload={"items": [], "slots": []})
+    db_session.add(look)
+    await db_session.commit()
+    offered = []
+
+    async def emit(event, _):
+        offered.append(event)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL
+    )
+    result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
+    assert result["data"]["shown"] is True
+    assert offered[0]["card"]["import_id"] == str(look.id)
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "timed_out"])
+@pytest.mark.parametrize(
+    "name",
+    ["chat_photos", "inspiration_looks", "offer_inspiration_add", "offer_inspiration_delete"],
+)
+async def test_inspiration_tools_report_database_failure(
+    session_maker, test_user, monkeypatch, name, failure
+):
+    @asynccontextmanager
+    async def unavailable(_self):
+        if failure == "timed_out":
+            raise TimeoutError
+        raise RuntimeError("database failed")
+        yield
+
+    async def emit(_event, _state):
+        pass
+
+    monkeypatch.setattr(chat_tools.Lookups, "read", unavailable)
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY
+    )
+    arguments = (
+        {"photo_id": str(uuid4())}
+        if name == "offer_inspiration_add"
+        else {"import_id": str(uuid4())}
+        if name == "offer_inspiration_delete"
+        else {}
+    )
+    assert await tools[name].run(arguments) == {"error": failure}
+
+
+async def test_inspiration_lookup_pages_large_looks(db_session, session_maker, test_user):
+    slots = [
+        {
+            "type": "shirt",
+            "color": "blue",
+            "fit": "regular",
+            "pattern": "solid",
+            "item_id": None,
+            "match_strength": 0,
+            "no_match": True,
+        }
+        for _ in range(20)
+    ]
+    looks = [
+        InspirationImport(user_id=test_user.id, payload={"items": [], "slots": slots})
+        for _ in range(12)
+    ]
+    oversized = [
+        {**slot, "color": "衣" * 50, "fit": "衣" * 50, "pattern": "衣" * 50} for slot in slots
+    ]
+    looks.append(InspirationImport(user_id=test_user.id, payload={"items": [], "slots": oversized}))
+    db_session.add_all(looks)
+    await db_session.commit()
+    expected = {str(look.id) for look in looks}
+    tools = chat_tools.bind_tools(session_maker, test_user.id)
+    seen = []
+    offset = 0
+    while True:
+        result = await tools["inspiration_looks"].run({"offset": offset})
+        assert chat_tools.encoded_size(result) <= chat_tools.MAX_RESULT_BYTES
+        data = result["data"]
+        seen.extend(data["looks"])
+        if "next_offset" not in data:
+            break
+        assert data["next_offset"] > offset
+        offset = data["next_offset"]
+    assert {look["id"] for look in seen} == expected
+    assert len(seen) == len(expected)
+    assert any(look.get("left_out", 0) > 0 for look in seen)
+
+
+def test_inspiration_running_uses_the_claim_deadline(monkeypatch):
+    from app.services import chat_inspiration
+
+    started = datetime(2027, 1, 1, tzinfo=UTC)
+    deadline = started + timedelta(hours=2)
+    claim = {
+        "status": "running",
+        "started_at": started.isoformat(),
+        "deadline_at": deadline.isoformat(),
+    }
+
+    class Clock(datetime):
+        now_value = started + timedelta(minutes=16)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.now_value
+
+    monkeypatch.setattr(chat_inspiration, "datetime", Clock)
+    assert chat_inspiration.inspiration_result(claim)["status"] == "running"
+    Clock.now_value = deadline + timedelta(seconds=1)
+    assert chat_inspiration.inspiration_result(claim)["status"] == "failed"
+
+
+@pytest.mark.parametrize("other_owner", [False, True])
+async def test_inspiration_card_refuses_photo_from_another_chat(
+    db_session, session_maker, test_user, other_owner
+):
+    store = ChatStore(session_maker)
+    other = await another_user(db_session) if other_owner else test_user
+    source = await store.create(other.id, ConnectionKind.OWN_KEY, "https://example.com")
+    await store.accept(other.id, source, uuid4(), "Photo", (b"photo",))
+    _latest, events = await store.poll(other.id, source)
+    photo_id = events[0].payload["photo_ids"][0]
+    chat = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    offered = []
+
+    async def emit(event, _):
+        offered.append(event)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=chat, connection_kind=ConnectionKind.OWN_KEY
+    )
+    result = await tools["offer_inspiration_add"].run({"photo_id": photo_id})
+    assert result["reason"] == "photo_unavailable"
+    assert offered == []
 
 
 async def test_chat_photos_are_private_deleted_and_not_duplicated(
@@ -331,6 +471,8 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_piece_action", "invalid_piece_type", "invalid_piece_type"),
         ("offer_piece_action", "invalid_rule_type", "invalid_piece_type"),
         ("offer_clear_out", "limit", "card_limit"),
+        ("offer_inspiration_add", "limit", "card_limit"),
+        ("offer_inspiration_delete", "limit", "card_limit"),
         ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
@@ -387,6 +529,10 @@ async def test_chat_refuses_ineligible_log_offers(
             }
     if tool == "offer_clear_out":
         arguments = {"item_id": str(shirt.id), "outcome": "keep"}
+    if tool == "offer_inspiration_add":
+        arguments = {"photo_id": str(uuid4())}
+    if tool == "offer_inspiration_delete":
+        arguments = {"import_id": str(uuid4())}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -455,7 +601,8 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
             set()
-            if tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
+            if tool in ("offer_inspiration_add", "offer_inspiration_delete")
+            or tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
             and "_before_" not in case
             and case
             not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")

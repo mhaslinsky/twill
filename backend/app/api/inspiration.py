@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import literal_column, select
 
 from app.database import DbSession
 from app.models.outfit import Outfit
@@ -14,6 +14,7 @@ from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.image_service import ImageService
 from app.services.inspiration_service import InspirationService
+from app.services.pinned_ai import AddressNotAllowed
 from app.services.suggestion_service import OutfitHasWearsError, SuggestionService
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherServiceError
@@ -22,6 +23,20 @@ from app.utils.rate_limit import rate_limit_by_user
 
 router = APIRouter(prefix="/inspiration", tags=["Inspiration"])
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def inspiration_error(error: Exception) -> HTTPException | None:
+    if isinstance(error, AddressNotAllowed):
+        return HTTPException(503, "Image analysis unavailable")
+    if isinstance(error, AIDisabledError):
+        return HTTPException(503, "Image analysis is disabled")
+    if isinstance(error, (ValidationError, RuntimeError, TimeoutError, WeatherServiceError)):
+        return HTTPException(502, "Image analysis failed")
+    if isinstance(
+        error, (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError)
+    ):
+        return HTTPException(422, "Use a valid image and set your location")
+    return None
 
 
 @router.post("", status_code=201)
@@ -34,12 +49,11 @@ async def create_inspiration(db: DbSession, user: CurrentUser, image: UploadFile
         raise HTTPException(413, "Image exceeds 10 MB")
     try:
         return await InspirationService(db).create(user, image_bytes)
-    except AIDisabledError as error:
-        raise HTTPException(503, "Image analysis is disabled") from error
-    except (ValidationError, RuntimeError, WeatherServiceError) as error:
-        raise HTTPException(502, "Image analysis failed") from error
-    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
-        raise HTTPException(422, "Use a valid image and set your location") from error
+    except Exception as error:
+        mapped = inspiration_error(error)
+        if mapped is None:
+            raise
+        raise mapped from error
 
 
 @router.get("")
@@ -82,9 +96,11 @@ def _forget_inspiration(outfit: Outfit) -> None:
         }
 
 
-@router.delete("/{import_id}", status_code=204)
-async def delete_inspiration(import_id: UUID, db: DbSession, user: CurrentUser):
+async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User, expected=None):
+    from app.services.chat_inspiration import look_hash
+
     await WearService(db).begin(user)
+    await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
     look = await db.scalar(
         select(InspirationImport)
         .where(InspirationImport.id == import_id, InspirationImport.user_id == user.id)
@@ -92,6 +108,18 @@ async def delete_inspiration(import_id: UUID, db: DbSession, user: CurrentUser):
         .execution_options(populate_existing=True)
     )
     if look is not None:
+        if expected is not None:
+            revision = await db.scalar(
+                select(literal_column("xmin::text"))
+                .select_from(InspirationImport)
+                .where(InspirationImport.id == import_id)
+            )
+            if (
+                look_hash(InspirationService(db).response(look)),
+                revision,
+                look.outfit_id is not None,
+            ) != expected:
+                raise HTTPException(409, "This has changed. Ask again.")
         image_path = look.image_path
         await db.delete(look)
         outfit = await db.scalar(
@@ -103,19 +131,33 @@ async def delete_inspiration(import_id: UUID, db: DbSession, user: CurrentUser):
         # A migrated legacy look keeps its payload, which would list it again.
         if outfit is not None:
             _forget_inspiration(outfit)
-        await db.commit()
-        if image_path:
-            ImageService().get_image_path(image_path).unlink(missing_ok=True)
-        return
+        path = ImageService().get_image_path(image_path) if image_path else None
+        return path, look.outfit_id is not None
 
     service = InspirationService(db)
     outfit = await service.find(user.id, import_id, for_update=True)
     if outfit is None:
         raise HTTPException(404, "Look not found")
+    if expected is not None:
+        revision = await db.scalar(
+            select(literal_column("xmin::text")).select_from(Outfit).where(Outfit.id == import_id)
+        )
+        kept = await SuggestionService(db).outfit_has_wears(outfit.id)
+        if (look_hash(service.response(outfit)), revision, kept) != expected:
+            raise HTTPException(409, "This has changed. Ask again.")
     path = service.image_path(outfit.user_id, outfit.id)
+    kept = False
     try:
         await SuggestionService(db).delete_outfit(outfit)
     except OutfitHasWearsError:
         _forget_inspiration(outfit)
+        kept = True
+    return path, kept
+
+
+@router.delete("/{import_id}", status_code=204)
+async def delete_inspiration(import_id: UUID, db: DbSession, user: CurrentUser):
+    path, _kept = await prepare_inspiration_delete(import_id, db, user)
     await db.commit()
-    path.unlink(missing_ok=True)
+    if path:
+        path.unlink(missing_ok=True)
