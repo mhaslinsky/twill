@@ -1,3 +1,4 @@
+from decimal import Decimal
 from io import BytesIO
 from uuid import UUID
 
@@ -84,6 +85,25 @@ class ConsideringService:
             passed_reason=purchase.passed_reason,
             item=ItemResponse.model_validate(item),
         )
+
+    async def edit(self, user_id: UUID, item_id: UUID, fields: dict) -> ItemPurchase:
+        purchase = await self.get(user_id, item_id, lock=True)
+        if purchase.state == "bought":
+            raise HTTPException(409, "Item already bought")
+        item = await self.db.get(ClothingItem, item_id)
+        fields = dict(fields)
+        if "name" in fields:
+            item.name = fields.pop("name") or None
+        if "notes" in fields:
+            item.notes = fields.pop("notes") or None
+        if "planned_size" in fields:
+            fields["planned_size"] = fields["planned_size"] or None
+        if fields.get("price") is not None:
+            fields["price"] = Decimal(str(fields["price"]))
+        for name, value in fields.items():
+            setattr(purchase, name, value)
+        await self.db.flush()
+        return purchase
 
     async def transition(
         self, user_id: UUID, item_id: UUID, state: PurchaseState, reason: str | None = None

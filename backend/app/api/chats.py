@@ -60,6 +60,7 @@ from app.services.chat_tools import (
     action_state_matches,
     action_was_undone,
 )
+from app.services.chat_wishlist import WishlistOffer, apply_wishlist_card
 from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
 from app.services.outfit_rating_service import OutfitRatingService
@@ -584,6 +585,7 @@ CARD_HANDLERS = {
     "outfit_action": (OutfitActionOffer, log_outfit_action),
     "preference_change": (PreferenceOffer, apply_preference_card),
     "piece_action": (PieceActionOffer, apply_piece_card),
+    "wishlist_action": (WishlistOffer, apply_wishlist_card),
     "clear_out": (ClearOutOffer, apply_clear_out_card),
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
@@ -605,6 +607,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result, worn_outfit = await handler(db, user, offer, card)
     event.payload = {**event.payload, "result": result}
     await db.commit()
+    purchase_relearn = db.info.pop("chat_purchase_relearn", None)
+    if purchase_relearn:
+        from app.api.considering import relearn_after_purchase
+
+        await relearn_after_purchase(db, *purchase_relearn)
     piece_delete = db.info.pop("chat_piece_delete", None)
     if piece_delete:
         from app.api.items import _relearn_after_delete
