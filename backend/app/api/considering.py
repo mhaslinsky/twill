@@ -30,7 +30,7 @@ from app.schemas.considering import (
 )
 from app.schemas.fit_evidence import FitEvidence
 from app.services.ai_service import AIDisabledError
-from app.services.buy_check_service import get_buy_check
+from app.services.buy_check_service import get_buy_check, limit_buy_check
 from app.services.considering_preview_service import ConsideringPreviewService
 from app.services.considering_service import ConsideringService, download_image
 from app.services.fit_evidence_service import get_fit_evidence
@@ -59,7 +59,7 @@ def purchase_busy_error():
 
 @router.post("/{item_id}/buy-check", response_model=BuyCheckResponse)
 async def buy_check(item_id: UUID, db: DbSession, current_user: ShelfUser) -> dict[str, Any]:
-    await rate_limit_by_user(str(current_user.id), "buy_check", max_requests=5, window_seconds=60)
+    await limit_buy_check(current_user.id)
     return await get_buy_check(db, current_user.id, item_id)
 
 

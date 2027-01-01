@@ -64,6 +64,8 @@ from app.services.wear_service import WearService
 from app.services.weather_service import WeatherService
 from app.utils.timezone import get_user_today
 from app.workers.worker import expire_old_suggestions
+from tests.test_buy_check import FIXTURE as BUY_CHECK_ANSWER
+from tests.test_buy_check import shelf as shelf
 from tests.test_day_options import TEST_HANG_CEILING_SECONDS, prepare, seed_day_option
 from tests.test_day_options import day_generation as day_generation
 from tests.test_day_options import forecast as forecast
@@ -795,6 +797,149 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+@pytest.mark.parametrize(
+    "scenario", ["two_taps", "restart", "missing_key", "bought", "cancel_save"]
+)
+async def test_buy_check_card_keeps_its_result_private_and_runs_once(
+    api, db_session, session_maker, test_user, shelf, monkeypatch, scenario
+):
+    from app.services import buy_check_service, chat_buy_check
+    from app.services.chat_buy_check import KIND
+    from app.services.chat_paid_card import PaidCardRunner, interrupt_paid_cards
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_enabled", True)
+    monkeypatch.setattr(
+        settings, "wardrowbe_openrouter_api_key", None if scenario == "missing_key" else "stub-only"
+    )
+    shelf.notes += " | Works: collar stays flat"
+    await db_session.commit()
+    runner = PaidCardRunner(session_maker)
+    monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
+    entered, release = asyncio.Event(), asyncio.Event()
+    saving, finish_save = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    if scenario == "cancel_save":
+        end_paid_card = chat_buy_check.end_paid_card
+
+        async def save(db, event_id, result):
+            saving.set()
+            await finish_save.wait()
+            return await end_paid_card(db, event_id, result)
+
+        monkeypatch.setattr(chat_buy_check, "end_paid_card", save)
+
+    async def answer(request):
+        requests.append(str(request.url))
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json=BUY_CHECK_ANSWER)
+
+    monkeypatch.setattr(
+        buy_check_service,
+        "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=httpx.MockTransport(answer), **kwargs),
+    )
+    cards = []
+
+    async def emit(event, _state):
+        cards.append(event["card"])
+
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    inputs = {"item_id": str(shelf.id)}
+    assert (await tools["offer_buy_check"].run(inputs))["data"]["shown"]
+    assert (await tools["offer_buy_check"].run(inputs))["reason"] == "already_answered"
+    (card,) = cards
+    event_id = await log_card(db_session, test_user, KIND, [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": card}
+    await db_session.commit()
+    if scenario == "bought":
+        bought = await api.post(f"/api/v1/considering/{shelf.id}/bought")
+        assert bought.status_code == 200, bought.text
+
+    path = f"/api/v1/chats/cards/{event_id}"
+    paid = scenario in ("two_taps", "restart", "cancel_save")
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        try:
+            start = await api.post(f"{path}/log")
+            assert start.status_code == 200, start.text
+            job = runner.tasks.get(event_id)
+            if paid:
+                await entered.wait()
+                assert (await api.post(f"{path}/log")).json()["status"] == "running"
+                if scenario == "restart":
+                    async with session_maker.begin() as db:
+                        await interrupt_paid_cards(db, KIND)
+                    assert (await api.post(f"{path}/log")).json()["reason"] == "interrupted"
+                release.set()
+            if scenario == "cancel_save":
+                await saving.wait()
+                job.cancel()
+                asyncio.get_running_loop().call_soon(finish_save.set)
+                with pytest.raises(asyncio.CancelledError):
+                    await job
+            elif job is not None:
+                await job
+        finally:
+            finish_save.set()
+            await runner.close()
+    saved = (await api.get(f"{path}/result")).json()
+    assert (await api.post(f"{path}/log")).json() == saved
+    assert len(requests) == int(paid)
+    assert saved["may_have_paid"] is paid
+    if scenario in ("restart", "bought"):
+        assert (
+            saved["reason"] == {"restart": "interrupted", "bought": "piece_unavailable"}[scenario]
+        )
+    elif scenario == "missing_key":
+        assert saved["answer"]["error"] == "missing_key"
+    else:
+        assert saved["answer"]["percentage"] == 98
+        assert "collar stays flat" in str(saved)
+        chat_id = await db_session.scalar(
+            select(ChatTurn.chat_id).join(ChatEvent).where(ChatEvent.id == event_id)
+        )
+        store = ChatStore(session_maker)
+        ref, _created = await store.accept(test_user.id, chat_id, uuid4(), "Continue")
+        _kind, _saved, history = await store.claim(ref, uuid4())
+        assert "98" in str(history) and "style_and_look" in str(history)
+        assert "collar stays flat" not in str(history)
+        assert "regular" not in str(history)
+
+
+def test_buy_check_keeps_citations_in_each_group_when_the_card_fills():
+    from app.services.chat_buy_check import KIND, card_answer
+    from app.services.chat_runner import event_size
+    from app.services.chat_store import MAX_EVENT_BYTES
+
+    card = {"version": 1, "kind": KIND, "item_id": str(uuid4()), "name": "Jacket"}
+    sources = [{"item_id": str(uuid4()), "quote": "試" * 220} for _source in range(100)]
+    result = card_answer(
+        card,
+        {
+            "status": "scored",
+            "percentage": 85,
+            "error": None,
+            "near_duplicate": False,
+            "pluses": [{"kind": "fit_and_cut", "citations": sources}],
+            "minuses": [{"kind": "feel_and_quality", "citations": sources[:1]}],
+            "unknowns": [
+                {"kind": "style_and_look", "citations": sources[1:2]},
+                {"kind": "fit_and_cut", "citations": []},
+            ],
+        },
+        True,
+    )
+    assert event_size({"card": card, "result": result}) <= MAX_EVENT_BYTES
+    answer = result["answer"]
+    assert 1 < len(answer["pluses"][0]["citations"]) < len(sources)
+    assert answer["minuses"][0]["citations"][0]["quote"].endswith("…")
+    assert answer["unknowns"][0]["citations"][0]["quote"].endswith("…")
+    assert answer["unknowns"][1] == {"kind": "fit_and_cut", "citations": []}
 
 
 async def test_chat_photo_keeps_files_when_rollback_fails(monkeypatch):
