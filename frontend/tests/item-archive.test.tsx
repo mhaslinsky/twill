@@ -113,6 +113,9 @@ beforeEach(() => {
   vi.mocked(api.get).mockReset()
   vi.mocked(api.get).mockImplementation(((path: string, options?: { params?: Record<string, string> }) => {
     if (path === '/items') return Promise.resolve(list(options?.params))
+    if (/^\/items\/[^/]+\/delete-preview$/.test(path)) return Promise.resolve({
+      token: 'snapshot', outfits: [], members: [], images: [], washes: [], history: [], wears: [],
+    })
     const found = stored.find((one) => path === `/items/${one.id}`)
     return found ? Promise.resolve(found) : emptyApiGet(path)
   }) as typeof api.get)
@@ -132,6 +135,7 @@ describe('a refused delete in the item dialog', () => {
   async function confirmDelete() {
     fireEvent.click(screen.getByRole('button', { name: 'Delete item' }))
     const confirm = await screen.findByRole('alertdialog')
+    await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled())
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
   }
 
@@ -206,6 +210,7 @@ describe('the wardrobe page', () => {
     fireEvent.click(await screen.findByText('Shirt i1'))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete item' }))
     const confirm = await screen.findByRole('alertdialog')
+    await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled())
     // Only the rollback can bring the item back once the list cannot be loaded again.
     vi.mocked(api.get).mockImplementation((() => new Promise(() => {})) as typeof api.get)
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
@@ -455,6 +460,7 @@ describe('what has left the view', () => {
     fireEvent.click(screen.getByText(name))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete item' }))
     const confirm = await screen.findByRole('alertdialog')
+    await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled())
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
   }
 
@@ -497,6 +503,9 @@ describe('what has left the view', () => {
 
   it('leaves it out of the exceptions when all matching are selected', async () => {
     vi.mocked(api.get).mockImplementation(((path: string, options?: { params?: Record<string, string> }) => {
+      if (/^\/items\/[^/]+\/delete-preview$/.test(path)) return Promise.resolve({
+        token: 'snapshot', outfits: [], members: [], images: [], washes: [], history: [], wears: [],
+      })
       if (path === '/items') {
         const found = list(options?.params)
         return Promise.resolve({ ...found, total: found.total + 27, has_more: true })
@@ -589,6 +598,7 @@ describe('what the archive screens say and offer', () => {
     const refuse = async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Delete item' }))
       const confirm = await screen.findByRole('alertdialog')
+      await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled())
       fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
       return screen.findByRole('button', { name: 'Archive' })
     }

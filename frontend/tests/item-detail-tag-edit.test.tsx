@@ -401,7 +401,9 @@ describe('a type change that regroups outfits', () => {
 describe('deleting an item while outfits are being written', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(api.get).mockImplementation(emptyApiGet)
+    vi.mocked(api.get).mockImplementation((path) => path.endsWith('/delete-preview')
+      ? Promise.resolve({ token: 'snapshot', outfits: [], members: [], images: [], washes: [], history: [], wears: [] })
+      : emptyApiGet(path))
   })
 
   it('says it was busy', async () => {
@@ -410,6 +412,7 @@ describe('deleting an item while outfits are being written', () => {
     )
     renderDialog()
     fireEvent.click(screen.getByRole('button', { name: labels.actions.deleteItem }))
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' })).toBeEnabled())
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Busy. Try again.'))
