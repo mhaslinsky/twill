@@ -702,6 +702,12 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_day_suggestions", "no_location", "no_location"),
         ("offer_day_suggestions", "ai_off", "ai_off"),
         ("offer_trip_delete", "limit", "card_limit"),
+        ("offer_trip_plan", "limit", "card_limit"),
+        ("offer_trip_plan", "ai_off", "ai_off"),
+        ("offer_trip_plan", "past", "day_out_of_range"),
+        ("offer_trip_plan", "too_long", "invalid_trip"),
+        ("offer_trip_plan", "unknown_occasion", "invalid_trip"),
+        ("offer_trip_plan", "overlap", "trip_overlap"),
         ("offer_clear_out", "mixed_limit", "card_limit"),
         ("offer_clear_out", "manual_archived", "piece_unavailable"),
         ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
@@ -769,6 +775,31 @@ async def test_chat_refuses_ineligible_log_offers(
             arguments = {"outfit_id": str(uuid4())}
     if tool == "offer_trip_delete":
         arguments = {"trip_id": str(uuid4())}
+    if tool == "offer_trip_plan":
+        day = get_user_today(test_user)
+        start = day - timedelta(days=1) if case == "past" else day
+        end = start + timedelta(days=14) if case == "too_long" else start
+        arguments = {
+            "destination": "Lisbon",
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "occasions": ["volcano" if case == "unknown_occasion" else "dinner"],
+        }
+        if case == "ai_off":
+            monkeypatch.setattr(get_settings(), "ai_text_enabled", False)
+        if case == "overlap":
+            db_session.add(
+                Trip(
+                    user_id=test_user.id,
+                    destination="Porto",
+                    start_date=day,
+                    end_date=day,
+                    occasions=["casual"],
+                    days=[],
+                    packing=[],
+                )
+            )
+            await db_session.commit()
     if tool == "offer_day_suggestions":
         arguments = {"day": get_user_today(test_user).isoformat(), "mode": "new"}
         if case == "ai_off":
@@ -851,7 +882,7 @@ async def test_chat_refuses_ineligible_log_offers(
             not in ("archive_archived", "restore_active", "invalid_piece_type", "invalid_rule_type")
             or (tool == "offer_clear_out" and case in ("limit", "mixed_limit"))
             or (tool == "offer_picture" and case in ("limit", "unseen_outfit"))
-            or tool == "offer_day_suggestions"
+            or tool in ("offer_day_suggestions", "offer_trip_plan")
             else set(piece_ids)
         )
 

@@ -35,7 +35,9 @@ from app.services.chat_connection import (
 from app.services.chat_day_suggestions import day_suggestions_result
 from app.services.chat_inspiration import inspiration_result
 from app.services.chat_photos import MAX_PHOTOS
-from app.services.chat_tools import OutfitOffer, action_was_undone
+from app.services.chat_tools import OutfitOffer, action_was_undone, untrusted
+from app.services.chat_trip_plan import trip_plan_result
+from app.services.trip_service import TripRequest
 from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
@@ -464,11 +466,22 @@ class ChatStore:
                         else:
                             history.append(("assistant", text))
                         continue
-                    if isinstance(card, dict) and card.get("kind") == "day_suggestions":
-                        result = day_suggestions_result(payload.get("result"))
-                        visible = {key: card[key] for key in ("mode", "day") if key in card}
+                    if isinstance(card, dict) and card.get("kind") in (
+                        "day_suggestions",
+                        "trip_plan",
+                    ):
+                        if card["kind"] == "trip_plan":
+                            trip = TripRequest.model_validate(card)
+                            result = trip_plan_result(trip, payload.get("result"))
+                            visible = trip.model_dump(mode="json", exclude={"destination"})
+                            visible["untrusted_text"] = {"destination": untrusted(trip.destination)}
+                            label = "Trip planning card"
+                        else:
+                            result = day_suggestions_result(payload.get("result"))
+                            visible = {key: card[key] for key in ("mode", "day") if key in card}
+                            label = "Day suggestions card"
                         visible["outcome"] = result.get("reason", result.get("status", "offered"))
-                        text = "\nDay suggestions card: " + str(visible) + "\n"
+                        text = f"\n{label}: {visible}\n"
                         if history and history[-1][0] == "assistant":
                             history[-1] = ("assistant", history[-1][1] + text)
                         else:

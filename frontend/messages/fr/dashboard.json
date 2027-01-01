@@ -27,6 +27,14 @@
       "maybePaid": "Des frais ont pu être facturés.",
       "free": "Aucuns frais n’ont été facturés."
     },
+    "tripPlan": {
+      "cost": "{count, plural, one {Planifier # jour.} other {Planifier # jours.}} Chaque jour est payant.",
+      "past": "Le départ doit être aujourd’hui ou plus tard.",
+      "destination": "Destination introuvable.",
+      "wardrobe": "Pas assez de vêtements pour tout le séjour.",
+      "interrupted": "La planification a été interrompue.",
+      "viewOutfit": "Voir la tenue"
+    },
     "daySuggestions": {
       "more": "Plus de suggestions",
       "cost": "Les nouvelles suggestions sont payantes.",

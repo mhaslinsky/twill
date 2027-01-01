@@ -54,6 +54,7 @@ from app.services.day_options import (
     DayGeneration,
     DayLocationError,
     DayTopUp,
+    GenerationAttempt,
     has_location,
     in_suggestion_range,
     options_revision,
@@ -648,7 +649,7 @@ class RecommendationService:
         weather_override: WeatherData | None = None,
         *,
         mood: str | None = None,
-        generation: DayGeneration | None = None,
+        generation: GenerationAttempt | None = None,
     ) -> DayTopUp:
         """Fill the day or replace the options on a confirmed card. The caller commits."""
         user_id = user.id
@@ -2415,8 +2416,15 @@ class RecommendationService:
             if generation is None:
                 self._ai_sent = True
                 result = await ai_service.generate_text(prompt, return_metadata=True)
-            else:
+            elif isinstance(generation, DayGeneration):
                 result = await ai_service.generate_text_once(prompt, generation.note_attempt)
+            else:
+                result = await ai_service.generate_text(
+                    prompt,
+                    return_metadata=True,
+                    before_request=generation.before_request,
+                    on_attempt=generation.note_attempt,
+                )
             call_id = str(call_context.last_call_id) if call_context.last_call_id else None
             logger.info(
                 f"AI recommendation generated (model: {result.model}, endpoint: {result.endpoint})"
