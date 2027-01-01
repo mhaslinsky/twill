@@ -565,6 +565,7 @@ class HarborwallConnection:
                 "offer_outfit_action",
                 "offer_preference_change",
                 "offer_piece_action",
+                "offer_clear_out",
             }
             and result["error"] == "outfit_refused"
         ):

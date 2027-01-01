@@ -25,6 +25,12 @@ from app.models.item import ClothingItem
 from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
+from app.services.chat_clear_out import (
+    ClearOutOffer,
+    apply_clear_out_card,
+    clear_out_result,
+    undo_clear_out_card,
+)
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
@@ -335,6 +341,8 @@ async def log_card_event(db: DbSession, user_id: UUID, event_id: int, *, lock: b
 async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id)
     result = event.payload.get("result")
+    if result and isinstance(offer, ClearOutOffer):
+        return await clear_out_result(db, user.id, result)
     if result and result.get("wear_id"):
         return {**result, "undone": await wear_was_undone(db, UUID(result["wear_id"]))}
     if result and await action_was_undone(db, user.id, result):
@@ -567,6 +575,7 @@ CARD_HANDLERS = {
     "outfit_action": (OutfitActionOffer, log_outfit_action),
     "preference_change": (PreferenceOffer, apply_preference_card),
     "piece_action": (PieceActionOffer, apply_piece_card),
+    "clear_out": (ClearOutOffer, apply_clear_out_card),
 }
 
 
@@ -575,6 +584,8 @@ CARD_HANDLERS = {
 async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id, lock=True)
     if result := event.payload.get("result"):
+        if isinstance(offer, ClearOutOffer):
+            return await clear_out_result(db, user.id, result)
         return result
     card = event.payload["card"]
     _model, handler = CARD_HANDLERS[card["kind"]]
@@ -604,6 +615,13 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
 async def undo_card_action(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id, lock=True)
     result = event.payload.get("result")
+    if isinstance(offer, ClearOutOffer) and result:
+        if result.get("undone"):
+            return result
+        result = await undo_clear_out_card(db, user, offer, result)
+        event.payload = {**event.payload, "result": result}
+        await db.commit()
+        return result
     if (
         not isinstance(offer, OutfitActionOffer)
         or not isinstance(offer.action, NotTodayAction)

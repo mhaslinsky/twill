@@ -659,6 +659,8 @@ Ask chat to edit a piece, change its favorite or laundry status, archive or rest
 
 Include a unit when changing a measurement or temperature threshold. A location card shows the place found and keeps the current time zone. Change the time zone under **Settings > Account** if needed. To change a washing interval for a type set to **I'll mark it**, first change its laundry mode to **Count wears**.
 
+Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.
+
 If a card says the outfit or plan has changed, ask chat again for a new card.
 
 Outfit ideas appear as cards with their pieces. Select **Plan for Friday**, or the day shown on the card, to plan one. Planning replaces the day's current plan. A planned card links to the day. Past cards cannot be planned. If a piece has gone into the wash or the day is already logged, the card shows why it could not be planned.

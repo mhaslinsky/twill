@@ -23,6 +23,7 @@ from app.models.outfit_record import OutfitSuggestion, OutfitWear
 from app.models.user import User
 from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
+from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
 from app.services.chat_piece_actions import (
     PieceActionOffer,
@@ -42,6 +43,7 @@ from app.services.chat_preferences import (
     normalized_value,
     preference_update,
 )
+from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
 from app.services.item_rule_service import ItemRuleService, first_clash, rules_in_force
 from app.services.item_service import (
@@ -373,6 +375,16 @@ class PieceRulesResult(TrimmedResult):
     rules: list[ListedPieceRule]
 
 
+class ClearOutPiece(BaseModel):
+    piece: Piece
+    no_wear_since: date
+
+
+class ClearOutResult(PagedResult):
+    rows_field = "pieces"
+    pieces: list[ClearOutPiece]
+
+
 class WeatherDay(BaseModel):
     date: date
     low_c: float
@@ -653,6 +665,28 @@ class Lookups:
         if user is None:
             raise NotFound
         return user
+
+    async def clear_out(self, args: OffsetQuery) -> ClearOutResult:
+        async with self.read() as db:
+            deck = await ClearOutService(db).deck(
+                await self.user(db), offset=args.offset, limit=PAGE_LIMIT
+            )
+            return ClearOutResult(
+                pieces=[
+                    ClearOutPiece(
+                        piece=Piece(
+                            id=row.item.id,
+                            type=row.item.type,
+                            color=row.item.primary_color or next(iter(row.item.colors or []), None),
+                            untrusted_text=PieceText(name=untrusted(row.item.name)),
+                        ),
+                        no_wear_since=max(row.added_on, deck.log_since or row.added_on),
+                    )
+                    for row in deck.pieces
+                ],
+                offset=args.offset,
+                total=deck.total,
+            )
 
     async def saved_outfits(self, args: OutfitSearch) -> SavedOutfitsResult:
         async with self.read() as db:
@@ -1317,6 +1351,12 @@ class Tool(Generic[Args]):
 
 REGISTRY = (
     Tool(
+        "clear_out",
+        "Find pieces the clear-out screen asks about. Pass next_offset to see more.",
+        OffsetQuery,
+        Lookups.clear_out,
+    ),
+    Tool(
         "saved_outfits",
         "Find saved outfits by name. Pass next_offset as offset to see more.",
         OutfitSearch,
@@ -1404,6 +1444,7 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     tools["piece_rules"] = BoundTool(
         original_rules.description, original_rules.arguments, remember_rules
     )
+    offered_clear_out: set[UUID] = set()
 
     for name in ("recent_wears", "suggestions_for_day", "saved_outfits"):
         original = tools[name]
@@ -1901,4 +1942,52 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     tools["offer_piece_action"] = BoundTool(
         "Offer a requested piece action for confirmation.", PieceActionOffer, offer_piece
     )
+
+    async def offer_clear_out(arguments: dict) -> dict:
+        nonlocal offered
+        if offered >= MAX_CARDS_PER_TURN:
+            return offer_refusal(OfferRefused("card_limit", []))
+        try:
+            args = ClearOutOffer.model_validate(arguments)
+        except ValidationError:
+            return failure("invalid_arguments")
+        if args.item_id in offered_clear_out:
+            return offer_refusal(OfferRefused("already_answered", [args.item_id]))
+        if emit is None:
+            return failure("unavailable")
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
+                found, old_answer = await offer_snapshot(db, user_id, args.item_id)
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat clear-out offer validation failed")
+            return failure("unavailable")
+        if not found:
+            return offer_refusal(OfferRefused("piece_unavailable", [args.item_id]))
+        await emit(
+            {
+                "kind": EventKind.CARD,
+                "card": {
+                    "version": 1,
+                    "kind": "clear_out",
+                    **args.model_dump(mode="json"),
+                    "old_answer": old_answer,
+                },
+            },
+            None,
+        )
+        offered += 1
+        offered_clear_out.add(args.item_id)
+        return {
+            "data": {
+                "shown": True,
+                "instruction": "The answer is saved only when the person taps the card.",
+            }
+        }
+
+    tools["offer_clear_out"] = BoundTool(
+        "Offer the requested clear-out answer for confirmation.", ClearOutOffer, offer_clear_out
+    )
+
     return tools

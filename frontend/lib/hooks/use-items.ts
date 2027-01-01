@@ -462,7 +462,10 @@ export function useRestoreItem() {
       applySessionToken(session);
       return api.post<Item>(`/items/${id}/restore`);
     },
-    onSuccess: (_, id) => invalidateArchiveViews(queryClient, [id]),
+    onSuccess: (_, id) => {
+      invalidateArchiveViews(queryClient, [id]);
+      queryClient.invalidateQueries({ queryKey: queryKeys.chatCardResult.all });
+    },
   });
 }
 

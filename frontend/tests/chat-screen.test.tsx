@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatScreen } from '@/components/chat-screen';
 import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
+import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -143,6 +144,22 @@ it.each([
   renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
   expect(screen.getByText(before as string)).toBeInTheDocument();
   expect(screen.getByText(after as string)).toBeInTheDocument();
+});
+
+it('opens outfit suggestions for a piece marked to wear more', async () => {
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/chats/cards/7/result') return { kind: 'clear_out' } as never;
+    if (path === '/items/piece-1') return { id: 'piece-1', type: 'shirt', image_path: '' } as never;
+    throw new Error(`Unexpected path ${path}`);
+  });
+  const close = vi.fn();
+  render(<ChatClearOutCard id={7} card={{ version: 1, kind: 'clear_out', item_id: 'piece-1', outcome: 'wear_more', reason: null, old_answer: null }} onClose={close} />);
+  await screen.findByRole('button', { name: 'undo' });
+  const link = screen.getByRole('link', { name: 'titles.suggestOutfit' });
+  expect(link).toHaveAttribute('href', '/dashboard/suggest?item=piece-1');
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it('joins paged answer pieces once and restores them when reopening the chat', async () => {

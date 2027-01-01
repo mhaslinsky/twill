@@ -24,6 +24,7 @@ from app.models.chat import (
     TurnStatus,
 )
 from app.models.chat_connection import ChatConnection
+from app.services.chat_clear_out import clear_out_result
 from app.services.chat_connection import (
     ErrorCode,
     History,
@@ -445,6 +446,26 @@ class ChatStore:
             for event_id, turn_id, kind, payload in rows:
                 if kind == EventKind.CARD:
                     card = payload.get("card")
+                    if (
+                        isinstance(card, dict)
+                        and card.get("version") == 1
+                        and card.get("kind") == "clear_out"
+                    ):
+                        text = "\nOffered the requested action."
+                        result = payload.get("result")
+                        if result:
+                            result = await clear_out_result(db, chat.user_id, result)
+                            if result.get("undone"):
+                                text += " The person undid it."
+                            elif result.get("changed"):
+                                text += " The answer changed."
+                            else:
+                                text += " The person confirmed it."
+                        if history and history[-1][0] == "assistant":
+                            history[-1] = ("assistant", history[-1][1] + text)
+                        else:
+                            history.append(("assistant", text))
+                        continue
                     if (
                         isinstance(card, dict)
                         and card.get("version") == 1
