@@ -190,7 +190,7 @@ def _response_rejects_reasoning_effort(response: httpx.Response) -> bool:
 
 def _identifies_reasoning_effort(message: str) -> bool:
     text = message.lower()
-    return "reasoning" in text or "think value" in text
+    return "reasoning_effort" in text or "think value" in text
 
 
 _CONFIDENCE_FIELDS = {"type", "primary_color", "pattern", "material", "formality"}

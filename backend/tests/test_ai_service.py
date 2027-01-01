@@ -616,11 +616,13 @@ class TestReasoningEffort:
         ("case", "expected_calls", "succeeds"),
         [
             ("http_rejection", 2, True),
+            ("ollama_rejection", 2, True),
             ("envelope_rejection", 2, True),
             ("empty_choices_rejection", 2, True),
             ("null_choices_rejection", 2, True),
             ("unrelated_rejection", 1, False),
             ("other_parameter", 1, False),
+            ("other_parameter_reasoning", 1, False),
             ("other_parameter_envelope", 1, False),
             ("server_error", 1, False),
             ("timeout", 1, False),
@@ -681,7 +683,11 @@ class TestReasoningEffort:
                 else 400
             )
             message = (
-                "Unsupported parameter: max_tokens"
+                "Unsupported parameter: max_tokens for reasoning model"
+                if case == "other_parameter_reasoning"
+                else "invalid think value: none"
+                if case == "ollama_rejection"
+                else "Unsupported parameter: max_tokens"
                 if case.startswith("other_parameter")
                 else (
                     "invalid model"
