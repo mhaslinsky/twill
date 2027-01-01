@@ -482,6 +482,7 @@ class DrawPlan:
     outfit_id: UUID
     user_id: UUID
     claim_id: str
+    piece_ids: frozenset[UUID]
     regenerate: bool
     note: str | None
     comparison_call_id: UUID | None
@@ -517,15 +518,22 @@ _Result = TypeVar("_Result")
 
 async def finish_before_cancel(operation: Coroutine[Any, Any, _Result]) -> _Result:
     task = asyncio.create_task(operation)
-    cancelled = False
+    cancelled = None
     while not task.done():
         try:
             await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-    result = task.result()
-    if cancelled:
-        raise asyncio.CancelledError
+        except asyncio.CancelledError as error:
+            cancelled = error
+        except Exception:
+            break
+    try:
+        result = task.result()
+    except Exception as error:
+        if cancelled is not None:
+            raise cancelled from error
+        raise
+    if cancelled is not None:
+        raise cancelled
     return result
 
 
@@ -836,9 +844,10 @@ class PreviewService:
         comparison_call_id=None,
         item_ids=None,
         pose=None,
+        *,
+        sent_at: float | None = None,
     ) -> DrawPlan | dict:
         note = note.strip() if note else None
-        sent_at = time.time()
         acquired = await self.db.scalar(
             text("SELECT pg_try_advisory_xact_lock(:key)"),
             {"key": int.from_bytes(hashlib.sha256(outfit_id.bytes).digest()[:8], signed=True)},
@@ -945,10 +954,11 @@ class PreviewService:
             outfit_id=outfit_id,
             user_id=user_id,
             claim_id=claim_id,
+            piece_ids=frozenset(link.item_id for link in outfit.items),
             regenerate=regenerate,
             note=note,
             comparison_call_id=comparison_call_id,
-            sent_at=sent_at,
+            sent_at=sent_at if sent_at is not None else time.time(),
             key=key,
             clothes_key=clothes_key,
             person_key=person_key,
@@ -971,17 +981,21 @@ class PreviewService:
 
     async def check_claim(self, plan: DrawPlan) -> None:
         async with self.db.begin():
-            outfit = await self.outfit(plan.outfit_id, plan.user_id)
-            if (await self.snapshot(outfit, plan.user_id))[0] != plan.clothes_key:
-                raise HTTPException(409, "PREVIEW_PIECES_CHANGED")
-            claim = await self.db.scalar(
-                select(OutfitPreview.claim_id).where(
+            pieces = await self.db.scalars(
+                select(OutfitItem.item_id)
+                .select_from(OutfitPreview)
+                .outerjoin(OutfitItem, OutfitItem.outfit_id == OutfitPreview.outfit_id)
+                .where(
                     OutfitPreview.user_id == plan.user_id,
                     OutfitPreview.outfit_id == plan.outfit_id,
+                    OutfitPreview.claim_id == plan.claim_id,
                 )
             )
-            if claim != plan.claim_id:
+            live = set(pieces)
+            if not live:
                 raise HTTPException(409, "Preview changed")
+            if live - {None} != plan.piece_ids:
+                raise HTTPException(409, "PREVIEW_PIECES_CHANGED")
 
     async def run(self, plan: DrawPlan, *, one_off: bool = False) -> DrawOutput:
         outfit_id, user_id = plan.outfit_id, plan.user_id
@@ -1248,6 +1262,8 @@ class PreviewService:
                 .where(OutfitPreview.user_id == user_id, OutfitPreview.claim_id == claim_id)
                 .values(claim_id=None, started_at=None)
             )
+            # Outfit edits can hold the request while waiting for this preview row.
+            await self.db.commit()
         outcome = (
             "duplicate"
             if isinstance(error, HTTPException) and error.detail == "PREVIEW_IN_PROGRESS"
@@ -1271,13 +1287,21 @@ class PreviewService:
         pose=None,
         request_id=None,
     ):
+        sent_at = time.time()
         claim_id = None
         try:
             await self.outfit(outfit_id, user_id)
             if photo_redraw_enabled():
                 await self.warm_face(user_id)
             prepared = await self.start(
-                outfit_id, user_id, regenerate, note, comparison_call_id, item_ids, pose
+                outfit_id,
+                user_id,
+                regenerate,
+                note,
+                comparison_call_id,
+                item_ids,
+                pose,
+                sent_at=sent_at,
             )
             if isinstance(prepared, dict):
                 await self.finish_request(request_id, user_id, "ready")
