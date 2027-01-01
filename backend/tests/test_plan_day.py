@@ -342,14 +342,16 @@ async def test_clear_out_card_preserves_a_newer_screen_answer(
     assert (await db_session.get(ItemReview, item_id)).outcome == "sell"
 
 
+@pytest.mark.parametrize("earlier_outcome", ["keep", "sell"])
 async def test_clear_out_offer_shows_previous_answer_privately(
-    api, db_session, session_maker, test_user, closet, monkeypatch
+    api, db_session, session_maker, test_user, closet, monkeypatch, earlier_outcome
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     item_id = closet["shirt"].id
     assert (
         await api.put(
-            f"/api/v1/clear-out/{item_id}", json={"outcome": "keep", "reason": "doesnt_fit"}
+            f"/api/v1/clear-out/{item_id}",
+            json={"outcome": earlier_outcome, "reason": "doesnt_fit"},
         )
     ).status_code == 200
     events = []
@@ -361,7 +363,7 @@ async def test_clear_out_offer_shows_previous_answer_privately(
     offered = await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": "wear_more"})
     assert offered["data"]["shown"]
     assert "doesnt_fit" not in json.dumps(offered)
-    assert events[0]["card"]["old_answer"] == {"outcome": "keep", "reason": "doesnt_fit"}
+    assert events[0]["card"]["old_answer"] == {"outcome": earlier_outcome, "reason": "doesnt_fit"}
     reply = await HarborwallConnection._lookup(
         None,
         SimpleNamespace(emit=emit, stop=asyncio.Event()),
@@ -378,6 +380,7 @@ async def test_clear_out_offer_shows_previous_answer_privately(
     assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 200
     db_session.expire_all()
     assert (await db_session.get(ItemReview, item_id)).outcome == "wear_more"
+    assert not (await db_session.get(ClothingItem, item_id)).is_archived
 
 
 @pytest.mark.parametrize("action", ["save", "rename", "change_pieces", "delete"])

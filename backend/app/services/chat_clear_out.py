@@ -9,7 +9,7 @@ from app.models.item import ClothingItem
 from app.models.item_review import ItemReview
 from app.models.user import User
 from app.schemas.clear_out import ClearOutAnswer
-from app.services.clear_out_service import ClearOutService
+from app.services.clear_out_service import ClearOutService, answerable
 from app.services.wear_service import WearService
 
 
@@ -26,13 +26,16 @@ def answer_snapshot(review):
 
 async def offer_snapshot(db, user_id, item_id):
     item = await db.scalar(
-        select(ClothingItem.id).where(
+        select(ClothingItem).where(
             ClothingItem.id == item_id, ClothingItem.user_id == user_id, owned_item()
         )
     )
     if item is None:
         return False, None
-    return True, answer_snapshot(await db.get(ItemReview, item_id))
+    review = await db.get(ItemReview, item_id)
+    if not answerable(item, review.answered_at if review else None):
+        return False, None
+    return True, answer_snapshot(review)
 
 
 async def lock_answer(db, user, item_id):

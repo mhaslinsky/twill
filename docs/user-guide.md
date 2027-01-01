@@ -655,9 +655,9 @@ You can also ask chat to rate an outfit, save a note, set a suggestion aside, ma
 Ask chat to save, rename, change pieces in, or delete an outfit, then check the card and select **Confirm**. A change card can include a new name and shows the current and new pieces. If the pieces match an existing outfit, the card shows its name and links to it. That name stays. If the change is saved as a new outfit, the card links to it. A delete card shows how many wears will be undone. The deletion cannot be undone. If the outfit or its wears have changed, ask for a new card.
 Ask chat to change a preference, such as a washing interval or a color to avoid. Check the before and after values on the card, then select **Confirm** to save. If the value has changed since the card appeared, ask chat for a new card. Change account access, chat connections, notifications and outfit counting in Settings.
 
-  Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.
-
 Include a unit when changing a measurement or temperature threshold. A location card shows the place found and keeps the current time zone. Change the time zone under **Settings > Account** if needed. To change a washing interval for a type set to **I'll mark it**, first change its laundry mode to **Count wears**.
+
+Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.
 
 If a card says the outfit or plan has changed, ask chat again for a new card.
 

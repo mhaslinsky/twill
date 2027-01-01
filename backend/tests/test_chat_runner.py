@@ -20,6 +20,7 @@ from app.models.chat import ChatEvent, ChatPhoto, ChatTurn, ConnectionKind, Even
 from app.models.chat_connection import ChatConnection as SavedConnection
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemStatus
+from app.models.item_review import ReviewOutcome
 from app.models.item_rule import ItemRule
 from app.models.outfit import Outfit
 from app.models.preference import UserPreference
@@ -29,6 +30,8 @@ from app.services import chat_connection, chat_runner, chat_store, chat_tools
 from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
+from app.services.clear_out_service import ClearOutService
+from app.services.item_service import ItemService
 from app.services.own_key_connection import HISTORY_BYTES, history_messages, wire
 from app.services.weather_service import WeatherService
 from app.utils.piece_rules import leg_length
@@ -314,6 +317,9 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
         ("offer_clear_out", "limit", "card_limit"),
+        ("offer_clear_out", "manual_archived", "piece_unavailable"),
+        ("offer_clear_out", "manual_archived_answered", "piece_unavailable"),
+        ("offer_clear_out", "answer_archived", None),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -325,6 +331,11 @@ async def test_chat_refuses_ineligible_log_offers(
         shirt = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
     if case == "archived":
         shirt.is_archived = True
+    if case in ("manual_archived_answered", "answer_archived"):
+        outcome = ReviewOutcome.keep if case == "manual_archived_answered" else ReviewOutcome.sell
+        await ClearOutService(db_session).answer(test_user, shirt.id, outcome, None)
+    if case in ("manual_archived", "manual_archived_answered"):
+        await ItemService(db_session).archive(shirt, "sell")
     if case in ("dirty", "limit"):
         shirt.needs_wash = True
     await db_session.commit()
@@ -365,7 +376,8 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
             set()
-            if tool in ("offer_outfit_action", "offer_preference_change", "offer_clear_out")
+            if tool in ("offer_outfit_action", "offer_preference_change")
+            or (tool == "offer_clear_out" and case == "limit")
             else set(piece_ids)
         )
 
