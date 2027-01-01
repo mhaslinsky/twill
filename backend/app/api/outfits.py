@@ -2187,7 +2187,7 @@ async def create_outfit_preview(
     regenerate: bool = False,
     body: PreviewDrawRequest | None = None,
 ):
-    from app.services.preview_service import PreviewService
+    from app.services.preview_service import PreviewService, finish_before_cancel
 
     service = PreviewService(db)
     user_id = current_user.id
@@ -2218,53 +2218,21 @@ async def create_outfit_preview(
         )
         if not inserted:
             raise HTTPException(409, "PREVIEW_REQUEST_EXISTS")
-        await db.commit()
-    try:
-        result = await service.generate(
-            outfit_id,
-            user_id,
-            regenerate,
-            body.note if body else None,
-            body.comparison_call_id if body else None,
-            body.item_ids if body else None,
-            body.pose if body else None,
-            request_id,
-        )
-    except Exception as error:
-        if request_id:
-            await db.rollback()
-            outcome = (
-                "refused"
-                if isinstance(error, HTTPException) and error.detail == "PREVIEW_REFUSED"
-                else "failed"
-            )
-            condition = (
-                PreviewRequest.id == request_id,
-                PreviewRequest.user_id == user_id,
-                PreviewRequest.status == "running",
-            )
-            if isinstance(error, HTTPException) and error.detail == "PREVIEW_IN_PROGRESS":
-                await db.execute(delete(PreviewRequest).where(*condition))
-            else:
-                await db.execute(
-                    update(PreviewRequest)
-                    .where(*condition)
-                    .values(status=outcome, finished_at=datetime.now(UTC))
-                )
-            await db.commit()
-        raise
-    if request_id:
-        await db.execute(
-            update(PreviewRequest)
-            .where(
-                PreviewRequest.id == request_id,
-                PreviewRequest.user_id == user_id,
-                PreviewRequest.status == "running",
-            )
-            .values(status="ready", finished_at=datetime.now(UTC))
-        )
-        await db.commit()
-    return result
+        try:
+            await finish_before_cancel(db.commit())
+        except BaseException as error:
+            await finish_before_cancel(service.fail(user_id, request_id, None, error))
+            raise
+    return await service.generate(
+        outfit_id,
+        user_id,
+        regenerate,
+        body.note if body else None,
+        body.comparison_call_id if body else None,
+        body.item_ids if body else None,
+        body.pose if body else None,
+        request_id,
+    )
 
 
 @router.get("/{outfit_id}/preview/requests/{request_id}")

@@ -2,12 +2,14 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from asyncpg.exceptions import UndefinedTableError
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from sqlalchemy.exc import ProgrammingError
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,6 +28,7 @@ from app.services.chat_secrets import chat_cipher
 from app.services.chat_store import ChatStore
 from app.services.harborwall_connection import HarborwallConnection
 from app.services.own_key_connection import OwnKeyConnection
+from app.services.preview_service import interrupt_previews
 from app.utils.public_origin import PublicHostMiddleware
 
 settings = get_settings()
@@ -47,6 +50,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         missing = "CHAT_HARBORWALL_ACCESS_ID" if not access_id else "CHAT_HARBORWALL_ACCESS_SECRET"
         logger.error("%s is missing", missing)
     logger.info("Auth mode: %s", settings.get_auth_mode())
+    try:
+        await interrupt_previews(database.async_session_maker)
+    except ProgrammingError as error:
+        if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:
+            raise
+        logger.warning("Preview recovery skipped before database migrations")
     runner = None
     if settings.chat_enabled:
         connections: dict[ConnectionKind, ChatConnection] = {
