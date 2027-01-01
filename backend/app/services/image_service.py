@@ -74,7 +74,7 @@ def _flatten_to_rgb(image: Image.Image) -> Image.Image:
         background = Image.new("RGB", image.size, (255, 255, 255))
         if image.mode == "P":
             image = image.convert("RGBA")
-        background.paste(image, mask=image.split()[-1] if image.mode == "RGBA" else None)
+        background.paste(image, mask=image.getchannel("A"))
         return background
     if image.mode != "RGB":
         return image.convert("RGB")
@@ -117,12 +117,14 @@ class ImageService:
         unique_id = uuid.uuid4().hex[:8]
         return f"{timestamp}_{unique_id}{extension}"
 
-    def _convert_heic(self, image_data: bytes) -> Image.Image:
+    @staticmethod
+    def _convert_heic(image_data: bytes) -> Image.Image:
         """Convert HEIC/HEIF to PIL Image."""
         register_heif_opener()
         return Image.open(BytesIO(image_data))
 
-    def _open_bounded(self, image_data: bytes, ext: str) -> Image.Image:
+    @staticmethod
+    def _open_bounded(image_data: bytes, ext: str) -> Image.Image:
         """Open an upload without ever allocating a full-resolution buffer for it.
 
         Image.open parses only the header, and draft() picks a JPEG DCT scaling
@@ -132,7 +134,7 @@ class ImageService:
         ceiling is checked on the post-draft size.
         """
         if ext in (".heic", ".heif"):
-            image = self._convert_heic(image_data)
+            image = ImageService._convert_heic(image_data)
         else:
             image = Image.open(BytesIO(image_data))
 

@@ -1,21 +1,25 @@
 import asyncio
 import json
 from datetime import datetime
+from io import BytesIO
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from PIL import Image
 from sqlalchemy import select
 
 from app.models.ai_call import AICall
 from app.models.chat import ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
 from app.services import ai_telemetry_service
+from app.services.chat_photos import prepare_photo
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
 from app.services.chat_store import ChatStore
+from app.services.image_service import ImageService, _flatten_to_rgb
 from app.services.own_key_connection import OwnKeyConnection
 from app.services.pinned_ai import PinnedClient
 from tests.test_chat_runner import HANG_TIMEOUT
@@ -41,7 +45,7 @@ def lookup(call_id, name="my_rules", arguments="{}"):
 
 @pytest.fixture
 def own_chat(db_session, session_maker, test_user, monkeypatch):
-    async def run(respond, *, history=()):
+    async def run(respond, *, history=(), photos=(), sequence=None):
         cipher = chat_cipher(Fernet.generate_key().decode())
         db_session.add(
             ChatConnection(
@@ -88,8 +92,17 @@ def own_chat(db_session, session_maker, test_user, monkeypatch):
         await runner.start()
         try:
             chat = await store.create(test_user.id, ConnectionKind.OWN_KEY)
-            for message in (*history, "What should I wear tomorrow?"):
-                turn = await runner.send(test_user.id, chat, uuid4(), message)
+            messages = sequence or [(message, ()) for message in history] + [
+                ("What should I wear tomorrow?", photos)
+            ]
+            for message, uploads in messages:
+                turn = await runner.send(
+                    test_user.id,
+                    chat,
+                    uuid4(),
+                    message,
+                    photos=tuple(prepare_photo(photo, "photo.jpg") for photo in uploads),
+                )
                 async with asyncio.timeout(HANG_TIMEOUT):
                     await runner.wait_idle()
             await ai_telemetry_service.drain_recordings()
@@ -109,6 +122,129 @@ def own_chat(db_session, session_maker, test_user, monkeypatch):
 
 
 ORIGINAL_ENQUEUE = ai_telemetry_service._enqueue
+
+
+async def test_photo_reaches_own_key_without_location(own_chat, monkeypatch):
+    import base64
+
+    source = BytesIO()
+    photo = Image.new("RGB", (20, 10), "blue")
+    exif = Image.Exif()
+    exif[34853] = {1: "N", 2: (40.0, 30.0, 0.0), 3: "E", 4: (10.0, 20.0, 0.0)}
+    photo.save(source, "JPEG", exif=exif, comment=b"made-up private comment")
+    with Image.open(BytesIO(source.getvalue())) as original:
+        assert 34853 in original.getexif()
+        assert original.info["comment"] == b"made-up private comment"
+
+    def respond(body, number):
+        content = body["messages"][-1]["content"]
+        encoded = content[0]["image_url"]["url"].split(",", 1)[1]
+        with Image.open(BytesIO(base64.b64decode(encoded))) as sent:
+            assert not sent.getexif()
+            assert "comment" not in sent.info
+        assert content[1]["type"] == "text"
+        return httpx.Response(200, json=result({"content": "Looks good"}))
+
+    status, _events, records, requests, _sizes = await own_chat(respond, photos=[source.getvalue()])
+    assert status == TurnStatus.FINISHED
+    assert len(requests) == 1
+    for record in records:
+        assert source.getvalue().hex() not in repr(record.__dict__)
+        assert "data:image/jpeg;base64," not in repr(record.__dict__)
+
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([0, 0, 0] * 256)
+    palette.info["transparency"] = 0
+    opaque_palette = Image.new("P", (1, 1))
+    opaque_palette.putpalette([12, 34, 56] * 256)
+    grayscale = Image.new("LA", (2, 1))
+    grayscale.putdata([(0, 0), (0, 128)])
+    assert list(_flatten_to_rgb(grayscale).getdata()) == [(255, 255, 255), (127, 127, 127)]
+    cases = [
+        (Image.new("RGBA", (1, 1), (0, 0, 0, 0)), (255, 255, 255)),
+        (Image.new("RGBA", (1, 1), (0, 0, 0, 128)), (127, 127, 127)),
+        (palette, (255, 255, 255)),
+        (opaque_palette, (12, 34, 56)),
+        (Image.new("RGB", (1, 1), (12, 34, 56)), (12, 34, 56)),
+        (Image.new("L", (1, 1), 42), (42, 42, 42)),
+        (Image.new("1", (1, 1), 1), (255, 255, 255)),
+        (Image.new("CMYK", (1, 1), (0, 0, 0, 0)), (255, 255, 255)),
+    ]
+    for image, expected in cases:
+        assert _flatten_to_rgb(image).getpixel((0, 0)) == expected
+
+    def damaged_photo(data, extension):
+        raise SyntaxError("damaged image")
+
+    monkeypatch.setattr(ImageService, "_open_bounded", damaged_photo)
+    with pytest.raises(ValueError, match="Invalid photo"):
+        prepare_photo(b"damaged", "photo.jpg")
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message", "switch_tokens"),
+    [
+        (404, "No endpoints found that support image input", False),
+        (400, "unknown variant `image_url`, expected `text`", True),
+    ],
+)
+async def test_photo_followup_and_model_refusal(own_chat, status_code, message, switch_tokens):
+    source = BytesIO()
+    Image.new("RGB", (20, 10), "blue").save(source, "JPEG")
+    sequence = [
+        (" " if switch_tokens else "", [source.getvalue()]),
+        ("And blue trousers?", []),
+        ("New photo", [source.getvalue()]),
+        ("Text only", []),
+    ]
+
+    def respond(body, number):
+        if number == 1:
+            assert [part["type"] for part in body["messages"][-1]["content"]] == ["image_url"]
+        if number == 2 and switch_tokens:
+            return httpx.Response(400, json={"error": {"param": "max_tokens"}})
+        rejected = 3 if switch_tokens else 2
+        if number == rejected:
+            assert any(isinstance(entry["content"], list) for entry in body["messages"])
+            return httpx.Response(status_code, json={"error": {"message": message}})
+        if number == rejected + 1:
+            assert all(not isinstance(entry["content"], list) for entry in body["messages"])
+            assert any(entry.get("content") == "[photo]" for entry in body["messages"])
+            if switch_tokens:
+                assert "max_completion_tokens" in body
+        if number == rejected + 2:
+            return httpx.Response(status_code, json={"error": {"message": message}})
+        if number == rejected + 3:
+            assert all(not isinstance(entry["content"], list) for entry in body["messages"])
+        return httpx.Response(200, json=result({"content": "Looks good"}))
+
+    status, events, _records, requests, _sizes = await own_chat(respond, sequence=sequence)
+    assert [part["type"] for part in requests[0]["messages"][-1]["content"]] == ["image_url"]
+    if switch_tokens:
+        assert "max_completion_tokens" in requests[2]
+        assert any(isinstance(entry["content"], list) for entry in requests[2]["messages"])
+    retried = requests[3 if switch_tokens else 2]["messages"]
+    assert all(not isinstance(entry["content"], list) for entry in retried)
+    assert any(entry.get("content") == "[photo]" for entry in retried)
+    assert status == TurnStatus.FINISHED and len(requests) == (6 if switch_tokens else 5)
+    errors = [event.payload["code"] for event in events if event.kind == EventKind.ERROR]
+    assert errors == ["photos_unsupported"]
+
+
+@pytest.mark.parametrize(
+    "message", ["Image cannot exceed 512 KB", "llama3.2-vision does not support tools"]
+)
+async def test_photo_errors_unrelated_to_image_support(own_chat, message):
+    source = BytesIO()
+    Image.new("RGB", (20, 10), "blue").save(source, "JPEG")
+    status, events, _records, _requests, _sizes = await own_chat(
+        lambda body, number: httpx.Response(400, json={"error": {"message": message}}),
+        photos=[source.getvalue()],
+    )
+    assert status == TurnStatus.FAILED
+    assert [event.payload["code"] for event in events if event.kind == EventKind.ERROR] == [
+        "bad_reply"
+    ]
 
 
 def assert_closed(body):

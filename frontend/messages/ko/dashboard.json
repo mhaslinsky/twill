@@ -1,5 +1,11 @@
 {
   "chat": {
+    "addPhoto": "사진 추가",
+    "photoLimit": "사진은 최대 4장",
+    "invalidPhoto": "이 사진을 사용할 수 없습니다. 다른 사진을 선택하세요.",
+    "removePhoto": "사진 삭제",
+    "openPhoto": "사진 열기",
+    "photosOwnKey": "사진에는 내 키가 필요합니다.",
     "outfitCannotBeWorn": "이 옷차림은 착용할 수 없습니다.",
     "wearDateInFuture": "미래 날짜는 기록할 수 없습니다.",
     "couldNotLogPieces": "기록할 수 없습니다: {pieces}",
@@ -43,6 +49,7 @@
     "interrupted": "답변이 중단되었습니다.",
     "thinking": "생각 중",
     "errors": {
+      "photos_unsupported": "이 모델은 사진을 읽을 수 없습니다. 설정에서 다른 모델을 선택하세요.",
       "harborwall_unreachable": "Harborwall에 연결할 수 없습니다.",
       "setup_missing": "Harborwall에서 설정 파일을 가져오세요.",
       "not_configured": "연결이 없거나 변경되었습니다.",

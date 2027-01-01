@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -16,7 +16,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 
 from app.config import get_settings
-from app.models.chat import ChatEvent, ChatTurn, ConnectionKind, EventKind, TurnStatus
+from app.models.chat import ChatEvent, ChatPhoto, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection as SavedConnection
 from app.models.considering import ItemPurchase
 from app.models.item import ClothingItem, ItemStatus
@@ -39,6 +39,54 @@ from tests.test_trips import capture
 from tests.test_wear_undo_feedback import record, worn
 
 HANG_TIMEOUT = 20
+
+
+async def test_chat_photos_are_private_deleted_and_not_duplicated(
+    session_maker, db_session, test_user
+):
+    store = ChatStore(session_maker)
+    client_id = uuid4()
+    chat_id = await store.create(
+        test_user.id, ConnectionKind.OWN_KEY, "https://example.com", client_id=client_id
+    )
+    message_id = uuid4()
+    first, created = await store.accept(
+        test_user.id, chat_id, message_id, "Hello", (b"made-up jpeg",)
+    )
+    again, repeated = await store.accept(
+        test_user.id, chat_id, message_id, "Hello", (b"made-up jpeg",)
+    )
+    assert first == again and created and not repeated
+    _latest, events = await store.poll(test_user.id, chat_id)
+    photo_ids = events[0].payload["photo_ids"]
+    assert len(photo_ids) == 1
+    photo_id = UUID(photo_ids[0])
+    async with session_maker() as db:
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(ChatPhoto)
+                .where(ChatPhoto.turn_id == first.turn_id)
+            )
+            == 1
+        )
+    assert await store.photo(test_user.id, client_id, photo_id) == b"made-up jpeg"
+    other = await another_user(db_session)
+    with pytest.raises(HTTPException) as denied:
+        await store.photo(other.id, client_id, photo_id)
+    assert denied.value.status_code == 404
+    harborwall = await store.create(test_user.id, ConnectionKind.HARBORWALL, "https://example.com")
+    with pytest.raises(HTTPException) as refused:
+        await store.accept(test_user.id, harborwall, uuid4(), "Hello", (b"made-up jpeg",))
+    assert refused.value.status_code == 422
+    await store.delete(test_user.id, chat_id)
+    async with session_maker() as db:
+        assert (
+            await db.scalar(
+                select(func.count()).select_from(ChatPhoto).where(ChatPhoto.id == photo_id)
+            )
+            == 0
+        )
 
 
 def lookup(call_id, tool_name, **arguments):

@@ -1,5 +1,11 @@
 {
   "chat": {
+    "addPhoto": "新增照片",
+    "photoLimit": "最多 4 張照片",
+    "invalidPhoto": "無法使用此照片。請選擇另一張。",
+    "removePhoto": "移除照片",
+    "openPhoto": "開啟照片",
+    "photosOwnKey": "照片需要使用你自己的金鑰。",
     "outfitCannotBeWorn": "無法穿著這套搭配。",
     "wearDateInFuture": "穿著日期不能是未來。",
     "couldNotLogPieces": "無法記錄：{pieces}",
@@ -43,6 +49,7 @@
     "interrupted": "回答已中斷。",
     "thinking": "正在思考",
     "errors": {
+      "photos_unsupported": "此模型無法讀取照片。請在設定中選擇其他模型。",
       "harborwall_unreachable": "無法連線至 Harborwall。",
       "setup_missing": "請在 Harborwall 中匯入設定檔。",
       "not_configured": "連線不存在或已變更。",

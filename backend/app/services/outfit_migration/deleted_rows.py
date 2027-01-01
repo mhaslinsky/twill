@@ -7,12 +7,14 @@ from sqlalchemy import func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base
-from app.models.chat import Chat, ChatEvent, ChatTurn
+from app.models.chat import Chat, ChatEvent, ChatPhoto, ChatTurn
 from app.models.chat_connection import ChatConnection
 
 # The rows as read, by table and then by primary key.
 Rows = dict[str, dict[str, dict]]
-CHAT_TABLES = {model.__tablename__ for model in (Chat, ChatTurn, ChatEvent, ChatConnection)}
+CHAT_TABLES = {
+    model.__tablename__ for model in (Chat, ChatTurn, ChatEvent, ChatPhoto, ChatConnection)
+}
 
 
 def _outfit_columns(table) -> list[str]:

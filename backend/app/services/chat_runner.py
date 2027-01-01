@@ -152,8 +152,15 @@ class ChatRunner:
         await self.store.interrupt_all()
         self.monitor = asyncio.create_task(self._heartbeat(), name="chat-heartbeat")
 
-    async def send(self, user_id: UUID, chat_id: UUID, message_id: UUID, message: str) -> TurnRef:
-        task = asyncio.create_task(self._send(user_id, chat_id, message_id, message))
+    async def send(
+        self,
+        user_id: UUID,
+        chat_id: UUID,
+        message_id: UUID,
+        message: str,
+        photos: tuple[bytes, ...] = (),
+    ) -> TurnRef:
+        task = asyncio.create_task(self._send(user_id, chat_id, message_id, message, photos))
         self.accepting.add(task)
         task.add_done_callback(self._accepted)
         return await asyncio.shield(task)
@@ -163,11 +170,18 @@ class ChatRunner:
         if not task.cancelled():
             task.exception()
 
-    async def _send(self, user_id: UUID, chat_id: UUID, message_id: UUID, message: str) -> TurnRef:
+    async def _send(
+        self,
+        user_id: UUID,
+        chat_id: UUID,
+        message_id: UUID,
+        message: str,
+        photos: tuple[bytes, ...],
+    ) -> TurnRef:
         async with self.admission:
             if self.monitor is None:
                 raise RuntimeError("Chat runner is closed")
-            ref, created = await self.store.accept(user_id, chat_id, message_id, message)
+            ref, created = await self.store.accept(user_id, chat_id, message_id, message, photos)
             if created:
                 self.idle.clear()
                 self.pending[ref] = None

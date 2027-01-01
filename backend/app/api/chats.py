@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
+from starlette.datastructures import UploadFile
 
 from app.api.outfits import after_wore
 from app.api.suggestions import begin_plan, save_plan
@@ -14,6 +15,7 @@ from app.models.chat import Chat, ChatEvent, ChatTurn, ConnectionKind, EventKind
 from app.models.item import ClothingItem
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
+from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
@@ -30,6 +32,7 @@ from app.services.wear_service import (
 )
 from app.utils.auth import SessionUser
 from app.utils.timezone import get_user_today
+from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
 
 CHATS_PATH = "/chats"
 MAX_EVENT_PAGE = 100
@@ -98,7 +101,11 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
             return None
         case EventKind.TOOL_CALL:
             payload = {"name": event.payload["name"], "call_id": event.payload["call_id"]}
-        case EventKind.TEXT | EventKind.USER_MESSAGE | EventKind.QUESTION | EventKind.STATUS:
+        case EventKind.USER_MESSAGE:
+            payload = {"text": event.payload["text"]}
+            if event.payload.get("photo_ids"):
+                payload["photo_ids"] = event.payload["photo_ids"]
+        case EventKind.TEXT | EventKind.QUESTION | EventKind.STATUS:
             payload = {"text": event.payload["text"]}
         case EventKind.CARD:
             payload = {"card": event.payload["card"]}
@@ -173,11 +180,47 @@ async def delete_chat(chat_id: UUID, user_id: ChatUserID, runner: Runner) -> Res
 
 @router.post("/{chat_id}/messages", status_code=202)
 async def send_message(
-    chat_id: UUID, body: MessageInput, user_id: ChatUserID, runner: Runner
+    chat_id: UUID, request: Request, user_id: ChatUserID, runner: Runner
 ) -> MessageAccepted:
+    photos = []
+    try:
+        if request.headers.get("content-type", "").startswith("multipart/form-data"):
+            async with request.form(max_files=MAX_PHOTOS) as form:
+                body = MessageInput.model_validate(
+                    {
+                        "client_message_id": form.get("client_message_id"),
+                        "message": form.get("message", ""),
+                    }
+                )
+                uploads = form.getlist("photos")
+                if len(uploads) > MAX_PHOTOS or any(
+                    not isinstance(upload, UploadFile) for upload in uploads
+                ):
+                    raise HTTPException(422, "Invalid photos")
+                for upload in uploads:
+                    data = await read_upload_within_limit(upload, get_settings().max_upload_size_mb)
+                    photos.append(await prepare_photo_limited(data, upload.filename or ""))
+        else:
+            body = MessageInput.model_validate(await request.json())
+    except UploadTooLargeError as error:
+        raise HTTPException(413, str(error)) from None
+    except ValidationError:
+        raise HTTPException(422, "Invalid message or photo") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
     internal_id = await runner.store.resolve(user_id, chat_id)
-    ref = await runner.send(user_id, internal_id, body.client_message_id, body.message)
+    ref = await runner.send(
+        user_id, internal_id, body.client_message_id, body.message, tuple(photos)
+    )
     return MessageAccepted(turn_id=ref.turn_id)
+
+
+@router.get("/{chat_id}/photos/{photo_id}")
+async def chat_photo(
+    chat_id: UUID, photo_id: UUID, user_id: ChatUserID, runner: Runner
+) -> Response:
+    data = await runner.store.photo(user_id, chat_id, photo_id)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/cards/{event_id}/plan", response_model=SuggestionRead, status_code=201)
