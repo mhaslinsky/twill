@@ -16,9 +16,23 @@
       "deleted": "图片已删除。",
       "redrawn": "图片已重新绘制。",
       "tryExpiry": "如果不保存穿搭，这张图片将在 {days} 天后删除。",
-      "open": "打开穿搭",
+      "open": "打开穿搭"
+    },
+    "paid": {
       "maybePaid": "可能已产生费用。",
       "free": "未产生费用。"
+    },
+    "daySuggestions": {
+      "more": "更多搭配建议",
+      "cost": "生成新建议需要付费。",
+      "replace": "{count, plural, =0 {没有需要替换的选项。} other {将替换 # 个选项。}}",
+      "ready": "建议已生成。",
+      "open": "查看当天",
+      "full": "这一天已有足够的选项。",
+      "busy": "请稍等片刻再重试。",
+      "location": "请在设置中指定地点。",
+      "date": "请选择今天或接下来七天内的日期。",
+      "interrupted": "建议生成已中断，请重试。"
     },
     "tripDays": "计划天数：{count} 天",
     "tripOutfits": "将删除未使用的搭配：{count} 套",

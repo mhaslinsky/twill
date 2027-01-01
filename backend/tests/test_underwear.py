@@ -156,7 +156,7 @@ async def test_saved_option_retyped_underwear_is_replaced(
     day = get_user_today(test_user)
     service = RecommendationService(db_session)
     forecast(service, day)
-    existing = await service.top_up_day(test_user, day, "casual")
+    existing = await service.day_options(test_user, day, "casual")
     shirt = next(link.item for link in existing[0].items if link.item.type == "shirt")
     shirt.type = "underwear"
     await db_session.commit()
@@ -175,7 +175,7 @@ async def test_saved_option_retyped_underwear_is_replaced(
         {"item_id": str(underwear.id), "layer_type": None, "position": 5},
     ]
     await db_session.commit()
-    result = await service.top_up_day(test_user, day, "casual")
+    result = await service.day_options(test_user, day, "casual")
     assert len(result) == 3
     assert stale.suggestion_id not in {outfit.suggestion_id for outfit in result}
     assert day_generation[-1]["count"] == 1
