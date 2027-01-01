@@ -201,7 +201,7 @@ def normalized_value(change):
         "in": MEASUREMENT_CONVERSION["cm_per_inch"],
         "lb": MEASUREMENT_CONVERSION["kg_per_lb"],
     }.get(change.unit, 1)
-    return floor(change.value * factor * 10 + 0.5) / 10 if factor != 1 else change.value
+    return floor(change.value * factor * 10 + 0.5) / 10
 
 
 class LocationChange(Change):

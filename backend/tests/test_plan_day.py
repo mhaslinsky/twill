@@ -366,6 +366,10 @@ async def test_preference_card_changes_only_shown_value_once(
             {"kind": "cold_threshold", "value": 30, "unit": "F"},
         ],
         [
+            {"kind": "fit_measurement", "name": "neck", "value": 40.25, "unit": "cm"},
+            {"kind": "body_measurement", "name": "weight", "value": 70.25, "unit": "kg"},
+        ],
+        [
             {"kind": "hot_threshold", "value": 80, "unit": "F"},
             {"kind": "temperature_sensitivity", "value": "low"},
         ],
@@ -439,6 +443,9 @@ async def test_preference_cards_for_different_values_both_apply(
         if changes[0].get("unit") == "in":
             assert saved["neck"] == 40.6
             assert (await api.get("/api/v1/users/me/preferences")).json()["cold_threshold"] == -1
+        elif changes[0]["value"] == 40.25:
+            body = (await api.get("/api/v1/users/me")).json()["body_measurements"]
+            assert (saved["neck"], body["weight"]) == (40.3, 70.3)
         else:
             assert saved["neck"] == 40 and saved["sleeve"] == 60
     else:
