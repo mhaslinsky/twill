@@ -1819,7 +1819,15 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                         rule_pair = tuple(sorted(rule_pair))
                 if rule_pair in offered_rule_pairs:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
-                if fields & offered_piece_fields.get(item.id, set()):
+                previous_fields = offered_piece_fields.get(item.id, set())
+                if ("quantity" in fields and "wash_status" in previous_fields) or (
+                    "wash_status" in fields and "quantity" in previous_fields
+                ):
+                    return {
+                        **offer_refusal(OfferRefused("combine_actions", [item.id])),
+                        "instruction": "Offer this action after the person taps the first card.",
+                    }
+                if fields & previous_fields:
                     return offer_refusal(OfferRefused("combine_actions", [item.id]))
                 piece_name = item.name or item.type
         except TimeoutError:

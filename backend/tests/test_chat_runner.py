@@ -314,6 +314,12 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "limit", "card_limit"),
         ("offer_preference_change", "limit", "card_limit"),
         ("offer_piece_action", "limit", "card_limit"),
+        ("offer_piece_action", "quantity_before_in_the_wash", "combine_actions"),
+        ("offer_piece_action", "in_the_wash_before_quantity", "combine_actions"),
+        ("offer_piece_action", "quantity_before_still_clean", "combine_actions"),
+        ("offer_piece_action", "still_clean_before_quantity", "combine_actions"),
+        ("offer_piece_action", "name_before_in_the_wash", None),
+        ("offer_piece_action", "still_clean_before_name", None),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -354,9 +360,29 @@ async def test_chat_refuses_ineligible_log_offers(
         )
         for index in range(4 if case == "limit" else 0)
     )
+    if "_before_" in case:
+        first, second = case.split("_before_")
+
+        def piece_action(kind):
+            action = {"kind": kind, "piece_id": piece_ids[0]}
+            if kind in ("quantity", "name"):
+                action = {
+                    "kind": "edit",
+                    "piece_id": piece_ids[0],
+                    "changes": {kind: 2 if kind == "quantity" else "Renamed"},
+                }
+            return {"action": action}
+
+        earlier = (
+            lookup("find", "search_closet", type="t-shirt"),
+            lookup("earlier", "offer_piece_action", **piece_action(first)),
+        )
+        arguments = piece_action(second)
     results, _ = await run_script(
         session_maker, test_user, (*earlier, lookup("offer", tool, **arguments))
     )
+    if "_before_" in case:
+        assert results["earlier"]["data"]["shown"]
     result = results["offer"]
     if reason is None:
         assert result["data"]["shown"]
@@ -366,6 +392,7 @@ async def test_chat_refuses_ineligible_log_offers(
         assert set(result["piece_ids"]) == (
             set()
             if tool in ("offer_outfit_action", "offer_preference_change", "offer_piece_action")
+            and "_before_" not in case
             else set(piece_ids)
         )
 
