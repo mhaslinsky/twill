@@ -15,10 +15,17 @@ from app.config import Settings
 from app.models.chat import Chat, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
 from app.services import ai_telemetry_service, chat_tools
+from app.services.chat_connection import ProviderError
 from app.services.chat_runner import ChatRunner
 from app.services.chat_secrets import chat_cipher, key_scope, seal_key
 from app.services.chat_store import ChatStore
-from app.services.harborwall_connection import HarborwallConnection
+from app.services.harborwall_connection import (
+    HarborwallAPI,
+    HarborwallConnection,
+    harborwall_client,
+    harborwall_headers,
+    harborwall_origin,
+)
 from app.utils.timezone import get_user_today
 from tests.test_chat_runner import HANG_TIMEOUT, another_user
 from tests.test_outfit_read_api import wardrobe
@@ -29,14 +36,100 @@ CONVERSATION = EXAMPLES["conversation"][0]["conversationId"]
 MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
 
 
+@pytest.mark.parametrize(
+    ("access_id", "access_secret", "status", "content_type", "body", "expected"),
+    [
+        ("", "", 200, "application/json", b"{}", None),
+        ("test-id", "test-secret", 200, "application/json", b"{}", None),
+        (" test-id ", " test-secret ", 200, "application/json", b"{}", None),
+        ("test-id", "test-secret", 302, "text/html", b"sign in", "service_down"),
+        ("test-id", "test-secret", 403, "text/html", b"sign in", "service_down"),
+        ("test-id", "test-secret", 401, "application/json", b"{}", "service_down"),
+        ("test-id", "test-secret", 403, "application/json", b"{}", "service_down"),
+        (
+            "test-id",
+            "test-secret",
+            403,
+            "application/json",
+            b'{"error":{"code":"access_denied","message":"Denied"}}',
+            "service_down",
+        ),
+        (
+            "test-id",
+            "test-secret",
+            401,
+            "application/json",
+            json.dumps(EXAMPLES["httpError"][0]).encode(),
+            "key_refused",
+        ),
+        (
+            "test-id",
+            "test-secret",
+            403,
+            "application/json",
+            b'{"error":{"code":"corpus_not_granted","message":"Denied"}}',
+            "bad_reply",
+        ),
+    ],
+)
+async def test_access_headers_and_responses(
+    access_id, access_secret, status, content_type, body, expected
+):
+    async def no_turn(_message):
+        pytest.fail("Checking capabilities started a turn")
+
+    user_id = uuid4()
+    peer = StandIn(str(user_id), no_turn, response_override=(status, content_type, body))
+    async with await asyncio.start_server(peer.serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        settings = Settings(
+            chat_harborwall_origin=f"http://127.0.0.1:{port}",
+            chat_harborwall_access_id=access_id,
+            chat_harborwall_access_secret=access_secret,
+        )
+        base = harborwall_origin(settings)
+        async with await harborwall_client(settings, base) as client:
+            api = HarborwallAPI(base, client, harborwall_headers(settings, user_id, KEY), "", "")
+            methods = ("GET", "DELETE") if status in {401, 403} else ("GET",)
+            for method in methods:
+                if expected is None:
+                    assert await api.request(method, "/capabilities") == {}
+                else:
+                    with pytest.raises(ProviderError) as error:
+                        await api.request(method, "/capabilities")
+                    assert error.value.code == expected
+        assert len(peer.request_headers) == len(methods)
+        for headers in peer.request_headers:
+            assert headers.get("cf-access-client-id") == (access_id.strip() or None)
+            assert headers.get("cf-access-client-secret") == (access_secret.strip() or None)
+        if access_secret:
+            assert access_secret not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("access_id", "access_secret"),
+    [("test-id", ""), ("", "test-secret"), ("test-id", "  "), ("  ", "test-secret")],
+)
+async def test_partial_access_token_is_not_configured(access_id, access_secret):
+    settings = Settings(
+        chat_harborwall_origin="https://harborwall.test",
+        chat_harborwall_access_id=access_id,
+        chat_harborwall_access_secret=access_secret,
+    )
+    with pytest.raises(ValueError):
+        harborwall_origin(settings)
+
+
 @dataclass
 class StandIn:
     user_id: str
     before_start: Callable[[dict], Awaitable[None]]
+    response_override: tuple[int, str, bytes] | None = None
     scenario: str = ""
     conversation: bool = False
     active: str | None = None
     requests: list = field(default_factory=list)
+    request_headers: list = field(default_factory=list)
     turns: dict = field(default_factory=dict)
     events: list = field(default_factory=list)
     results: list = field(default_factory=list)
@@ -57,20 +150,26 @@ class StandIn:
             headers = dict(line.lower().split(": ", 1) for line in lines)
             body = await reader.readexactly(int(headers.get("content-length", "0")))
             self.requests.append((method, target, body))
+            self.request_headers.append(headers)
             assert headers["authorization"] == f"bearer {KEY}"
             assert headers["x-harborwall-app-user-id"] == self.user_id
             assert headers["accept"] == "application/json"
             assert target.startswith("/api/app/v1/")
-            reply = await self.route(method, target.removeprefix("/api/app/v1"), body)
-            if reply is not None:
+            if self.response_override is not None:
+                status, content_type, encoded = self.response_override
+            else:
+                reply = await self.route(method, target.removeprefix("/api/app/v1"), body)
+                if reply is None:
+                    return
                 status, payload = reply
-                encoded = json.dumps(payload).encode()
-                writer.write(
-                    f"HTTP/1.1 {status} Reply\r\nContent-Length: {len(encoded)}\r\n"
-                    "Content-Type: application/json\r\nConnection: close\r\n\r\n".encode()
-                    + encoded
-                )
-                await writer.drain()
+                content_type, encoded = "application/json", json.dumps(payload).encode()
+            writer.write(
+                f"HTTP/1.1 {status} Reply\r\nContent-Length: {len(encoded)}\r\n"
+                f"Content-Type: {content_type}\r\nLocation: https://other.test/\r\n"
+                "Connection: close\r\n\r\n".encode()
+                + encoded
+            )
+            await writer.drain()
         finally:
             writer.close()
             await writer.wait_closed()
@@ -314,6 +413,8 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
 )
 async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
     peer, make_runner, chat, settings = harborwall
+    settings.chat_harborwall_access_id = "test-id"
+    settings.chat_harborwall_access_secret = "test-secret"
     peer.scenario = scenario
     runner = make_runner()
     user = test_user
@@ -369,7 +470,14 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
         assert sum(event.kind == EventKind.TOOL_RESULT for event in events) == 1
         assert len(peer.records) == 1
         assert peer.records[0]["provider"] == "harborwall"
-        assert KEY not in repr(peer.records) and MESSAGE not in repr(peer.records)
+        assert all(secret not in repr(peer.records) for secret in (KEY, MESSAGE, "test-secret"))
+        assert all(
+            headers.get("cf-access-client-id") == "test-id" for headers in peer.request_headers
+        )
+        assert all(
+            headers.get("cf-access-client-secret") == "test-secret"
+            for headers in peer.request_headers
+        )
         assert json.loads(peer.results[0]) == {
             "ok": True,
             "result": {"data": {"pieces": [], "total": 0}},
@@ -380,7 +488,9 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
 
 @pytest.mark.parametrize("operation", ["stop", "stop_during_start", "restart", "delete", "change"])
 async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypatch, operation):
-    peer, make_runner, chat, _settings = harborwall
+    peer, make_runner, chat, settings = harborwall
+    settings.chat_harborwall_access_id = "test-id"
+    settings.chat_harborwall_access_secret = "test-secret"
     runner = make_runner()
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -424,6 +534,9 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 await runner.store.delete(test_user.id, chat)
                 await runner.store.drain_stops()
                 assert not peer.conversation
+                assert peer.requests[-1][0] == "DELETE"
+                assert peer.request_headers[-1]["cf-access-client-id"] == "test-id"
+                assert peer.request_headers[-1]["cf-access-client-secret"] == "test-secret"
                 with pytest.raises(HTTPException) as deleted:
                     await runner.store.poll(test_user.id, chat)
                 assert deleted.value.status_code == 404

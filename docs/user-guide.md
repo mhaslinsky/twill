@@ -617,6 +617,8 @@ For a server-managed Harborwall connection, set `CHAT_HARBORWALL_OWNER_ID` to th
 owner's Twill user ID and `CHAT_HARBORWALL_ORIGIN` to the exact scheme, host, and
 port. For a private HTTPS certificate authority, mount its certificate in the
 backend and set `CHAT_HARBORWALL_CA_FILE` to that path.
+If Cloudflare Access protects the address, set both `CHAT_HARBORWALL_ACCESS_ID`
+and `CHAT_HARBORWALL_ACCESS_SECRET` to the service token's client ID and secret.
 
 #### Set up Harborwall
 

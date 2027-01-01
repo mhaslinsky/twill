@@ -42,6 +42,28 @@ POLL_INTERVAL = 0.25
 REQUEST_TIMEOUT = 4.0
 RETRIES = 3
 MAX_CONTEXT_NOTE_BYTES = 32_768
+HTTP_ERROR_CODES = frozenset(
+    {
+        "validation_failed",
+        "unsupported_contract_version",
+        "invalid_api_key",
+        "corpus_not_granted",
+        "not_found",
+        "method_not_allowed",
+        "definition_mismatch",
+        "turn_in_progress",
+        "idempotency_conflict",
+        "tool_result_conflict",
+        "tool_call_closed",
+        "question_closed",
+        "cursor_expired",
+        "payload_too_large",
+        "rate_limited",
+        "internal_error",
+        "worker_node_offline",
+        "claude_route_unavailable",
+    }
+)
 
 
 def harborwall_owner(settings: Settings, user_id: UUID) -> bool:
@@ -49,6 +71,9 @@ def harborwall_owner(settings: Settings, user_id: UUID) -> bool:
 
 
 def harborwall_origin(settings: Settings) -> httpx.URL:
+    access_id, access_secret = settings.harborwall_access_token
+    if bool(access_id) != bool(access_secret):
+        raise ValueError("Harborwall Access token is incomplete")
     base = normalize_address(settings.chat_harborwall_origin, allow_http=True)
     if base.raw_path != b"/":
         raise ValueError("Harborwall requires an origin")
@@ -61,13 +86,18 @@ async def harborwall_client(settings: Settings, base: httpx.URL) -> PinnedClient
     return await PinnedClient.connect(base, private=True, timeout=REQUEST_TIMEOUT, verify=verify)
 
 
-def harborwall_headers(user_id: UUID, key: str) -> dict[str, str]:
-    return {
+def harborwall_headers(settings: Settings, user_id: UUID, key: str) -> dict[str, str]:
+    headers = {
         "Authorization": f"Bearer {key}",
         "X-Harborwall-App-User-Id": str(user_id),
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
+    access_id, access_secret = settings.harborwall_access_token
+    if access_id and access_secret:
+        headers["CF-Access-Client-Id"] = access_id
+        headers["CF-Access-Client-Secret"] = access_secret
+    return headers
 
 
 class ConversationMissing(ProviderError):
@@ -179,12 +209,12 @@ class HarborwallAPI:
         except httpx.RequestError:
             raise ProviderError("service_down") from None
         status = response.status_code
+        if response.is_redirect:
+            raise ProviderError("service_down")
         if status == 404:
             if missing_ok:
                 return None
             raise ConversationMissing
-        if status == 401:
-            raise ProviderError("key_refused")
         if status == 429:
             raise ProviderError("quota_reached")
         if response.is_success and not reply:
@@ -197,6 +227,15 @@ class HarborwallAPI:
             return object_reply(payload)
         error = payload.get("error") if isinstance(payload, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
+        if status in {401, 403}:
+            if (
+                not isinstance(code, str)
+                or code not in HTTP_ERROR_CODES
+                or not isinstance(error.get("message"), str)
+            ):
+                raise ProviderError("service_down")
+            if status == 401:
+                raise ProviderError("key_refused")
         if status >= 500 and code != "claude_route_unavailable":
             raise ProviderError("service_down")
         raise ProviderError(response_code(code))
@@ -315,7 +354,7 @@ class HarborwallConnection:
         zone = resolve_timezone(timezone)
         today = datetime.now(UTC).astimezone(zone)
         note = f"Date: {today.date()}\nWeekday: {today:%A}\nTime zone: {zone.key}\nLanguage: {language_name(locale)}"
-        headers = harborwall_headers(saved.user_id, key)
+        headers = harborwall_headers(self.settings, saved.user_id, key)
         async with client:
             yield HarborwallAPI(base, client, headers, row.model, note)
 
