@@ -311,6 +311,93 @@ async def create_item(
     )
 
 
+class DuplicateUpload(HTTPException):
+    def __init__(self, item_id: UUID):
+        self.item_id = item_id
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Duplicate image detected. This item already exists in your wardrobe (ID: {item_id})",
+        )
+
+
+async def store_uploaded_image(
+    db: AsyncSession, current_user: User, image: UploadFile
+) -> dict[str, str]:
+    image_service = ImageService()
+    item_service = ItemService(db)
+
+    content = await _read_image_or_413(image)
+    content_type = image.content_type or "application/octet-stream"
+
+    if not image_service.validate_image(content, content_type):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image file. Supported formats: JPEG, PNG, WebP, HEIC",
+        )
+
+    try:
+        image_hash = image_service.compute_phash(content, image.filename or "upload.jpg")
+        existing = await item_service.find_duplicate_by_hash(current_user.id, image_hash)
+        if existing:
+            raise DuplicateUpload(existing.id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Failed to compute image hash: {e}")
+
+    # Process and store image
+    try:
+        return await image_service.process_and_store(
+            user_id=current_user.id,
+            image_data=content,
+            original_filename=image.filename or "upload.jpg",
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from None
+
+
+async def create_uploaded_row(
+    db: AsyncSession,
+    current_user: User,
+    item_data: ItemCreate,
+    image_paths: dict[str, str],
+    purchase: ItemPurchase | None = None,
+) -> ClothingItem:
+    item = await ItemService(db).create(
+        user_id=current_user.id,
+        item_data=item_data,
+        image_paths=image_paths,
+    )
+
+    if purchase is not None:
+        purchase.item_id = item.id
+        db.add(purchase)
+        await db.flush()
+
+    return item
+
+
+async def enqueue_uploaded_item(db: AsyncSession, item: ClothingItem, image_paths: dict[str, str]):
+    try:
+        redis = await create_pool(get_redis_settings())
+        try:
+            full_image_path = str(ImageService().get_image_path(image_paths["image_path"]))
+            job = await redis.enqueue_job(
+                "tag_item_image", str(item.id), full_image_path, _queue_name=TAGGING_QUEUE
+            )
+            item.ai_job_id = job.job_id
+            await db.commit()
+            await db.refresh(item, attribute_names=["updated_at"])
+            logger.info(f"Queued AI tagging job for item {item.id}")
+        finally:
+            await redis.aclose()
+    except Exception as e:
+        logger.error(f"Failed to queue AI tagging job: {e}")
+
+
 async def create_uploaded_item(
     db: AsyncSession,
     current_user: User,
@@ -328,106 +415,29 @@ async def create_uploaded_item(
     indoor_only: bool = False,
     additional_uploads: Sequence[UploadFile] = (),
 ) -> ItemResponse:
-    # Validate and process image
-    image_service = ImageService()
-    item_service = ItemService(db)
-
-    content = await _read_image_or_413(image)
-    content_type = image.content_type or "application/octet-stream"
-
-    if not image_service.validate_image(content, content_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid image file. Supported formats: JPEG, PNG, WebP, HEIC",
-        )
-
-    # Compute hash and check for duplicates BEFORE storing
-    try:
-        image_hash = image_service.compute_phash(content, image.filename or "upload.jpg")
-        existing = await item_service.find_duplicate_by_hash(current_user.id, image_hash)
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate image detected. This item already exists in your wardrobe (ID: {existing.id})",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"Failed to compute image hash: {e}")
-        # Continue without duplicate check if hash computation fails
-
-    # Process and store image
-    try:
-        image_paths = await image_service.process_and_store(
-            user_id=current_user.id,
-            image_data=content,
-            original_filename=image.filename or "upload.jpg",
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        ) from None
-
-    # Parse colors from comma-separated string
-    color_list = colors.split(",") if colors else None
-
-    # Create item - use "unknown" if type not provided (AI will detect)
+    image_paths = await store_uploaded_image(db, current_user, image)
     item_data = ItemCreate(
         type=type or "unknown",
         subtype=subtype,
         name=name,
         brand=brand,
         notes=notes,
-        colors=color_list,
+        colors=colors.split(",") if colors else None,
         primary_color=primary_color,
         favorite=favorite,
         indoor_only=indoor_only,
     )
-
-    item = await item_service.create(
-        user_id=current_user.id,
-        item_data=item_data,
-        image_paths=image_paths,
-    )
-
-    if purchase is not None:
-        purchase.item_id = item.id
-        db.add(purchase)
-        await db.flush()
-
+    item = await create_uploaded_row(db, current_user, item_data, image_paths, purchase)
     for additional_upload in additional_uploads:
         await add_item_image(item.id, db, current_user, additional_upload)
     if additional_uploads:
         await db.refresh(item, ["additional_images"])
 
-    do_auto_tag = settings.effective_ai_vision_enabled and not skip_ai
-
-    if do_auto_tag:
-        # Commit before enqueuing: the worker runs in another process on its own
-        # connection, so a job handed over while this transaction is still open
-        # dequeues against a row it cannot see.
+    if settings.effective_ai_vision_enabled and not skip_ai:
         await db.commit()
-        try:
-            redis = await create_pool(get_redis_settings())
-            try:
-                full_image_path = str(image_service.get_image_path(image_paths["image_path"]))
-                job = await redis.enqueue_job(
-                    "tag_item_image",
-                    str(item.id),
-                    full_image_path,
-                    _queue_name=TAGGING_QUEUE,
-                )
-                item.ai_job_id = job.job_id
-                await db.commit()
-                await db.refresh(item, attribute_names=["updated_at"])
-                logger.info(f"Queued AI tagging job for item {item.id}")
-            finally:
-                await redis.aclose()
-        except Exception as e:
-            logger.error(f"Failed to queue AI tagging job: {e}")
+        await enqueue_uploaded_item(db, item, image_paths)
     else:
-        item = await item_service.mark_pending(item, set_ready=True)
+        item = await ItemService(db).mark_pending(item, set_ready=True)
 
     return ItemResponse.model_validate(item)
 

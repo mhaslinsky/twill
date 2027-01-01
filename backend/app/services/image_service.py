@@ -187,12 +187,17 @@ class ImageService:
         user_path = self._get_user_path(user_id)
         paths = {}
 
-        for variant in VARIANTS:
-            filename = f"{base_name}{variant.suffix}.jpg"
-            (user_path / filename).write_bytes(self.encode_variant(image, variant))
-            paths[variant.path_field] = f"{user_id}/{filename}"
-
-        paths["image_hash"] = self._phash_of(image)
+        try:
+            for variant in VARIANTS:
+                filename = f"{base_name}{variant.suffix}.jpg"
+                encoded = self.encode_variant(image, variant)
+                with (user_path / filename).open("xb") as output:
+                    paths[variant.path_field] = f"{user_id}/{filename}"
+                    output.write(encoded)
+            paths["image_hash"] = self._phash_of(image)
+        except BaseException:
+            self.delete_images(paths)
+            raise
         return paths
 
     def crop_to_jpeg(
