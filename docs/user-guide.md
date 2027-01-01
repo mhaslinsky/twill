@@ -642,6 +642,8 @@ When chat is enabled, select the round chat button on any dashboard screen. Drag
 
 On a phone, chat fills the screen, including when held sideways. On a computer, it opens beside the page. Write a message and select **Send**. On a computer, press Enter to send or Shift+Enter for a new line. On a phone, Enter adds a new line. Each chat keeps its draft while the app is open. The message field keeps its text if the server refuses a send. If the daily message limit is reached, try again later.
 
+With your own AI key, select **Add photo** to attach up to four photos. You can remove a photo before sending, tap a sent photo to enlarge it, or send photos without text. If a restored draft has more than four photos, remove the extras before sending. Tap an empty photo to load it again. Twill sends photos to your AI service and deletes them with the chat.
+
 While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If a send cannot be confirmed, chat retries it. Select **Cancel** to return the text to the field, or use another chat while it retries. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
 Ask chat to log an outfit you wore or pieces you washed. Check the pieces and date on the card, then select **Log wear** or **Log wash**. Washes are recorded for today. Once saved, the card links to the day or Laundry. A wear card also offers **Undo wear**. If prompted, select the pieces washed since that wear before confirming the undo.
@@ -664,6 +666,7 @@ using the chat API. Sign in with a Twill session to access your chats.
    and `message` (up to 16,384 UTF-8 bytes). Retry with the same message ID
    and text to get the same turn. Wait for an active turn to finish before
    sending a new message. Each account can send 100 messages per 24-hour window.
+   For photos, send multipart form data with the same fields and up to four `photos` files. A message with photos can have empty text. Read photo IDs from message events and fetch each at `GET /api/v1/chats/{id}/photos/{photo_id}`.
 3. Read `GET /api/v1/chats/{id}/events` starting at `after=0`. The feed covers
    all turns in the chat, and each event includes its `turn_id`. Use
    `next_after` for the next request, even when `events` is empty. Stop polling

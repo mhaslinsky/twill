@@ -268,6 +268,11 @@ class AIHandler(BaseHTTPRequestHandler):
                         for message in reversed(messages)
                         if message["role"] == "user"
                     )
+                    if isinstance(request, list):
+                        assert any(part.get("type") == "image_url" for part in request)
+                        request = next(
+                            part["text"] for part in request if part.get("type") == "text"
+                        )
                     day = re.search(r"\d{4}-\d{2}-\d{2}", request).group()
                     offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
                     arguments = {

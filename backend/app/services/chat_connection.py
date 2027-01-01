@@ -1,3 +1,4 @@
+import json
 from asyncio import Event, Timeout, get_running_loop, timeout
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ ProviderErrorCode = Literal[
     "service_down",
     "bad_reply",
     "setup_missing",
+    "photos_unsupported",
 ]
 ErrorCode = (
     ProviderErrorCode
@@ -25,7 +27,31 @@ ErrorCode = (
 )
 PERSON_WAIT_TIMEOUT = 3600.0
 History = list[tuple[Literal["user", "assistant"], str]]
+HISTORY_BYTES = 24 * 1024
 Result = TypeVar("Result")
+
+
+def wire(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+def selected_history(history: History) -> list[tuple[int, dict]]:
+    exchanges = []
+    size = 2
+    for index in range(len(history) - 2, 0, -1):
+        role, answer = history[index]
+        previous, question = history[index - 1]
+        if role != "assistant" or previous != "user":
+            continue
+        pair = [
+            (index - 1, {"role": "user", "content": question}),
+            (index, {"role": "assistant", "content": answer}),
+        ]
+        size += sum(len(wire(message)) + 1 for _index, message in pair)
+        if size > HISTORY_BYTES:
+            break
+        exchanges.append(pair)
+    return [message for pair in reversed(exchanges) for message in pair]
 
 
 class TextEvent(TypedDict):
@@ -110,6 +136,7 @@ class SavedTurn:
     user_id: UUID
     address: str | None
     state: dict
+    photos: dict[int, list[bytes]] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)

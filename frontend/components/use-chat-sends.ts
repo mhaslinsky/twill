@@ -6,7 +6,7 @@ import type { ChatConnectionKind } from '@/lib/chat-connections';
 import { wasRefused } from '@/lib/was-refused';
 
 type SendState = { status: 'sending' | 'retrying' } | { status: 'accepted'; turnId: string };
-type Message = { chatId: string; messageId: string; text: string };
+type Message = { chatId: string; messageId: string; text: string; photos: File[] };
 export type ChatSend = Message & SendState;
 type Job = Message & { connection: ChatConnectionKind; state: SendState; created: boolean; canceled: boolean; delay: number; timer?: ReturnType<typeof setTimeout>; inFlight?: Promise<void> };
 type Callbacks = {
@@ -24,11 +24,11 @@ export function useChatSends(callbacks: Callbacks) {
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
   const jobs = useRef(new Map<string, Job>());
-  const canceled = useRef(new Map<string, { text: string; messageId: string }>());
+  const canceled = useRef(new Map<string, { text: string; photos: File[]; messageId: string }>());
   const [sends, setSends] = useState<ChatSend[]>([]);
 
   const publish = useCallback(() => {
-    setSends(Array.from(jobs.current.values(), ({ chatId, messageId, text, state }) => ({ chatId, messageId, text, ...state })));
+    setSends(Array.from(jobs.current.values(), ({ chatId, messageId, text, photos, state }) => ({ chatId, messageId, text, photos, ...state })));
   }, []);
 
   function run(job: Job) {
@@ -42,7 +42,15 @@ export function useChatSends(callbacks: Callbacks) {
           callbacksRef.current.created(job.chatId);
         }
         creating = false;
-        const result = await api.post<{ turn_id: string }>(`/chats/${job.chatId}/messages`, { client_message_id: job.messageId, message: job.text });
+        let body: unknown = { client_message_id: job.messageId, message: job.text };
+        if (job.photos.length) {
+          const form = new FormData();
+          form.append('client_message_id', job.messageId);
+          form.append('message', job.text);
+          job.photos.forEach((photo) => form.append('photos', photo));
+          body = form;
+        }
+        const result = await api.post<{ turn_id: string }>(`/chats/${job.chatId}/messages`, body);
         if (job.canceled) return;
         if (typeof result?.turn_id !== 'string') throw new Error('Missing turn ID');
         job.state = { status: 'accepted', turnId: result.turn_id };
@@ -58,7 +66,7 @@ export function useChatSends(callbacks: Callbacks) {
         if (refused) {
           jobs.current.delete(job.chatId);
           publish();
-          callbacksRef.current.refused({ chatId: job.chatId, messageId: job.messageId, text: job.text, ...job.state }, error, creating, job.connection);
+          callbacksRef.current.refused({ chatId: job.chatId, messageId: job.messageId, text: job.text, photos: job.photos, ...job.state }, error, creating, job.connection);
           return;
         }
         job.state = { status: 'retrying' };
@@ -71,12 +79,12 @@ export function useChatSends(callbacks: Callbacks) {
     job.inFlight = request();
   }
 
-  function send(chatId: string, text: string, created: boolean, connection: ChatConnectionKind) {
+  function send(chatId: string, text: string, photos: File[], created: boolean, connection: ChatConnectionKind) {
     if (jobs.current.has(chatId)) return;
     const previous = canceled.current.get(chatId);
     const job: Job = {
-      chatId, text, created, connection, canceled: false, state: { status: 'sending' }, delay: RETRY_MS,
-      messageId: previous?.text === text ? previous.messageId : crypto.randomUUID(),
+      chatId, text, photos, created, connection, canceled: false, state: { status: 'sending' }, delay: RETRY_MS,
+      messageId: previous?.text === text && previous.photos.length === photos.length && previous.photos.every((photo, index) => photo === photos[index]) ? previous.messageId : crypto.randomUUID(),
     };
     canceled.current.delete(chatId);
     jobs.current.set(chatId, job);
@@ -92,8 +100,8 @@ export function useChatSends(callbacks: Callbacks) {
     clearTimeout(job.timer);
     jobs.current.delete(chatId);
     if (restore) {
-      canceled.current.set(chatId, { text: job.text, messageId: job.messageId });
-      callbacksRef.current.restore({ chatId: job.chatId, messageId: job.messageId, text: job.text, ...job.state });
+      canceled.current.set(chatId, { text: job.text, photos: job.photos, messageId: job.messageId });
+      callbacksRef.current.restore({ chatId: job.chatId, messageId: job.messageId, text: job.text, photos: job.photos, ...job.state });
     }
     publish();
     return job.inFlight;
@@ -101,7 +109,8 @@ export function useChatSends(callbacks: Callbacks) {
 
   const received = useCallback((chatId: string, turnIds: Set<string>) => {
     const job = jobs.current.get(chatId);
-    if (job?.state.status === 'accepted' && turnIds.has(job.state.turnId)) {
+    const turnId = job?.state.status === 'accepted' ? job.state.turnId : undefined;
+    if (turnId && turnIds.has(turnId)) {
       jobs.current.delete(chatId);
       publish();
     }

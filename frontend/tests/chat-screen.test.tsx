@@ -122,6 +122,10 @@ it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message 
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'message' })).toBeEnabled());
+  if (kind === 'own_key') {
+    const photo = new File(['made-up picture'], 'jacket.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByLabelText('addPhoto'), { target: { files: [photo] } });
+  }
   fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
@@ -131,7 +135,14 @@ it.each(['own_key', 'harborwall'])('retries a new %s chat with the same message 
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
   expect(post.mock.calls.find(([path]) => path === '/chats')?.[1]).toMatchObject({ connection_kind: kind });
   const bodies = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([, body]) => body);
-  expect(bodies[1]).toEqual(bodies[0]);
+  if (kind === 'own_key') {
+    const first = bodies[0] as FormData;
+    const second = bodies[1] as FormData;
+    expect(second.get('client_message_id')).toEqual(first.get('client_message_id'));
+    expect(second.get('photos')).toEqual(first.get('photos'));
+  } else {
+    expect(bodies[1]).toEqual(bodies[0]);
+  }
 });
 
 it('closes the delete question on navigation and keeps the newly opened chat after deletion', async () => {
@@ -172,6 +183,8 @@ it('returns a refused message to the field so it can be sent again', async () =>
   await screen.findByText('Scripted reply');
   const input = screen.getByRole('textbox', { name: 'message' });
   await waitFor(() => expect(input).toBeEnabled());
+  const photo = new File(['made-up picture'], 'jacket.jpg', { type: 'image/jpeg' });
+  fireEvent.change(screen.getByLabelText('addPhoto'), { target: { files: [photo] } });
   fireEvent.change(input, { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
@@ -184,11 +197,26 @@ it('returns a refused message to the field so it can be sent again', async () =>
   await screen.findByRole('alert');
   expect(input).toBeEnabled();
   expect(input).toHaveValue('Hello');
+  expect(screen.getByRole('button', { name: 'removePhoto' })).toBeInTheDocument();
+  const get = vi.mocked(api.get);
+  const read = get.getMockImplementation()!;
+  get.mockImplementation((path, options) => path === '/chats/chat-1/events'
+    ? Promise.resolve({
+      latest_turn: { id: 'turn-1', status: 'failed' },
+      events: [
+        { id: 100, turn_id: 'turn-1', kind: 'user_message', payload: { text: 'Hello', photo_ids: ['photo-1'] } },
+        { id: 101, turn_id: 'turn-1', kind: 'error', payload: { code: 'service_down' } },
+      ],
+      next_after: 101,
+      has_more: false,
+    }) as never : read(path, options));
   fireEvent.click(screen.getByRole('button', { name: 'send' }));
   await waitFor(() => expect(post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2));
   const paths = post.mock.calls.filter(([path]) => path.endsWith('/messages')).map(([path]) => path);
   expect(paths[1]).toBe(paths[0]);
-  await waitFor(() => expect(input).toHaveValue(''));
+  await screen.findByText('errors.service_down');
+  expect(input).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'removePhoto' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'new' }));
   connectionRemoved = true;
   fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Another message' } });
@@ -207,7 +235,7 @@ it('shows stopped and interrupted earlier turns and retries the interrupted mess
     if (path.endsWith('/events')) return {
       latest_turn: { id: 'last', status: 'finished' },
       events: [
-        { id: 1, turn_id: 'interrupted', kind: 'user_message', payload: { text: 'First message' } },
+        { id: 1, turn_id: 'interrupted', kind: 'user_message', payload: { text: 'First message', photo_ids: ['photo-1'] } },
         { id: 2, turn_id: 'interrupted', kind: 'turn_done', payload: { status: 'interrupted' } },
         { id: 3, turn_id: 'stopped', kind: 'user_message', payload: { text: 'Second message' } },
         { id: 4, turn_id: 'stopped', kind: 'turn_done', payload: { status: 'stopped' } },
@@ -219,13 +247,58 @@ it('shows stopped and interrupted earlier turns and retries the interrupted mess
     } as never;
     throw new Error(`Unexpected path ${path}`);
   });
-  const post = vi.spyOn(api, 'post').mockResolvedValue({} as never);
+  const photo = new Blob(['made-up picture'], { type: 'image/jpeg' });
+  let failPhoto: (error: Error) => void = () => {};
+  const failedPhoto = new Promise<Blob>((_resolve, reject) => { failPhoto = reject; });
+  let finishSwitchedPhoto: (value: Blob) => void = () => {};
+  const switchedPhoto = new Promise<Blob>((resolve) => { finishSwitchedPhoto = resolve; });
+  let finishPhoto: (value: Blob) => void = () => {};
+  const waitingPhoto = new Promise<Blob>((resolve) => { finishPhoto = resolve; });
+  const loadPhoto = vi.spyOn(api, 'blob').mockResolvedValue(photo);
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ turn_id: 'retry-turn' } as never);
   render(<ChatScreen open onOpenChange={vi.fn()} />);
   await waitFor(() => expect(api.get).toHaveBeenCalledWith('/chats'));
   fireEvent.click(screen.getByRole('button', { name: 'history' }));
   fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
   await screen.findByText('Latest message');
   expect(screen.getAllByRole('status')).toHaveLength(2);
+  await waitFor(() => expect(loadPhoto).toHaveBeenCalledTimes(1));
+  fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Another question' } });
+  loadPhoto.mockReturnValueOnce(failedPhoto);
   fireEvent.click(screen.getByRole('button', { name: 'tryAgain' }));
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/chats/chat-1/messages', expect.objectContaining({ message: 'First message' })));
+  expect(screen.getByRole('button', { name: 'send' })).toBeDisabled();
+  await act(async () => { failPhoto(new Error('Photo unavailable')); });
+  await screen.findByText('networkError');
+  expect(screen.getByRole('button', { name: 'send' })).toBeEnabled();
+
+  loadPhoto.mockReturnValueOnce(switchedPhoto);
+  fireEvent.click(screen.getByRole('button', { name: 'tryAgain' }));
+  const switchedSignal = loadPhoto.mock.calls.at(-1)?.[1];
+  fireEvent.click(screen.getByRole('button', { name: 'new' }));
+  expect(switchedSignal?.aborted).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(screen.getByRole('button', { name: /Hello/ }));
+  await screen.findByText('Latest message');
+  await waitFor(() => expect(loadPhoto).toHaveBeenCalledTimes(4));
+  expect(screen.getByRole('button', { name: 'send' })).toBeEnabled();
+
+  loadPhoto.mockReturnValue(waitingPhoto);
+  fireEvent.click(screen.getByRole('button', { name: 'tryAgain' }));
+  fireEvent.click(screen.getByRole('button', { name: 'tryAgain' }));
+  expect(loadPhoto).toHaveBeenCalledTimes(5);
+  expect(screen.getByRole('button', { name: 'send' })).toBeDisabled();
+  const input = screen.getByRole('textbox', { name: 'message' });
+  fireEvent.submit(input.closest('form')!);
+  expect(post).not.toHaveBeenCalled();
+  expect(input).toHaveValue('Another question');
+  await act(async () => { finishSwitchedPhoto(photo); });
+  expect(post).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'send' })).toBeDisabled();
+  await act(async () => { finishPhoto(photo); });
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  expect(post).toHaveBeenCalledTimes(1);
+  const body = post.mock.calls.find(([path]) => path.endsWith('/messages'))?.[1] as FormData;
+  expect(body).toBeInstanceOf(FormData);
+  expect(body.get('message')).toBe('First message');
+  expect(body.get('photos')).toBeInstanceOf(File);
 });

@@ -54,6 +54,7 @@ async function send(endpoint: string, options: FetchOptions): Promise<Response> 
     'Content-Type': 'application/json',
     ...(fetchOptions.headers as Record<string, string>),
   };
+  if (fetchOptions.body instanceof FormData) delete headers['Content-Type'];
 
   if (accessToken) {
     headers['Authorization'] = `Bearer ${accessToken}`;
@@ -85,6 +86,7 @@ async function send(endpoint: string, options: FetchOptions): Promise<Response> 
 }
 
 export const api = {
+  blob: async (endpoint: string, signal?: AbortSignal) => (await send(endpoint, { method: 'GET', signal })).blob(),
   get: <T>(endpoint: string, options?: FetchOptions) =>
     fetchApi<T>(endpoint, { ...options, method: 'GET' }),
 
@@ -92,7 +94,7 @@ export const api = {
     fetchApi<T>(endpoint, {
       ...options,
       method: 'POST',
-      body: data ? JSON.stringify(data) : undefined,
+      body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
     }),
 
   patch: <T>(endpoint: string, data?: unknown, options?: FetchOptions) =>

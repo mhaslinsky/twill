@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    LargeBinary,
     Text,
     UniqueConstraint,
     func,
@@ -112,3 +113,14 @@ class ChatEvent(Base):
     turn_id: Mapped[UUID] = mapped_column(ForeignKey("chat_turns.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(Text)
     payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class ChatPhoto(Base):
+    __tablename__ = "chat_photos"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    turn_id: Mapped[UUID] = mapped_column(
+        ForeignKey("chat_turns.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int]
+    data: Mapped[bytes] = mapped_column(LargeBinary)
