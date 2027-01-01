@@ -979,6 +979,12 @@ async def test_piece_action_card_applies_once(
         shirt.status = ItemStatus.ready
         shirt.processing_kind = None
         await db_session.commit()
+    if kind == "in_the_wash":
+        shirt.type = "glasses"
+        await db_session.commit()
+        assert (await api.post(path)).status_code == 409
+        shirt.type = "t-shirt"
+        await db_session.commit()
     first = await api.post(path)
     assert first.status_code == 200, first.text
     assert (await api.post(path)).json() == first.json()

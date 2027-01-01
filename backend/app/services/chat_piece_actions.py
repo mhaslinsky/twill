@@ -27,7 +27,7 @@ from app.services.outfit_regroup_service import RegroupBusy, busy_if_locked
 from app.services.preference_service import PreferenceService
 from app.services.wear_service import WearService
 from app.utils.garment_vocabulary import SUBTYPES, TYPES
-from app.utils.washing import manual_laundry_mode
+from app.utils.washing import manual_laundry_mode, never_washed
 
 
 class PieceChange(BaseModel):
@@ -237,6 +237,7 @@ async def action_values(db, user_id, item, action):
             "clean_count": item.clean_count,
             "quantity": item.quantity,
             "manually_needs_wash": item.manually_needs_wash,
+            "washable": not never_washed(item),
         }
     if action.kind == "remove_rule":
         rule = await db.scalar(select(ItemRule).where(ItemRule.id == action.rule_id))

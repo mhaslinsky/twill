@@ -453,6 +453,22 @@ async def test_chat_finds_archived_pieces_and_their_rules(db_session, session_ma
     assert results["rules"]["data"]["rules"][0]["id"] == str(rule.id)
 
 
+@pytest.mark.parametrize("kind", ["in_the_wash", "still_clean"])
+async def test_chat_does_not_offer_washing_for_glasses(db_session, session_maker, test_user, kind):
+    glasses = (await wardrobe(db_session, test_user.id, "glasses"))["glasses"]
+    results, _ = await run_script(
+        session_maker,
+        test_user,
+        (
+            lookup("find", "search_closet", type="glasses"),
+            lookup(
+                "offer", "offer_piece_action", action={"kind": kind, "piece_id": str(glasses.id)}
+            ),
+        ),
+    )
+    assert results["offer"]["reason"] == "never_washed"
+
+
 async def test_chat_cannot_resolve_another_users_ids(db_session, session_maker, test_user):
     person = await another_user(db_session)
     pieces = list((await wardrobe(db_session, person.id, "jeans")).values())

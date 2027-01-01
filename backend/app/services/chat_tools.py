@@ -114,6 +114,7 @@ OfferReason = Literal[
     "rule_conflict",
     "rule_on_itself",
     "invalid_tag_value",
+    "never_washed",
 ]
 
 
@@ -1738,6 +1739,8 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
                 item = await ItemService(db).get_by_id(args.action.piece_id, user_id)
                 if item is None:
                     return offer_refusal(OfferRefused("piece_unavailable", [args.action.piece_id]))
+                if args.action.kind in ("in_the_wash", "still_clean") and never_washed(item):
+                    return offer_refusal(OfferRefused("never_washed", [item.id]))
                 if args.action.kind == "edit":
                     prepare_type_edit(item, args.action.changes)
                     if "subtype" in args.action.changes.model_fields_set:
