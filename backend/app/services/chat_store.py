@@ -467,7 +467,12 @@ class ChatStore:
                         isinstance(card, dict)
                         and card.get("version") == 1
                         and card.get("kind")
-                        in ("clear_out", "inspiration_add", "inspiration_delete")
+                        in (
+                            "clear_out",
+                            "inspiration_add",
+                            "inspiration_delete",
+                            "wishlist_action",
+                        )
                     ):
                         text = "\nOffered the requested action."
                         result = payload.get("result")
