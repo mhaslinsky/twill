@@ -975,16 +975,6 @@ class PreviewService:
             outfit = await self.outfit(plan.outfit_id, plan.user_id)
             if (await self.snapshot(outfit, plan.user_id))[0] != plan.clothes_key:
                 raise HTTPException(409, "PREVIEW_PIECES_CHANGED")
-            reference = await self.reference(plan.user_id)
-            measurements, _, face_hash = await self.person_inputs(
-                plan.user_id, reference.paths, include_face=False
-            )
-            if (
-                reference_key("", reference.paths, measurements, face_hash) != plan.person_key
-                or preferences_hash(await self.preview_preferences(plan.user_id))
-                != plan.preferences_key
-            ):
-                raise HTTPException(409, "Preview changed")
             claim = await self.db.scalar(
                 select(OutfitPreview.claim_id).where(
                     OutfitPreview.user_id == plan.user_id,
@@ -1119,7 +1109,7 @@ class PreviewService:
         note, learn = plan.note, False
         try:
             paths = await asyncio.to_thread(store_photo, user_id, output.image, "preview.png")
-            await self.lock_user(user_id, key_share=True)
+            await self.lock_user(user_id)
             # A merge while the picture was drawn moves the claimed row to the surviving outfit.
             outfit_id = await self.db.scalar(
                 select(OutfitPreview.outfit_id).where(
@@ -1199,8 +1189,7 @@ class PreviewService:
                 current_person_key,
                 preferences_hash(await self.preview_preferences(user_id)),
             )
-            if not await self.finish_request(request_id, user_id, "ready"):
-                raise HTTPException(409, "Preview changed")
+            await self.finish_request(request_id, user_id, "ready")
             await self.db.flush()
             committing = True
             await self.db.commit()
@@ -1216,9 +1205,9 @@ class PreviewService:
 
     async def finish_request(
         self, request_id, user_id, status: Literal["ready", "failed", "refused", "duplicate"]
-    ) -> bool:
+    ) -> None:
         if request_id is None:
-            return True
+            return
         condition = (
             PreviewRequest.id == request_id,
             PreviewRequest.user_id == user_id,
@@ -1226,16 +1215,12 @@ class PreviewService:
         )
         if status == "duplicate":
             await self.db.execute(delete(PreviewRequest).where(*condition))
-            return True
-        return (
-            await self.db.scalar(
+        else:
+            await self.db.execute(
                 update(PreviewRequest)
                 .where(*condition)
                 .values(status=status, finished_at=datetime.now(UTC))
-                .returning(PreviewRequest.id)
             )
-            is not None
-        )
 
     async def fail(self, user_id, request_id, claim_id, error):
         await self.db.rollback()
@@ -1275,8 +1260,7 @@ class PreviewService:
                 outfit_id, user_id, regenerate, note, comparison_call_id, item_ids, pose
             )
             if isinstance(prepared, dict):
-                if not await self.finish_request(request_id, user_id, "ready"):
-                    raise HTTPException(409, "Preview changed")
+                await self.finish_request(request_id, user_id, "ready")
                 await finish_before_cancel(self.db.commit())
                 return prepared
             claim_id = prepared.claim_id

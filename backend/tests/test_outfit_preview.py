@@ -745,12 +745,25 @@ async def test_an_expired_running_picture_is_reported_as_failed(
     assert duplicate.status_code == 409
 
 
+@pytest.mark.parametrize("request_status", ["running", "expired", "removed"])
+@pytest.mark.parametrize("already_drawn", [False, True])
 async def test_picture_request_is_recorded_before_slow_preparation(
-    client, auth_headers, preview_setup, provider, session_maker, monkeypatch, test_user
+    request_status,
+    already_drawn,
+    client,
+    auth_headers,
+    preview_setup,
+    provider,
+    session_maker,
+    monkeypatch,
+    test_user,
 ):
     from app.api.outfits import PreviewDrawRequest, create_outfit_preview
 
     await upload(client, auth_headers)
+    if already_drawn:
+        assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
+    initial_calls = provider.await_count
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def wait_for_preparation(_service, _user_id):
@@ -782,7 +795,13 @@ async def test_picture_request_is_recorded_before_slow_preparation(
                     PreviewDrawRequest(request_id=request_id),
                 )
             assert duplicate.value.status_code == 409
-            assert provider.await_count == 0
+            assert provider.await_count == initial_calls
+            if request_status == "expired":
+                saved_request.status = "failed"
+                saved_request.finished_at = datetime.now(UTC)
+            elif request_status == "removed":
+                await separate.delete(saved_request)
+            await separate.commit()
     finally:
         release.set()
         if not waiting.done():
@@ -790,6 +809,14 @@ async def test_picture_request_is_recorded_before_slow_preparation(
             await asyncio.gather(waiting, return_exceptions=True)
         result = await drawing
     assert result.status_code == 200
+    poll = await client.get(preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers)
+    if request_status == "removed":
+        assert poll.status_code == 404
+    else:
+        assert poll.json()["status"] == ("failed" if request_status == "expired" else "ready")
+    assert (await client.get(preview_setup["url"], headers=auth_headers)).json()[
+        "image_url"
+    ] == result.json()["image_url"]
     assert provider.await_count == 1
 
 
@@ -2002,8 +2029,9 @@ async def test_preview_preferences_noop_and_legacy(
 
 @pytest.mark.parametrize("reset", [False, True])
 async def test_preview_preferences_change_during_draw(
-    reset, client, auth_headers, preview_setup, provider_gate, session_maker
+    reset, client, auth_headers, preview_setup, provider_gate, provider, session_maker, db_session
 ):
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
     url = "/api/v1/users/me/preferences"
     original = (await client.get(url, headers=auth_headers)).json()["preview_preferences"]
     saved = await client.patch(
@@ -2036,6 +2064,7 @@ async def test_preview_preferences_change_during_draw(
             release.set()
             result = await task
     assert result["stale_reasons"] == ["preferences"]
+    assert provider.await_count == 2
     assert (await client.get(preview_setup["url"], headers=auth_headers)).json()[
         "stale_reasons"
     ] == result["stale_reasons"]
