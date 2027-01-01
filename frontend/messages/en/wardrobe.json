@@ -272,6 +272,9 @@
   },
   "favorites": "Favorites",
   "itemDetail": {
+    "washDefault": "Default",
+    "colors": "Colors",
+    "typeChangeWarning": "Changing the type can regroup outfits and move ratings.",
     "legLength": "Leg length",
     "sockHeight": "Sock height",
     "lengthAutomatic": "Automatic",

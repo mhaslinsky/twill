@@ -272,6 +272,9 @@
   },
   "favorites": "즐겨찾기",
   "itemDetail": {
+    "washDefault": "기본값",
+    "colors": "색상",
+    "typeChangeWarning": "종류를 바꾸면 코디가 다시 묶이고 평가가 이동할 수 있어요.",
     "legLength": "바지 길이",
     "sockHeight": "양말 길이",
     "lengthAutomatic": "자동",
