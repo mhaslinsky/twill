@@ -5,6 +5,7 @@ import httpx
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 from starlette.datastructures import Headers
 
 from app.config import get_settings
@@ -84,6 +85,24 @@ class ConsideringService:
             passed_reason=purchase.passed_reason,
             item=ItemResponse.model_validate(item),
         )
+
+    async def edit(self, user_id: UUID, item_id: UUID, fields: dict) -> ItemPurchase:
+        purchase = await self.get(user_id, item_id, lock=True)
+        if purchase.state == "bought":
+            raise HTTPException(409, "Item already bought")
+        item = await self.db.get(ClothingItem, item_id)
+        fields = dict(fields)
+        if "name" in fields:
+            item.name = fields.pop("name")
+            flag_modified(item, "name")
+        if "notes" in fields:
+            item.notes = fields.pop("notes") or None
+            flag_modified(item, "notes")
+        for name, value in fields.items():
+            setattr(purchase, name, value)
+            flag_modified(purchase, name)
+        await self.db.flush()
+        return purchase
 
     async def transition(
         self, user_id: UUID, item_id: UUID, state: PurchaseState, reason: str | None = None

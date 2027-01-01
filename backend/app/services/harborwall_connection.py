@@ -565,6 +565,7 @@ class HarborwallConnection:
                 "offer_outfit_action",
                 "offer_preference_change",
                 "offer_piece_action",
+                "offer_wishlist_action",
                 "offer_clear_out",
                 "offer_inspiration_add",
                 "offer_inspiration_delete",

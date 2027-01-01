@@ -51,6 +51,12 @@ router.include_router(product_import_router)
 ShelfUser = Annotated[User, Depends(get_current_user)]
 
 
+def purchase_busy_error():
+    return HTTPException(
+        409, detail={"error_code": "REGROUP_BUSY", "message": "Try again in a moment"}
+    )
+
+
 @router.post("/{item_id}/buy-check", response_model=BuyCheckResponse)
 async def buy_check(item_id: UUID, db: DbSession, current_user: ShelfUser) -> dict[str, Any]:
     await rate_limit_by_user(str(current_user.id), "buy_check", max_requests=5, window_seconds=60)
@@ -146,18 +152,8 @@ async def edit_considering(
     item_id: UUID, data: ConsideringEdit, db: DbSession, current_user: ShelfUser
 ):
     service = ConsideringService(db)
-    purchase = await service.get(current_user.id, item_id, lock=True)
-    if purchase.state == "bought":
-        raise HTTPException(409, "Item already bought")
     fields = data.model_dump(exclude_unset=True, mode="json")
-    item = await db.get(ClothingItem, item_id)
-    if "name" in fields:
-        item.name = fields.pop("name")
-    if "notes" in fields:
-        item.notes = fields.pop("notes") or None
-    for field, value in fields.items():
-        setattr(purchase, field, value)
-    await db.flush()
+    purchase = await service.edit(current_user.id, item_id, fields)
     return await service.response(current_user.id, purchase)
 
 
@@ -169,18 +165,20 @@ async def buy_considering(item_id: UUID, db: DbSession, current_user: ShelfUser)
         purchase, regrouped = await service.buy(current_user, item_id)
     except RegroupBusy:
         await db.rollback()
-        raise HTTPException(
-            409, detail={"error_code": "REGROUP_BUSY", "message": "Try again in a moment"}
-        ) from None
+        raise purchase_busy_error() from None
     await db.commit()
     response = await service.response(user_id, purchase)
     response.combined = combined_outfits(regrouped.plan)
+    await relearn_after_purchase(db, user_id, regrouped.pairs)
+    return response
+
+
+async def relearn_after_purchase(db, user_id, pairs):
     try:
-        await LearningService(db).relearn(user_id, regrouped.pairs)
+        await LearningService(db).relearn(user_id, pairs)
     except Exception:
         await db.rollback()
         logger.exception("learning rebuild failed after a purchase for user %s", user_id)
-    return response
 
 
 @router.post("/{item_id}/passed", response_model=ConsideringResponse)

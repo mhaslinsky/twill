@@ -38,6 +38,7 @@ from app.schemas.fit_profile import FitProfile
 from app.services.ai_service import AIService
 from app.services.chat_store import ChatStore
 from app.services.chat_tools import bind_tools
+from app.services.chat_wishlist import wishlist_snapshot
 from app.services.fit_profile_service import FitProfileService
 from app.services.harborwall_connection import HarborwallConnection
 from app.services.inspiration_service import InspirationService
@@ -57,6 +58,7 @@ from tests.test_day_options import scheduled_batch as scheduled_batch
 from tests.test_inspiration import inspiration as inspiration
 from tests.test_inspiration import slot
 from tests.test_item_type_regroup import two_outfits_apart_by_a_jacket
+from tests.test_outfit_regroup_purchase import belt_pair
 from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
 
@@ -1337,6 +1339,209 @@ async def test_preference_card_refuses_a_changed_value(
     assert (await api.get("/api/v1/users/me/preferences")).json()[
         "temperature_sensitivity"
     ] == "low"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_wishlist_card_purchase_is_once_and_refuses_a_changed_piece(
+    api, db_session, session_maker, test_user, closet, monkeypatch, changed
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item = closet["shirt"]
+    db_session.add(ItemPurchase(item_id=item.id))
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["wishlist"].run({})
+    result = await tools["offer_wishlist_action"].run(
+        {"action": {"kind": "bought", "piece_id": str(item.id)}}
+    )
+    assert result["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    if changed:
+        assert (
+            await api.post(f"/api/v1/considering/{item.id}/passed", json={"reason": "Wait"})
+        ).status_code == 200
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    first = await api.post(path)
+    assert first.status_code == (409 if changed else 200), first.text
+    if not changed:
+        assert (await api.post(path)).json() == first.json()
+        assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == first.json()
+    entry = (await api.get(f"/api/v1/considering/{item.id}")).json()
+    assert entry["state"] == ("passed" if changed else "bought")
+
+
+@pytest.mark.parametrize(
+    ("action", "initial", "expected"),
+    [
+        ({"kind": "passed", "reason": "Not now"}, "considering", "passed"),
+        ({"kind": "restore"}, "passed", "considering"),
+        (
+            {"kind": "edit", "changes": {"notes": "New note", "price": "12.00"}},
+            "considering",
+            "considering",
+        ),
+    ],
+)
+async def test_wishlist_card_updates_the_requested_piece(
+    api, db_session, session_maker, test_user, closet, monkeypatch, action, initial, expected
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item = closet["shirt"]
+    item.notes = "Private old note"
+    db_session.add(ItemPurchase(item_id=item.id, state=initial))
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["wishlist"].run({})
+    result = await tools["offer_wishlist_action"].run(
+        {"action": {**action, "piece_id": str(item.id)}}
+    )
+    assert result["data"]["shown"]
+    assert "Private old note" not in str(result)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 200, response.text
+    entry = (await api.get(f"/api/v1/considering/{item.id}")).json()
+    assert entry["state"] == expected
+    if action["kind"] == "passed":
+        assert entry["passed_reason"] == "Not now"
+    if action["kind"] == "edit":
+        assert entry["item"]["notes"] == "New note"
+        assert entry["price"] == "12.00"
+
+
+async def test_wishlist_card_cannot_change_another_persons_piece(
+    api, db_session, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    other = User(external_id=str(uuid4()), email=f"{uuid4()}@example.com", display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    item = ClothingItem(
+        user_id=other.id, type="shirt", image_path="test/other.jpg", status=ItemStatus.ready
+    )
+    db_session.add(item)
+    await db_session.flush()
+    db_session.add(ItemPurchase(item_id=item.id))
+    await db_session.commit()
+    snapshot = await wishlist_snapshot(db_session, other.id, item.id)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {
+        "card": {
+            "version": 1,
+            "kind": "wishlist_action",
+            "action": {"kind": "passed", "piece_id": str(item.id)},
+            "revisions": [snapshot[2], snapshot[3]],
+        }
+    }
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 404, response.text
+    await db_session.refresh(item)
+    assert (await db_session.get(ItemPurchase, item.id)).state == "considering"
+
+
+async def test_old_pass_card_cannot_change_a_purchase(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item = closet["shirt"]
+    db_session.add(ItemPurchase(item_id=item.id))
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["wishlist"].run({})
+    assert (
+        await tools["offer_wishlist_action"].run(
+            {"action": {"kind": "passed", "piece_id": str(item.id)}}
+        )
+    )["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (await api.post(f"/api/v1/considering/{item.id}/bought")).status_code == 200
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert (await api.get(f"/api/v1/considering/{item.id}")).json()["state"] == "bought"
+
+
+async def test_wishlist_card_refuses_an_equal_later_screen_save(
+    api, db_session, session_maker, test_user, closet, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    item = closet["shirt"]
+    item.name = "Coat"
+    db_session.add(ItemPurchase(item_id=item.id))
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["wishlist"].run({})
+    assert (
+        await tools["offer_wishlist_action"].run(
+            {"action": {"kind": "edit", "piece_id": str(item.id), "changes": {"name": "New coat"}}}
+        )
+    )["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    assert (
+        await api.patch(f"/api/v1/considering/{item.id}", json={"name": "Coat"})
+    ).status_code == 200
+    assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 409
+    assert (await api.get(f"/api/v1/considering/{item.id}")).json()["item"]["name"] == "Coat"
+
+
+async def test_wishlist_purchase_card_reports_combined_outfits(
+    api, db_session, session_maker, test_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    _real, _preview, _worn, belt = await belt_pair(db_session, test_user)
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(session_maker, test_user.id, emit)
+    await tools["wishlist"].run({})
+    assert (
+        await tools["offer_wishlist_action"].run(
+            {"action": {"kind": "bought", "piece_id": str(belt.id)}}
+        )
+    )["data"]["shown"]
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    response = await api.post(f"/api/v1/chats/cards/{event_id}/log")
+    assert response.status_code == 200, response.text
+    assert response.json()["combined"] == 2
+    assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json()["combined"] == 2
 
 
 async def test_piece_edit_card_changes_only_shown_fields_once(

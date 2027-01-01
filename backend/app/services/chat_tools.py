@@ -44,6 +44,7 @@ from app.services.chat_preferences import (
     normalized_value,
     preference_update,
 )
+from app.services.chat_wishlist import bind_wishlist_tools
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
 from app.services.item_rule_service import ItemRuleService, first_clash, rules_in_force
@@ -1496,7 +1497,6 @@ def bind_tools(
     seen_rules: set[str] = set()
     offered_piece_fields: dict[UUID, set[str]] = {}
     offered_rule_pairs: set[tuple[str, str]] = set()
-
     original_closet = tools["search_closet"]
 
     async def remember_pieces(arguments: dict) -> dict:
@@ -2069,6 +2069,8 @@ def bind_tools(
     def card_added():
         nonlocal offered
         offered += 1
+
+    tools.update(bind_wishlist_tools(tools, lookups, user_id, emit, card_limit, card_added))
 
     tools.update(
         bind_inspiration_tools(
