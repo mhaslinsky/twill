@@ -482,6 +482,7 @@ class ChatStore:
                             "clear_out",
                             "inspiration_add",
                             "inspiration_delete",
+                            "piece_photo_create",
                             "wishlist_action",
                             "trip_delete",
                         )

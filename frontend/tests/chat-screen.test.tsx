@@ -6,6 +6,7 @@ import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-prefe
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
+import { ChatPiecePhotoCard } from '@/components/chat-piece-photo-card';
 import { ChatPictureCard } from '@/components/chat-picture-card';
 import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
 import { ChatTripDeleteCard, type TripDeleteCard } from '@/components/chat-trip-delete-card';
@@ -28,6 +29,26 @@ function render(element: React.ReactElement) {
   const client = new QueryClient();
   return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
+
+it.each([
+  ['created', '/dashboard/wardrobe?item=piece'],
+  ['wishlist_duplicate', '/dashboard/considering/piece'],
+] as const)('opens the %s result when the card response was lost', async (status, href) => {
+  let reading = 0;
+  vi.mocked(api.get).mockImplementation(async () => (++reading === 1 ? { result: null } : { kind: 'piece_photo_create', status, item_id: 'piece' }) as never);
+  vi.spyOn(api, 'post').mockRejectedValue(new Error('connection lost'));
+  const close = vi.fn();
+  render(<ChatPiecePhotoCard id={7} card={{ version: 1, kind: 'piece_photo_create', photo_id: 'photo' }} photo={null} onClose={close} />);
+  const confirm = await screen.findByRole('button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  const link = await screen.findByRole('link');
+  expect(link).toHaveAttribute('href', href);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(close).toHaveBeenCalledOnce();
+});
 
 it('closes chat when opening the outfit from an inspiration card', async () => {
   vi.mocked(api.get).mockResolvedValue({ result: null } as never);

@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.config import get_settings
 from app.models.chat import Chat, ChatEvent, ChatPhoto, ChatTurn, EventKind
+from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
 from app.services.inspiration_service import InspirationService
 from app.utils.rate_limit import rate_limit_by_user
 
@@ -80,19 +81,6 @@ async def delete_inspiration_card(db, user, offer, card):
     )
     db.info["chat_inspiration_image"] = path
     return {"kind": "inspiration_delete", "kept_outfit": kept}, None
-
-
-async def chat_photo_data(db, user_id, event, photo_id):
-    card_chat = select(ChatTurn.chat_id).where(ChatTurn.id == event.turn_id).scalar_subquery()
-    data = await db.scalar(
-        select(ChatPhoto.data)
-        .join(ChatTurn, ChatTurn.id == ChatPhoto.turn_id)
-        .join(Chat, Chat.id == ChatTurn.chat_id)
-        .where(ChatPhoto.id == photo_id, Chat.user_id == user_id, Chat.id == card_chat)
-    )
-    if data is None:
-        raise HTTPException(404, "Photo not found")
-    return data
 
 
 def inspiration_result(result):
@@ -266,12 +254,7 @@ def bind_inspiration_tools(
             return {"error": "photos_unsupported"}
 
         async def query(db):
-            return await db.scalar(
-                select(ChatPhoto.id)
-                .join(ChatTurn)
-                .join(Chat)
-                .where(ChatPhoto.id == args.photo_id, Chat.id == chat_id, Chat.user_id == user_id)
-            )
+            return await db.scalar(owned_chat_photo(args.photo_id, user_id, chat_id, ChatPhoto.id))
 
         photo, error = await read_query(query)
         if error:
