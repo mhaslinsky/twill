@@ -2416,12 +2416,14 @@ class RecommendationService:
             if generation is None:
                 self._ai_sent = True
                 result = await ai_service.generate_text(prompt, return_metadata=True)
+            elif isinstance(generation, DayGeneration):
+                result = await ai_service.generate_text_once(prompt, generation.note_attempt)
             else:
-                result = await ai_service.generate_text_once(
+                result = await ai_service.generate_text(
                     prompt,
-                    generation.note_attempt,
+                    return_metadata=True,
                     before_request=generation.before_request,
-                    retry_effort=isinstance(generation, DayGeneration),
+                    on_attempt=generation.note_attempt,
                 )
             call_id = str(call_context.last_call_id) if call_context.last_call_id else None
             logger.info(

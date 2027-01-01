@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
@@ -493,25 +494,13 @@ class AIService:
     async def call_vision_once(self, messages: list, task_name: str) -> str:
         return (await self._completion_once(messages, vision=True)).content
 
-    async def generate_text_once(
-        self, prompt: str, on_attempt, *, before_request=None, retry_effort=True
-    ) -> TextGenerationResult:
+    async def generate_text_once(self, prompt: str, on_attempt) -> TextGenerationResult:
         return await self._completion_once(
-            [{"role": "user", "content": prompt}],
-            vision=False,
-            on_attempt=on_attempt,
-            before_request=before_request,
-            retry_effort=retry_effort,
+            [{"role": "user", "content": prompt}], vision=False, on_attempt=on_attempt
         )
 
     async def _completion_once(
-        self,
-        messages: list,
-        *,
-        vision: bool,
-        on_attempt=None,
-        before_request=None,
-        retry_effort=True,
+        self, messages: list, *, vision: bool, on_attempt=None
     ) -> TextGenerationResult:
         if not self._endpoints:
             raise RuntimeError("No AI endpoint configured")
@@ -531,8 +520,6 @@ class AIService:
             if self.settings.ai_reasoning_effort:
                 body["reasoning_effort"] = self.settings.ai_reasoning_effort
             while True:
-                if before_request is not None:
-                    await before_request()
                 if on_attempt is not None:
                     on_attempt(None)
                 response = await record_ai_call(
@@ -549,8 +536,7 @@ class AIService:
                     endpoint.check_response(response)
                 except httpx.HTTPStatusError:
                     if (
-                        retry_effort
-                        and "reasoning_effort" in body
+                        "reasoning_effort" in body
                         and _response_rejects_reasoning_effort(response)
                         and _identifies_reasoning_effort(response.text)
                     ):
@@ -953,6 +939,8 @@ class AIService:
         *,
         reasoning_effort: str | None = None,
         max_tokens: int | None = None,
+        before_request: Callable[[], Awaitable[None]] | None = None,
+        on_attempt: Callable[[int | None], None] | None = None,
     ) -> str | TextGenerationResult:
         """reasoning_effort and max_tokens override the configured values for this call."""
         max_tokens = max_tokens or self.settings.ai_max_tokens
@@ -977,10 +965,13 @@ class AIService:
                 client, base_url = await self._connect(endpoint, self.timeout)
             except (AddressNotAllowed, httpx.RequestError) as error:
                 last_error = error
-                logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
+                if on_attempt is None:
+                    logger.warning("Skipping AI endpoint %s: %s", endpoint.name, error)
                 continue
             async with client:
                 for attempt in range(self.settings.ai_max_retries):
+                    if before_request is not None:
+                        await before_request()
                     try:
                         request_body = {
                             "model": endpoint.text_model,
@@ -992,6 +983,8 @@ class AIService:
                         if use_reasoning_effort and current_reasoning_effort:
                             request_body["reasoning_effort"] = current_reasoning_effort
 
+                        if on_attempt is not None:
+                            on_attempt(None)
                         response = await record_ai_call(
                             client,
                             f"{base_url}/chat/completions",
@@ -1000,6 +993,8 @@ class AIService:
                             model=request_body["model"],
                             context=self.telemetry,
                         )
+                        if on_attempt is not None:
+                            on_attempt(response.status_code)
                         endpoint.check_response(response)
 
                         data = response.json()
@@ -1008,10 +1003,11 @@ class AIService:
                             if use_reasoning_effort and _message_rejects_reasoning_effort(
                                 provider_error
                             ):
-                                logger.warning(
-                                    f"{endpoint.name} rejected reasoning_effort, "
-                                    f"retrying without it: {provider_error}"
-                                )
+                                if on_attempt is None:
+                                    logger.warning(
+                                        f"{endpoint.name} rejected reasoning_effort, "
+                                        f"retrying without it: {provider_error}"
+                                    )
                                 use_reasoning_effort = False
                                 continue
                             raise _AIProviderResponseError(provider_error)
@@ -1025,7 +1021,8 @@ class AIService:
                         )
                         if empty_error is not None:
                             last_error = empty_error
-                            logger.warning(str(last_error))
+                            if on_attempt is None:
+                                logger.warning(str(last_error))
                             action = _empty_response_action(
                                 choice, use_reasoning_effort and current_reasoning_effort != "none"
                             )
@@ -1059,27 +1056,29 @@ class AIService:
 
                     except _AIProviderResponseError as e:
                         last_error = e
-                        logger.warning(f"Provider error from {endpoint.name}: {e}")
+                        if on_attempt is None:
+                            logger.warning(f"Provider error from {endpoint.name}: {e}")
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.HTTPStatusError as e:
-                        if endpoint.source == "personal":
+                        if on_attempt is None and endpoint.source == "personal":
                             logger.warning("%s", e)
                         if use_reasoning_effort and _response_rejects_reasoning_effort(e.response):
-                            if endpoint.source == "server":
+                            if on_attempt is None and endpoint.source == "server":
                                 logger.warning(
                                     f"{endpoint.name} rejected reasoning_effort, retrying without it: {e}"
                                 )
                             use_reasoning_effort = False
                             continue
                         last_error = e
-                        if endpoint.source == "server":
+                        if on_attempt is None and endpoint.source == "server":
                             logger.warning(f"HTTP error from {endpoint.name}: {e}")
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
                     except httpx.RequestError as e:
                         last_error = e
-                        logger.warning(f"Request error from {endpoint.name}: {e}")
+                        if on_attempt is None:
+                            logger.warning(f"Request error from {endpoint.name}: {e}")
                         if attempt < self.settings.ai_max_retries - 1:
                             continue
 

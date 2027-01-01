@@ -86,7 +86,8 @@ from tests.test_trips import capture
     [
         ("two_taps", None, 2),
         ("overlap", "trip_overlap", 2),
-        ("second_day_fails", "failed", 2),
+        ("second_day_retries", None, 3),
+        ("second_day_fails", "failed", 3),
         ("restart_after_call", "interrupted", 1),
         ("restart_before_call", "interrupted", 0),
     ],
@@ -98,6 +99,7 @@ async def test_chat_trip_plan_saves_once_after_all_days(
     from app.services.chat_trip_plan import KIND
 
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_max_retries", 2)
     runner = PaidCardRunner(session_maker)
     monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
     start = get_user_today(test_user)
@@ -145,8 +147,11 @@ async def test_chat_trip_plan_saves_once_after_all_days(
         if len(http_ai["prompts"]) == 1:
             entered.set()
             await release.wait()
-        if len(http_ai["prompts"]) == 2 and scenario == "second_day_fails":
-            return httpx.Response(502, request=httpx.Request("POST", url))
+        calls_so_far = len(http_ai["prompts"])
+        if (calls_so_far >= 2 and scenario == "second_day_fails") or (
+            calls_so_far == 2 and scenario == "second_day_retries"
+        ):
+            return httpx.Response(503, request=httpx.Request("POST", url))
         lines = [
             line for line in body["messages"][-1]["content"].splitlines() if line.startswith("[")
         ]
