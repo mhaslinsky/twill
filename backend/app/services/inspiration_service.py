@@ -179,7 +179,9 @@ class InspirationService:
         )
         return [self.response(look) for look in latest[:50]]
 
-    async def create(self, user: User, image_bytes: bytes, *, card_event_id=None) -> dict:
+    async def create(
+        self, user: User, image_bytes: bytes, *, card_event_id=None, timeout=None
+    ) -> dict:
         require_internal_ai("vision")
         with ImageService()._open_bounded(image_bytes, ".jpg") as original:
             if original.format not in {"JPEG", "MPO", "PNG", "WEBP"}:
@@ -359,6 +361,8 @@ class InspirationService:
                     .where(ChatEvent.id == card_event_id)
                     .values(payload=ChatEvent.payload.op("||")(cast({"result": result}, JSONB)))
                 )
+            if timeout is not None:
+                timeout.reschedule(None)
             await self.db.commit()
             committed = True
             return result if card_event_id is not None else response

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections import Counter
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -60,6 +61,38 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
     result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
     assert result["data"]["shown"] is True
     assert offered[0]["card"]["import_id"] == str(look.id)
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "timed_out"])
+@pytest.mark.parametrize(
+    "name",
+    ["chat_photos", "inspiration_looks", "offer_inspiration_add", "offer_inspiration_delete"],
+)
+async def test_inspiration_tools_report_database_failure(
+    session_maker, test_user, monkeypatch, name, failure
+):
+    @asynccontextmanager
+    async def unavailable(_self):
+        if failure == "timed_out":
+            raise TimeoutError
+        raise RuntimeError("database failed")
+        yield
+
+    async def emit(_event, _state):
+        pass
+
+    monkeypatch.setattr(chat_tools.Lookups, "read", unavailable)
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY
+    )
+    arguments = (
+        {"photo_id": str(uuid4())}
+        if name == "offer_inspiration_add"
+        else {"import_id": str(uuid4())}
+        if name == "offer_inspiration_delete"
+        else {}
+    )
+    assert await tools[name].run(arguments) == {"error": failure}
 
 
 async def test_inspiration_lookup_pages_large_looks(db_session, session_maker, test_user):

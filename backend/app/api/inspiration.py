@@ -97,6 +97,8 @@ def _forget_inspiration(outfit: Outfit) -> None:
 
 
 async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User, expected=None):
+    from app.services.chat_inspiration import look_hash
+
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
     look = await db.scalar(
@@ -113,7 +115,7 @@ async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User,
                 .where(InspirationImport.id == import_id)
             )
             if (
-                InspirationService(db).response(look),
+                look_hash(InspirationService(db).response(look)),
                 revision,
                 look.outfit_id is not None,
             ) != expected:
@@ -141,7 +143,7 @@ async def prepare_inspiration_delete(import_id: UUID, db: DbSession, user: User,
             select(literal_column("xmin::text")).select_from(Outfit).where(Outfit.id == import_id)
         )
         kept = await SuggestionService(db).outfit_has_wears(outfit.id)
-        if (service.response(outfit), revision, kept) != expected:
+        if (look_hash(service.response(outfit)), revision, kept) != expected:
             raise HTTPException(409, "This has changed. Ask again.")
     path = service.image_path(outfit.user_id, outfit.id)
     kept = False
