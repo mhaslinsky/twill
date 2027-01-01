@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.chat import EventKind
 from app.models.considering import owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemStatus
-from app.models.outfit import Outfit, OutfitItem
-from app.models.outfit_record import OutfitSuggestion
+from app.models.outfit import Outfit, OutfitItem, UserFeedback
+from app.models.outfit_record import OutfitSuggestion, OutfitWear
 from app.models.user import User
 from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
@@ -30,6 +30,7 @@ from app.services.item_service import (
     in_wash,
     suggestion_restriction,
 )
+from app.services.outfit_rating_service import OutfitRatingService
 from app.services.outfit_references import trip_day_ids
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import (
@@ -80,6 +81,9 @@ OfferReason = Literal[
     "already_answered",
     "card_limit",
     "nothing_to_wash",
+    "outfit_unavailable",
+    "suggestion_unavailable",
+    "plan_changed",
 ]
 
 
@@ -171,6 +175,46 @@ class WearOffer(WashOffer):
     day: date
 
 
+class RateAction(Arguments):
+    kind: Literal["rate"]
+    outfit_id: UUID
+    rating: int = Field(strict=True, ge=1, le=5)
+
+
+class NoteAction(Arguments):
+    kind: Literal["note"]
+    outfit_id: UUID
+    wear_id: UUID | None = None
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class NotTodayAction(Arguments):
+    kind: Literal["not_today"]
+    suggestion_id: UUID
+    day: date
+
+
+class NeverAction(Arguments):
+    kind: Literal["never"]
+    suggestion_id: UUID
+
+
+class RemovePlanAction(Arguments):
+    kind: Literal["remove_plan"]
+    suggestion_id: UUID
+    day: date
+
+
+OutfitAction = Annotated[
+    RateAction | NoteAction | NotTodayAction | NeverAction | RemovePlanAction,
+    Field(discriminator="kind"),
+]
+
+
+class OutfitActionOffer(Arguments):
+    action: OutfitAction
+
+
 class TripsQuery(Arguments):
     trip_id: UUID | None = None
 
@@ -253,6 +297,7 @@ class WeatherResult(BaseModel):
 
 class Wear(BaseModel):
     id: UUID
+    outfit_id: UUID
     date: date
     pieces: list[OutfitPiece]
 
@@ -264,6 +309,7 @@ class WearsResult(PagedResult):
 
 class Suggestion(BaseModel):
     id: UUID
+    outfit_id: UUID
     is_plan: bool
     pieces: list[OutfitPiece]
 
@@ -385,6 +431,65 @@ class Lookups:
         if user is None:
             raise NotFound
         return user
+
+    async def outfit_action(self, args: OutfitActionOffer) -> dict | OfferRefused:
+        action = args.action
+        async with self.read() as db:
+            user = await self.user(db)
+            suggestion = None
+            if isinstance(action, (NotTodayAction, NeverAction, RemovePlanAction)):
+                suggestion = await db.scalar(
+                    select(OutfitSuggestion).where(
+                        OutfitSuggestion.id == action.suggestion_id,
+                        OutfitSuggestion.user_id == user.id,
+                    )
+                )
+                if suggestion is None or suggestion.status not in OPEN_STATUSES:
+                    return OfferRefused("suggestion_unavailable", [])
+                if suggestion.suggested_for < get_user_today(user):
+                    return OfferRefused("suggestion_unavailable", [])
+                if (
+                    isinstance(action, (NotTodayAction, RemovePlanAction))
+                    and action.day != suggestion.suggested_for
+                ):
+                    return OfferRefused("suggestion_unavailable", [])
+                if isinstance(action, RemovePlanAction):
+                    listed = await SuggestionService(db).listed_for_day(user, action.day)
+                    plan = next((row for row in listed if row.is_plan), None)
+                    if plan is None or plan.id != suggestion.id:
+                        return OfferRefused("plan_changed", [])
+                outfit_id = suggestion.outfit_id
+            else:
+                outfit_id = action.outfit_id
+            outfit = await OutfitRatingService(db).owned(outfit_id, user.id)
+            if outfit is None:
+                return OfferRefused("outfit_unavailable", [])
+            if suggestion is not None:
+                piece_ids = [item["item_id"] for item in suggestion.proposed_items]
+            else:
+                pieces = await self.outfit_pieces(db, [outfit_id])
+                piece_ids = [str(item.id) for item in pieces.get(outfit_id, [])]
+            card = {"piece_ids": piece_ids, "outfit_id": str(outfit_id)}
+            if isinstance(action, RateAction):
+                card["old_rating"] = (await OutfitRatingService(db).record_for(outfit)).rating
+            if isinstance(action, NoteAction):
+                if action.wear_id:
+                    wear = await db.scalar(
+                        select(OutfitWear).where(
+                            OutfitWear.id == action.wear_id,
+                            OutfitWear.outfit_id == outfit.id,
+                            OutfitWear.user_id == user.id,
+                        )
+                    )
+                    if wear is None:
+                        return OfferRefused("outfit_unavailable", [])
+                    card["old_note"] = wear.note
+                else:
+                    feedback = await db.scalar(
+                        select(UserFeedback).where(UserFeedback.outfit_id == outfit.id)
+                    )
+                    card["old_note"] = feedback.comment if feedback else None
+            return card
 
     async def offer_log(self, args: WearOffer | WashOffer) -> OfferAccepted | OfferRefused:
         async with self.read() as db:
@@ -665,6 +770,7 @@ class Lookups:
                 wears=[
                     Wear(
                         id=entry.wear.id,
+                        outfit_id=entry.wear.outfit_id,
                         date=entry.wear.local_date,
                         pieces=[
                             pieces[worn.item.id] for worn in entry.pieces if worn.item.id in pieces
@@ -700,6 +806,7 @@ class Lookups:
                 suggestions=[
                     Suggestion(
                         id=row.id,
+                        outfit_id=row.outfit_id,
                         is_plan=row.is_plan,
                         pieces=[pieces[item_id] for item_id in ids[row.id] if item_id in pieces],
                     )
@@ -955,6 +1062,27 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     lookups = Lookups(sessions, user_id)
     tools = {tool.name: tool.bind(lookups) for tool in REGISTRY}
     offered = 0
+    seen_outfits: set[str] = set()
+    seen_wears: set[tuple[str, str]] = set()
+    seen_suggestions: set[str] = set()
+
+    for name in ("recent_wears", "suggestions_for_day"):
+        original = tools[name]
+
+        async def remember(arguments: dict, *, tool=original, lookup=name) -> dict:
+            result = await tool.run(arguments)
+            data = result.get("data", {})
+            if lookup == "recent_wears":
+                for wear in data.get("wears", []):
+                    seen_outfits.add(wear["outfit_id"])
+                    seen_wears.add((wear["outfit_id"], wear["id"]))
+            else:
+                for suggestion in data.get("suggestions", []):
+                    seen_suggestions.add(suggestion["id"])
+                    seen_outfits.add(suggestion["outfit_id"])
+            return result
+
+        tools[name] = BoundTool(original.description, original.arguments, remember)
 
     async def offer(arguments: dict) -> dict:
         nonlocal offered
@@ -1059,5 +1187,59 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
     tools["offer_wear"] = BoundTool("Offer a card to log a wear.", WearOffer, log_offer("wear"))
     tools["offer_wash"] = BoundTool(
         "Offer a card to log a wash today.", WashOffer, log_offer("wash")
+    )
+
+    async def offer_action(arguments: dict) -> dict:
+        nonlocal offered
+        if offered >= MAX_CARDS_PER_TURN:
+            return offer_refusal(OfferRefused("card_limit", []))
+        try:
+            args = OutfitActionOffer.model_validate(arguments)
+        except ValidationError:
+            return failure("invalid_arguments")
+        action = args.action
+        if isinstance(action, (RateAction, NoteAction)):
+            if str(action.outfit_id) not in seen_outfits or (
+                isinstance(action, NoteAction)
+                and action.wear_id is not None
+                and (str(action.outfit_id), str(action.wear_id)) not in seen_wears
+            ):
+                return offer_refusal(OfferRefused("outfit_unavailable", []))
+        elif str(action.suggestion_id) not in seen_suggestions:
+            return offer_refusal(OfferRefused("suggestion_unavailable", []))
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT):
+                result = await lookups.outfit_action(args)
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat action offer validation failed")
+            return failure("unavailable")
+        if isinstance(result, OfferRefused):
+            return offer_refusal(result)
+        if emit is None:
+            return failure("unavailable")
+        await emit(
+            {
+                "kind": EventKind.CARD,
+                "card": {
+                    "version": 1,
+                    "kind": "outfit_action",
+                    **args.model_dump(mode="json"),
+                    **result,
+                },
+            },
+            None,
+        )
+        offered += 1
+        return {
+            "data": {
+                "shown": True,
+                "instruction": "The action is only done when the person taps the card.",
+            }
+        }
+
+    tools["offer_outfit_action"] = BoundTool(
+        "Offer the requested outfit action for confirmation.", OutfitActionOffer, offer_action
     )
     return tools

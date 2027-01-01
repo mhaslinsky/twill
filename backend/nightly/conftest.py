@@ -238,6 +238,12 @@ class AIHandler(BaseHTTPRequestHandler):
         if self.path == "/own-key/chat/completions":
             messages = json.loads(body)["messages"]
             if messages[-1]["role"] == "user":
+                request = messages[-1]["content"]
+                tools = (
+                    ("recent_wears",)
+                    if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("search_closet", "my_rules")
+                )
                 reply = {
                     "tool_calls": [
                         {
@@ -245,7 +251,7 @@ class AIHandler(BaseHTTPRequestHandler):
                             "type": "function",
                             "function": {"name": name, "arguments": "{}"},
                         }
-                        for name in ("search_closet", "my_rules")
+                        for name in tools
                     ]
                 }
             else:
@@ -254,6 +260,34 @@ class AIHandler(BaseHTTPRequestHandler):
                     for message in messages
                     if message["role"] == "tool"
                 }
+                if "recent_wears" in results:
+                    if "offer_outfit_action" in results:
+                        assert results["offer_outfit_action"]["data"]["shown"]
+                        self.respond({"choices": [{"message": {"content": "Here is the card."}}]})
+                        return
+                    outfit_id = results["recent_wears"]["data"]["wears"][0]["outfit_id"]
+                    reply = {
+                        "tool_calls": [
+                            {
+                                "id": "offer_outfit_action",
+                                "type": "function",
+                                "function": {
+                                    "name": "offer_outfit_action",
+                                    "arguments": json.dumps(
+                                        {
+                                            "action": {
+                                                "kind": "rate",
+                                                "outfit_id": outfit_id,
+                                                "rating": 4,
+                                            }
+                                        }
+                                    ),
+                                },
+                            }
+                        ]
+                    }
+                    self.respond({"choices": [{"message": reply}]})
+                    return
                 pieces = results["search_closet"]["data"]["pieces"]
                 assert "data" in results["my_rules"]
                 offered = next(

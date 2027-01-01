@@ -438,13 +438,14 @@ class ChatStore:
                     if (
                         isinstance(card, dict)
                         and card.get("version") == 1
-                        and card.get("kind") in ("wear", "wash")
+                        and card.get("kind") in ("wear", "wash", "outfit_action")
                     ):
                         text = "\nOffered " + str(card) + "\n"
                         result = payload.get("result")
                         if result:
-                            if result.get("wear_id") and await wear_was_undone(
-                                db, UUID(result["wear_id"])
+                            if result.get("undone") or (
+                                result.get("wear_id")
+                                and await wear_was_undone(db, UUID(result["wear_id"]))
                             ):
                                 text += "The person logged this card and then undid it.\n"
                             else:

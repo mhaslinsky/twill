@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from starlette.datastructures import UploadFile
 
-from app.api.outfits import after_wore
+from app.api.outfits import FeedbackRequest, _run_learning_safely, after_wore, prepare_feedback
 from app.api.suggestions import begin_plan, save_plan
 from app.config import get_settings
 from app.database import DbSession
@@ -18,10 +18,23 @@ from app.schemas.suggestion import SuggestionRead
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
-from app.services.chat_tools import OutfitOffer, WashOffer, WearOffer
+from app.services.chat_tools import (
+    NeverAction,
+    NoteAction,
+    NotTodayAction,
+    OutfitActionOffer,
+    OutfitOffer,
+    RateAction,
+    RemovePlanAction,
+    WashOffer,
+    WearOffer,
+)
 from app.services.harborwall_connection import harborwall_owner
 from app.services.item_service import ItemService
+from app.services.outfit_rating_service import OutfitRatingService
 from app.services.studio_service import StudioService
+from app.services.suggestion_cache import clear_suggestions
+from app.services.suggestion_service import SuggestionService
 from app.services.wear_service import (
     AlreadyThis,
     ItemOwnershipError,
@@ -286,14 +299,12 @@ async def log_card_event(db: DbSession, user_id: UUID, event_id: int, *, lock: b
     if (
         not isinstance(card, dict)
         or card.get("version") != 1
-        or card.get("kind") not in ("wear", "wash")
+        or card.get("kind") not in CARD_HANDLERS
     ):
         raise HTTPException(404, "Card not found")
     try:
-        model = WearOffer if card["kind"] == "wear" else WashOffer
-        offer = model.model_validate(
-            {key: card[key] for key in ("day", "piece_ids") if key in card}
-        )
+        model, _handler = CARD_HANDLERS[card["kind"]]
+        offer = model.model_validate({key: card[key] for key in model.model_fields if key in card})
     except ValidationError:
         raise HTTPException(404, "Card not found") from None
     return event, offer
@@ -320,81 +331,168 @@ async def card_result(event_id: int, db: DbSession, user: SessionUser) -> dict:
     return {"result": None, "day_logged": logged}
 
 
+async def log_wear_card(db, user, offer, card):
+    service = WearService(db)
+    await service.begin(user, offer.day)
+    await service.lock_day(user.id, offer.day)
+    past = offer.day < get_user_today(user)
+    if not past and await db.scalar(
+        select(ClothingItem.id)
+        .where(
+            ClothingItem.id.in_(offer.piece_ids),
+            ClothingItem.user_id == user.id,
+            ClothingItem.is_archived.is_(True),
+        )
+        .limit(1)
+    ):
+        raise ItemOwnershipError("Items are unavailable")
+    source = await StudioService(db).create_from_scratch(
+        user,
+        offer.piece_ids,
+        "casual",
+        None,
+        None,
+        False,
+        None,
+        keyed=True,
+        allow_owned=past,
+    )
+    await service._validate(user, source, offer.piece_ids, availability=False)
+    worn = await service.log_worn(
+        user,
+        source,
+        offer.day,
+        offer.piece_ids,
+        caller="wore",
+        allow_owned=past,
+        baseline_item_ids=offer.piece_ids,
+    )
+    outfit = require_wear(worn)
+    return {
+        "kind": "wear",
+        "outfit_id": str(outfit.id),
+        "wear_id": str(worn.wear_id) if worn.wear_id else None,
+        "day": offer.day.isoformat(),
+        "already_logged": isinstance(worn, AlreadyThis),
+    }, outfit
+
+
+async def log_wash_card(db, user, offer, card):
+    washed = await ItemService(db).laundry_done(user.id, get_user_today(user), set(offer.piece_ids))
+    if set(washed) != set(offer.piece_ids):
+        unavailable = set(offer.piece_ids) - set(washed)
+        items = list(
+            await db.scalars(
+                select(ClothingItem).where(
+                    ClothingItem.id.in_(unavailable), ClothingItem.user_id == user.id
+                )
+            )
+        )
+        raise HTTPException(
+            409,
+            detail={
+                "error_code": "NOTHING_TO_WASH",
+                "pieces": [item.name or item.type for item in items],
+            },
+        )
+    return {"kind": "wash", "piece_ids": [str(item_id) for item_id in washed]}, None
+
+
+async def log_outfit_action(db, user, offer, card):
+    action = offer.action
+    wears = WearService(db)
+    await wears.begin(user)
+    service = SuggestionService(db)
+    suggestion = None
+    if isinstance(action, (NotTodayAction, NeverAction, RemovePlanAction)):
+        suggestion_card = await service.card(user.id, action.suggestion_id)
+        if suggestion_card is None:
+            raise HTTPException(409, "Suggestion unavailable")
+        outfit_id = suggestion_card.outfit_id
+        if (
+            isinstance(action, (NotTodayAction, RemovePlanAction))
+            and suggestion_card.suggested_for != action.day
+        ):
+            raise HTTPException(409, "Suggestion changed")
+    else:
+        outfit_id = action.outfit_id
+    outfit = await OutfitRatingService(db).owned(outfit_id, user.id)
+    if outfit is None or str(outfit.id) != card.get("outfit_id"):
+        raise HTTPException(409, "Outfit unavailable")
+    if isinstance(action, RateAction):
+        await OutfitRatingService(db).set_rating(outfit, action.rating)
+    elif isinstance(action, NoteAction):
+        await prepare_feedback(
+            outfit.id, FeedbackRequest(comment=action.text, wear_id=action.wear_id), db, user
+        )
+    elif isinstance(action, RemovePlanAction):
+        await wears.lock_day(user.id, action.day)
+        plans = await service.open_plans(user, action.day)
+        if not plans or plans[-1].id != action.suggestion_id:
+            raise HTTPException(409, "Plan changed")
+        service.mark_skipped(plans)
+        suggestion = plans[-1]
+    else:
+        suggestion = await service.dismiss(
+            user, action.suggestion_id, never=isinstance(action, NeverAction), comment=None
+        )
+    result = {"kind": "outfit_action", "action": action.kind, "outfit_id": str(outfit.id)}
+    if suggestion is not None:
+        result.update(suggestion_id=str(suggestion.id), occasion=suggestion.occasion)
+    return result, None
+
+
+CARD_HANDLERS = {
+    "wear": (WearOffer, log_wear_card),
+    "wash": (WashOffer, log_wash_card),
+    "outfit_action": (OutfitActionOffer, log_outfit_action),
+}
+
+
 @router.post("/cards/{event_id}/log")
 @wear_http()
 async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     event, offer = await log_card_event(db, user.id, event_id, lock=True)
     if result := event.payload.get("result"):
         return result
-    if isinstance(offer, WearOffer):
-        service = WearService(db)
-        await service.begin(user, offer.day)
-        await service.lock_day(user.id, offer.day)
-        past = offer.day < get_user_today(user)
-        if not past and await db.scalar(
-            select(ClothingItem.id)
-            .where(
-                ClothingItem.id.in_(offer.piece_ids),
-                ClothingItem.user_id == user.id,
-                ClothingItem.is_archived.is_(True),
-            )
-            .limit(1)
-        ):
-            raise ItemOwnershipError("Items are unavailable")
-        source = await StudioService(db).create_from_scratch(
-            user,
-            offer.piece_ids,
-            "casual",
-            None,
-            None,
-            False,
-            None,
-            keyed=True,
-            allow_owned=past,
-        )
-        await service._validate(user, source, offer.piece_ids, availability=False)
-        worn = await service.log_worn(
-            user,
-            source,
-            offer.day,
-            offer.piece_ids,
-            caller="wore",
-            allow_owned=past,
-            baseline_item_ids=offer.piece_ids,
-        )
-        outfit = require_wear(worn)
-        result = {
-            "kind": "wear",
-            "outfit_id": str(outfit.id),
-            "wear_id": str(worn.wear_id) if worn.wear_id else None,
-            "day": offer.day.isoformat(),
-            "already_logged": isinstance(worn, AlreadyThis),
-        }
-    else:
-        washed = await ItemService(db).laundry_done(
-            user.id, get_user_today(user), set(offer.piece_ids)
-        )
-        if set(washed) != set(offer.piece_ids):
-            unavailable = set(offer.piece_ids) - set(washed)
-            items = list(
-                await db.scalars(
-                    select(ClothingItem).where(
-                        ClothingItem.id.in_(unavailable), ClothingItem.user_id == user.id
-                    )
-                )
-            )
-            raise HTTPException(
-                409,
-                detail={
-                    "error_code": "NOTHING_TO_WASH",
-                    "pieces": [item.name or item.type for item in items],
-                },
-            )
-        result = {"kind": "wash", "piece_ids": [str(item_id) for item_id in washed]}
+    card = event.payload["card"]
+    _model, handler = CARD_HANDLERS[card["kind"]]
+    result, worn_outfit = await handler(db, user, offer, card)
     event.payload = {**event.payload, "result": result}
     await db.commit()
     if isinstance(offer, WearOffer):
-        await after_wore(db, user, outfit, isinstance(worn, AlreadyThis))
+        await after_wore(db, user, worn_outfit, result["already_logged"])
+    elif isinstance(offer, OutfitActionOffer):
+        await _run_learning_safely(db, UUID(result["outfit_id"]), user.id)
+        if "suggestion_id" in result:
+            await clear_suggestions(user.id, result["occasion"])
+    return result
+
+
+@router.post("/cards/{event_id}/undo")
+async def undo_card_action(event_id: int, db: DbSession, user: SessionUser) -> dict:
+    event, offer = await log_card_event(db, user.id, event_id, lock=True)
+    result = event.payload.get("result")
+    if (
+        not isinstance(offer, OutfitActionOffer)
+        or not isinstance(offer.action, NotTodayAction)
+        or not result
+    ):
+        raise HTTPException(404, "Card not found")
+    if result.get("undone"):
+        return result
+    wears = WearService(db)
+    await wears.begin(user)
+    service = SuggestionService(db)
+    card = await service.card(user.id, offer.action.suggestion_id)
+    if card is not None and card.is_plan:
+        await wears.lock_day(user.id, card.suggested_for)
+    suggestion = await service.undo_dismiss(user, offer.action.suggestion_id)
+    result = {**result, "undone": True}
+    event.payload = {**event.payload, "result": result}
+    await db.commit()
+    await _run_learning_safely(db, suggestion.outfit_id, user.id)
+    await clear_suggestions(user.id, suggestion.occasion)
     return result
 
 

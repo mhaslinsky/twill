@@ -1334,14 +1334,12 @@ async def delete_outfit(
     await _clear_suggestions_safely(user_id, occasion, outfit_id)
 
 
-@router.post("/{outfit_id}/feedback", response_model=FeedbackResponse)
-@wear_http()
-async def submit_feedback(
+async def prepare_feedback(
     outfit_id: UUID,
     request: FeedbackRequest,
     db: DbSession,
     current_user: Annotated[User, Depends(get_current_user)],
-) -> FeedbackResponse:
+) -> tuple[FeedbackResponse, UUID, UUID]:
     await WearService(db).begin(current_user)
     query = (
         select(Outfit)
@@ -1448,16 +1446,27 @@ async def submit_feedback(
             setattr(target, field, value)
         target.updated_at = datetime.now(UTC)
     rating = (await OutfitRatingService(db).record_for(posted)).rating
-    await db.commit()
-    if feedback is not None:
-        await db.refresh(feedback)
-    if target is not None:
-        await db.refresh(target)
+    await db.flush()
     response = _feedback_response(feedback, target, rating)
+    return response, posted_outfit_id, outfit.id
+
+
+@router.post("/{outfit_id}/feedback", response_model=FeedbackResponse)
+@wear_http()
+async def submit_feedback(
+    outfit_id: UUID,
+    request: FeedbackRequest,
+    db: DbSession,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> FeedbackResponse:
+    response, posted_outfit_id, result_outfit_id = await prepare_feedback(
+        outfit_id, request, db, current_user
+    )
+    await db.commit()
 
     await _run_learning_safely(db, posted_outfit_id, current_user.id)
-    if outfit.id != posted_outfit_id:
-        await _run_learning_safely(db, outfit.id, current_user.id)
+    if result_outfit_id != posted_outfit_id:
+        await _run_learning_safely(db, result_outfit_id, current_user.id)
 
     return response
 

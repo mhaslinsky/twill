@@ -309,6 +309,9 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_wash", "clean", "nothing_to_wash"),
         ("offer_wash", "dirty", None),
         ("offer_wash", "limit", "card_limit"),
+        ("offer_outfit_action", "missing_outfit", "outfit_unavailable"),
+        ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
+        ("offer_outfit_action", "limit", "card_limit"),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -327,6 +330,12 @@ async def test_chat_refuses_ineligible_log_offers(
     if case == "duplicate":
         piece_ids.append(piece_ids[0])
     arguments = {"piece_ids": piece_ids}
+    if tool == "offer_outfit_action":
+        arguments = (
+            {"action": {"kind": "never", "suggestion_id": str(uuid4())}}
+            if case == "missing_suggestion"
+            else {"action": {"kind": "rate", "outfit_id": str(uuid4()), "rating": 4}}
+        )
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -348,7 +357,9 @@ async def test_chat_refuses_ineligible_log_offers(
     else:
         assert result["error"] == "outfit_refused"
         assert result["reason"] == reason
-        assert set(result["piece_ids"]) == set(piece_ids)
+        assert set(result["piece_ids"]) == (
+            set() if tool == "offer_outfit_action" else set(piece_ids)
+        )
 
 
 def trip_for(user, outfit, day, **extra_day_data):
@@ -577,8 +588,14 @@ async def test_chat_lookup_results_omit_private_data(
     assert data["wears"]["wears"][1]["pieces"][0]["archived"] is True
     assert all(item["id"] != str(boots.id) for item in data["search"]["pieces"])
     assert data["wears"]["wears"][0]["pieces"] == [jeans_card]
+    assert data["wears"]["wears"][0]["outfit_id"] == str(outfit.id)
     assert data["suggestions"]["suggestions"] == [
-        {"id": str(suggestion.id), "is_plan": True, "pieces": [jeans_card]}
+        {
+            "id": str(suggestion.id),
+            "outfit_id": str(suggestion.outfit_id),
+            "is_plan": True,
+            "pieces": [jeans_card],
+        }
     ]
     assert data["trips"]["trips"][0]["pieces"] == [jeans_card]
     assert data["trips"]["trips"][0]["days"][0]["piece_ids"] == [str(jeans.id)]
