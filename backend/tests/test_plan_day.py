@@ -311,6 +311,7 @@ async def log_card(db, user, kind, piece_ids, day=None):
         ("try", "ready", None, True),
         ("try_reopened", "ready", None, True),
         ("try_moved", "ready", None, True),
+        ("cached_try_moved", "ready", None, False),
         ("small_pieces", "ready", None, True),
         ("cold_face", "ready", None, True),
         ("expired", "ready", None, True),
@@ -347,7 +348,7 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
         )
     await upload(api, auth_headers)
     outfit = await db_session.get(Outfit, outfit_id)
-    if scenario not in ("try", "try_reopened", "try_moved"):
+    if scenario not in ("try", "try_reopened", "try_moved", "cached_try_moved"):
         outfit.identity_key = await SuggestionService(db_session).identity_key_for_items(
             user_id, preview_setup["items"], outfit_id
         )
@@ -377,10 +378,14 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
             OutfitItem(outfit_id=outfit_id, item_id=socks.id, position=len(arguments["piece_ids"]))
         )
         await db_session.commit()
-    if scenario == "try_reopened":
-        assert (
-            await api.post("/api/v1/outfits/try", json={"items": arguments["piece_ids"]})
-        ).status_code == 200
+    if scenario in ("try_reopened", "cached_try_moved"):
+        tried = await api.post("/api/v1/outfits/try", json={"items": arguments["piece_ids"]})
+        assert tried.status_code == 200
+        if scenario == "cached_try_moved":
+            tried_id = tried.json()["outfit"]["id"]
+            first = await api.post(f"/api/v1/outfits/{tried_id}/preview")
+            assert first.status_code == 200
+            before = first.json()["image_url"]
     wish = "Keep the jacket open. " * 22 if scenario in ("wish", "newer_picture") else None
     if wish:
         arguments["wish"] = f"  {wish.strip()}  "
@@ -404,6 +409,20 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
     chat_id = (await db_session.get(ChatTurn, event.turn_id)).chat_id
     await db_session.commit()
     path = f"/api/v1/chats/cards/{event_id}"
+    if scenario == "cached_try_moved":
+        from app.api.chats import browser_event
+        from app.services.outfit_service import OutfitService
+
+        assert "cached_image_path" not in browser_event(event).payload["card"]
+        store = ChatStore(session_maker)
+        ref, _ = await store.accept(user_id, chat_id, uuid4(), "Keep the photo")
+        _, _, history = await store.claim(ref, uuid4())
+        assert "/previews/" not in str(history)
+        tried_outfit = await db_session.get(Outfit, UUID(tried_id))
+        survivor = await db_session.get(Outfit, outfit_id)
+        survivor.saved_at = datetime.now(UTC)
+        await OutfitService(db_session)._fold_try(survivor, tried_outfit)
+        await db_session.commit()
     warmed = False
     if scenario == "cold_face":
         warm_face = PreviewService.warm_face
@@ -469,9 +488,9 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
             if scenario == "screen_race":
                 screen = asyncio.create_task(api.post(preview_url))
                 await entered.wait()
-            if scenario == "cached":
+            if scenario in ("cached", "cached_try_moved"):
                 completed = (await api.get(f"{path}/result")).json()
-                assert completed["image_url"] == before
+                assert completed.get("image_url") == before, completed
             elif scenario == "two_taps":
                 first_tap, second_tap = await asyncio.gather(
                     api.post(f"{path}/log"), api.post(f"{path}/log")
@@ -570,7 +589,7 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
                         assert "/photos/" not in answer and "may_have_paid" not in answer
                     if scenario in ("try", "try_reopened"):
                         assert result["keep_days"] == 7
-                    if scenario == "try_moved":
+                    if scenario in ("try_moved", "cached_try_moved"):
                         assert result["outfit_id"] == str(outfit_id)
                         assert "image_path" not in result
                     if scenario == "two_taps":
@@ -587,7 +606,15 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
             await runner.close()
     assert provider.await_count - calls == (
         0
-        if scenario in ("cached", "pieces_changed", "newer_picture", "shutdown", "rate_limit")
+        if scenario
+        in (
+            "cached",
+            "cached_try_moved",
+            "pieces_changed",
+            "newer_picture",
+            "shutdown",
+            "rate_limit",
+        )
         else 4
         if scenario == "capacity"
         else 2

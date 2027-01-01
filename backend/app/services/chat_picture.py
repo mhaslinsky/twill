@@ -85,6 +85,7 @@ class PictureCard(BaseModel):
     small_pieces_differ: bool = False
     preview_revision: str | None = None
     cached_revision: str | None = None
+    cached_image_path: str | None = None
 
 
 class PictureDeclined(Exception):
@@ -215,6 +216,7 @@ def bind_picture_tool(lookups, user_id, emit, seen_outfits, card_limit, card_add
                             saved = await service.saved(outfit.id, user_id, piece_ids)
                             if not saved["stale"]:
                                 card.cached_revision = card.preview_revision
+                                card.cached_image_path = stored.paths.get("image_path")
         except TimeoutError:
             return failure("timed_out")
         except HTTPException as error:
@@ -281,6 +283,7 @@ async def picture_result(db, user_id, card: PictureCard, result) -> dict:
             "may_have_paid": False,
             "outfit_id": str(card.outfit_id),
             "revision": card.cached_revision,
+            "image_path": card.cached_image_path,
         }
     if result["status"] == "failed":
         return result
@@ -436,6 +439,11 @@ class PictureRunner:
                         service.settle(plan, output, request_id, card_ready=ready)
                     )
             except (Exception, asyncio.CancelledError) as error:
+                logger.warning(
+                    "Chat picture failed: %s status=%s",
+                    type(error).__name__,
+                    getattr(getattr(error, "response", None), "status_code", None),
+                )
                 outcome = failure_reason(error)
                 check_outfit = outcome == "outfit_deleted" or (
                     isinstance(error, HTTPException) and error.detail == "Preview changed"

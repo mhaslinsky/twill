@@ -159,7 +159,10 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
         case EventKind.TEXT | EventKind.QUESTION | EventKind.STATUS:
             payload = {"text": event.payload["text"]}
         case EventKind.CARD:
-            payload = {"card": event.payload["card"]}
+            card = event.payload["card"]
+            if card.get("kind") == "picture":
+                card = {key: value for key, value in card.items() if key != "cached_image_path"}
+            payload = {"card": card}
         case EventKind.TURN_DONE:
             payload = {"status": event.payload["status"]}
         case EventKind.ERROR:
