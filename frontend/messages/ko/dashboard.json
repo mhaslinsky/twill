@@ -1,6 +1,12 @@
 {
   "chat": {
     "earlierAnswer": "이전 답변: {answer}",
+    "inspirationCost": "이 사진을 분석하면 비용이 발생합니다.",
+    "inspirationMatched": "기존 의상과 일치합니다.",
+    "inspirationDeleteFinal": "이 작업은 취소할 수 없습니다.",
+    "inspirationDeleted": "영감을 삭제했습니다.",
+    "inspirationFailed": "분석에 실패했습니다. 다시 요청해 주세요.",
+    "inspirationOutfitKept": "착용한 의상은 유지했습니다.",
     "preferenceTitle": "설정을 변경할까요?",
     "preferenceBefore": "변경 전: {value}",
     "preferenceAfter": "변경 후: {value}",

@@ -23,7 +23,7 @@ function plate(image: string | undefined, fallback?: string) {
 }
 
 /** The inspiration photo, with the person's own pieces beside or below it. */
-export function LookSection({ look, busy, onDelete }: { look: InspirationLook; busy: boolean; onDelete: () => void }) {
+export function LookSection({ look, busy, onDelete }: { look: InspirationLook; busy: boolean; onDelete?: () => void }) {
   const t = useTranslations('inspiration');
   const common = useTranslations('common');
   const colorLabel = useColorLabel();
@@ -38,9 +38,9 @@ export function LookSection({ look, busy, onDelete }: { look: InspirationLook; b
         {look.outfit_id !== null && (
           <Link className={WORD_BUTTON} href={`/dashboard/outfits/${look.outfit_id ?? look.id}`}>{t('open')}</Link>
         )}
-        <button type="button" className={cn(WORD_BUTTON, 'ml-auto min-w-11 justify-end text-destructive')} disabled={busy} onClick={onDelete}>
+        {onDelete && <button type="button" className={cn(WORD_BUTTON, 'ml-auto min-w-11 justify-end text-destructive')} disabled={busy} onClick={onDelete}>
           {common('delete')}
-        </button>
+        </button>}
       </div>
       <div className="-mx-4 grid gap-1.5 sm:-mx-6 lg:mx-0 lg:grid-cols-[minmax(0,5fr)_minmax(0,8fr)] lg:items-start">
         <Image unoptimized width={800} height={800} src={look.image_url} alt={t('photoAlt')} className="max-h-[70svh] w-full bg-muted object-contain" />

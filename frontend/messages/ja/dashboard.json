@@ -1,6 +1,12 @@
 {
   "chat": {
     "earlierAnswer": "前の回答: {answer}",
+    "inspirationCost": "この写真の分析には料金がかかります。",
+    "inspirationMatched": "既存のコーディネートと一致しました。",
+    "inspirationDeleteFinal": "この操作は取り消せません。",
+    "inspirationDeleted": "インスピレーションを削除しました。",
+    "inspirationFailed": "分析に失敗しました。再試行するにはもう一度依頼してください。",
+    "inspirationOutfitKept": "着用したコーディネートは残しました。",
     "preferenceTitle": "設定を変更しますか？",
     "preferenceBefore": "変更前: {value}",
     "preferenceAfter": "変更後: {value}",

@@ -1,6 +1,12 @@
 {
   "chat": {
     "earlierAnswer": "Earlier answer: {answer}",
+    "inspirationCost": "Analyzing this photo costs money.",
+    "inspirationMatched": "Matched an existing outfit.",
+    "inspirationDeleteFinal": "This cannot be undone.",
+    "inspirationDeleted": "Inspiration deleted.",
+    "inspirationFailed": "Analysis failed. Ask again to retry.",
+    "inspirationOutfitKept": "The worn outfit was kept.",
     "preferenceTitle": "Change preference?",
     "preferenceBefore": "Before: {value}",
     "preferenceAfter": "After: {value}",
