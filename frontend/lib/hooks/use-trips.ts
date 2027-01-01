@@ -20,6 +20,12 @@ export interface Trip extends TripRequest {
   days: { date: string; outfit_id?: string; weather_source: 'forecast' | 'climate'; low: number; high: number }[];
   packing: { item_id: string; name: string | null; count: number; days_worn: number }[];
 }
+export interface TripDeletePreview {
+  revision: string;
+  outfits_hash: string;
+  planned_days: number;
+  unused_outfits: number;
+}
 
 export function useTrips() {
   const { data: session, status } = useSession();
@@ -45,9 +51,11 @@ export function useTrips() {
   });
   const remove = useMutation({
     meta: { toastsOwnErrors: true },
-    mutationFn: (id: string) => {
+    mutationFn: (request: string | { id: string; preview: TripDeletePreview }) => {
       applySessionToken(session);
-      return api.delete<void>(`/trips/${id}`);
+      if (typeof request === 'string') return api.delete<void>(`/trips/${request}`);
+      const params = new URLSearchParams({ revision: request.preview.revision, outfits_hash: request.preview.outfits_hash });
+      return api.delete<void>(`/trips/${request.id}?${params}`);
     },
     onSuccess: refresh,
   });

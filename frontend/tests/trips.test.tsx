@@ -37,8 +37,11 @@ beforeEach(() => {
   failure = undefined;
   vi.stubGlobal('confirm', vi.fn(() => true));
   vi.mocked(fetch).mockReset();
-  vi.mocked(fetch).mockImplementation(async (_url, options) => {
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (failure) return new Response(JSON.stringify({ detail: failure.detail }), { status: failure.status });
+    if (String(url).endsWith('/delete-preview')) {
+      return new Response(JSON.stringify({ revision: '1', outfits_hash: 'hash', planned_days: 4, unused_outfits: 2 }));
+    }
     if (options?.method === 'POST') {
       saved = [trip];
       return new Response(JSON.stringify(trip), { status: 201 });
@@ -103,11 +106,12 @@ it('loads saved trips and cancels or confirms deletion', async () => {
   await openPage();
   vi.mocked(confirm).mockReturnValueOnce(false);
   fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
   expect(writes('DELETE')).toHaveLength(0);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'common.delete' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
-  expect(confirm).toHaveBeenCalledWith('trips.deleteConfirm');
   await screen.findByText('trips.empty');
-  expect(writes('DELETE')[0][0]).toBe('/api/v1/trips/trip1');
+  expect(writes('DELETE')[0][0]).toBe('/api/v1/trips/trip1?revision=1&outfits_hash=hash');
   expect(screen.queryByRole('heading', { name: 'Paris' })).not.toBeInTheDocument();
 });
 

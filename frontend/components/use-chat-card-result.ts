@@ -25,6 +25,7 @@ export function useChatCardResult<Result>(id: number, isRunning?: (value: Result
     } catch (failure) {
       onError(failure);
       await result.refetch();
+      void client.invalidateQueries();
     } finally {
       sending.current = false;
       setPending(false);
