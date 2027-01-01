@@ -93,9 +93,11 @@ class ConsideringService:
         item = await self.db.get(ClothingItem, item_id)
         fields = dict(fields)
         if "name" in fields:
-            item.name = fields.pop("name")
+            item.name = fields.pop("name") or None
         if "notes" in fields:
             item.notes = fields.pop("notes") or None
+        if "planned_size" in fields:
+            fields["planned_size"] = fields["planned_size"] or None
         if fields.get("price") is not None:
             fields["price"] = Decimal(str(fields["price"]))
         for name, value in fields.items():

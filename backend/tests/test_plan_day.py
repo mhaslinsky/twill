@@ -1397,6 +1397,11 @@ async def test_wishlist_card_purchase_is_once_and_refuses_a_changed_piece(
             "considering",
             "considering",
         ),
+        (
+            {"kind": "edit", "changes": {"name": "", "planned_size": ""}},
+            "considering",
+            "considering",
+        ),
     ],
 )
 async def test_wishlist_card_updates_the_requested_piece(
@@ -1405,7 +1410,8 @@ async def test_wishlist_card_updates_the_requested_piece(
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     item = closet["shirt"]
     item.notes = "Private old note"
-    db_session.add(ItemPurchase(item_id=item.id, state=initial))
+    item.name = "Old name"
+    db_session.add(ItemPurchase(item_id=item.id, state=initial, planned_size="M"))
     await db_session.commit()
     offered = []
 
@@ -1429,9 +1435,12 @@ async def test_wishlist_card_updates_the_requested_piece(
     assert entry["state"] == expected
     if action["kind"] == "passed":
         assert entry["passed_reason"] == "Not now"
-    if action["kind"] == "edit":
+    if action["kind"] == "edit" and "notes" in action["changes"]:
         assert entry["item"]["notes"] == "New note"
         assert entry["price"] == "12.00"
+    if action["kind"] == "edit" and "planned_size" in action["changes"]:
+        assert entry["item"]["name"] is None
+        assert entry["planned_size"] is None
 
 
 async def test_wishlist_card_cannot_change_another_persons_piece(
@@ -1495,24 +1504,33 @@ async def test_old_pass_card_cannot_change_a_purchase(
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("field", "value", "stored"),
     [
-        ("name", "Coat"),
-        ("notes", "Note"),
-        ("price", "12.00"),
-        ("currency", "USD"),
-        ("planned_size", "M"),
+        ("name", "Coat", "Coat"),
+        ("notes", "Note", "Note"),
+        ("price", "12.00", "12.00"),
+        ("currency", "USD", "USD"),
+        ("planned_size", "M", "M"),
+        ("name", "", None),
+        ("name", "   ", None),
+        ("planned_size", "", None),
+        ("planned_size", "   ", None),
     ],
 )
 async def test_wishlist_card_accepts_an_equal_later_screen_save(
-    api, db_session, session_maker, test_user, closet, monkeypatch, field, value
+    api, db_session, session_maker, test_user, closet, monkeypatch, field, value, stored
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     item = closet["shirt"]
-    item.name = "Coat"
+    item.name = stored if field == "name" else "Coat"
     item.notes = "Note"
     db_session.add(
-        ItemPurchase(item_id=item.id, price=Decimal("12.00"), currency="USD", planned_size="M")
+        ItemPurchase(
+            item_id=item.id,
+            price=Decimal("12.00"),
+            currency="USD",
+            planned_size=stored if field == "planned_size" else "M",
+        )
     )
     await db_session.commit()
     offered = []
@@ -1537,9 +1555,12 @@ async def test_wishlist_card_accepts_an_equal_later_screen_save(
         .where(ClothingItem.id == item.id)
     )
     before = (await db_session.execute(timestamps)).one()
-    assert (
-        await api.patch(f"/api/v1/considering/{item.id}", json={field: value})
-    ).status_code == 200
+    response = await api.patch(f"/api/v1/considering/{item.id}", json={field: value})
+    assert response.status_code == 200
+    if field == "name":
+        assert response.json()["item"]["name"] == stored
+    if field == "planned_size":
+        assert response.json()["planned_size"] == stored
     assert (await db_session.execute(timestamps)).one() == before
     assert (await api.post(f"/api/v1/chats/cards/{event_id}/log")).status_code == 200
     assert (await api.get(f"/api/v1/considering/{item.id}")).json()["item"]["name"] == "New coat"
