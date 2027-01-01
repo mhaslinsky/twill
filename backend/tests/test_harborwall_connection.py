@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -10,10 +11,12 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
+from sqlalchemy import delete, text
 
 from app.config import Settings
 from app.models.chat import Chat, ChatTurn, ConnectionKind, EventKind, TurnStatus
 from app.models.chat_connection import ChatConnection
+from app.models.user import User
 from app.services import ai_telemetry_service, chat_tools
 from app.services.chat_connection import ProviderError
 from app.services.chat_runner import ChatRunner
@@ -34,6 +37,157 @@ EXAMPLES = json.loads((Path(__file__).parent / "fixtures/harborwall/examples.jso
 KEY = "hwapp_v1_local_test"
 CONVERSATION = EXAMPLES["conversation"][0]["conversationId"]
 MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
+
+
+@pytest.mark.parametrize("failure", ["offline", "missing_key", 401, 500, 404])
+async def test_deleted_conversation_retries_after_restart(
+    harborwall, test_user, session_maker, failure, caplog
+):
+    peer, make_runner, chat, settings = harborwall
+    runner = make_runner()
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        if failure == "offline":
+            peer.scenario = "offline"
+        elif failure == "missing_key":
+            async with session_maker.begin() as db:
+                connection = await db.get(ChatConnection, (test_user.id, "harborwall"))
+                connection.encrypted_key = None
+        else:
+            peer.response_override = (failure, "application/json", b"{}")
+        await runner.store.delete(test_user.id, chat)
+        await runner.store.drain_stops()
+        async with session_maker() as db:
+            assert await db.scalar(text("SELECT to_regclass('public.chat_remote_deletions')"))
+            pending = await db.scalar(text("SELECT count(*) FROM chat_remote_deletions"))
+        assert pending == (0 if failure == 404 else 1)
+        if failure == 404:
+            assert peer.requests[-1][0] == "DELETE"
+            return
+        if failure == "missing_key":
+            peer.key = "hwapp_v1_replacement"
+            cipher = runner.connections[ConnectionKind.HARBORWALL].cipher
+            async with session_maker.begin() as db:
+                connection = await db.get(ChatConnection, (test_user.id, "harborwall"))
+                scope = key_scope(test_user.id, "harborwall", connection.address)
+                connection.encrypted_key = seal_key(cipher, scope, peer.key)
+        other_peer = StandIn(str(test_user.id), peer.before_start)
+        async with await asyncio.start_server(other_peer.serve, "127.0.0.1", 0) as listener:
+            old_address = settings.chat_harborwall_origin
+            port = listener.sockets[0].getsockname()[1]
+            settings.chat_harborwall_origin = f"http://127.0.0.1:{port}"
+            other_runner = make_runner()
+            await asyncio.gather(
+                runner._retry_deletions(datetime.now(UTC) + timedelta(hours=2)),
+                other_runner._retry_deletions(datetime.now(UTC) + timedelta(hours=2)),
+            )
+            assert not other_peer.requests
+            async with session_maker() as db:
+                assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 1
+            settings.chat_harborwall_origin = old_address
+        if failure == 500:
+            await runner._retry_deletions(datetime.now(UTC) + timedelta(hours=25))
+            await runner._retry_deletions(datetime.now(UTC) + timedelta(hours=27))
+            messages = [
+                record.getMessage()
+                for record in caplog.records
+                if record.name == "app.services.chat_runner"
+            ]
+            assert messages.count("Chat deletion has failed for a day") == 1
+            assert all(
+                peer.conversation_id not in message and old_address not in message
+                for message in messages
+            )
+        peer.response_override = None
+        peer.scenario = "normal"
+        await runner.close()
+        runner = make_runner()
+        runner.clock = lambda: datetime.now(UTC) + timedelta(hours=30)
+        await runner.start()
+        async with asyncio.timeout(HANG_TIMEOUT):
+            while True:
+                async with session_maker() as db:
+                    if not await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")):
+                        break
+        assert not peer.conversation
+    finally:
+        await runner.close()
+
+
+async def test_simultaneous_deletion_retries(harborwall, test_user, session_maker):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        peer.response_override = (500, "application/json", b"{}")
+        await runner.store.delete(test_user.id, chat)
+        await runner.store.drain_stops()
+        peer.response_override = None
+        other_runner = make_runner()
+        now = datetime.now(UTC) + timedelta(hours=2)
+        await asyncio.gather(runner._retry_deletions(now), other_runner._retry_deletions(now))
+        async with session_maker() as db:
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 0
+        assert not peer.conversation
+    finally:
+        await runner.close()
+
+
+async def test_account_deletion_removes_pending_remote_deletion(
+    harborwall, test_user, session_maker
+):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        peer.response_override = (500, "application/json", b"{}")
+        await runner.store.delete(test_user.id, chat)
+        await runner.store.drain_stops()
+        async with session_maker.begin() as db:
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 1
+            await db.execute(delete(User).where(User.id == test_user.id))
+        async with session_maker() as db:
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 0
+        assert peer.conversation
+    finally:
+        await runner.close()
+
+
+async def test_created_conversation_is_queued_when_checkpoint_fails(
+    harborwall, test_user, session_maker, monkeypatch
+):
+    peer, make_runner, chat, _settings = harborwall
+    runner = make_runner()
+
+    async def fail_checkpoint(*args):
+        peer.response_override = (500, "application/json", b"{}")
+        raise RuntimeError("checkpoint failed")
+
+    monkeypatch.setattr(runner.store, "append", fail_checkpoint)
+    await runner.start()
+    try:
+        await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        async with asyncio.timeout(HANG_TIMEOUT):
+            await runner.wait_idle()
+        async with session_maker() as db:
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 1
+        assert peer.conversation
+        peer.response_override = None
+        await runner._retry_deletions(datetime.now(UTC) + timedelta(hours=2))
+        async with session_maker() as db:
+            assert await db.scalar(text("SELECT count(*) FROM chat_remote_deletions")) == 0
+        assert not peer.conversation
+    finally:
+        await runner.close()
 
 
 @pytest.mark.parametrize(
@@ -124,6 +278,7 @@ async def test_partial_access_token_is_not_configured(access_id, access_secret):
 class StandIn:
     user_id: str
     before_start: Callable[[dict], Awaitable[None]]
+    key: str = KEY
     response_override: tuple[int, str, bytes] | None = None
     scenario: str = ""
     conversation: bool = False
@@ -151,10 +306,12 @@ class StandIn:
             body = await reader.readexactly(int(headers.get("content-length", "0")))
             self.requests.append((method, target, body))
             self.request_headers.append(headers)
-            assert headers["authorization"] == f"bearer {KEY}"
+            assert headers["authorization"] == f"bearer {self.key}"
             assert headers["x-harborwall-app-user-id"] == self.user_id
             assert headers["accept"] == "application/json"
             assert target.startswith("/api/app/v1/")
+            if self.scenario == "offline":
+                return
             if self.response_override is not None:
                 status, content_type, encoded = self.response_override
             else:
@@ -523,7 +680,7 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
         async with asyncio.timeout(HANG_TIMEOUT):
             await entered.wait()
             if operation == "restart":
-                active_tasks = [runner.monitor, *runner.running]
+                active_tasks = [runner.monitor, runner.deletion_monitor, *runner.running]
                 for task in active_tasks:
                     task.cancel()
                 await asyncio.gather(*active_tasks, return_exceptions=True)

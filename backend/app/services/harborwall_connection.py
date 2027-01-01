@@ -30,6 +30,7 @@ from app.services.chat_connection import (
     Tools,
 )
 from app.services.chat_secrets import open_key
+from app.services.chat_store import queue_remote_deletion
 from app.services.own_key_connection import JSON_NUL, history_messages, wire
 from app.services.pinned_ai import InvalidPinnedReply, PinnedClient, normalize_address, origin
 from app.utils.locale import language_name
@@ -399,8 +400,12 @@ class HarborwallConnection:
             status = {"kind": EventKind.STATUS, "text": "Working"}
             try:
                 await context.emit(status, state)
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 if created:
+                    async with self.sessions.begin() as db:
+                        queue_remote_deletion(
+                            db, SavedConversation(context.turn.user_id, context.turn.address, state)
+                        )
                     with suppress(ProviderError):
                         await api.request("DELETE", path, missing_ok=True, reply=False)
                 raise
