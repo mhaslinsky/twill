@@ -1,5 +1,11 @@
 {
   "chat": {
+    "preferenceTitle": "Einstellung ändern?",
+    "preferenceBefore": "Vorher: {value}",
+    "preferenceAfter": "Nachher: {value}",
+    "preferenceOn": "An",
+    "preferenceOff": "Aus",
+    "preferenceTimezone": "Zeitzone bleibt. Ändern unter Einstellungen > Konto.",
     "actionChanged": "Das hat sich geändert. Frag erneut.",
     "actionUnavailable": "Dieses Outfit oder dieser Vorschlag ist nicht mehr verfügbar.",
     "action_rate": "Dieses Outfit bewerten?",

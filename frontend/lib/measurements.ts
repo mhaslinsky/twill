@@ -1,9 +1,7 @@
 import type { UserProfile } from '@/lib/hooks/use-user';
+import { MEASUREMENT_CONVERSION } from '@/lib/generated/scales';
 
-const CM_TO_IN = 0.393701;
-const IN_TO_CM = 2.54;
-const KG_TO_LBS = 2.20462;
-const LBS_TO_KG = 0.453592;
+const { in_per_cm: CM_TO_IN, cm_per_inch: IN_TO_CM, lb_per_kg: KG_TO_LBS, kg_per_lb: LBS_TO_KG } = MEASUREMENT_CONVERSION;
 
 export type UnitSystem = 'metric' | 'imperial';
 

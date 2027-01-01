@@ -37,6 +37,7 @@ from app.services.harborwall_connection import (
     harborwall_headers,
     harborwall_origin,
 )
+from app.services.preference_service import PreferenceService
 from app.utils.timezone import get_user_today
 from tests.test_chat_runner import HANG_TIMEOUT, another_user
 from tests.test_outfit_read_api import wardrobe
@@ -590,7 +591,14 @@ async def harborwall(session_maker, db_session, test_user, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "scenario", ["updated_definition", "missing_conversation", "accepted_then_missing", "card"]
+    "scenario",
+    [
+        "updated_definition",
+        "missing_conversation",
+        "accepted_then_missing",
+        "card",
+        "color_conflict",
+    ],
 )
 async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
     peer, make_runner, chat, _settings = harborwall
@@ -600,6 +608,19 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
         day = get_user_today(test_user).isoformat()
         peer.tool_name = "offer_outfit"
         peer.tool_args = {"day": day, "piece_ids": ids, "name": "A look", "reason": "Today"}
+    if scenario == "color_conflict":
+        preferences = await PreferenceService(db_session).get_or_create_preferences(test_user.id)
+        preferences.color_favorites = ["black"]
+        await db_session.commit()
+        peer.tool_name = "offer_preference_change"
+        peer.tool_args = {
+            "change": {
+                "kind": "avoided_color",
+                "operation": "add",
+                "value": "black",
+                "scope": "near_face",
+            }
+        }
     runner = make_runner()
     await runner.start()
     try:
@@ -624,6 +645,11 @@ async def test_harborwall_followup(harborwall, test_user, db_session, scenario):
             if (method, target) == ("POST", "/api/app/v1/conversations")
         ]
         assert len(peer.turns) == 2
+        if scenario == "color_conflict":
+            result = json.loads(peer.results[0])
+            assert result["ok"] is True
+            assert result["result"]["reason"] == "color_conflict"
+            assert "instruction" in result["result"]
         if scenario == "accepted_then_missing":
             assert latest.status == TurnStatus.FAILED and len(creates) == 1
         else:

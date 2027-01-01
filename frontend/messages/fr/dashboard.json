@@ -1,5 +1,11 @@
 {
   "chat": {
+    "preferenceTitle": "Modifier la préférence ?",
+    "preferenceBefore": "Avant : {value}",
+    "preferenceAfter": "Après : {value}",
+    "preferenceOn": "Activé",
+    "preferenceOff": "Désactivé",
+    "preferenceTimezone": "Le fuseau reste inchangé. Modifiez-le dans Paramètres > Compte.",
     "actionChanged": "Cela a changé. Demandez à nouveau.",
     "actionUnavailable": "Cette tenue ou suggestion n'est plus disponible.",
     "action_rate": "Noter cette tenue ?",

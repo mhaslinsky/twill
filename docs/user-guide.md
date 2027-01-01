@@ -653,6 +653,9 @@ Ask chat to log an outfit you wore or pieces you washed. Check the pieces and da
 You can also ask chat to rate an outfit, save a note, set a suggestion aside, mark it Never, or remove a day's plan. Check the card and select **Confirm**. For a note or rating, the card shows the previous value if there is one. Select **Undo** on a set-aside card to bring the suggestion back. A Never card links to the outfit page, where rating it 4 or 5 stars allows suggestions again.
 
 Ask chat to save, rename, change pieces in, or delete an outfit, then check the card and select **Confirm**. A change card can include a new name and shows the current and new pieces. If the pieces match an existing outfit, the card shows its name and links to it. That name stays. If the change is saved as a new outfit, the card links to it. A delete card shows how many wears will be undone. The deletion cannot be undone. If the outfit or its wears have changed, ask for a new card.
+Ask chat to change a preference, such as a washing interval or a color to avoid. Check the before and after values on the card, then select **Confirm** to save. If the value has changed since the card appeared, ask chat for a new card. Change account access, chat connections, notifications and outfit counting in Settings.
+
+Include a unit when changing a measurement or temperature threshold. A location card shows the place found and keeps the current time zone. Change the time zone under **Settings > Account** if needed. To change a washing interval for a type set to **I'll mark it**, first change its laundry mode to **Count wears**.
 
 If a card says the outfit or plan has changed, ask chat again for a new card.
 

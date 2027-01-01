@@ -26,6 +26,7 @@ from app.models.outfit import Outfit
 from app.models.outfit_record import OutfitWear
 from app.schemas.suggestion import SuggestionRead
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
+from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
 from app.services.chat_tools import (
@@ -561,6 +562,7 @@ CARD_HANDLERS = {
     "wear": (WearOffer, log_wear_card),
     "wash": (WashOffer, log_wash_card),
     "outfit_action": (OutfitActionOffer, log_outfit_action),
+    "preference_change": (PreferenceOffer, apply_preference_card),
 }
 
 

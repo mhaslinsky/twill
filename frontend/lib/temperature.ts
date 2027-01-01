@@ -1,11 +1,13 @@
+import { TEMPERATURE_CONVERSION } from '@/lib/generated/scales';
+
 export type TempUnit = 'celsius' | 'fahrenheit';
 
 export function toF(celsius: number): number {
-  return celsius * 9 / 5 + 32;
+  return celsius * TEMPERATURE_CONVERSION.fahrenheit_scale / TEMPERATURE_CONVERSION.celsius_scale + TEMPERATURE_CONVERSION.offset;
 }
 
 export function toCelsius(fahrenheit: number): number {
-  return (fahrenheit - 32) * 5 / 9;
+  return (fahrenheit - TEMPERATURE_CONVERSION.offset) * TEMPERATURE_CONVERSION.celsius_scale / TEMPERATURE_CONVERSION.fahrenheit_scale;
 }
 
 export function formatTemp(celsius: number, unit: TempUnit): string {

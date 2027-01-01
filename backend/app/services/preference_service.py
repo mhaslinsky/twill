@@ -105,7 +105,7 @@ class PreferenceService:
         return preferences
 
     async def update_preferences(
-        self, user_id: uuid.UUID, data: PreferenceUpdate
+        self, user_id: uuid.UUID, data: PreferenceUpdate, *, commit: bool = True
     ) -> UserPreference:
         preferences = await self.get_or_create_preferences(user_id)
 
@@ -180,7 +180,10 @@ class PreferenceService:
                 .execution_options(synchronize_session=False)
             )
 
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
+        else:
+            await self.db.flush()
         await self.db.refresh(preferences)
         return preferences
 

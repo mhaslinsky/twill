@@ -18,8 +18,9 @@ from app.utils.garment_vocabulary import (
     SOCK_HEIGHTS,
 )
 from app.utils.numbers import is_finite_number
+from app.utils.scales import MEASUREMENT_CONVERSION
 
-CM_PER_INCH = 2.54
+CM_PER_INCH = MEASUREMENT_CONVERSION["cm_per_inch"]
 # How much shorter than the wearer's inseam a garment's must be to show the ankle.
 CROPPED_BY_INCHES = 1
 
