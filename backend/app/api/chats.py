@@ -605,6 +605,11 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser) -> dict:
     result, worn_outfit = await handler(db, user, offer, card)
     event.payload = {**event.payload, "result": result}
     await db.commit()
+    piece_delete = db.info.pop("chat_piece_delete", None)
+    if piece_delete:
+        from app.api.items import _relearn_after_delete
+
+        await _relearn_after_delete(db, *piece_delete)
     if isinstance(offer, InspirationDeleteOffer):
         image_path = db.info.pop("chat_inspiration_image", None)
         if image_path:

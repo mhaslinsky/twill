@@ -142,6 +142,19 @@ it('confirms a piece change and keeps its result after reopening', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument());
 });
 
+it('keeps the deleted piece name after reopening', () => {
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.chatCardResult.card(7), { kind: 'piece_action', action: 'delete' });
+  const card: PieceActionCard = {
+    version: 1, kind: 'piece_action', action: { kind: 'delete', piece_id: 'piece' },
+    old_values: { token: 'snapshot', outfits: [], more_outfits: 0, photo_count: 1, history_count: 0 }, piece_name: 'Torn shirt',
+  };
+  renderComponent(<QueryClientProvider client={client}><ChatPieceActionCard id={7} card={card} /></QueryClientProvider>);
+  expect(screen.getByText('Torn shirt')).toBeInTheDocument();
+  expect(screen.queryByText('pieceGone')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
 it('shows the holder and type when removing a rule owned by another piece', async () => {
   vi.mocked(api.get).mockImplementation(async (path) => {
     if (path === '/items/piece') return { id: 'piece', type: 'jeans', name: 'Personal piece' } as never;
