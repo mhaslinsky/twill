@@ -24,6 +24,8 @@
       "open": "Outfit öffnen"
     },
     "buyCheckCost": "Diese Prüfung kann Geld kosten.",
+    "wishlistPhotoTitle": "Zur Wunschliste hinzufügen?",
+    "wishlistPhotoAdded": "Zur Wunschliste hinzugefügt.",
     "paid": {
       "maybePaid": "Dabei können Kosten entstanden sein.",
       "free": "Es sind keine Kosten entstanden."

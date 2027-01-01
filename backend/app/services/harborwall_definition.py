@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.services.chat_connection import PERSON_WAIT_TIMEOUT
 from app.services.chat_tools import bind_tools
+from app.services.chat_wishlist_photo import TOOL as WISHLIST_PHOTO_TOOL
 from app.services.harborwall_connection import (
     APP_ID,
     MAX_CONTEXT_NOTE_BYTES,
@@ -29,7 +30,9 @@ NOTES_PROMPT = (
 def build_definition() -> dict:
     tools = bind_tools(async_sessionmaker(), UUID(int=0))
     prompt = "\n".join(
-        line for line in load_prompt("chat").splitlines() if "offer_piece_from_photo" not in line
+        line
+        for line in load_prompt("chat").splitlines()
+        if all(name not in line for name in ("offer_piece_from_photo", WISHLIST_PHOTO_TOOL))
     )
     content = {
         "appId": APP_ID,

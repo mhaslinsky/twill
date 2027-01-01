@@ -24,6 +24,8 @@
       "open": "Ouvrir la tenue"
     },
     "buyCheckCost": "Cette vérification peut être payante.",
+    "wishlistPhotoTitle": "Ajouter à votre liste d’envies ?",
+    "wishlistPhotoAdded": "Ajouté à votre liste d’envies.",
     "paid": {
       "maybePaid": "Des frais ont pu être facturés.",
       "free": "Aucuns frais n’ont été facturés."

@@ -24,6 +24,8 @@
       "open": "Open outfit"
     },
     "buyCheckCost": "This check may cost money.",
+    "wishlistPhotoTitle": "Add to your wishlist?",
+    "wishlistPhotoAdded": "Added to your wishlist.",
     "paid": {
       "maybePaid": "This may have cost money.",
       "free": "Nothing was paid."

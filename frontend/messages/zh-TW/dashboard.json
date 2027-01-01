@@ -24,6 +24,8 @@
       "open": "開啟穿搭"
     },
     "buyCheckCost": "這項檢查可能收費。",
+    "wishlistPhotoTitle": "加入願望清單？",
+    "wishlistPhotoAdded": "已加入願望清單。",
     "paid": {
       "maybePaid": "可能已產生費用。",
       "free": "未產生費用。"

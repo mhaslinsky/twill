@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from functools import partial
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -49,16 +50,19 @@ def bind_piece_photo_tools(
     lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
 ):
     from app.services.chat_tools import TOOL_TIMEOUT, OfferRefused, failure, offer_refusal
+    from app.services.chat_wishlist_photo import KIND as WISHLIST_KIND
+    from app.services.chat_wishlist_photo import TOOL as WISHLIST_TOOL
+    from app.services.chat_wishlist_photo import WishlistPhotoOffer
 
     if connection_kind != ConnectionKind.OWN_KEY:
         return {}
     offered = set()
 
-    async def offer_piece_from_photo(arguments):
+    async def offer_new_piece(arguments, model, kind):
         if card_limit():
             return offer_refusal(OfferRefused("card_limit", []))
         try:
-            args = PiecePhotoOffer.model_validate(arguments)
+            args = model.model_validate(arguments)
             ItemCreate(type=args.type or "unknown", primary_color=args.color)
         except ValidationError:
             return failure("invalid_arguments")
@@ -86,13 +90,13 @@ def bind_piece_photo_tools(
             return failure("unavailable")
         card = {
             "version": 1,
-            "kind": "piece_photo_create",
+            "kind": kind,
             **args.model_dump(mode="json", exclude_none=True),
         }
         from app.services.chat_store import MAX_EVENT_BYTES
 
         largest_result = {
-            "kind": "piece_photo_create",
+            "kind": kind,
             "status": "wishlist_duplicate",
             "item_id": str(UUID(int=0)),
         }
@@ -113,12 +117,19 @@ def bind_piece_photo_tools(
 
     return {
         "offer_piece_from_photo": BoundTool(
-            "Offer to add a chat photo as a new piece.", PiecePhotoOffer, offer_piece_from_photo
-        )
+            "Offer to add a chat photo as a new piece.",
+            PiecePhotoOffer,
+            partial(offer_new_piece, model=PiecePhotoOffer, kind="piece_photo_create"),
+        ),
+        WISHLIST_TOOL: BoundTool(
+            "Offer to add a chat photo or screenshot to the wishlist with supplied shop details.",
+            WishlistPhotoOffer,
+            partial(offer_new_piece, model=WishlistPhotoOffer, kind=WISHLIST_KIND),
+        ),
     }
 
 
-async def recover_photo_commit(db, user_id, event_id, paths):
+async def recover_photo_commit(db, user_id, event_id, paths, result=None):
     try:
         await db.rollback()
     except Exception:
@@ -156,11 +167,7 @@ async def recover_photo_commit(db, user_id, event_id, paths):
                 payload = await fresh.scalar(
                     select(ChatEvent.payload).where(ChatEvent.id == event_id)
                 )
-                return (
-                    payload.get("result")
-                    if payload
-                    else {"kind": "piece_photo_create", "status": "created", "item_id": str(found)}
-                )
+                return payload.get("result") if payload else result
             ImageService().delete_images({path: path for path in photo_paths})
     except Exception:
         logger.warning("Could not verify chat photo storage after a failed save")
@@ -180,14 +187,16 @@ async def prepare_piece_photo_card(db, user_id, event, offer):
     return data, prepared
 
 
-async def create_piece_photo_card(db, user, event, offer, prepared):
+async def create_piece_photo_card(db, user, event, offer, prepared, *, purchase=None):
     user_id, event_id = user.id, event.id
+    kind = event.payload["card"]["kind"]
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
     if data != prepared[0]:
         raise HTTPException(409, "Photo changed")
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
     paths = {}
+    result = None
     try:
         try:
             existing = await ItemService(db).find_duplicate_by_hash(user_id, prepared[1][0])
@@ -197,7 +206,7 @@ async def create_piece_photo_card(db, user, event, offer, prepared):
         except DuplicateUpload as duplicate:
             purchase = await db.get(ItemPurchase, duplicate.item_id)
             result = {
-                "kind": "piece_photo_create",
+                "kind": kind,
                 "status": "wishlist_duplicate"
                 if purchase and purchase.state in ("considering", "passed")
                 else "duplicate",
@@ -214,14 +223,16 @@ async def create_piece_photo_card(db, user, event, offer, prepared):
             primary_color=offer.color,
             colors=[offer.color] if offer.color else None,
         )
-        item = await create_uploaded_row(db, user, item_data, paths)
+        item = await create_uploaded_row(db, user, item_data, paths, purchase=purchase)
         if not get_settings().effective_ai_vision_enabled:
             item = await ItemService(db).mark_pending(item, set_ready=True)
-        result = {"kind": "piece_photo_create", "status": "created", "item_id": str(item.id)}
+        result = {"kind": kind, "status": "created", "item_id": str(item.id)}
         event.payload = {**event.payload, "result": result}
         await db.commit()
     except BaseException:
-        recovered = await finish_before_cancel(recover_photo_commit(db, user_id, event_id, paths))
+        recovered = await finish_before_cancel(
+            recover_photo_commit(db, user_id, event_id, paths, result)
+        )
         if recovered is None:
             raise
         if recovered["status"] == "created" and get_settings().effective_ai_vision_enabled:

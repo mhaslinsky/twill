@@ -38,6 +38,7 @@ from app.services.chat_day_suggestions import day_suggestions_result
 from app.services.chat_inspiration import inspiration_result
 from app.services.chat_photos import MAX_PHOTOS
 from app.services.chat_tools import OutfitOffer, action_was_undone
+from app.services.chat_wishlist_photo import KIND as WISHLIST_PHOTO_KIND
 from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
 
@@ -494,6 +495,7 @@ class ChatStore:
                             "inspiration_add",
                             "inspiration_delete",
                             "piece_photo_create",
+                            WISHLIST_PHOTO_KIND,
                             "wishlist_action",
                             "trip_delete",
                         )

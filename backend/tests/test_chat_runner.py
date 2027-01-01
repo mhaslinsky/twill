@@ -188,6 +188,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL
     )
     assert "offer_piece_from_photo" not in tools
+    assert "offer_wishlist_from_photo" not in tools
     result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
     assert result["data"]["shown"] is True
     assert offered[0]["card"]["import_id"] == str(look.id)
@@ -201,6 +202,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         "inspiration_looks",
         "offer_inspiration_add",
         "offer_piece_from_photo",
+        "offer_wishlist_from_photo",
         "offer_inspiration_delete",
         "offer_picture",
         "offer_day_suggestions",
@@ -226,7 +228,7 @@ async def test_photo_tools_report_database_failure(
     )
     arguments = (
         {"photo_id": str(uuid4())}
-        if name in ("offer_inspiration_add", "offer_piece_from_photo")
+        if name in ("offer_inspiration_add", "offer_piece_from_photo", "offer_wishlist_from_photo")
         else {"import_id": str(uuid4())}
         if name == "offer_inspiration_delete"
         else {"item_id": str(uuid4())}
@@ -306,7 +308,9 @@ def test_inspiration_running_uses_the_claim_deadline(monkeypatch):
 
 
 @pytest.mark.parametrize("other_owner", [False, True])
-@pytest.mark.parametrize("tool_name", ["offer_inspiration_add", "offer_piece_from_photo"])
+@pytest.mark.parametrize(
+    "tool_name", ["offer_inspiration_add", "offer_piece_from_photo", "offer_wishlist_from_photo"]
+)
 async def test_inspiration_card_refuses_photo_from_another_chat(
     db_session, session_maker, test_user, other_owner, tool_name
 ):
@@ -359,8 +363,10 @@ async def test_piece_photo_offers_share_the_card_limit(session_maker, test_user)
     assert (await offer.run({"photo_id": photo_ids[0]}))["data"]["shown"]
     assert (await offer.run({"photo_id": photo_ids[0]}))["reason"] == "already_answered"
     assert (await tools["offer_inspiration_add"].run({"photo_id": photo_ids[1]}))["data"]["shown"]
-    for photo_id in photo_ids[2:4]:
-        assert (await offer.run({"photo_id": photo_id}))["data"]["shown"]
+    wishlist = tools["offer_wishlist_from_photo"]
+    assert (await wishlist.run({"photo_id": photo_ids[0]}))["reason"] == "already_answered"
+    assert (await wishlist.run({"photo_id": photo_ids[2]}))["data"]["shown"]
+    assert (await offer.run({"photo_id": photo_ids[3]}))["data"]["shown"]
     assert (await offer.run({"photo_id": photo_ids[4]}))["reason"] == "card_limit"
     assert len(cards) == 4
 
@@ -391,6 +397,26 @@ async def test_piece_photo_refuses_unknown_details(
     )
     assert result["reason"] == reason
     assert result[list_key]
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"source_url": "ftp://shop.example/jacket"},
+        {"price": "-1"},
+        {"currency": "usd"},
+        {"planned_size": "M" * 101},
+        {"photo_id": None, "source_url": "https://shop.example/jacket"},
+    ],
+)
+async def test_wishlist_photo_refuses_invalid_purchase_fields(session_maker, test_user, details):
+    emit = AsyncMock()
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY
+    )
+    result = await tools["offer_wishlist_from_photo"].run({"photo_id": str(uuid4()), **details})
+    assert result == {"error": "invalid_arguments"}
+    emit.assert_not_awaited()
 
 
 async def test_piece_photo_refuses_an_oversized_card(session_maker, test_user):

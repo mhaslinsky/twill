@@ -236,7 +236,15 @@ class AIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/own-key/chat/completions":
+            from nightly.chat_app import WISHLIST_PHOTO_MESSAGE
+
             messages = json.loads(body)["messages"]
+            latest_request = next(
+                message["content"] for message in reversed(messages) if message["role"] == "user"
+            )
+            wishlist_photo = isinstance(latest_request, list) and any(
+                part.get("text") == WISHLIST_PHOTO_MESSAGE for part in latest_request
+            )
             if messages[-1]["role"] == "user":
                 request = messages[-1]["content"]
                 tools = (
@@ -245,7 +253,7 @@ class AIHandler(BaseHTTPRequestHandler):
                     else ("wishlist",)
                     if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
-                    if isinstance(request, str) and request == "Add this photo to my closet"
+                    if wishlist_photo or request == "Add this photo to my closet"
                     else ("search_closet", "my_rules")
                 )
                 reply = {
@@ -285,19 +293,25 @@ class AIHandler(BaseHTTPRequestHandler):
                     self.respond({"choices": [{"message": reply}]})
                     return
                 if "chat_photos" in results:
-                    if "offer_piece_from_photo" in results:
-                        assert results["offer_piece_from_photo"]["data"]["shown"]
+                    tool = (
+                        "offer_wishlist_from_photo" if wishlist_photo else "offer_piece_from_photo"
+                    )
+                    if tool in results:
+                        assert results[tool]["data"]["shown"]
                         reply = {"content": "Here is the card."}
                     else:
                         photo_id = results["chat_photos"]["data"]["photos"][-1]["id"]
+                        details = {"photo_id": photo_id}
+                        if wishlist_photo:
+                            details.update(name="Orange jacket", price="89.00", planned_size="M")
                         reply = {
                             "tool_calls": [
                                 {
-                                    "id": "offer_piece_from_photo",
+                                    "id": tool,
                                     "type": "function",
                                     "function": {
-                                        "name": "offer_piece_from_photo",
-                                        "arguments": json.dumps({"photo_id": photo_id}),
+                                        "name": tool,
+                                        "arguments": json.dumps(details),
                                     },
                                 }
                             ]

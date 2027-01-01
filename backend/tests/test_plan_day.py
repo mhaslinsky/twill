@@ -764,11 +764,16 @@ async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
         "commit_ambiguous",
         "queue",
         "queue_down",
+        "wishlist:two_taps",
+        "wishlist:duplicate",
+        "wishlist:wishlist_duplicate",
     ],
 )
 async def test_chat_photo_creates_piece_once(
     api, db_session, session_maker, test_user, monkeypatch, scenario
 ):
+    wishlist = scenario.startswith("wishlist:")
+    scenario = scenario.removeprefix("wishlist:")
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     monkeypatch.setattr(get_settings(), "ai_vision_enabled", False)
     event_id = await log_card(db_session, test_user, "wear", [])
@@ -792,9 +797,17 @@ async def test_chat_photo_creates_piece_once(
         connection_kind=ConnectionKind.OWN_KEY,
     )
     details = {"photo_id": str(photo.id), "name": "Blue shirt"}
+    if wishlist:
+        details.update(
+            price="89.00",
+            currency="CAD",
+            planned_size="M",
+            source_url="https://shop.example/jacket",
+        )
     if scenario == "long_notes":
         details["notes"] = "Remember this detail. " * 40
-    assert (await tools["offer_piece_from_photo"].run(details))["data"]["shown"]
+    offer = tools["offer_wishlist_from_photo" if wishlist else "offer_piece_from_photo"]
+    assert (await offer.run(details))["data"]["shown"]
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
     if scenario == "long_notes":
@@ -821,7 +834,7 @@ async def test_chat_photo_creates_piece_once(
                 ClothingItem(
                     user_id=test_user.id,
                     type="shirt",
-                    image_path="other.jpg",
+                    image_path=existing.image_path,
                     image_hash=existing.image_hash,
                 )
             )
@@ -864,7 +877,8 @@ async def test_chat_photo_creates_piece_once(
                 raise RuntimeError("commit reply lost")
 
         monkeypatch.setattr(AsyncSession, "commit", commit_then_fail)
-    if scenario in ("queue", "queue_down"):
+    checks_enqueue = scenario in ("queue", "queue_down") or (wishlist and scenario == "two_taps")
+    if checks_enqueue:
         monkeypatch.setattr(get_settings(), "ai_vision_enabled", True)
         redis = AsyncMock()
         redis.enqueue_job.return_value.job_id = "chat-photo-job"
@@ -900,9 +914,22 @@ async def test_chat_photo_creates_piece_once(
     piece = await db_session.get(ClothingItem, UUID(result["item_id"]))
     if scenario == "long_notes":
         assert piece.notes == details["notes"]
-    if scenario in ("queue", "queue_down"):
-        assert piece.ai_job_id == ("chat-photo-job" if scenario == "queue" else None)
+    if checks_enqueue:
+        assert piece.ai_job_id == (None if scenario == "queue_down" else "chat-photo-job")
         assert pool.await_count == 1
+    if wishlist:
+        purchases = (await api.get("/api/v1/considering")).json()
+        assert len(purchases) == int(scenario != "duplicate")
+        if scenario == "two_taps":
+            (purchase,) = purchases
+            assert purchase["item"]["id"] == result["item_id"]
+            assert {
+                field: purchase[field]
+                for field in ("price", "currency", "planned_size", "source_url")
+            } == {
+                field: details[field]
+                for field in ("price", "currency", "planned_size", "source_url")
+            }
     stored_photo = Path(get_settings().storage_path) / piece.image_path
     assert stored_photo.is_file()
     if scenario == "chat_deleted_after":
