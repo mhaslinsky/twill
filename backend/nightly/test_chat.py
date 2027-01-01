@@ -243,6 +243,28 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server):
         plan = chat_request(owner, "POST", f"{CHATS}/cards/{card['id']}/plan", 201)
         listed = chat_request(owner, "GET", "/api/v1/suggestions", params={"date": day})
         assert any(row["id"] == plan["id"] and row["origin"] == "manual" for row in listed)
+        _, _, piece_turn = send("Add this photo to my closet", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner,
+            own_events_path,
+            lambda page: (
+                page["latest_turn"]["id"] == piece_turn["turn_id"]
+                and page["latest_turn"]["status"] not in ("queued", "running")
+            ),
+        )
+        assert finished(page, piece_turn["turn_id"])
+        piece_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == piece_turn["turn_id"] and event["kind"] == "card"
+        )
+        piece_result = chat_request(owner, "POST", f"{CHATS}/cards/{piece_card['id']}/log")
+        assert piece_result["status"] == "created"
+        assert chat_request(owner, "POST", f"{CHATS}/cards/{piece_card['id']}/log") == piece_result
+        assert (
+            request(owner, "GET", f"/items/{piece_result['item_id']}")["id"]
+            == piece_result["item_id"]
+        )
         worn_day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
         _, _, wear_turn = send(f"I wore these on {worn_day}", f"{CHATS}/{own_id}")
         page = wait_for_page(

@@ -187,6 +187,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
     tools = chat_tools.bind_tools(
         session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL
     )
+    assert "offer_piece_from_photo" not in tools
     result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
     assert result["data"]["shown"] is True
     assert offered[0]["card"]["import_id"] == str(look.id)
@@ -199,6 +200,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         "chat_photos",
         "inspiration_looks",
         "offer_inspiration_add",
+        "offer_piece_from_photo",
         "offer_inspiration_delete",
         "offer_picture",
     ],
@@ -222,7 +224,7 @@ async def test_photo_tools_report_database_failure(
     )
     arguments = (
         {"photo_id": str(uuid4())}
-        if name == "offer_inspiration_add"
+        if name in ("offer_inspiration_add", "offer_piece_from_photo")
         else {"import_id": str(uuid4())}
         if name == "offer_inspiration_delete"
         else {"piece_ids": [str(uuid4())]}
@@ -298,8 +300,9 @@ def test_inspiration_running_uses_the_claim_deadline(monkeypatch):
 
 
 @pytest.mark.parametrize("other_owner", [False, True])
+@pytest.mark.parametrize("tool_name", ["offer_inspiration_add", "offer_piece_from_photo"])
 async def test_inspiration_card_refuses_photo_from_another_chat(
-    db_session, session_maker, test_user, other_owner
+    db_session, session_maker, test_user, other_owner, tool_name
 ):
     store = ChatStore(session_maker)
     other = await another_user(db_session) if other_owner else test_user
@@ -316,9 +319,44 @@ async def test_inspiration_card_refuses_photo_from_another_chat(
     tools = chat_tools.bind_tools(
         session_maker, test_user.id, emit, chat_id=chat, connection_kind=ConnectionKind.OWN_KEY
     )
-    result = await tools["offer_inspiration_add"].run({"photo_id": photo_id})
+    result = await tools[tool_name].run({"photo_id": photo_id})
     assert result["reason"] == "photo_unavailable"
     assert offered == []
+
+
+async def test_piece_photo_offers_share_the_card_limit(session_maker, test_user):
+    store = ChatStore(session_maker)
+    chat_id = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    turn, _ = await store.accept(test_user.id, chat_id, uuid4(), "Photos", (b"photo",) * 4)
+    async with session_maker() as db:
+        row = await db.get(ChatTurn, turn.turn_id)
+        row.status = TurnStatus.FINISHED
+        row.finished_at = datetime.now(UTC)
+        await db.commit()
+    await store.accept(test_user.id, chat_id, uuid4(), "Another photo", (b"photo",))
+    _, events = await store.poll(test_user.id, chat_id)
+    photo_ids = [
+        photo_id
+        for event in events
+        if event.kind == EventKind.USER_MESSAGE
+        for photo_id in event.payload["photo_ids"]
+    ]
+    cards = []
+
+    async def emit(payload, state):
+        cards.append(payload)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=chat_id, connection_kind=ConnectionKind.OWN_KEY
+    )
+    offer = tools["offer_piece_from_photo"]
+    assert (await offer.run({"photo_id": photo_ids[0]}))["data"]["shown"]
+    assert (await offer.run({"photo_id": photo_ids[0]}))["reason"] == "already_answered"
+    assert (await tools["offer_inspiration_add"].run({"photo_id": photo_ids[1]}))["data"]["shown"]
+    for photo_id in photo_ids[2:4]:
+        assert (await offer.run({"photo_id": photo_id}))["data"]["shown"]
+    assert (await offer.run({"photo_id": photo_ids[4]}))["reason"] == "card_limit"
+    assert len(cards) == 4
 
 
 async def test_chat_photos_are_private_deleted_and_not_duplicated(

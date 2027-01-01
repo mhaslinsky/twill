@@ -41,6 +41,7 @@ from app.services.chat_inspiration import (
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
 from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
+from app.services.chat_piece_photo import PiecePhotoOffer, create_piece_photo_card
 from app.services.chat_preferences import PreferenceOffer, apply_preference_card
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import MAX_EVENT_BYTES, TurnRef
@@ -70,7 +71,7 @@ from app.services.outfit_read_service import OutfitReadService
 from app.services.outfit_service import OutfitService
 from app.services.outfit_tries import lock_user_and_outfit
 from app.services.photo_redraw_service import photo_redraw_enabled
-from app.services.preview_service import PreviewService
+from app.services.preview_service import PreviewService, finish_before_cancel
 from app.services.studio_service import StudioService
 from app.services.suggestion_cache import clear_suggestions
 from app.services.suggestion_service import SuggestionService
@@ -599,6 +600,7 @@ CARD_HANDLERS = {
     "clear_out": (ClearOutOffer, apply_clear_out_card),
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
+    "piece_photo_create": (PiecePhotoOffer, None),
     "picture": (PictureCard, start_picture_card),
 }
 
@@ -625,6 +627,8 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
         return inspiration_result(result) if isinstance(offer, InspirationAddOffer) else result
     if isinstance(offer, InspirationAddOffer):
         return await add_inspiration_card(db, user, event, offer)
+    if isinstance(offer, PiecePhotoOffer):
+        return await finish_before_cancel(create_piece_photo_card(db, user, event, offer))
     card = event.payload["card"]
     _model, handler = CARD_HANDLERS[card["kind"]]
     result, worn_outfit = await handler(db, user, offer, card)

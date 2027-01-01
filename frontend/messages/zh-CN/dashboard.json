@@ -1,5 +1,9 @@
 {
   "chat": {
+    "piecePhotoTitle": "添加这件衣物？",
+    "piecePhotoDuplicate": "衣橱中已有这件衣物。",
+    "piecePhotoAdded": "已添加到衣橱。",
+    "piecePhotoOpen": "打开衣物",
     "picture": {
       "title": "穿搭图",
       "cost": "绘制图片需要付费。",

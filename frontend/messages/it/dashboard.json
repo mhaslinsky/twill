@@ -1,5 +1,9 @@
 {
   "chat": {
+    "piecePhotoTitle": "Aggiungere questo capo?",
+    "piecePhotoDuplicate": "Già nel tuo guardaroba.",
+    "piecePhotoAdded": "Aggiunto al guardaroba.",
+    "piecePhotoOpen": "Apri il capo",
     "picture": {
       "title": "Immagine dell’abbinamento",
       "cost": "Disegnare un’immagine costa.",

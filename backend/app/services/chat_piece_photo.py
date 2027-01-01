@@ -1,0 +1,201 @@
+import asyncio
+import logging
+from io import BytesIO
+from uuid import UUID
+
+from fastapi import UploadFile
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import Text, cast, or_, select
+from starlette.datastructures import Headers
+
+from app import database
+from app.api.items import (
+    DuplicateUpload,
+    create_uploaded_row,
+    enqueue_uploaded_item,
+    store_uploaded_image,
+)
+from app.config import get_settings
+from app.models.chat import ChatEvent, ChatPhoto, ConnectionKind, EventKind
+from app.models.item import ClothingItem, ItemImage
+from app.models.user import User
+from app.schemas.item import ItemCreate
+from app.services.chat_connection import BoundTool
+from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
+from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
+from app.services.image_service import ImageService
+from app.services.item_service import ItemService
+from app.services.preview_service import finish_before_cancel
+from app.services.wear_service import WearService
+
+logger = logging.getLogger(__name__)
+
+
+class PiecePhotoOffer(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    photo_id: UUID
+    name: str | None = Field(None, max_length=100)
+    type: str | None = Field(None, max_length=50)
+    color: str | None = Field(None, max_length=50)
+    brand: str | None = Field(None, max_length=100)
+    notes: str | None = Field(None, max_length=CARD_PREVIEW_LENGTH)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def shorten_notes(cls, value):
+        if isinstance(value, str) and len(value) > CARD_PREVIEW_LENGTH:
+            return value[: CARD_PREVIEW_LENGTH - 1] + "…"
+        return value
+
+
+def bind_piece_photo_tools(
+    lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
+):
+    from app.services.chat_tools import TOOL_TIMEOUT, OfferRefused, failure, offer_refusal
+
+    if connection_kind != ConnectionKind.OWN_KEY:
+        return {}
+    offered = set()
+
+    async def offer_piece_from_photo(arguments):
+        if card_limit():
+            return offer_refusal(OfferRefused("card_limit", []))
+        try:
+            args = PiecePhotoOffer.model_validate(arguments)
+            ItemCreate(type=args.type or "unknown", primary_color=args.color)
+        except ValidationError:
+            return failure("invalid_arguments")
+        if args.photo_id in offered:
+            return offer_refusal(OfferRefused("already_answered", []))
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
+                photo = await db.scalar(
+                    owned_chat_photo(args.photo_id, user_id, chat_id, ChatPhoto.id)
+                )
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat piece photo lookup failed")
+            return failure("unavailable")
+        if photo is None:
+            return offer_refusal(OfferRefused("photo_unavailable", []))
+        if emit is None:
+            return failure("unavailable")
+        card = {
+            "version": 1,
+            "kind": "piece_photo_create",
+            **args.model_dump(mode="json", exclude_none=True),
+        }
+        await emit({"kind": EventKind.CARD, "card": card}, None)
+        card_added()
+        offered.add(args.photo_id)
+        return {
+            "data": {
+                "shown": True,
+                "instruction": "The piece is created only when the person taps the card.",
+            }
+        }
+
+    return {
+        "offer_piece_from_photo": BoundTool(
+            "Offer to add a chat photo as a new piece.", PiecePhotoOffer, offer_piece_from_photo
+        )
+    }
+
+
+async def recover_photo_commit(db, user_id, event_id, paths):
+    try:
+        await db.rollback()
+    except Exception:
+        logger.warning("Could not roll back chat photo transaction")
+    if not paths:
+        return None
+    try:
+        async with database.async_session_maker() as fresh:
+            photo_paths = [value for key, value in paths.items() if key != "image_hash"]
+            image_references = or_(
+                ItemImage.image_path.in_(photo_paths),
+                ItemImage.medium_path.in_(photo_paths),
+                ItemImage.thumbnail_path.in_(photo_paths),
+            )
+            found = await fresh.scalar(
+                select(ClothingItem.id)
+                .where(
+                    ClothingItem.user_id == user_id,
+                    or_(
+                        ClothingItem.image_path.in_(photo_paths),
+                        ClothingItem.medium_path.in_(photo_paths),
+                        ClothingItem.thumbnail_path.in_(photo_paths),
+                        ClothingItem.original_image_path.in_(photo_paths),
+                        *(
+                            cast(ClothingItem.photo_redraw, Text).contains(path, autoescape=True)
+                            for path in photo_paths
+                        ),
+                        ClothingItem.id.in_(select(ItemImage.item_id).where(image_references)),
+                    ),
+                )
+                .limit(1)
+            )
+            if found is not None:
+                payload = await fresh.scalar(
+                    select(ChatEvent.payload).where(ChatEvent.id == event_id)
+                )
+                return (
+                    payload.get("result")
+                    if payload
+                    else {"kind": "piece_photo_create", "status": "created", "item_id": str(found)}
+                )
+            ImageService().delete_images({path: path for path in photo_paths})
+    except Exception:
+        logger.warning("Could not verify chat photo storage after a failed save")
+    return None
+
+
+async def create_piece_photo_card(db, user, event, offer):
+    user_id, event_id = user.id, event.id
+    data = await chat_photo_data(db, user_id, event, offer.photo_id)
+    await WearService(db).begin(user)
+    await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
+    image = UploadFile(
+        file=BytesIO(data), filename="chat.jpg", headers=Headers({"content-type": "image/jpeg"})
+    )
+    paths = {}
+    try:
+        try:
+            paths = await store_uploaded_image(db, user, image)
+        except DuplicateUpload as duplicate:
+            result = {
+                "kind": "piece_photo_create",
+                "status": "duplicate",
+                "item_id": str(duplicate.item_id),
+            }
+            event.payload = {**event.payload, "result": result}
+            await db.commit()
+            return result
+        item_data = ItemCreate(
+            type=offer.type or "unknown",
+            name=offer.name,
+            brand=offer.brand,
+            notes=offer.notes,
+            primary_color=offer.color,
+            colors=[offer.color] if offer.color else None,
+        )
+        item = await create_uploaded_row(db, user, item_data, paths)
+        if not get_settings().effective_ai_vision_enabled:
+            item = await ItemService(db).mark_pending(item, set_ready=True)
+        result = {"kind": "piece_photo_create", "status": "created", "item_id": str(item.id)}
+        event.payload = {**event.payload, "result": result}
+        await db.commit()
+    except BaseException:
+        recovered = await finish_before_cancel(recover_photo_commit(db, user_id, event_id, paths))
+        if recovered is None:
+            raise
+        if recovered["status"] == "created" and get_settings().effective_ai_vision_enabled:
+            async with database.async_session_maker() as fresh:
+                item = await fresh.get(ClothingItem, UUID(recovered["item_id"]))
+                if item is not None:
+                    await enqueue_uploaded_item(fresh, item, paths)
+        return recovered
+    if get_settings().effective_ai_vision_enabled:
+        await enqueue_uploaded_item(db, item, paths)
+    return result
