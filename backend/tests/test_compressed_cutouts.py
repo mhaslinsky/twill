@@ -283,21 +283,25 @@ async def test_failed_rotate_keeps_every_committed_path(
     assert set(snapshot(service, test_user)) == owned
 
 
-async def test_switch_history_missing_files_are_counted(
+async def test_switch_preserves_valid_paths_and_compression_counts_legacy_missing_history(
     db_session, test_user, client, auth_headers
 ):
     service, item = await persisted_cutout(db_session, test_user, metadata=True)
     item_id = item.id
+    former_live = set()
     for choice in ("original", "redrawn", "original"):
         response = await client.post(
             f"/api/v1/items/{item_id}/photo/{choice}", headers=auth_headers
         )
         assert response.status_code == 200, response.text
+        former_live.update(response.json()["photo_redraw"]["live"].values())
     await db_session.refresh(item)
-    missing = {
-        path for path in item.photo_redraw["files"] if not service.get_image_path(path).exists()
-    }
+    history = item.photo_redraw["files"]
+    assert all(service.get_image_path(path).exists() for path in history)
+    missing = {path for path in former_live if not service.get_image_path(path).exists()}
     assert missing
+    item.photo_redraw = {**item.photo_redraw, "files": [*history, *sorted(missing)]}
+    await db_session.commit()
     result = await load_script().compress_item(db_session, item_id, service, False)
     await db_session.refresh(item)
     assert result["missing_history"] == len(missing)
