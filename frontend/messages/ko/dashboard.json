@@ -28,6 +28,14 @@
       "maybePaid": "비용이 발생했을 수 있습니다.",
       "free": "비용이 발생하지 않았습니다."
     },
+    "tripPlan": {
+      "cost": "{count}일 일정을 계획합니다. 하루마다 비용이 듭니다.",
+      "past": "출발일은 오늘 이후여야 합니다.",
+      "destination": "목적지를 찾을 수 없습니다.",
+      "wardrobe": "여행 기간에 필요한 옷이 부족합니다.",
+      "interrupted": "여행 계획이 중단되었습니다.",
+      "viewOutfit": "코디 보기"
+    },
     "daySuggestions": {
       "more": "추천 더 받기",
       "cost": "새 추천에는 비용이 듭니다.",

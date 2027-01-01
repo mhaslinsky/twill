@@ -568,6 +568,7 @@ class HarborwallConnection:
                 "offer_wishlist_action",
                 "offer_buy_check",
                 "offer_trip_delete",
+                "offer_trip_plan",
                 "offer_clear_out",
                 "offer_inspiration_add",
                 "offer_inspiration_delete",

@@ -28,6 +28,14 @@
       "maybePaid": "Dabei können Kosten entstanden sein.",
       "free": "Es sind keine Kosten entstanden."
     },
+    "tripPlan": {
+      "cost": "{count, plural, one {# Tag planen.} other {# Tage planen.}} Jeder Tag kostet Geld.",
+      "past": "Die Abreise muss heute oder später sein.",
+      "destination": "Reiseziel nicht gefunden.",
+      "wardrobe": "Zu wenig Kleidung für die gesamte Reise.",
+      "interrupted": "Die Reiseplanung wurde unterbrochen.",
+      "viewOutfit": "Outfit ansehen"
+    },
     "daySuggestions": {
       "more": "Weitere Vorschläge",
       "cost": "Neue Vorschläge kosten Geld.",

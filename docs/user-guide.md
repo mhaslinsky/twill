@@ -661,6 +661,8 @@ Ask chat to mark a wishlist piece bought or passed, move a passed piece back, or
 
 Ask chat whether to buy a piece on your wishlist. Read the cost warning and select **Check** on the **Should I buy this?** card. The card shows the answer with **For**, **Against**, and **Unknowns**. You can reopen the chat to see the answer again.
 
+Ask chat to plan a trip with a destination, dates, and any occasions such as dinners out. Check each day's occasion and the cost warning, then select **Plan trip**. Each day costs money to plan. Reopen the chat to see the outfits and any days without one. Select **Trips** to see the packing list. If planning fails, the card says whether it may have cost money.
+
 Ask chat to delete a trip, including a past trip. Check the planned days and unused outfits on the card, then select **Confirm**. Worn days are kept, and the deletion can't be undone. If the trip or affected outfits change, ask for a new card. On the Trips screen, the same counts appear before you confirm deletion. You can still delete the trip if its details can't be loaded.
 
 Ask chat to delete a piece. Check the affected outfits, photos and history, then select **Delete**. Deletion cannot be undone. Worn pieces and pieces in rated outfits can only be archived. Ask for a new card if the piece or its history changes before you delete it.

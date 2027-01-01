@@ -4,7 +4,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.database import DbSession
@@ -12,30 +12,13 @@ from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.recommendation_service import AIRecommendationError, InsufficientWardrobeError
 from app.services.trip_delete_preview import delete_trip_checked, preview_trip_delete, trip_snapshot
-from app.services.trip_service import TripOverlapError, TripService, packing_for_days
+from app.services.trip_service import TripOverlapError, TripRequest, TripService, packing_for_days
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherServiceError
 from app.utils.auth import get_current_user
-from app.utils.garment_vocabulary import OCCASIONS
 from app.utils.rate_limit import rate_limit_by_user
 
 router = APIRouter(prefix="/trips", tags=["Trips"])
-
-
-class TripRequest(BaseModel):
-    destination: str = Field(min_length=1, max_length=200)
-    start_date: date
-    end_date: date
-    occasions: list[str] = Field(min_length=1, max_length=14)
-
-    @model_validator(mode="after")
-    def validate_trip(self):
-        self.destination = self.destination.strip()
-        if not self.destination or not 0 <= (self.end_date - self.start_date).days < 14:
-            raise ValueError("Choose a destination and 1 to 14 days")
-        if any(occasion not in OCCASIONS for occasion in self.occasions):
-            raise ValueError("Unknown occasion")
-        return self
 
 
 class TripResponse(BaseModel):

@@ -50,6 +50,7 @@ from app.services.chat_preferences import (
     preference_update,
 )
 from app.services.chat_trip_delete import bind_trip_delete_tools
+from app.services.chat_trip_plan import bind_trip_plan_tool
 from app.services.chat_wishlist import bind_wishlist_tools
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
@@ -142,6 +143,8 @@ OfferReason = Literal[
     "archive_only_rated",
     "delete_limit",
     "trip_unavailable",
+    "invalid_trip",
+    "trip_overlap",
     "full",
     "logged",
     "no_location",
@@ -2172,4 +2175,5 @@ def bind_tools(
     tools["offer_day_suggestions"] = bind_day_suggestions_tool(
         lookups, user_id, emit, card_limit, card_added
     )
+    tools["offer_trip_plan"] = bind_trip_plan_tool(lookups, user_id, emit, card_limit, card_added)
     return tools

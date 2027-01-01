@@ -45,7 +45,7 @@ export function ChatBuyCheckCard({ id, card, onClose }: {
   const checkError = buyCheckError(answer);
   const failure = saved?.status === 'failed' ? {
     piece_unavailable: chat('actionChanged'), busy: chat('daySuggestions.busy'),
-    interrupted: chat('daySuggestions.interrupted'), failed: check('unavailable'),
+    interrupted: chat('interrupted'), failed: check('unavailable'),
   }[saved.reason] : checkError && check(checkError);
 
   return <ChatCardFrame>

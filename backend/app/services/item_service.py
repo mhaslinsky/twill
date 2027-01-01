@@ -335,13 +335,16 @@ class ItemService:
     ) -> ClothingItem | None:
         # For exact duplicate detection (same hash)
         result = await self.db.execute(
-            select(ClothingItem).where(
+            select(ClothingItem)
+            .where(
                 and_(
                     ClothingItem.user_id == user_id,
                     ClothingItem.image_hash == image_hash,
                     ClothingItem.is_archived.is_(False),
                 )
             )
+            .order_by(ClothingItem.created_at, ClothingItem.id)
+            .limit(1)
         )
         return result.scalars().first()
 
