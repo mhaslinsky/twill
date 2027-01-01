@@ -146,6 +146,37 @@ async def test_trip_card_keeps_worn_outfit(api, db_session, session_maker, test_
     assert await db_session.scalar(select(Outfit.id).where(Outfit.id == legacy_id)) is None
 
 
+async def test_trip_delete_preview_keeps_outfit_pictures_after_commit(
+    api, db_session, test_user, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(get_settings(), "storage_path", str(tmp_path))
+    trip, drawn_outfit, unused_outfit_id, _suggestion = await seed_suggested_trip(
+        db_session, test_user.id
+    )
+    unused_outfit = await db_session.get(Outfit, unused_outfit_id)
+    unused_outfit.image_path = "unused-outfit.jpg"
+    db_session.add(
+        OutfitPreview(
+            outfit_id=drawn_outfit.id,
+            user_id=test_user.id,
+            paths={"image_path": "drawn-outfit.jpg"},
+        )
+    )
+    await db_session.commit()
+    picture_paths = [tmp_path / "drawn-outfit.jpg", tmp_path / "unused-outfit.jpg"]
+    for picture_path in picture_paths:
+        Image.new("RGB", (1, 1), "red").save(picture_path)
+
+    response = await api.get(f"/api/v1/trips/{trip.id}/delete-preview")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["unused_outfits"] == 1
+    assert picture_paths[0].is_file()
+    assert picture_paths[1].is_file()
+    assert await db_session.get(Outfit, unused_outfit_id, populate_existing=True) is not None
+    assert await db_session.get(OutfitPreview, drawn_outfit.id, populate_existing=True) is not None
+
+
 async def test_trip_card_refuses_outfit_changed_back_to_same_values(
     api, db_session, session_maker, test_user, monkeypatch
 ):
