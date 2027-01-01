@@ -27,6 +27,7 @@ from app.services.preview_service import CLAIM_LIFETIME, PreviewService
 from app.utils.preview_poses import POSES
 from app.utils.prompts import load_prompt
 from tests.photo_helpers import backend_url
+from tests.test_day_options import TEST_HANG_CEILING_SECONDS
 from tests.test_image_undo_replace import _jpeg_bytes, _make_item
 
 PHOTO = "/api/v1/users/me/preview-photo"
@@ -1868,8 +1869,9 @@ async def test_stale_reasons_legacy(
 
 @pytest.mark.parametrize("changes", [("clothes",), ("person",), ("clothes", "person")])
 async def test_stale_reasons_during_draw(
-    changes, client, auth_headers, preview_setup, provider_gate, session_maker, db_session
+    changes, client, auth_headers, preview_setup, provider_gate, provider, session_maker, db_session
 ):
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
     await upload(client, auth_headers)
     entered, release = provider_gate
     async with session_maker() as session:
@@ -1889,8 +1891,37 @@ async def test_stale_reasons_during_draw(
             release.set()
             result = await task
     assert result["stale_reasons"] == list(changes) and result["stale"] is True
+    assert provider.await_count == 2
     saved = (await client.get(preview_setup["url"], headers=auth_headers)).json()
     assert saved["stale_reasons"] == result["stale_reasons"]
+
+
+async def test_final_save_error_after_timeout_keeps_the_timeout():
+    from app.services.preview_service import finish_before_cancel
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def save():
+        entered.set()
+        await release.wait()
+        raise RuntimeError("Could not commit")
+
+    async def draw():
+        async with asyncio.timeout(None) as deadline:
+            alarm.set_result(deadline)
+            return await finish_before_cancel(save())
+
+    loop = asyncio.get_running_loop()
+    alarm = loop.create_future()
+    task = asyncio.create_task(draw())
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        await entered.wait()
+        (await alarm).reschedule(loop.time())
+        loop.call_soon(release.set)
+        with pytest.raises(TimeoutError) as timeout:
+            await task
+    assert isinstance(timeout.value.__cause__, asyncio.CancelledError)
+    assert isinstance(timeout.value.__cause__.__cause__, RuntimeError)
 
 
 @pytest.mark.parametrize(

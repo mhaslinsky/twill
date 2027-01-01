@@ -2,6 +2,7 @@ import logging
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import main
 from app.config import Settings
@@ -53,10 +54,17 @@ async def _start_api(monkeypatch, settings):
         pass
 
 
+async def _start_api_before_migrations(monkeypatch, settings):
+    current = main.database.async_session_maker
+    empty = current.kw["bind"].execution_options(schema_translate_map={None: "before_migrations"})
+    monkeypatch.setattr(main.database, "async_session_maker", async_sessionmaker(empty))
+    await _start_api(monkeypatch, settings)
+
+
 @pytest.mark.parametrize(
     "start",
-    [_start_tagging_worker, _start_image_worker, _start_api],
-    ids=["tagging-worker", "image-worker", "api"],
+    [_start_tagging_worker, _start_image_worker, _start_api, _start_api_before_migrations],
+    ids=["tagging-worker", "image-worker", "api", "api-before-migrations"],
 )
 @pytest.mark.asyncio
 async def test_every_entrypoint_configures_app_logging(
