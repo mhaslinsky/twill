@@ -25,6 +25,7 @@ from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
 from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
+from app.services.chat_inspiration import bind_inspiration_tools
 from app.services.chat_piece_actions import (
     PieceActionOffer,
     action_values,
@@ -115,6 +116,8 @@ OfferReason = Literal[
     "color_conflict",
     "manual_wash",
     "location_unavailable",
+    "photo_unavailable",
+    "inspiration_unavailable",
     "rule_exists",
     "rule_conflict",
     "rule_on_itself",
@@ -1411,7 +1414,14 @@ REGISTRY = (
 )
 
 
-def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=None) -> Tools:
+def bind_tools(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    emit=None,
+    *,
+    chat_id: UUID | None = None,
+    connection_kind=None,
+) -> Tools:
     lookups = Lookups(sessions, user_id)
     tools = {tool.name: tool.bind(lookups) for tool in REGISTRY}
     offered = 0
@@ -1990,4 +2000,16 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
         "Offer the requested clear-out answer for confirmation.", ClearOutOffer, offer_clear_out
     )
 
+    def card_limit():
+        return offered >= MAX_CARDS_PER_TURN
+
+    def card_added():
+        nonlocal offered
+        offered += 1
+
+    tools.update(
+        bind_inspiration_tools(
+            lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
+        )
+    )
     return tools

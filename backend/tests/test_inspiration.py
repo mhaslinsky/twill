@@ -19,6 +19,7 @@ from app.models.preference import UserPreference
 from app.models.user import User
 from app.services.ai_service import AIService
 from app.services.inspiration_service import InspirationService, match_slots, parse_analysis
+from app.services.pinned_ai import AddressNotAllowed
 from app.services.weather_service import WeatherData, WeatherService, WeatherServiceError
 from app.utils.timezone import get_user_today
 from tests.identity_helpers import add_users_with_identities
@@ -618,6 +619,15 @@ async def test_failed_analysis_returns_502_and_cleans_upload(inspiration, failur
     assert response.status_code == 502
     if failure != "weather":
         assert not list(inspiration.path.rglob("*.jpg"))
+
+
+async def test_inspiration_refuses_unavailable_ai_address(inspiration, monkeypatch):
+    async def unavailable(*_args, **_kwargs):
+        return None, AddressNotAllowed("address_not_allowed"), None
+
+    monkeypatch.setattr(AIService, "_call_with_fallback", unavailable)
+    response = await inspiration.upload()
+    assert response.status_code == 503
 
 
 async def test_foreign_item_and_nonowner_access_are_rejected(

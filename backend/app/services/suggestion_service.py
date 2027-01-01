@@ -383,25 +383,32 @@ class SuggestionService:
                 set_committed_value(loaded, "viewed_at", viewed_at)
                 set_committed_value(loaded, "updated_at", updated_at)
 
-    async def delete_outfit(self, outfit: Outfit) -> None:
-        await self.db.scalar(select(Outfit.id).where(Outfit.id == outfit.id).with_for_update())
-        if await self.db.scalar(
-            select(
-                or_(
-                    select(OutfitWear.id).where(OutfitWear.outfit_id == outfit.id).exists(),
-                    select(ItemHistory.id)
-                    .where(
-                        ItemHistory.outfit_id == outfit.id,
-                        ItemHistory.outfit_wear_id.is_not(None),
+    async def outfit_has_wears(self, outfit_id: UUID) -> bool:
+        return bool(
+            await self.db.scalar(
+                select(
+                    or_(
+                        select(OutfitWear.id).where(OutfitWear.outfit_id == outfit_id).exists(),
+                        select(ItemHistory.id)
+                        .where(
+                            ItemHistory.outfit_id == outfit_id,
+                            ItemHistory.outfit_wear_id.is_not(None),
+                        )
+                        .exists(),
+                        # Wears logged before outfit_wears existed live only here.
+                        select(UserFeedback.id)
+                        .where(
+                            UserFeedback.outfit_id == outfit_id, UserFeedback.worn_at.is_not(None)
+                        )
+                        .exists(),
                     )
-                    .exists(),
-                    # Wears logged before outfit_wears existed live only here.
-                    select(UserFeedback.id)
-                    .where(UserFeedback.outfit_id == outfit.id, UserFeedback.worn_at.is_not(None))
-                    .exists(),
                 )
             )
-        ):
+        )
+
+    async def delete_outfit(self, outfit: Outfit) -> None:
+        await self.db.scalar(select(Outfit.id).where(Outfit.id == outfit.id).with_for_update())
+        if await self.outfit_has_wears(outfit.id):
             raise OutfitHasWearsError()
         await self.db.execute(
             delete(OutfitSuggestion).where(OutfitSuggestion.outfit_id == outfit.id)

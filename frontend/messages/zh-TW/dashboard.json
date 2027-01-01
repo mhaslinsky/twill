@@ -1,6 +1,13 @@
 {
   "chat": {
     "earlierAnswer": "之前的回答：{answer}",
+    "inspirationCost": "分析這張照片會產生費用。",
+    "inspirationMatched": "與現有搭配相符。",
+    "inspirationDeleteFinal": "此操作無法復原。",
+    "inspirationDeleted": "靈感已刪除。",
+    "inspirationFailed": "分析失敗。請再次提出要求以重試。",
+    "inspirationOutfitKept": "已保留搭配。",
+    "inspirationOutfitWillStay": "搭配將保留。",
     "preferenceTitle": "更改偏好設定？",
     "preferenceBefore": "更改前：{value}",
     "preferenceAfter": "更改後：{value}",
