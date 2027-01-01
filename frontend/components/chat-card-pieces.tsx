@@ -10,7 +10,11 @@ export function ChatCardFrame({ children }: { children: ReactNode }) {
   return <article className="space-y-2 rounded-xl border p-3" data-posthog-secret>{children}</article>;
 }
 
-export function ChatCardPieces({ pieces }: { pieces: Item[] }) {
+type CardPiece = Pick<Item, 'id' | 'type'> & Parameters<typeof garmentImageUrl>[0] & {
+  name?: string | null;
+};
+
+export function ChatCardPieces({ pieces }: { pieces: CardPiece[] }) {
   const typeLabel = useTypeLabel();
   return <div className="grid grid-cols-2 gap-2">
     {pieces.map((piece) => {

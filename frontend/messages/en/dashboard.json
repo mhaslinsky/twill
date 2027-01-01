@@ -16,9 +16,23 @@
       "deleted": "The picture was deleted.",
       "redrawn": "The picture was redrawn.",
       "tryExpiry": "This picture is removed after {days} days unless you save the outfit.",
-      "open": "Open outfit",
+      "open": "Open outfit"
+    },
+    "paid": {
       "maybePaid": "This may have cost money.",
       "free": "Nothing was paid."
+    },
+    "daySuggestions": {
+      "more": "More suggestions",
+      "cost": "New suggestions cost money.",
+      "replace": "{count, plural, =0 {No options to replace.} one {Replaces # option.} other {Replaces # options.}}",
+      "ready": "Suggestions ready.",
+      "open": "View day",
+      "full": "This day has enough options.",
+      "busy": "Wait a minute and ask again.",
+      "location": "Set your location in Settings.",
+      "date": "Choose today or one of the next seven days.",
+      "interrupted": "Suggestions were interrupted. Ask again."
     },
     "tripDays": "{count, plural, one {# planned day} other {# planned days}}",
     "tripOutfits": "{count, plural, one {# unused outfit will be deleted} other {# unused outfits will be deleted}}",

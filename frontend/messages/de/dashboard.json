@@ -16,9 +16,23 @@
       "deleted": "Das Bild wurde gelöscht.",
       "redrawn": "Das Bild wurde neu gezeichnet.",
       "tryExpiry": "Dieses Bild wird nach {days} Tagen gelöscht, wenn du das Outfit nicht speicherst.",
-      "open": "Outfit öffnen",
+      "open": "Outfit öffnen"
+    },
+    "paid": {
       "maybePaid": "Dabei können Kosten entstanden sein.",
       "free": "Es sind keine Kosten entstanden."
+    },
+    "daySuggestions": {
+      "more": "Weitere Vorschläge",
+      "cost": "Neue Vorschläge kosten Geld.",
+      "replace": "{count, plural, =0 {Keine Optionen zum Ersetzen.} one {Ersetzt # Option.} other {Ersetzt # Optionen.}}",
+      "ready": "Vorschläge sind fertig.",
+      "open": "Tag ansehen",
+      "full": "Dieser Tag hat genug Optionen.",
+      "busy": "Warte kurz und frage erneut.",
+      "location": "Lege deinen Standort in den Einstellungen fest.",
+      "date": "Wähle heute oder einen der nächsten sieben Tage.",
+      "interrupted": "Vorschläge wurden unterbrochen. Frage erneut."
     },
     "tripDays": "{count, plural, one {# geplanter Tag} other {# geplante Tage}}",
     "tripOutfits": "{count, plural, one {# ungenutztes Outfit wird gelöscht} other {# ungenutzte Outfits werden gelöscht}}",
