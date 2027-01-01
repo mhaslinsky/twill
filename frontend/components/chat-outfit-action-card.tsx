@@ -16,13 +16,18 @@ import type { Item } from '@/lib/types';
 type Action =
   | { kind: 'rate'; outfit_id: string; rating: number }
   | { kind: 'note'; outfit_id: string; wear_id?: string | null; text: string }
+  | { kind: 'save'; outfit_id: string; name?: string | null }
+  | { kind: 'rename'; outfit_id: string; name: string }
+  | { kind: 'change_pieces'; outfit_id: string; piece_ids: string[] }
+  | { kind: 'delete'; outfit_id: string }
   | { kind: 'not_today' | 'remove_plan'; suggestion_id: string; day: string }
   | { kind: 'never'; suggestion_id: string };
 export type OutfitActionCard = {
   version: 1; kind: 'outfit_action'; action: Action; outfit_id: string;
   piece_ids: string[]; old_rating?: number | null; old_note?: string | null; wear_day?: string | null;
+  old_name?: string | null; wear_count?: number;
 };
-type Result = { result: null } | { kind: 'outfit_action'; action: Action['kind']; undone?: boolean };
+type Result = { result: null } | { kind: 'outfit_action'; action: Action['kind']; outfit_id: string; undone?: boolean };
 
 export function isOutfitActionCard(value: unknown): value is OutfitActionCard {
   if (!value || typeof value !== 'object') return false;
@@ -36,6 +41,10 @@ export function isOutfitActionCard(value: unknown): value is OutfitActionCard {
     case 'note': return typeof action.outfit_id === 'string' && typeof action.text === 'string';
     case 'not_today': case 'remove_plan': return typeof action.suggestion_id === 'string' && typeof action.day === 'string' && isDay(action.day);
     case 'never': return typeof action.suggestion_id === 'string';
+    case 'save': return typeof action.outfit_id === 'string' && (action.name == null || typeof action.name === 'string');
+    case 'rename': return typeof action.outfit_id === 'string' && typeof action.name === 'string';
+    case 'change_pieces': return typeof action.outfit_id === 'string' && Array.isArray(action.piece_ids) && action.piece_ids.every((id) => typeof id === 'string') && typeof card.wear_count === 'number';
+    case 'delete': return typeof action.outfit_id === 'string' && typeof card.wear_count === 'number';
     default: return false;
   }
 }
@@ -44,12 +53,17 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
   const translate = useTranslations('dashboard.chat');
   const common = useTranslations('common');
   const dayWords = useTranslations('outfits.day');
+  const outfitWords = useTranslations('outfits.new');
   const locale = useLocale();
   const pieces = useEachById<Item>(card.piece_ids, queryKeys.item, '/items', true);
+  const newIds = card.action.kind === 'change_pieces' ? card.action.piece_ids : [];
+  const newPieces = useEachById<Item>(newIds, queryKeys.item, '/items', true);
   const missing = pieces.settled && !pieces.failed && pieces.found.size !== card.piece_ids.length;
+  const newMissing = newPieces.settled && !newPieces.failed && newPieces.found.size !== newIds.length;
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState('');
   const action = card.action;
+  const showPieces = action.kind !== 'rename' || !card.old_name;
   const done = result.data && 'kind' in result.data ? result.data : null;
   const date = 'day' in action ? action.day : card.wear_day;
   const day = date && isDay(date) && new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
@@ -64,8 +78,23 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
   return <ChatCardFrame>
     <h3 className="font-semibold">{translate(`action_${action.kind}`)}</h3>
     {day && <time dateTime={date || undefined}>{day}</time>}
-    <ChatCardPieces pieces={Array.from(pieces.found.values())} />
-    {missing && <p>{translate('pieceGone')}</p>}
+    {action.kind === 'change_pieces' && <p>{translate('oldPieces')}</p>}
+    {showPieces && <ChatCardPieces pieces={Array.from(pieces.found.values())} />}
+    {action.kind === 'change_pieces' && <>
+      <p>{translate('newPieces')}</p>
+      <ChatCardPieces pieces={Array.from(newPieces.found.values())} />
+      {card.wear_count! > 0 && <p>{translate('wornEdit')}</p>}
+    </>}
+    {((showPieces && missing) || newMissing) && <p>{translate('pieceGone')}</p>}
+    {(action.kind === 'rename' || action.kind === 'save') && <>
+      {card.old_name && <p>{translate('oldName', { name: card.old_name })}</p>}
+      {action.name && <p>{translate('newName', { name: action.name })}</p>}
+    </>}
+    {action.kind === 'delete' && <>
+      {card.old_name && <p>{card.old_name}</p>}
+      <p>{translate('deleteWears', { count: card.wear_count! })}</p>
+      <p>{translate('deleteFinal')}</p>
+    </>}
     {action.kind === 'rate' && <>
       {card.old_rating != null && <p>{translate('oldRating', { rating: card.old_rating })}</p>}
       <p>{translate('newRating', { rating: action.rating })}</p>
@@ -75,10 +104,11 @@ export function ChatOutfitActionCard({ id, card, onClose }: { id: number; card: 
       <p>{translate('newNote', { note: action.text })}</p>
     </>}
     {done ? <>
-      <p>{translate(done.undone ? 'actionUndone' : `done_${action.kind}`)}</p>
+      <p>{action.kind === 'change_pieces' && done.outfit_id !== card.outfit_id
+        ? outfitWords('savedSeparately') : translate(done.undone ? 'actionUndone' : `done_${action.kind}`)}</p>
       {action.kind === 'never' && <Link href={`/dashboard/outfits/${card.outfit_id}`} onClick={onClose} className="inline-flex min-h-11 items-center underline">{translate('changeNever')}</Link>}
       {action.kind === 'not_today' && !done.undone && <Button variant="outline" className="min-h-11" disabled={pending} onClick={() => void run('undo')}>{dayWords('undo')}</Button>}
-    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || !pieces.settled || !!pieces.failed || missing} onClick={() => void run('log')}>{common('confirm')}</Button>}
-    {(result.isError || pieces.failed || error) && <p role="alert">{error || translate('networkError')}</p>}
+    </> : <Button className="min-h-11 w-full" disabled={!result.data || pending || (showPieces && (!pieces.settled || !!pieces.failed || missing)) || !newPieces.settled || !!newPieces.failed || newMissing} onClick={() => void run('log')}>{common('confirm')}</Button>}
+    {(result.isError || (showPieces && pieces.failed) || newPieces.failed || error) && <p role="alert">{error || translate('networkError')}</p>}
   </ChatCardFrame>;
 }
