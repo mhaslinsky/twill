@@ -1,3 +1,5 @@
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
@@ -18,8 +20,10 @@ from app.services.fit_evidence_parser import normalize
 from app.services.fit_evidence_service import get_fit_evidence
 from app.services.notification_providers import NtfyNotification, NtfyProvider
 from app.utils.numbers import is_finite_number
+from app.utils.rate_limit import rate_limit_by_user
 
 MODEL_URL = "https://openrouter.ai/api/v1/systemone"
+PROVIDER_TIMEOUT = 30
 LEGEND = dict(enumerate(("dislike", "mixed", "like", "love")))
 QUESTIONS = {
     "predicted_rating": {
@@ -89,7 +93,21 @@ def parse_answer(payload: Any) -> tuple[int, dict[str, float]]:
         raise ValueError("Invalid decision answer") from error
 
 
-async def fallback_notice(db: AsyncSession, user_id: UUID, failure: str) -> str:
+async def limit_buy_check(user_id: UUID) -> None:
+    await rate_limit_by_user(user_id, "buy_check", max_requests=5, window_seconds=60)
+
+
+@dataclass
+class BuyCheckAttempt:
+    before_send: Callable[[], Awaitable[None]]
+    sent: bool = False
+    provider_status: int | None = None
+    provider_error: str | None = None
+
+
+async def fallback_notice(
+    db: AsyncSession, user_id: UUID, failure: str, *, release_read: bool = False
+) -> str:
     channel = await db.scalar(
         select(NotificationSettings)
         .where(
@@ -100,7 +118,10 @@ async def fallback_notice(db: AsyncSession, user_id: UUID, failure: str) -> str:
         .order_by(NotificationSettings.priority)
         .limit(1)
     )
-    if channel is None:
+    config = channel.config if channel is not None else None
+    if release_read:
+        await db.rollback()
+    if config is None:
         return "not_configured"
     redis = Redis.from_url(get_settings().redis_url)
     claim = f"buy_check_notice:{user_id}"
@@ -110,9 +131,9 @@ async def fallback_notice(db: AsyncSession, user_id: UUID, failure: str) -> str:
         claimed = bool(await redis.set(claim, "1", nx=True, ex=86400))
         if not claimed:
             return "throttled"
-        result = await NtfyProvider(NtfyConfig.model_validate(channel.config)).send(
+        result = await NtfyProvider(NtfyConfig.model_validate(config)).send(
             NtfyNotification(
-                topic=channel.config["topic"],
+                topic=config["topic"],
                 title="Decision model fallback",
                 message=f"{get_settings().buy_check_primary_model} unavailable ({failure}).",
             )
@@ -130,10 +151,14 @@ async def fallback_notice(db: AsyncSession, user_id: UUID, failure: str) -> str:
     return status
 
 
-async def get_buy_check(db: AsyncSession, user_id: UUID, item_id: UUID) -> dict[str, Any]:
+async def get_buy_check(
+    db: AsyncSession, user_id: UUID, item_id: UUID, *, attempt: BuyCheckAttempt | None = None
+) -> dict[str, Any]:
     """Return a check for the owner's considering item, with a percentage only for scored results."""
     evidence = await get_fit_evidence(db, user_id, item_id)
     state, candidate, neighbours = await build_state(db, user_id, evidence)
+    if attempt is not None:
+        await db.rollback()
     result = {
         "status": "insufficient",
         "percentage": None,
@@ -233,15 +258,19 @@ async def get_buy_check(db: AsyncSession, user_id: UUID, item_id: UUID) -> dict[
     if not settings.wardrowbe_openrouter_api_key:
         return {**result, "status": "error", "error": "missing_key"}
     context = CallContext(user_id, "buy_check", "item", item_id)
-    async with AsyncClient(timeout=30) as client:
+    async with AsyncClient(timeout=PROVIDER_TIMEOUT) as client:
         for index, model in enumerate(
             (settings.buy_check_primary_model, settings.buy_check_fallback_model)
         ):
             result["requested_model"] = model
             if index:
                 result["notice_status"] = await fallback_notice(
-                    db, user_id, result["fallback_reason"]
+                    db, user_id, result["fallback_reason"], release_read=attempt is not None
                 )
+            if attempt is not None:
+                await attempt.before_send()
+                attempt.sent = True
+                attempt.provider_status = None
             try:
                 response = await record_ai_call(
                     client,
@@ -253,6 +282,8 @@ async def get_buy_check(db: AsyncSession, user_id: UUID, item_id: UUID) -> dict[
                     response_format="decision",
                     notice_status=result["notice_status"],
                 )
+                if attempt is not None:
+                    attempt.provider_status = response.status_code
                 if response.status_code >= 400:
                     raise ValueError(f"http_{response.status_code}")
                 try:
@@ -290,6 +321,8 @@ async def get_buy_check(db: AsyncSession, user_id: UUID, item_id: UUID) -> dict[
                     "unknowns": unknowns,
                 }
             except (HTTPError, ValueError) as error:
+                if attempt is not None:
+                    attempt.provider_error = type(error).__name__
                 context.failure_reason = (
                     str(error) if isinstance(error, ValueError) else type(error).__name__
                 )

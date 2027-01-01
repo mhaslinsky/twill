@@ -23,6 +23,7 @@ from app.database import engine
 from app.logging_config import configure_logging
 from app.models.chat import ConnectionKind, EventKind
 from app.services.ai_telemetry_service import drain_recordings
+from app.services.chat_buy_check import KIND as BUY_CHECK_KIND
 from app.services.chat_connection import ChatConnection, ScriptedConnection
 from app.services.chat_day_suggestions import KIND as DAY_SUGGESTIONS_KIND
 from app.services.chat_day_suggestions import DaySuggestionsRunner
@@ -61,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         async with database.async_session_maker.begin() as db:
             await interrupt_pictures(db)
             await interrupt_paid_cards(db, DAY_SUGGESTIONS_KIND)
+            await interrupt_paid_cards(db, BUY_CHECK_KIND)
             await interrupt_paid_cards(db, TRIP_PLAN_KIND)
     except ProgrammingError as error:
         if getattr(error.orig, "sqlstate", None) != UndefinedTableError.sqlstate:

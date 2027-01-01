@@ -242,6 +242,8 @@ class AIHandler(BaseHTTPRequestHandler):
                 tools = (
                     ("recent_wears",)
                     if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("wishlist",)
+                    if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
                     if isinstance(request, str) and request == "Add this photo to my closet"
                     else ("search_closet", "my_rules")
@@ -262,6 +264,26 @@ class AIHandler(BaseHTTPRequestHandler):
                     for message in messages
                     if message["role"] == "tool"
                 }
+                if "wishlist" in results:
+                    if "offer_buy_check" in results:
+                        assert results["offer_buy_check"]["data"]["shown"]
+                        reply = {"content": "Here is the card."}
+                    else:
+                        piece = results["wishlist"]["data"]["pieces"][0]
+                        reply = {
+                            "tool_calls": [
+                                {
+                                    "id": "offer_buy_check",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "offer_buy_check",
+                                        "arguments": json.dumps({"item_id": piece["id"]}),
+                                    },
+                                }
+                            ],
+                        }
+                    self.respond({"choices": [{"message": reply}]})
+                    return
                 if "chat_photos" in results:
                     if "offer_piece_from_photo" in results:
                         assert results["offer_piece_from_photo"]["data"]["shown"]
