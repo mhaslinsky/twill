@@ -49,8 +49,8 @@ export function ChatClearOutCard({ id, card, onClose }: { id: number; card: Clea
   const describe = (answer: Answer) => [words(outcomes[answer.outcome]), answer.reason && words(reasons[answer.reason])].filter(Boolean).join(' · ');
   const run = async (action: 'log' | 'undo') => {
     setError('');
-    await send(action, (failure) => setError(failure instanceof ApiError && failure.status === 409
-      ? chat('actionChanged') : chat('networkError')));
+    await send(action, (failure) => setError(failure instanceof ApiError && [404, 409].includes(failure.status)
+      ? chat(failure.status === 404 ? 'pieceGone' : 'actionChanged') : chat('networkError')));
   };
   return <ChatCardFrame>
     <ChatCardPieces pieces={Array.from(pieces.found.values())} />

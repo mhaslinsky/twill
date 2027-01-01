@@ -308,12 +308,49 @@ async def test_clear_out_card_answer_once_and_undo(
     assert not (await db_session.get(ClothingItem, item_id)).is_archived
 
 
-@pytest.mark.parametrize("change_before_tap", [True, False])
+@pytest.mark.parametrize(
+    ("change_before_tap", "same_answer"), [(True, False), (False, False), (True, True)]
+)
 async def test_clear_out_card_preserves_a_newer_screen_answer(
-    api, db_session, test_user, closet, monkeypatch, change_before_tap
+    api, db_session, session_maker, test_user, closet, monkeypatch, change_before_tap, same_answer
 ):
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     item_id = closet["shirt"].id
+    if same_answer:
+        assert (
+            await api.put(f"/api/v1/clear-out/{item_id}", json={"outcome": "keep"})
+        ).status_code == 200
+        offered = []
+
+        async def emit(payload, state):
+            offered.append(payload)
+
+        paths = []
+        for outcome in ("sell", "keep"):
+            tools = bind_tools(session_maker, test_user.id, emit)
+            assert (
+                await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": outcome})
+            )["data"]["shown"]
+            event_id = await log_card(db_session, test_user, "wear", [])
+            event = await db_session.get(ChatEvent, event_id)
+            event.payload = {"card": offered[-1]["card"]}
+            await db_session.commit()
+            paths.append(f"/api/v1/chats/cards/{event_id}/log")
+        old_card = offered[0]["card"]
+        legacy_answer = {
+            key: value for key, value in old_card["old_answer"].items() if key != "answered_at"
+        }
+        legacy_id = await log_card(db_session, test_user, "wear", [])
+        legacy_event = await db_session.get(ChatEvent, legacy_id)
+        legacy_event.payload = {"card": {**old_card, "old_answer": legacy_answer}}
+        await db_session.commit()
+        assert (await api.post(f"/api/v1/chats/cards/{legacy_id}/log")).status_code == 409
+        assert (await api.post(paths[1])).status_code == 200
+        assert (await api.post(paths[0])).status_code == 409
+        db_session.expire_all()
+        assert (await db_session.get(ItemReview, item_id)).outcome == "keep"
+        assert not (await db_session.get(ClothingItem, item_id)).is_archived
+        return
     event_id = await log_card(db_session, test_user, "wear", [])
     event = await db_session.get(ChatEvent, event_id)
     event.payload = {
@@ -363,7 +400,10 @@ async def test_clear_out_offer_shows_previous_answer_privately(
     offered = await tools["offer_clear_out"].run({"item_id": str(item_id), "outcome": "wear_more"})
     assert offered["data"]["shown"]
     assert "doesnt_fit" not in json.dumps(offered)
-    assert events[0]["card"]["old_answer"] == {"outcome": earlier_outcome, "reason": "doesnt_fit"}
+    old_answer = events[0]["card"]["old_answer"]
+    assert old_answer["outcome"] == earlier_outcome
+    assert old_answer["reason"] == "doesnt_fit"
+    assert old_answer["answered_at"]
     reply = await HarborwallConnection._lookup(
         None,
         SimpleNamespace(emit=emit, stop=asyncio.Event()),

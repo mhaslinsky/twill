@@ -637,7 +637,7 @@ class Lookups:
                         piece=Piece(
                             id=row.item.id,
                             type=row.item.type,
-                            color=row.item.primary_color,
+                            color=row.item.primary_color or next(iter(row.item.colors or []), None),
                             untrusted_text=PieceText(name=untrusted(row.item.name)),
                         ),
                         no_wear_since=max(row.added_on, deck.log_since or row.added_on),
@@ -1666,8 +1666,14 @@ def bind_tools(sessions: async_sessionmaker[AsyncSession], user_id: UUID, emit=N
             return offer_refusal(OfferRefused("already_answered", [args.item_id]))
         if emit is None:
             return failure("unavailable")
-        async with lookups.read() as db:
-            found, old_answer = await offer_snapshot(db, user_id, args.item_id)
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT), lookups.read() as db:
+                found, old_answer = await offer_snapshot(db, user_id, args.item_id)
+        except TimeoutError:
+            return failure("timed_out")
+        except Exception:
+            logger.warning("Chat clear-out offer validation failed")
+            return failure("unavailable")
         if not found:
             return offer_refusal(OfferRefused("piece_unavailable", [args.item_id]))
         await emit(

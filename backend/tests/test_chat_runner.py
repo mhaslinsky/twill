@@ -397,6 +397,7 @@ async def test_clear_out_lookup_pages_through_screen_pieces(
                 image_path="test/shirt.jpg",
                 status=ItemStatus.ready,
                 created_at=added,
+                colors=["blue"],
             )
             for index in range(31)
         ]
@@ -409,6 +410,7 @@ async def test_clear_out_lookup_pages_through_screen_pieces(
     assert len(pieces) == 31
     assert len({piece["piece"]["id"] for piece in pieces}) == 31
     assert {piece["no_wear_since"] for piece in pieces} == {added.date().isoformat()}
+    assert {piece["piece"]["color"] for piece in pieces} == {"blue"}
 
 
 def trip_for(user, outfit, day, **extra_day_data):
@@ -920,6 +922,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
         raise TimeoutError
 
     monkeypatch.setattr(chat_tools.TripWeather, "for_dates", timed_out)
+    monkeypatch.setattr(chat_tools, "offer_snapshot", timed_out)
     async with session_maker.begin() as db:
         db.add(UserPreference(user_id=test_user.id, standing_rules=["x" * 300] * 30))
     results, _answer = await run_script(
@@ -929,6 +932,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
             lookup("invalid", "weather", place=" ", days=15),
             lookup("over", "my_rules"),
             lookup("timeout", "weather", place="Paris"),
+            lookup("timeout-offer", "offer_clear_out", item_id=str(uuid4()), outcome="keep"),
             lookup("after", "search_closet"),
         ),
     )
@@ -936,6 +940,7 @@ async def test_chat_recovers_from_invalid_large_and_timed_out_lookups(
         "invalid": {"error": "invalid_arguments"},
         "over": {"error": "result_too_large"},
         "timeout": {"error": "timed_out"},
+        "timeout-offer": {"error": "timed_out"},
         "after": {"data": {"pieces": [], "total": 0}},
     }
 

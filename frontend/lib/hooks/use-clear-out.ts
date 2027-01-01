@@ -51,7 +51,10 @@ export function useAnswerClearOut() {
       applySessionToken(session);
       return api.put(`/clear-out/${id}`, answer);
     },
-    onSettled: (_data, _error, { id }) => invalidateArchiveViews(queryClient, [id]),
+    onSettled: (_data, _error, { id }) => {
+      invalidateArchiveViews(queryClient, [id]);
+      queryClient.invalidateQueries({ queryKey: queryKeys.chatCardResult.all });
+    },
   });
 }
 
@@ -65,6 +68,9 @@ export function useUndoClearOut() {
       applySessionToken(session);
       return api.delete(`/clear-out/${id}`);
     },
-    onSettled: (_data, _error, id) => invalidateArchiveViews(queryClient, [id]),
+    onSettled: (_data, _error, id) => {
+      invalidateArchiveViews(queryClient, [id]);
+      queryClient.invalidateQueries({ queryKey: queryKeys.chatCardResult.all });
+    },
   });
 }

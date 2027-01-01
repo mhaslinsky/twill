@@ -21,7 +21,11 @@ class ClearOutOffer(ClearOutAnswer):
 def answer_snapshot(review):
     if review is None:
         return None
-    return {"outcome": review.outcome, "reason": review.reason}
+    return {
+        "outcome": review.outcome,
+        "reason": review.reason,
+        "answered_at": review.answered_at.isoformat(),
+    }
 
 
 async def offer_snapshot(db, user_id, item_id):
@@ -40,7 +44,7 @@ async def offer_snapshot(db, user_id, item_id):
 
 async def lock_answer(db, user, item_id):
     await WearService(db).begin(user)
-    await db.scalar(select(User).where(User.id == user.id).with_for_update())
+    await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
     service = ClearOutService(db)
     await service._locked(user, item_id)
     review = await db.get(ItemReview, item_id, populate_existing=True)
