@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
@@ -12,11 +12,14 @@ from app.models.user import User
 from app.services.ai_service import AIDisabledError, require_internal_ai
 from app.services.chat_connection import BoundTool
 from app.services.chat_paid_card import (
-    MAX_RUNNING_CARDS,
+    OTHER_STEPS_SECONDS,
     PaidCardRunner,
     end_paid_card,
+    paid_card_result,
     paid_failure,
+    start_paid_card,
 )
+from app.services.chat_paid_card import SETTLEMENT_GRACE as SETTLEMENT_GRACE
 from app.services.day_options import (
     DayGeneration,
     DayMode,
@@ -30,8 +33,6 @@ from app.services.suggestion_cache import clear_suggestions
 
 logger = logging.getLogger(__name__)
 KIND = "day_suggestions"
-OTHER_STEPS_SECONDS = 60
-SETTLEMENT_GRACE = timedelta(minutes=1)
 
 
 class DaySuggestionsOffer(BaseModel):
@@ -50,15 +51,7 @@ def day_suggestions_timeout() -> int:
 
 
 def day_suggestions_result(result):
-    if result and result["status"] == "running":
-        started_at = (
-            datetime.fromisoformat(result["started_at"]) if "started_at" in result else None
-        )
-        if started_at is None or datetime.now(UTC) - started_at > (
-            timedelta(seconds=day_suggestions_timeout()) + SETTLEMENT_GRACE
-        ):
-            return paid_failure(KIND, "interrupted", True)
-    return result or {"result": None, "day_logged": False}
+    return paid_card_result(KIND, result, day_suggestions_timeout())
 
 
 def bind_day_suggestions_tool(lookups, user_id, emit, card_limit, card_added):
@@ -189,30 +182,5 @@ class DaySuggestionsRunner(PaidCardRunner):
 async def start_day_suggestions_card(db, user, event, card, runner):
     if event.payload.get("result"):
         return day_suggestions_result(event.payload["result"])
-    if runner is None:
-        result = paid_failure(KIND, "interrupted", False)
-        event.payload = {**event.payload, "result": result}
-        await finish_before_cancel(db.commit())
-        return result
-
-    async def launch():
-        async with runner.admission:
-            if not runner.accepting:
-                result = paid_failure(KIND, "interrupted", False)
-            elif len(runner.tasks) >= MAX_RUNNING_CARDS:
-                result = paid_failure(KIND, "busy", False)
-            else:
-                result = {
-                    "kind": KIND,
-                    "status": "running",
-                    "may_have_paid": True,
-                    "started_at": datetime.now(UTC).isoformat(),
-                }
-            user_id, event_id = user.id, event.id
-            event.payload = {**event.payload, "result": result}
-            await db.commit()
-            if result["status"] == "running":
-                await runner.start_task(event_id, runner.generate, user_id, card)
-            return result
-
-    return await finish_before_cancel(launch())
+    run = runner.generate if runner is not None else None
+    return await start_paid_card(db, user, event, card, runner, run, KIND, may_have_paid=True)
