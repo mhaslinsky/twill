@@ -20,6 +20,7 @@ from app.models.considering import ItemPurchase, owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
 from app.models.outfit_record import OutfitSuggestion, OutfitWear
+from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
@@ -44,6 +45,7 @@ from app.services.chat_preferences import (
     normalized_value,
     preference_update,
 )
+from app.services.chat_trip_delete import bind_trip_delete_tools
 from app.services.chat_wishlist import bind_wishlist_tools
 from app.services.clear_out_service import ClearOutService
 from app.services.color_preferences import avoid_colors_on, avoid_scopes
@@ -132,6 +134,7 @@ OfferReason = Literal[
     "archive_only_worn",
     "archive_only_rated",
     "delete_limit",
+    "trip_unavailable",
 ]
 
 
@@ -499,6 +502,11 @@ class LongTrip(TripSummary):
 class TripsResult(BaseModel):
     trips: list[UpcomingTrip]
     left_out: int
+
+
+class TripSearchResult(PagedResult):
+    rows_field = "trips"
+    trips: list[TripSummary]
 
 
 class ColorPreference(BaseModel):
@@ -1250,6 +1258,32 @@ class Lookups:
                 )
             return TripsResult(trips=planned, left_out=total - len(trips))
 
+    async def find_trips(self, args: OffsetQuery) -> TripSearchResult:
+        async with self.read() as db:
+            total = await db.scalar(
+                select(func.count()).select_from(Trip).where(Trip.user_id == self.user_id)
+            )
+            rows = await db.scalars(
+                select(Trip)
+                .where(Trip.user_id == self.user_id)
+                .order_by(Trip.start_date.desc(), Trip.id)
+                .offset(args.offset)
+                .limit(PAGE_LIMIT)
+            )
+            return TripSearchResult(
+                trips=[
+                    TripSummary(
+                        id=trip.id,
+                        start_date=trip.start_date,
+                        end_date=trip.end_date,
+                        untrusted_text=TripText(destination=untrusted(trip.destination)),
+                    )
+                    for trip in rows
+                ],
+                total=total,
+                offset=args.offset,
+            )
+
     async def my_rules(self, args: Arguments) -> RulesResult:
         async with self.read() as db:
             preferences = await PreferenceService(db).get_preferences(self.user_id)
@@ -1415,6 +1449,12 @@ class Tool(Generic[Args]):
 
 
 REGISTRY = (
+    Tool(
+        "find_trips",
+        "Find trips, including past trips. Pass next_offset as offset to see more.",
+        OffsetQuery,
+        Lookups.find_trips,
+    ),
     Tool(
         "wishlist",
         "Find considering and passed wishlist pieces. Pass next_offset as offset to see more.",
@@ -2100,6 +2140,9 @@ def bind_tools(
         offered += 1
 
     tools.update(bind_wishlist_tools(tools, lookups, user_id, emit, card_limit, card_added))
+    tools.update(
+        bind_trip_delete_tools(tools, lookups, sessions, user_id, emit, card_limit, card_added)
+    )
 
     tools.update(
         bind_inspiration_tools(

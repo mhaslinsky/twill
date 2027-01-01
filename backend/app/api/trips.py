@@ -5,12 +5,15 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
 
 from app.database import DbSession
 from app.models.user import User
 from app.services.ai_service import AIDisabledError
 from app.services.recommendation_service import AIRecommendationError, InsufficientWardrobeError
+from app.services.trip_delete_preview import preview_trip_delete, trip_snapshot
 from app.services.trip_service import TripOverlapError, TripService, packing_for_days
+from app.services.wear_service import WearService
 from app.services.weather_service import WeatherServiceError
 from app.utils.auth import get_current_user
 from app.utils.garment_vocabulary import OCCASIONS
@@ -78,11 +81,34 @@ async def plan_trip(
         raise HTTPException(503, detail="Trip weather unavailable") from error
 
 
+@router.get("/{trip_id}/delete-preview")
+async def preview_delete_trip(
+    trip_id: UUID, user: Annotated[User, Depends(get_current_user)], db: DbSession
+):
+    await WearService(db).begin(user)
+    await db.scalar(select(User).where(User.id == user.id).with_for_update(key_share=True))
+    snapshot = await trip_snapshot(db, user.id, trip_id, lock=True)
+    if snapshot is None:
+        raise HTTPException(404, detail="Trip not found")
+    trip, revision = snapshot
+    planned_days = len(trip.days)
+    preview = await preview_trip_delete(db, user, trip_id)
+    if preview is None:
+        raise HTTPException(404, detail="Trip not found")
+    return {"revision": revision, "planned_days": planned_days, **preview}
+
+
 @router.delete("/{trip_id}", status_code=204)
 async def delete_trip(
     trip_id: UUID,
     user: Annotated[User, Depends(get_current_user)],
     db: DbSession,
+    revision: str | None = None,
+    outfits_hash: str | None = None,
 ) -> None:
+    if revision is not None or outfits_hash is not None:
+        preview = await preview_delete_trip(trip_id, user, db)
+        if revision != preview["revision"] or outfits_hash != preview["outfits_hash"]:
+            raise HTTPException(409, detail="This has changed. Ask again.")
     if not await TripService(db).delete(user, trip_id):
         raise HTTPException(404, detail="Trip not found")
