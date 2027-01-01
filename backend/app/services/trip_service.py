@@ -75,10 +75,11 @@ class TripRequest(BaseModel):
 
     @property
     def day_count(self) -> int:
-        return (self.end_date - self.start_date).days + 1
+        return trip_day_count(self.start_date, self.end_date)
 
-    def occasion_for(self, index: int) -> str:
-        return self.occasions[index % len(self.occasions)]
+
+def trip_day_count(start: date, end: date) -> int:
+    return (end - start).days + 1
 
 
 def reuse_limit(item, laundry_modes: object) -> float:
@@ -640,7 +641,10 @@ class TripService:
         self, user, request, *, commit: bool = True, generation: GenerationAttempt | None = None
     ) -> Trip:
         await self.check_plan(user, request)
-        dates = [request.start_date + timedelta(days=offset) for offset in range(request.day_count)]
+        dates = [
+            request.start_date + timedelta(days=offset)
+            for offset in range(trip_day_count(request.start_date, request.end_date))
+        ]
         preferences = await PreferenceService(self.db).get_preferences(user.id)
         laundry_modes = preferences.laundry_modes if preferences else None
         try:
@@ -677,7 +681,7 @@ class TripService:
                     ]
                     generated = await service.generate_recommendations(
                         user=user,
-                        occasion=request.occasion_for(index),
+                        occasion=request.occasions[index % len(request.occasions)],
                         weather_override=weather[index][0],
                         exclude_items=excluded,
                         time_of_day=TimeOfDay.full_day,
