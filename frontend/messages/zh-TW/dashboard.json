@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "願望清單中已有這件衣物。",
     "piecePhotoAdded": "已新增至衣櫥。",
     "piecePhotoOpen": "開啟衣物",
+    "piecePhotoExtraTitle": "新增另一張照片？",
+    "piecePhotoPrimaryTitle": "將此照片設為主要照片？",
+    "piecePhotoSaved": "照片已儲存。",
     "picture": {
       "title": "穿搭圖",
       "cost": "繪製圖片需要付費。",

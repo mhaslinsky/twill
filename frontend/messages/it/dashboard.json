@@ -5,6 +5,9 @@
     "piecePhotoWishlistDuplicate": "Già nella tua lista dei desideri.",
     "piecePhotoAdded": "Aggiunto al guardaroba.",
     "piecePhotoOpen": "Apri il capo",
+    "piecePhotoExtraTitle": "Aggiungere un'altra foto?",
+    "piecePhotoPrimaryTitle": "Usare questa come foto principale?",
+    "piecePhotoSaved": "Foto salvata.",
     "picture": {
       "title": "Immagine dell’abbinamento",
       "cost": "Disegnare un’immagine costa.",

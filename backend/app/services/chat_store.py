@@ -507,6 +507,7 @@ class ChatStore:
                             "inspiration_delete",
                             "piece_photo_create",
                             WISHLIST_PHOTO_KIND,
+                            "piece_photo_attach",
                             "wishlist_action",
                             "trip_delete",
                         )

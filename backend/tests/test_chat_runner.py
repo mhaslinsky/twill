@@ -189,6 +189,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
     )
     assert "offer_piece_from_photo" not in tools
     assert "offer_wishlist_from_photo" not in tools
+    assert "offer_photo_for_piece" not in tools
     result = await tools["offer_inspiration_delete"].run({"import_id": str(look.id)})
     assert result["data"]["shown"] is True
     assert offered[0]["card"]["import_id"] == str(look.id)
@@ -203,6 +204,7 @@ async def test_harborwall_can_offer_inspiration_deletion(db_session, session_mak
         "offer_inspiration_add",
         "offer_piece_from_photo",
         "offer_wishlist_from_photo",
+        "offer_photo_for_piece",
         "offer_inspiration_delete",
         "offer_picture",
         "offer_day_suggestions",
@@ -227,7 +229,9 @@ async def test_photo_tools_report_database_failure(
         session_maker, test_user.id, emit, chat_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY
     )
     arguments = (
-        {"photo_id": str(uuid4())}
+        {"photo_id": str(uuid4()), "item_id": str(uuid4()), "purpose": "extra"}
+        if name == "offer_photo_for_piece"
+        else {"photo_id": str(uuid4())}
         if name in ("offer_inspiration_add", "offer_piece_from_photo", "offer_wishlist_from_photo")
         else {"import_id": str(uuid4())}
         if name == "offer_inspiration_delete"
@@ -309,7 +313,13 @@ def test_inspiration_running_uses_the_claim_deadline(monkeypatch):
 
 @pytest.mark.parametrize("other_owner", [False, True])
 @pytest.mark.parametrize(
-    "tool_name", ["offer_inspiration_add", "offer_piece_from_photo", "offer_wishlist_from_photo"]
+    "tool_name",
+    [
+        "offer_inspiration_add",
+        "offer_piece_from_photo",
+        "offer_photo_for_piece",
+        "offer_wishlist_from_photo",
+    ],
 )
 async def test_inspiration_card_refuses_photo_from_another_chat(
     db_session, session_maker, test_user, other_owner, tool_name
@@ -329,7 +339,10 @@ async def test_inspiration_card_refuses_photo_from_another_chat(
     tools = chat_tools.bind_tools(
         session_maker, test_user.id, emit, chat_id=chat, connection_kind=ConnectionKind.OWN_KEY
     )
-    result = await tools[tool_name].run({"photo_id": photo_id})
+    arguments = {"photo_id": photo_id}
+    if tool_name == "offer_photo_for_piece":
+        arguments.update(item_id=str(uuid4()), purpose="extra")
+    result = await tools[tool_name].run(arguments)
     assert result["reason"] == "photo_unavailable"
     assert offered == []
 
@@ -368,7 +381,41 @@ async def test_piece_photo_offers_share_the_card_limit(session_maker, test_user)
     assert (await wishlist.run({"photo_id": photo_ids[2]}))["data"]["shown"]
     assert (await offer.run({"photo_id": photo_ids[3]}))["data"]["shown"]
     assert (await offer.run({"photo_id": photo_ids[4]}))["reason"] == "card_limit"
+    assert (
+        await tools["offer_photo_for_piece"].run(
+            {"photo_id": photo_ids[4], "item_id": str(uuid4()), "purpose": "extra"}
+        )
+    )["reason"] == "card_limit"
     assert len(cards) == 4
+
+
+async def test_piece_photo_cannot_be_added_to_another_persons_piece(
+    db_session, session_maker, test_user
+):
+    other = await another_user(db_session)
+    piece = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
+    await db_session.commit()
+    store = ChatStore(session_maker)
+    chat_id = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
+    await store.accept(test_user.id, chat_id, uuid4(), "Photo", (b"photo",))
+    _, events = await store.poll(test_user.id, chat_id)
+    cards = []
+
+    async def emit(payload, state):
+        cards.append(payload)
+
+    tools = chat_tools.bind_tools(
+        session_maker, test_user.id, emit, chat_id=chat_id, connection_kind=ConnectionKind.OWN_KEY
+    )
+    result = await tools["offer_photo_for_piece"].run(
+        {
+            "photo_id": events[0].payload["photo_ids"][0],
+            "item_id": str(piece.id),
+            "purpose": "extra",
+        }
+    )
+    assert result["reason"] == "piece_unavailable"
+    assert not cards
 
 
 @pytest.mark.parametrize(
@@ -1293,6 +1340,19 @@ async def test_chat_lookup_results_omit_private_data(
         {
             "card": {
                 "version": 1,
+                "kind": "piece_photo_attach",
+                "piece_image_url": "/photos/images/private/piece.jpg",
+            }
+        },
+        None,
+    )
+    await store.append(
+        ref,
+        run_id,
+        EventKind.CARD,
+        {
+            "card": {
+                "version": 1,
                 "kind": "outfit_action",
                 "action": {"kind": "note", "outfit_id": str(outfit.id), "text": "New note"},
                 "outfit_id": str(outfit.id),
@@ -1326,6 +1386,8 @@ async def test_chat_lookup_results_omit_private_data(
     _kind, _saved, history = await store.claim(next_ref, uuid4())
     assert marker not in str(history)
     assert "184.31" not in str(history)
+    assert "/photos/images/private/piece.jpg" not in str(history)
+    assert "Offered the requested action" in str(history)
     assert "Offered a preference change" in str(history)
 
 

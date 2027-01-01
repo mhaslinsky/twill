@@ -32,7 +32,10 @@ def build_definition() -> dict:
     prompt = "\n".join(
         line
         for line in load_prompt("chat").splitlines()
-        if all(name not in line for name in ("offer_piece_from_photo", WISHLIST_PHOTO_TOOL))
+        if not any(
+            name in line
+            for name in ("offer_piece_from_photo", "offer_photo_for_piece", WISHLIST_PHOTO_TOOL)
+        )
     )
     content = {
         "appId": APP_ID,

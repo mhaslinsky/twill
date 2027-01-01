@@ -250,6 +250,9 @@ class AIHandler(BaseHTTPRequestHandler):
                 tools = (
                     ("recent_wears",)
                     if isinstance(request, str) and request.startswith("Rate yesterday")
+                    else ("chat_photos", "search_closet")
+                    if isinstance(request, str)
+                    and request == "Add this photo to my Nightly t-shirt"
                     else ("wishlist",)
                     if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
@@ -293,25 +296,36 @@ class AIHandler(BaseHTTPRequestHandler):
                     self.respond({"choices": [{"message": reply}]})
                     return
                 if "chat_photos" in results:
-                    tool = (
-                        "offer_wishlist_from_photo" if wishlist_photo else "offer_piece_from_photo"
+                    offer = (
+                        "offer_photo_for_piece"
+                        if "search_closet" in results
+                        else "offer_wishlist_from_photo"
+                        if wishlist_photo
+                        else "offer_piece_from_photo"
                     )
-                    if tool in results:
-                        assert results[tool]["data"]["shown"]
+                    if offer in results:
+                        assert results[offer]["data"]["shown"]
                         reply = {"content": "Here is the card."}
                     else:
                         photo_id = results["chat_photos"]["data"]["photos"][-1]["id"]
-                        details = {"photo_id": photo_id}
-                        if wishlist_photo:
-                            details.update(name="Orange jacket", price="89.00", planned_size="M")
+                        arguments = {"photo_id": photo_id}
+                        if offer == "offer_photo_for_piece":
+                            piece = next(
+                                piece
+                                for piece in results["search_closet"]["data"]["pieces"]
+                                if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                            )
+                            arguments.update(item_id=piece["id"], purpose="extra")
+                        elif wishlist_photo:
+                            arguments.update(name="Orange jacket", price="89.00", planned_size="M")
                         reply = {
                             "tool_calls": [
                                 {
-                                    "id": tool,
+                                    "id": offer,
                                     "type": "function",
                                     "function": {
-                                        "name": tool,
-                                        "arguments": json.dumps(details),
+                                        "name": offer,
+                                        "arguments": json.dumps(arguments),
                                     },
                                 }
                             ]

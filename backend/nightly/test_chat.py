@@ -266,6 +266,25 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
             request(owner, "GET", f"/items/{piece_result['item_id']}")["id"]
             == piece_result["item_id"]
         )
+        _, _, photo_turn = send("Add this photo to my Nightly t-shirt", f"{CHATS}/{own_id}")
+        page = wait_for_page(
+            owner,
+            own_events_path,
+            lambda page: (
+                page["latest_turn"]["id"] == photo_turn["turn_id"]
+                and page["latest_turn"]["status"] not in ("queued", "running")
+            ),
+        )
+        assert finished(page, photo_turn["turn_id"])
+        photo_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == photo_turn["turn_id"] and event["kind"] == "card"
+        )
+        saved_photo = chat_request(owner, "POST", f"{CHATS}/cards/{photo_card['id']}/log")
+        assert saved_photo["item_id"] == pieces[0]["id"]
+        assert chat_request(owner, "POST", f"{CHATS}/cards/{photo_card['id']}/log") == saved_photo
+        assert len(request(owner, "GET", f"/items/{pieces[0]['id']}")["additional_images"]) == 1
         worn_day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
         _, _, wear_turn = send(f"I wore these on {worn_day}", f"{CHATS}/{own_id}")
         page = wait_for_page(

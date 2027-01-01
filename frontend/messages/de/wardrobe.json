@@ -367,6 +367,8 @@
       "rotateLeft": "Nach links drehen",
       "rotateRight": "Nach rechts drehen",
       "setAsPrimary": "Als Hauptbild festlegen",
+      "primaryPhotoEffect": "Das bisherige Foto wandert zu den anderen Fotos. Ein KI-Bild bleibt erhalten.",
+      "photoLimit": "Dieses Kleidungsstück hat bereits vier weitere Fotos.",
       "splitPhoto": "Foto aufteilen",
       "suggestOutfit": "Outfit mit diesem Teil erstellen",
       "toggleFavorite": "Favorit umschalten",
