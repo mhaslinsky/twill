@@ -17,6 +17,7 @@ from app.models.chat import (
     Chat,
     ChatEvent,
     ChatPhoto,
+    ChatRemoteDeletion,
     ChatTurn,
     ConnectionKind,
     EventKind,
@@ -73,6 +74,12 @@ def deletion(chat: Chat) -> RemoteAction:
     )
 
 
+def queue_remote_deletion(db: AsyncSession, saved: SavedConversation) -> None:
+    if "conversation_id" in saved.state:
+        state = {key: saved.state.get(key) for key in ("conversation_id", "origin")}
+        db.add(ChatRemoteDeletion(user_id=saved.user_id, address=saved.address, state=state))
+
+
 def record(db: AsyncSession, turn: ChatTurn, kind: EventKind, **payload) -> None:
     db.add(ChatEvent(turn_id=turn.id, kind=kind, payload=payload))
 
@@ -114,6 +121,9 @@ class ChatStore:
                     stops: list[RemoteAction] = []
                     async with self.sessions.begin() as db:
                         yield db, stops
+                        for _kind, saved in stops:
+                            if isinstance(saved, SavedConversation):
+                                queue_remote_deletion(db, saved)
                     if stops and self.clean_remote is not None:
                         action = stops[0]
                         if isinstance(action[1], SavedConversation):
