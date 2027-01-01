@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { AlertCircle, AlertTriangle, Loader2, X } from 'lucide-react';
@@ -45,7 +45,6 @@ import { usePlanOutfit } from '@/lib/hooks/use-day-outfits';
 import { useLoggedWear } from '@/lib/hooks/use-logged-wear';
 import { useOutfit } from '@/lib/hooks/use-outfits';
 import { useOutfitName } from '@/lib/hooks/use-outfit-name';
-import { useOutfitRecord } from '@/lib/hooks/use-outfit-record';
 import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { useCreateStudioOutfit, usePatchOutfit } from '@/lib/hooks/use-studio';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
@@ -147,7 +146,18 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
     error: editError,
     refetch: refetchEdit,
   } = useOutfit(sourceId);
-  const { data: record } = useOutfitRecord(isEditMode ? editOutfit?.id : undefined);
+  const warningItems = items.map((item) => item.id).sort();
+  const warningParams = new URLSearchParams();
+  warningItems.forEach((itemId) => warningParams.append('item_id', itemId));
+  const warning = useQuery({
+    queryKey: ['outfit-edit-warning', editOutfit?.id, warningItems],
+    queryFn: () => api.get<{ separates: boolean }>(`/outfit-records/${editOutfit!.id}/edit-warning?${warningParams}`),
+    enabled: saveOpen && isEditMode && !!editOutfit && editLoaded && items.length > 0 && status !== 'loading',
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    meta: { toastsOwnErrors: true },
+  });
   const editErrorStatus = editError instanceof ApiError ? editError.status : null;
 
   useEffect(() => {
@@ -463,11 +473,7 @@ function StudioEditor({ editId, fromId, planFor, owner }: { editId?: string; fro
       })
     : 'ready';
   const restoring = !sourceId && draft !== null;
-  // Worn or rated pieces are kept as they were, so the save lands on another outfit. With an
-  // unbought piece the server refuses it instead.
-  const separates = !!record && !items.some((item) => editOutfit?.unowned_item_ids?.includes(item.id))
-    && (record.wears.length > 0 || record.rating !== null)
-    && record.pieces.some((piece) => piece.counts && !items.some((item) => item.id === piece.id));
+  const separates = !warning.isFetching && warning.data?.separates === true;
 
   if (editPhase === 'missing') {
     return (

@@ -312,6 +312,7 @@ async def test_chat_refuses_ineligible_outfit_offers(
         ("offer_outfit_action", "missing_outfit", "outfit_unavailable"),
         ("offer_outfit_action", "missing_suggestion", "suggestion_unavailable"),
         ("offer_outfit_action", "limit", "card_limit"),
+        ("offer_preference_change", "limit", "card_limit"),
     ],
 )
 async def test_chat_refuses_ineligible_log_offers(
@@ -336,6 +337,8 @@ async def test_chat_refuses_ineligible_log_offers(
             if case == "missing_suggestion"
             else {"action": {"kind": "rate", "outfit_id": str(uuid4()), "rating": 4}}
         )
+    if tool == "offer_preference_change":
+        arguments = {"change": {"kind": "temperature_sensitivity", "value": "high"}}
     if tool == "offer_wear":
         day = get_user_today(test_user) + timedelta(days=1 if case == "future" else -1)
         arguments["day"] = day.isoformat()
@@ -358,7 +361,7 @@ async def test_chat_refuses_ineligible_log_offers(
         assert result["error"] == "outfit_refused"
         assert result["reason"] == reason
         assert set(result["piece_ids"]) == (
-            set() if tool == "offer_outfit_action" else set(piece_ids)
+            set() if tool in ("offer_outfit_action", "offer_preference_change") else set(piece_ids)
         )
 
 

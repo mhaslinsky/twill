@@ -238,6 +238,32 @@ it('does not offer to log a card with a deleted piece', async () => {
   expect(screen.getByRole('button', { name: 'logWash' })).toBeDisabled()
 })
 
+it('opens the outfit returned by a piece change after reloading the card', async () => {
+  state.cardResult = { kind: 'outfit_action', action: 'change_pieces', outfit_id: 'new-outfit' }
+  const card = {
+    version: 1 as const, kind: 'outfit_action' as const, outfit_id: 'old-outfit',
+    piece_ids: ['card-shirt'], separates: true,
+    action: { kind: 'change_pieces' as const, outfit_id: 'old-outfit', piece_ids: ['card-shirt'], name: 'Lunch' },
+  }
+  render(<QueryClientProvider client={createQueryClient()}><ChatOutfitActionCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await screen.findByText('savedSeparately')
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/dashboard/outfits/new-outfit')
+})
+
+it('shows the matching outfit name and link after reloading a piece change', async () => {
+  state.cardResult = { kind: 'outfit_action', action: 'change_pieces', outfit_id: 'matched', matched_outfit: true, matched_name: 'Other' }
+  const card = {
+    version: 1 as const, kind: 'outfit_action' as const, outfit_id: 'old',
+    piece_ids: ['card-shirt'], separates: true, old_name: 'Dinner',
+    action: { kind: 'change_pieces' as const, outfit_id: 'old', piece_ids: ['card-shirt'], name: 'Lunch' },
+  }
+  render(<QueryClientProvider client={createQueryClient()}><ChatOutfitActionCard id={42} card={card} onClose={() => {}} /></QueryClientProvider>)
+  await screen.findByText('matchedOutfit')
+  expect(screen.getByText('oldName Other')).toBeInTheDocument()
+  expect(screen.queryByText('newName Lunch')).not.toBeInTheDocument()
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/dashboard/outfits/matched')
+})
+
 it.each(['log', 'undo'] as const)('reads the card result again after %s returns 409', async (action) => {
   state.cardResult = action === 'log'
     ? { result: null }

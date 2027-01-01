@@ -270,9 +270,17 @@ class OutfitService:
             )
         return outfit
 
-    async def save(self, user: User, outfit_id: UUID, *, legacy_accept: bool = False) -> Outfit:
+    async def save(
+        self,
+        user: User,
+        outfit_id: UUID,
+        *,
+        legacy_accept: bool = False,
+        allow_unowned: bool = False,
+    ) -> Outfit:
         posted = await self._lock_owned_outfit(outfit_id, user.id)
-        await self.require_owned(posted.id, user.id)
+        if not allow_unowned:
+            await self.require_owned(posted.id, user.id)
         record = await OutfitRatingService(self.db).record_for(posted)
         if record.id != posted.id:
             record = await self._lock_owned_outfit(record.id, user.id)
@@ -306,31 +314,50 @@ class OutfitService:
         outfit_id: UUID,
         items: list[UUID] | None,
         fields: dict[str, str | None],
-    ) -> Outfit:
+        *,
+        keep_unavailable: bool = False,
+        return_match: bool = False,
+    ) -> Outfit | tuple[Outfit, bool]:
         await WearService(self.db).begin(user)
         await lock_user_and_outfit(self.db, user.id, outfit_id)
         outfit = await self._lock_owned_outfit(outfit_id, user.id)
         await clear_try_mark(self.db, outfit)
         if items is not None:
-            outfit, reused = await self._patch_items(user, outfit, items)
+            outfit, reused = await self._patch_items(
+                user, outfit, items, keep_unavailable=keep_unavailable
+            )
             if reused:
-                return outfit
+                return (outfit, True) if return_match else outfit
         if fields.get("name") is not None:
             outfit.name = fields["name"]
         if "notes" in fields:
             outfit.notes = fields["notes"]
         await self.db.flush()
-        return outfit
+        return (outfit, False) if return_match else outfit
 
     async def _patch_items(
         self,
         user: User,
         outfit: Outfit,
         item_ids: list[UUID],
+        *,
+        keep_unavailable: bool = False,
     ) -> tuple[Outfit, bool]:
         outfit = await load_full_outfit(self.db, outfit.id)
-        validated = await validate_item_ownership(self.db, user.id, item_ids)
         old_links = {link.item_id: link for link in outfit.items}
+        if keep_unavailable:
+            added = set(item_ids) - set(old_links)
+            if added:
+                await validate_item_ownership(self.db, user.id, list(added))
+            validated = list(
+                await self.db.scalars(
+                    select(ClothingItem).where(
+                        ClothingItem.id.in_(item_ids), ClothingItem.user_id == user.id
+                    )
+                )
+            )
+        else:
+            validated = await validate_item_ownership(self.db, user.id, item_ids)
         new_ids = canonical_item_order(
             list(dict.fromkeys(item_ids)), {item.id: item.type or "" for item in validated}
         )
@@ -360,7 +387,8 @@ class OutfitService:
                     select(ClothingItem.id).where(ClothingItem.id.in_(new_ids), owned_item())
                 )
             )
-            if owned_ids != set(new_ids):
+            required_owned = set(new_ids) - (set(old_links) if keep_unavailable else set())
+            if not required_owned.issubset(owned_ids):
                 if not protected:
                     raise HTTPException(
                         409,
