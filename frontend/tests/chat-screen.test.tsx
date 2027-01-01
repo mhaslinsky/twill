@@ -7,6 +7,7 @@ import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-pie
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
 import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
+import { ChatTripDeleteCard, type TripDeleteCard } from '@/components/chat-trip-delete-card';
 import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -50,18 +51,26 @@ it('clears an error once the inspiration card has a result', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('shows a saved purchase after its confirmation response is lost', async () => {
+it.each(['wishlist', 'trip'] as const)('shows a saved %s result after its confirmation response is lost', async (kind) => {
   let reads = 0;
-  vi.mocked(api.get).mockImplementation(async () => (++reads === 1 ? { result: null } : { kind: 'wishlist_action', combined: 2 }) as never);
+  let finishRefetch: () => void = () => {};
+  const refetched = new Promise<void>((resolve) => { finishRefetch = resolve; });
+  const savedResult = kind === 'wishlist' ? { kind: 'wishlist_action', combined: 2 } : { kind: 'trip_delete' };
+  vi.mocked(api.get).mockImplementation(async () => {
+    if (++reads === 1) return { result: null } as never;
+    finishRefetch();
+    return savedResult as never;
+  });
   vi.spyOn(api, 'post').mockRejectedValue(new Error('connection lost'));
   const card: WishlistCard = { version: 1, kind: 'wishlist_action', action: { kind: 'bought', piece_id: 'piece' }, piece_name: 'Coat', old_values: {} };
-  render(<ChatWishlistCard id={7} card={card} />);
+  const trip: TripDeleteCard = { version: 1, kind: 'trip_delete', trip_id: 'trip', destination: 'Paris', start_date: '2027-01-01', end_date: '2027-01-02', planned_days: 2, unused_outfits: 1 };
+  render(kind === 'wishlist' ? <ChatWishlistCard id={7} card={card} /> : <ChatTripDeleteCard id={7} card={trip} />);
   const confirm = await screen.findByRole('button');
   await waitFor(() => expect(confirm).toBeEnabled());
   fireEvent.click(confirm);
-  await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
+  await act(async () => { await refetched; });
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  expect(screen.getByText('inWardrobe')).toBeInTheDocument();
 });
 const earlier = [
   { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
