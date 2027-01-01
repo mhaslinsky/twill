@@ -612,6 +612,116 @@ class TestReasoningEffort:
             }
         )
 
+    @pytest.mark.parametrize(
+        ("case", "expected_calls", "succeeds"),
+        [
+            ("http_rejection", 2, True),
+            ("ollama_rejection", 2, True),
+            ("envelope_rejection", 2, True),
+            ("empty_choices_rejection", 2, True),
+            ("null_choices_rejection", 2, True),
+            ("unrelated_rejection", 1, False),
+            ("other_parameter", 1, False),
+            ("other_parameter_reasoning", 1, False),
+            ("other_parameter_envelope", 1, False),
+            ("server_error", 1, False),
+            ("timeout", 1, False),
+            ("empty", 1, False),
+            ("answer_with_error", 1, True),
+            ("http_error_with_answer", 1, False),
+            ("disabled", 1, True),
+        ],
+    )
+    async def test_paid_vision_retries_only_a_reasoning_rejection(
+        self, monkeypatch, case, expected_calls, succeeds
+    ):
+        service = AIService()
+        service.settings = service.settings.model_copy(
+            update={"ai_reasoning_effort": None if case == "disabled" else "high"}
+        )
+        monkeypatch.setattr(
+            service,
+            "_connect",
+            AsyncMock(return_value=(httpx.AsyncClient(), "http://ai-endpoint.test")),
+        )
+        calls = []
+
+        async def record(_client, _url, *, body, **_kwargs):
+            calls.append(body.copy())
+            if len(calls) > 1 or case == "disabled":
+                return self._success_response("saved")
+            if case == "timeout":
+                raise httpx.ReadTimeout("timed out")
+            if case == "empty":
+                return self._success_response("")
+            if case == "answer_with_error":
+                return _mock_response(
+                    {
+                        "error": {"message": "reasoning_effort"},
+                        "choices": [{"message": {"content": "saved"}, "finish_reason": "stop"}],
+                    }
+                )
+            if case == "http_error_with_answer":
+                return _mock_response(
+                    {
+                        "error": {"message": "reasoning_effort"},
+                        "choices": [{"message": {"content": "saved"}}],
+                    },
+                    400,
+                )
+            status = (
+                500
+                if case == "server_error"
+                else 200
+                if case
+                in (
+                    "envelope_rejection",
+                    "empty_choices_rejection",
+                    "null_choices_rejection",
+                    "other_parameter_envelope",
+                )
+                else 400
+            )
+            message = (
+                "Unsupported parameter: max_tokens for reasoning model"
+                if case == "other_parameter_reasoning"
+                else "invalid think value: none"
+                if case == "ollama_rejection"
+                else "Unsupported parameter: max_tokens"
+                if case.startswith("other_parameter")
+                else (
+                    "invalid model"
+                    if case == "unrelated_rejection"
+                    else "Unsupported parameter: reasoning_effort"
+                )
+            )
+            payload = {"error": {"message": message}}
+            if case == "empty_choices_rejection":
+                payload["choices"] = []
+            if case == "null_choices_rejection":
+                payload["choices"] = None
+            return _mock_response(payload, status)
+
+        monkeypatch.setattr("app.services.ai_service.record_ai_call", record)
+        if succeeds:
+            assert await service.call_vision_once([], "inspiration") == "saved"
+        else:
+            expected_error = (
+                httpx.ReadTimeout
+                if case == "timeout"
+                else AIResponseTruncatedError
+                if case == "empty"
+                else RuntimeError
+                if case == "other_parameter_envelope"
+                else httpx.HTTPStatusError
+            )
+            with pytest.raises(expected_error):
+                await service.call_vision_once([], "inspiration")
+        assert len(calls) == expected_calls
+        assert calls[0].get("reasoning_effort") == (None if case == "disabled" else "high")
+        if expected_calls == 2:
+            assert "reasoning_effort" not in calls[1]
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("error", "status"),

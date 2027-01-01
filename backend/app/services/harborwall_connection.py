@@ -566,6 +566,8 @@ class HarborwallConnection:
                 "offer_preference_change",
                 "offer_piece_action",
                 "offer_clear_out",
+                "offer_inspiration_add",
+                "offer_inspiration_delete",
             }
             and result["error"] == "outfit_refused"
         ):

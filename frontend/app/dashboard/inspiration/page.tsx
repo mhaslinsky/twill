@@ -5,15 +5,10 @@ import { useTranslations } from 'next-intl';
 import { LookSection } from '@/components/look/inspiration/look-section';
 import { PlaceScreen } from '@/components/look/place-screen';
 import { Button } from '@/components/ui/button';
-import { useInspiration } from '@/lib/hooks/use-inspiration';
+import { inspirationErrorKey, useInspiration } from '@/lib/hooks/use-inspiration';
 import { ApiError } from '@/lib/api';
 
 const ACCEPTED_INSPIRATION_INPUT = '.jpg,.jpeg,.png,.webp';
-
-const errorKeys: Record<number, string> = {
-  413: 'photoTooLarge', 415: 'invalidPhoto', 422: 'checkPhotoAndLocation',
-  429: 'rateLimit', 503: 'unavailable',
-};
 
 export default function InspirationPage() {
   const t = useTranslations('inspiration');
@@ -23,7 +18,7 @@ export default function InspirationPage() {
   const [validationError, setValidationError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const error = create.error || remove.error || looks.error;
-  const requestErrorKey = error instanceof ApiError ? errorKeys[error.status] : undefined;
+  const requestErrorKey = error instanceof ApiError ? inspirationErrorKey(error.status) : undefined;
   const errorKey = validationError ?? (error ? requestErrorKey ?? 'error' : null);
   return (
     <PlaceScreen

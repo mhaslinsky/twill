@@ -1,6 +1,13 @@
 {
   "chat": {
     "earlierAnswer": "Réponse précédente : {answer}",
+    "inspirationCost": "L'analyse de cette photo est payante.",
+    "inspirationMatched": "Une tenue existante correspond.",
+    "inspirationDeleteFinal": "Cette action est irréversible.",
+    "inspirationDeleted": "Inspiration supprimée.",
+    "inspirationFailed": "Échec de l'analyse. Demandez à nouveau pour réessayer.",
+    "inspirationOutfitKept": "Tenue conservée.",
+    "inspirationOutfitWillStay": "La tenue sera conservée.",
     "preferenceTitle": "Modifier la préférence ?",
     "preferenceBefore": "Avant : {value}",
     "preferenceAfter": "Après : {value}",

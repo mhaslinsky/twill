@@ -5,10 +5,12 @@ from uuid import UUID, uuid4
 
 from PIL import ImageOps
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import cast, func, literal_column, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.models.chat import ChatEvent
 from app.models.item import ClothingItem
 from app.models.outfit import Outfit, OutfitItem, OutfitSource, OutfitStatus
 from app.models.outfit_record import InspirationImport, ProposedItem
@@ -17,6 +19,7 @@ from app.services.ai_service import AIService, require_internal_ai
 from app.services.ai_telemetry_service import CallContext
 from app.services.image_service import ImageService
 from app.services.item_scorer import get_season, score_items
+from app.services.pinned_ai import AddressNotAllowed
 from app.services.preference_service import PreferenceService
 from app.services.recommendation_service import RecommendationService
 from app.services.studio_service import validate_item_ownership
@@ -138,6 +141,23 @@ class InspirationService:
             "image_url": photo_url,
         }
 
+    async def snapshot(self, user_id: UUID, look_id: UUID) -> tuple[dict, str, bool] | None:
+        for model in (InspirationImport, Outfit):
+            query = select(model, literal_column("xmin::text")).where(
+                model.id == look_id, model.user_id == user_id
+            )
+            if model is Outfit:
+                query = query.where(inspiration_created(legacy_only=True))
+            row = (await self.db.execute(query)).one_or_none()
+            if row is not None:
+                kept = (
+                    row[0].outfit_id is not None
+                    if model is InspirationImport
+                    else await SuggestionService(self.db).outfit_has_wears(look_id)
+                )
+                return self.response(row[0]), row[1], kept
+        return None
+
     async def list_looks(self, user_id: UUID) -> list[dict]:
         imports = await self.db.scalars(
             select(InspirationImport)
@@ -159,7 +179,9 @@ class InspirationService:
         )
         return [self.response(look) for look in latest[:50]]
 
-    async def create(self, user: User, image_bytes: bytes) -> dict:
+    async def create(
+        self, user: User, image_bytes: bytes, *, card_event_id=None, timeout=None
+    ) -> dict:
         require_internal_ai("vision")
         with ImageService()._open_bounded(image_bytes, ".jpg") as original:
             if original.format not in {"JPEG", "MPO", "PNG", "WEBP"}:
@@ -228,23 +250,27 @@ class InspirationService:
         try:
             image.save(path, format="JPEG", quality=90)
             encoded = ai._preprocess_image(path)
-            text, error, _ = await ai._call_with_fallback(
-                [
-                    {"role": "system", "content": prompt},
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
-                            },
-                        ],
-                    },
-                ],
-                "inspiration",
-                use_vision_model=True,
-            )
+            messages = [
+                {"role": "system", "content": prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                        },
+                    ],
+                },
+            ]
+            if card_event_id is None:
+                text, error, _ = await ai._call_with_fallback(
+                    messages, "inspiration", use_vision_model=True
+                )
+            else:
+                text, error = await ai.call_vision_once(messages, "inspiration"), None
             if not text:
+                if isinstance(error, AddressNotAllowed):
+                    raise error
                 raise RuntimeError("Image analysis failed") from error
             slots, item_ids = match_slots(parse_analysis(text), candidates)
             if item_ids:
@@ -277,6 +303,9 @@ class InspirationService:
                 for link in links
             ]
             await WearService(self.db).begin(user)
+            await self.db.scalar(
+                select(User).where(User.id == user.id).with_for_update(key_share=True)
+            )
             now = datetime.now(UTC)
             suggestions = SuggestionService(self.db)
             # A look that is an outfit marked Never links to it and offers nothing.
@@ -320,9 +349,23 @@ class InspirationService:
             )
             self.db.add(look)
             response = self.response(look)
+            if card_event_id is not None:
+                result = {
+                    "kind": "inspiration_add",
+                    "status": "saved",
+                    "import_id": str(import_id),
+                    "matched_outfit": outfit.id != import_id,
+                }
+                await self.db.execute(
+                    update(ChatEvent)
+                    .where(ChatEvent.id == card_event_id)
+                    .values(payload=ChatEvent.payload.op("||")(cast({"result": result}, JSONB)))
+                )
+            if timeout is not None:
+                timeout.reschedule(None)
             await self.db.commit()
             committed = True
-            return response
+            return result if card_event_id is not None else response
         finally:
             if not committed:
                 path.unlink(missing_ok=True)

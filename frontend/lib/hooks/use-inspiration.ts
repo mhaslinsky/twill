@@ -5,6 +5,15 @@ import { useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { invalidateOutfitViews } from '@/lib/hooks/cache-invalidation';
 
+const inspirationErrorKeys: Record<number, string> = {
+  413: 'photoTooLarge', 415: 'invalidPhoto', 422: 'checkPhotoAndLocation',
+  429: 'rateLimit', 503: 'unavailable',
+};
+
+export function inspirationErrorKey(status: number): string {
+  return inspirationErrorKeys[status] ?? 'error';
+}
+
 export interface InspirationLook {
   id: string;
   outfit_id?: string | null;

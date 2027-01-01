@@ -5,6 +5,7 @@ import { ChatScreen } from '@/components/chat-screen';
 import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-preference-card';
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
+import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
 import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
 
@@ -24,6 +25,29 @@ function render(element: React.ReactElement) {
   const client = new QueryClient();
   return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
+
+it('closes chat when opening the outfit from an inspiration card', async () => {
+  vi.mocked(api.get).mockResolvedValue({ result: null } as never);
+  const close = vi.fn();
+  const card: InspirationCard = { version: 1, kind: 'inspiration_delete', import_id: 'look', look: { id: 'look', outfit_id: 'outfit', image_url: '/look.jpg', slots: [], items: [] } };
+  render(<ChatInspirationCard id={7} card={card} onClose={close} />);
+  const link = await screen.findByRole('link');
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('clears an error once the inspiration card has a result', async () => {
+  let reading = 0;
+  vi.mocked(api.get).mockImplementation(async () => (++reading === 1 ? { result: null } : { kind: 'inspiration_add', status: 'running' }) as never);
+  vi.spyOn(api, 'post').mockRejectedValue(new Error('connection lost'));
+  render(<ChatInspirationCard id={7} card={{ version: 1, kind: 'inspiration_add', photo_id: 'photo' }} onClose={vi.fn()} />);
+  const confirm = await screen.findByRole('button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
 const earlier = [
   { id: 'chat-1', first_message: 'Hello', last_message_at: '2026-01-01T00:00:00Z' },
   { id: 'old-chat', first_message: 'Old connection', last_message_at: '2026-01-01T00:00:00Z' },
