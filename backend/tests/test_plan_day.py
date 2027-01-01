@@ -60,7 +60,7 @@ from app.services.learning_service import LearningService
 from app.services.pinned_ai import AddressNotAllowed
 from app.services.preference_service import PreferenceService
 from app.services.suggestion_service import SuggestionService
-from app.services.trip_service import TripService
+from app.services.trip_service import TripService, TripWeather
 from app.services.wear_service import WearService
 from app.services.weather_service import WeatherService
 from app.utils.timezone import get_user_today
@@ -81,6 +81,183 @@ from tests.test_suggestion_eligibility import generate, previous_outfit
 from tests.test_suggestion_eligibility import items as items
 from tests.test_trip_delete import seed_suggested_trip
 from tests.test_trip_delete_key_move import adopted as adopted
+from tests.test_trips import capture
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason", "calls"),
+    [
+        ("two_taps", None, 2),
+        ("overlapping_cards", None, 2),
+        ("overlap", "trip_overlap", 2),
+        ("first_attempt_times_out", None, 2),
+        ("second_day_retries", None, 3),
+        ("second_day_fails", "failed", 3),
+        ("restart_after_call", "interrupted", 1),
+        ("restart_before_call", "interrupted", 0),
+    ],
+)
+async def test_chat_trip_plan_saves_once_after_all_days(
+    api, db_session, session_maker, test_user, http_ai, monkeypatch, scenario, reason, calls
+):
+    from app.services.chat_paid_card import PaidCardRunner, interrupt_paid_cards
+    from app.services.chat_trip_plan import KIND
+
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_max_retries", 2)
+    runner = PaidCardRunner(session_maker)
+    monkeypatch.setattr(app.state, "day_suggestions_runner", runner, raising=False)
+    start = get_user_today(test_user)
+    day_count = 1 if scenario == "first_attempt_times_out" else 2
+    end = start + timedelta(days=day_count - 1)
+    user_id = test_user.id
+    db_session.add(
+        ClothingItem(user_id=user_id, type="shirt", image_path="test.jpg", status=ItemStatus.ready)
+    )
+    await db_session.commit()
+
+    cards = []
+
+    async def emit(event, _state):
+        cards.append(event["card"])
+
+    offer = bind_tools(session_maker, user_id, emit)["offer_trip_plan"]
+    assert (
+        await offer.run(
+            {
+                "destination": "Lisbon",
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "occasions": ["casual", "date"],
+            }
+        )
+    )["data"]["shown"]
+    (card,) = cards
+    event_id = await log_card(db_session, test_user, KIND, [])
+    event = await db_session.get(ChatEvent, event_id)
+    event.payload = {"card": card}
+    second_path = None
+    if scenario == "overlapping_cards":
+        second_id = await log_card(db_session, test_user, KIND, [])
+        second = await db_session.get(ChatEvent, second_id)
+        second.payload = {"card": card}
+        second_path = f"/api/v1/chats/cards/{second_id}"
+    await db_session.commit()
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    weather = TripWeather.climate_normal(
+        start.replace(month=10, day=24), capture()["climate"]["daily"]
+    )
+
+    async def weather_reply(*_args, **_kwargs):
+        if scenario == "restart_before_call":
+            entered.set()
+            await release.wait()
+        return [(weather, "forecast")] * day_count
+
+    if scenario == "first_attempt_times_out":
+        monkeypatch.setattr(get_settings(), "ai_timeout", 1)
+        monkeypatch.setattr("app.services.chat_trip_plan.OTHER_STEPS_SECONDS", 0)
+
+    async def provider(url, body):
+        if len(http_ai["prompts"]) == 1:
+            entered.set()
+            await release.wait()
+            if scenario == "first_attempt_times_out":
+                loop = asyncio.get_running_loop()
+                real_time = loop.time
+                advance = get_settings().ai_timeout
+                monkeypatch.setattr(loop, "time", lambda: real_time() + advance)
+                deadline_reached = asyncio.Event()
+                loop.call_at(loop.time(), deadline_reached.set)
+                await deadline_reached.wait()
+                raise httpx.ReadTimeout("Provider timed out", request=httpx.Request("POST", url))
+        calls_so_far = len(http_ai["prompts"])
+        if (calls_so_far >= 2 and scenario == "second_day_fails") or (
+            calls_so_far == 2 and scenario == "second_day_retries"
+        ):
+            return httpx.Response(503, request=httpx.Request("POST", url))
+        lines = [
+            line for line in body["messages"][-1]["content"].splitlines() if line.startswith("[")
+        ]
+        numbers = [
+            next(int(line[1:].split("]", 1)[0]) for line in lines if f"] {kind} |" in line)
+            for kind in ("shirt", "pants")
+        ]
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": json.dumps({"items": numbers})}}]},
+        )
+
+    monkeypatch.setattr(TripWeather, "for_dates", weather_reply)
+    http_ai["before_response"] = provider
+    path = f"/api/v1/chats/cards/{event_id}"
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        try:
+            posted = await api.post(f"{path}/log")
+            assert posted.status_code == 200 and posted.json()["status"] == "running", posted.text
+            job = runner.tasks[event_id]
+            waiting = asyncio.create_task(entered.wait())
+            try:
+                await asyncio.wait((job, waiting), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                waiting.cancel()
+            assert entered.is_set(), (await api.get(f"{path}/result")).json()
+            repeated = (await api.post(f"{path}/log")).json()
+            assert repeated["status"] == "running"
+            assert repeated["may_have_paid"] is (scenario != "restart_before_call")
+            if second_path:
+                refused = (await api.post(f"{second_path}/log")).json()
+                assert refused["status"] == "failed" and refused["reason"] == "trip_overlap", (
+                    refused
+                )
+                assert not refused["may_have_paid"]
+                assert (await api.get(f"{second_path}/result")).json() == refused
+            if scenario.startswith("restart_"):
+                async with session_maker.begin() as db:
+                    await interrupt_paid_cards(db, KIND)
+            if scenario == "overlap":
+                async with session_maker.begin() as db:
+                    person = await db.get(User, user_id)
+                    await WearService(db).begin(person)
+                    db.add(
+                        Trip(
+                            user_id=user_id,
+                            destination="Porto",
+                            start_date=end,
+                            end_date=end,
+                            occasions=["casual"],
+                            days=[],
+                            packing=[],
+                        )
+                    )
+            release.set()
+            await asyncio.gather(job, return_exceptions=True)
+        finally:
+            await runner.close()
+
+    result = (await api.get(f"{path}/result")).json()
+    assert (await api.post(f"{path}/log")).json() == result
+    assert len(http_ai["prompts"]) == calls
+    trips = (await api.get("/api/v1/trips")).json()
+    if reason is None:
+        assert result["status"] == "ready"
+        (trip,) = trips
+        assert trip["destination"] == "Lisbon"
+        assert len(result["days"]) == day_count and all(day["outfit_id"] for day in result["days"])
+        assert result["days"] == [
+            {"date": day["date"], "outfit_id": day["outfit_id"]} for day in trip["days"]
+        ]
+    else:
+        assert result["status"] == "failed" and result["reason"] == reason, result
+        assert result["may_have_paid"] is bool(calls)
+        assert [trip["destination"] for trip in trips] == (
+            ["Porto"] if scenario == "overlap" else []
+        )
+        assert not await db_session.scalar(
+            select(OutfitSuggestion.id).where(OutfitSuggestion.user_id == user_id)
+        )
 
 
 @pytest.mark.parametrize("changed", [False, True])

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { api, ApiError } from '@/lib/api';
@@ -8,6 +8,8 @@ import { invalidateOutfitCaches } from '@/lib/hooks/cache-invalidation';
 import type { Outfit } from '@/lib/hooks/use-outfits';
 import { applySessionToken, useSetTokenIfAvailable } from '@/lib/hooks/use-session-token';
 import type { Item } from '@/lib/types';
+
+export const MAX_TRIP_DAYS = 14; // Matches TripRequest on the server.
 
 export interface TripRequest {
   destination: string;
@@ -36,6 +38,11 @@ export function isTripDeletePreview(value: unknown): value is TripDeletePreview 
     && Number.isInteger(preview.unused_outfits) && Number(preview.unused_outfits) >= 0;
 }
 
+export function invalidateTripViews(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: queryKeys.trips.all });
+  void invalidateOutfitCaches(client);
+}
+
 export function useTrips() {
   const { data: session, status } = useSession();
   const client = useQueryClient();
@@ -46,10 +53,7 @@ export function useTrips() {
     enabled: status !== 'loading',
     meta: { toastsOwnErrors: true },
   });
-  const refresh = () => {
-    client.invalidateQueries({ queryKey: queryKeys.trips.all });
-    invalidateOutfitCaches(client);
-  };
+  const refresh = () => invalidateTripViews(client);
   const plan = useMutation({
     meta: { toastsOwnErrors: true },
     mutationFn: (request: TripRequest) => {

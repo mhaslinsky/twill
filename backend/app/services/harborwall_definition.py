@@ -18,7 +18,7 @@ from app.services.own_key_connection import MAX_LOOKUPS
 from app.utils.prompts import load_prompt
 
 DEFINITION_PATH = Path(__file__).parents[1] / "twill-harborwall.json"
-DEFINITION_VERSION = 17
+DEFINITION_VERSION = 19
 MODEL = "claude-sonnet-5-6"
 NOTES_PROMPT = (
     "Use the twill-notes section to look up the person's clothing notes when relevant.\n"
