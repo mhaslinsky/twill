@@ -10,12 +10,14 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import httpx
+import numpy as np
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
@@ -616,6 +618,203 @@ async def log_card(db, user, kind, piece_ids, day=None):
     db.add(event)
     await db.commit()
     return event.id
+
+
+async def test_chat_photo_keeps_files_when_rollback_fails(monkeypatch):
+    from app.services.chat_piece_photo import recover_photo_commit
+
+    db = AsyncMock()
+    db.rollback.side_effect = RuntimeError("rollback failed")
+    fresh = AsyncMock()
+    monkeypatch.setattr("app.services.chat_piece_photo.database.async_session_maker", fresh)
+    assert await recover_photo_commit(db, uuid4(), 1, {"image_path": "test.jpg"}) is None
+    fresh.assert_not_called()
+
+
+async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
+    from app.services.chat_photos import prepare_photo
+    from app.services.image_service import ImageService
+
+    generator = np.random.default_rng(417)
+    image = Image.fromarray(generator.integers(0, 256, (1800, 2200, 3), dtype=np.uint8), "RGB")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((220, 170, 1350, 1100), fill=(40, 150, 210))
+    draw.ellipse((1000, 400, 1950, 1600), fill=(210, 70, 90))
+    source = BytesIO()
+    image.save(source, format="JPEG")
+    content = source.getvalue()
+    response = await api.post(
+        "/api/v1/items",
+        files={"image": ("photo.jpg", content, "image/jpeg")},
+        data={"skip_ai": "true"},
+    )
+    assert response.status_code == 201, response.text
+    item = await db_session.get(ClothingItem, UUID(response.json()["id"]))
+    assert item.image_hash == ImageService().compute_phash(
+        prepare_photo(content, "photo.jpg"), "chat.jpg"
+    )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "create",
+        "two_taps",
+        "duplicate",
+        "wishlist_duplicate",
+        "multiple_duplicates",
+        "long_notes",
+        "chat_deleted_before",
+        "chat_deleted_after",
+        "rollback",
+        "commit_ambiguous",
+        "queue",
+        "queue_down",
+    ],
+)
+async def test_chat_photo_creates_piece_once(
+    api, db_session, session_maker, test_user, monkeypatch, scenario
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_vision_enabled", False)
+    event_id = await log_card(db_session, test_user, "wear", [])
+    event = await db_session.get(ChatEvent, event_id)
+    turn = await db_session.get(ChatTurn, event.turn_id)
+    buffer = BytesIO()
+    Image.new("RGB", (30, 40), "blue").save(buffer, format="JPEG")
+    photo = ChatPhoto(turn_id=turn.id, position=0, data=buffer.getvalue())
+    db_session.add(photo)
+    await db_session.commit()
+    offered = []
+
+    async def emit(payload, state):
+        offered.append(payload)
+
+    tools = bind_tools(
+        session_maker,
+        test_user.id,
+        emit,
+        chat_id=turn.chat_id,
+        connection_kind=ConnectionKind.OWN_KEY,
+    )
+    details = {"photo_id": str(photo.id), "name": "Blue shirt"}
+    if scenario == "long_notes":
+        details["notes"] = "Remember this detail. " * 40
+    assert (await tools["offer_piece_from_photo"].run(details))["data"]["shown"]
+    event.payload = {"card": offered[0]["card"]}
+    await db_session.commit()
+    if scenario == "long_notes":
+        from app.api.chats import browser_event
+        from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
+
+        visible_notes = browser_event(event).payload["card"]["notes"]
+        assert len(visible_notes) <= CARD_PREVIEW_LENGTH
+        assert details["notes"].startswith(visible_notes[:-1])
+    if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
+        response = await api.post(
+            "/api/v1/items",
+            files={"image": ("blue.jpg", buffer.getvalue(), "image/jpeg")},
+            data={"skip_ai": "true"},
+        )
+        assert response.status_code == 201
+        existing_id = response.json()["id"]
+        if scenario == "wishlist_duplicate":
+            db_session.add(ItemPurchase(item_id=UUID(existing_id), state="considering"))
+            await db_session.commit()
+        if scenario == "multiple_duplicates":
+            existing = await db_session.get(ClothingItem, UUID(existing_id))
+            db_session.add(
+                ClothingItem(
+                    user_id=test_user.id,
+                    type="shirt",
+                    image_path="other.jpg",
+                    image_hash=existing.image_hash,
+                )
+            )
+            await db_session.commit()
+            duplicate_upload = await api.post(
+                "/api/v1/items",
+                files={"image": ("blue.jpg", buffer.getvalue(), "image/jpeg")},
+                data={"skip_ai": "true"},
+            )
+            assert duplicate_upload.status_code == 409
+        monkeypatch.setattr(get_settings(), "ai_vision_enabled", True)
+        duplicate_pool = AsyncMock()
+        monkeypatch.setattr("app.api.items.create_pool", duplicate_pool)
+    user_id, chat_id = test_user.id, turn.chat_id
+    if scenario == "chat_deleted_before":
+        await ChatStore(session_maker).delete(user_id, chat_id)
+    path = f"/api/v1/chats/cards/{event_id}/log"
+    if scenario == "rollback":
+        before = set(Path(get_settings().storage_path).rglob("*.jpg"))
+        monkeypatch.setattr(
+            "app.services.chat_piece_photo.create_uploaded_row",
+            AsyncMock(side_effect=RuntimeError("save failed")),
+        )
+        assert (await api.post(path)).status_code == 500
+        assert set(Path(get_settings().storage_path).rglob("*.jpg")) == before
+        return
+    if scenario == "commit_ambiguous":
+        original_commit = AsyncSession.commit
+        raised = False
+
+        async def commit_then_fail(session):
+            nonlocal raised
+            target = any(
+                isinstance(record, ChatEvent) and record.payload.get("result")
+                for record in session.dirty
+            )
+            await original_commit(session)
+            if target and not raised:
+                raised = True
+                raise RuntimeError("commit reply lost")
+
+        monkeypatch.setattr(AsyncSession, "commit", commit_then_fail)
+    if scenario in ("queue", "queue_down"):
+        monkeypatch.setattr(get_settings(), "ai_vision_enabled", True)
+        redis = AsyncMock()
+        redis.enqueue_job.return_value.job_id = "chat-photo-job"
+        pool = AsyncMock(
+            side_effect=RuntimeError("queue unavailable") if scenario == "queue_down" else None,
+            return_value=redis,
+        )
+        monkeypatch.setattr("app.api.items.create_pool", pool)
+    if scenario == "two_taps":
+        response, second = await asyncio.gather(api.post(path), api.post(path))
+        assert second.json() == response.json()
+    else:
+        response = await api.post(path)
+    if scenario == "chat_deleted_before":
+        assert response.status_code == 404
+        return
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == (
+        "wishlist_duplicate"
+        if scenario == "wishlist_duplicate"
+        else "duplicate"
+        if scenario in ("duplicate", "multiple_duplicates")
+        else "created"
+    )
+    if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
+        if scenario != "multiple_duplicates":
+            assert result["item_id"] == existing_id
+        duplicate_pool.assert_not_awaited()
+    assert (await api.post(path)).json() == result
+    assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == result
+    db_session.expire_all()
+    piece = await db_session.get(ClothingItem, UUID(result["item_id"]))
+    if scenario == "long_notes":
+        assert piece.notes == details["notes"]
+    if scenario in ("queue", "queue_down"):
+        assert piece.ai_job_id == ("chat-photo-job" if scenario == "queue" else None)
+        assert pool.await_count == 1
+    stored_photo = Path(get_settings().storage_path) / piece.image_path
+    assert stored_photo.is_file()
+    if scenario == "chat_deleted_after":
+        await db_session.commit()
+        await ChatStore(session_maker).delete(user_id, chat_id)
+        assert stored_photo.is_file()
 
 
 @pytest.mark.parametrize(

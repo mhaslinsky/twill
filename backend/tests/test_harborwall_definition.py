@@ -8,7 +8,9 @@ from app.services.harborwall_definition import DEFINITION_PATH, build_definition
 
 def test_shipped_setup_matches_twill_and_the_import_schema():
     definition = json.loads(DEFINITION_PATH.read_text(encoding="utf-8"))
-    assert definition == build_definition(), (
+    built = build_definition()
+    assert "offer_piece_from_photo" not in built["systemPrompt"]
+    assert definition == built, (
         "Twill's Harborwall setup changed. Bump DEFINITION_VERSION and run "
         "python -m app.services.harborwall_definition from backend/."
     )
