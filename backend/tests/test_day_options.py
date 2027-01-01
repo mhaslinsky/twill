@@ -110,7 +110,7 @@ async def test_pick_a_day_excludes_cold_morning(
         }
     }
     forecast(service, day, hourly=payload["hourly"])
-    await service.top_up_day(test_user, day, "casual")
+    await service.day_options(test_user, day, "casual")
     weather = day_generation[0]["weather_override"]
     assert (weather.window_min, weather.window_max) == (14, 21)
     assert weather.temperature == 17.5
@@ -141,7 +141,7 @@ async def test_pick_a_day_prompt_uses_saved_hours_and_unit(
             "apparent_temperature": [13, 19] * 12,
         },
     )
-    outfits = await service.top_up_day(test_user, day, "casual")
+    outfits = await service.day_options(test_user, day, "casual")
     assert len(outfits) == 3
     assert "10 AM to 5 PM: 57 to 68°F" in http_ai["prompts"][0]
     weather = outfits[0].weather_data
@@ -242,14 +242,14 @@ async def test_topup_replaces_only_the_ineligible_open_option(
         adopt_outfit=stale,
     )
     await db_session.commit()
-    assert len(await service.top_up_day(test_user, day, "casual")) == 3
+    assert len(await service.day_options(test_user, day, "casual")) == 3
     dismissed = await seed_day_option(db_session, test_user, day)
     await suggestions.dismiss(test_user, dismissed.id, never=False, comment=None)
     await db_session.commit()
     assert len(await suggestions.open_for_day(test_user, day)) == 3
     stale_item.type = "underwear"
     await db_session.commit()
-    await service.top_up_day(test_user, day, "casual")
+    await service.day_options(test_user, day, "casual")
     assert [call["count"] for call in day_generation] == [2, 1]
     assert len(await suggestions.open_for_day(test_user, day)) == 4
 
@@ -273,14 +273,14 @@ async def test_readonly_days(db_session, test_user, day_generation, offset, logg
             )
         )
     await db_session.commit()
-    result = await RecommendationService(db_session).top_up_day(test_user, day, "casual")
+    result = await RecommendationService(db_session).day_options(test_user, day, "casual")
     assert len(result) == (0 if logged else 1)
     assert day_generation == []
 
 
 async def test_future_limit(db_session, test_user, day_generation):
     with pytest.raises(ValueError, match="7 days"):
-        await RecommendationService(db_session).top_up_day(
+        await RecommendationService(db_session).day_options(
             test_user, get_user_today(test_user) + timedelta(days=8), "casual"
         )
     assert day_generation == []
@@ -298,7 +298,7 @@ async def test_lock_timeout_returns_existing(
             {"key": f"{test_user.id}:{day.isoformat()}"},
         )
         async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
-            result = await RecommendationService(db_session).top_up_day(test_user, day, "casual")
+            result = await RecommendationService(db_session).day_options(test_user, day, "casual")
         assert result == []
         assert day_generation == []
         await holder.rollback()
@@ -318,7 +318,7 @@ async def test_missing_forecast_writes_nothing(db_session, test_user, day_genera
     service = RecommendationService(db_session)
     service.weather_service.get_daily_forecast = AsyncMock(return_value=[])
     with pytest.raises(ValueError, match="Forecast unavailable"):
-        await service.top_up_day(test_user, get_user_today(test_user), "casual")
+        await service.day_options(test_user, get_user_today(test_user), "casual")
     assert day_generation == []
 
 
@@ -338,7 +338,7 @@ async def test_generation_failure_rolls_back_and_resets(
 
     monkeypatch.setattr(service, "generate_recommendations", fail_after_materializing)
     with pytest.raises(ValueError, match="Generation failed"):
-        await service.top_up_day(test_user, day, "casual")
+        await service.day_options(test_user, day, "casual")
     assert (
         await db_session.scalar(
             select(func.count())
@@ -397,6 +397,9 @@ async def http_ai(db_session, test_user, monkeypatch):
         body = json.loads(kwargs["content"]) if "content" in kwargs else kwargs["json"]
         prompt = body["messages"][-1]["content"]
         state["prompts"].append(prompt)
+        if responder := state.get("before_response"):
+            if response := await responder(url, body):
+                return response
         listed = [line for line in prompt.splitlines() if line.startswith("[")]
         numbered = [(int(line.split("]", 1)[0][1:]), "socks" in line) for line in listed]
         socks = [number for number, is_sock in numbered if is_sock]
@@ -438,7 +441,7 @@ async def test_real_generator_requests_missing_count(
     http_ai["count"] = missing
     service = RecommendationService(db_session)
     forecast(service, day)
-    assert len(await service.top_up_day(test_user, day, "casual")) == 3
+    assert len(await service.day_options(test_user, day, "casual")) == 3
     assert len(http_ai["prompts"]) == 1
     assert f"exactly {missing} distinct outfit options" in http_ai["prompts"][0]
     if missing == 3:
@@ -535,7 +538,7 @@ async def test_seventh_day_with_different_location_date(
     with patch("app.utils.timezone.datetime") as clock:
         clock.now.return_value = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)
         assert get_user_today(test_user) == date(2026, 10, 25)
-        result = await RecommendationService(db_session).top_up_day(test_user, target, "casual")
+        result = await RecommendationService(db_session).day_options(test_user, target, "casual")
     assert len(result) == 3
     assert all(outfit.scheduled_for == target for outfit in result)
 
@@ -564,16 +567,16 @@ async def test_day_lock_survives_savepoint_until_commit(
     generating, release = asyncio.Event(), asyncio.Event()
     pids = {}
     generate = RecommendationService.generate_recommendations
-    lock = WearService.lock_day
+    begin = WearService.begin
     monkeypatch.setattr(
         recommendation_service, "DAY_LOCK_TIMEOUT_MS", TEST_HANG_CEILING_SECONDS * 1000
     )
 
-    async def observed_lock(service, user_id, worn_on):
+    async def observed_begin(service, *args, **kwargs):
         pids[asyncio.current_task().get_name()] = await service.db.scalar(
             text("SELECT pg_backend_pid()")
         )
-        await lock(service, user_id, worn_on)
+        await begin(service, *args, **kwargs)
 
     async def held_generate(service, **kwargs):
         generating.set()
@@ -591,10 +594,10 @@ async def test_day_lock_survives_savepoint_until_commit(
             )
             service = RecommendationService(db)
             forecast(service, day)
-            return await service.top_up_day(user, day, "casual")
+            return await service.day_options(user, day, "casual")
 
     monkeypatch.setitem(app.dependency_overrides, get_db, database)
-    monkeypatch.setattr(WearService, "lock_day", observed_lock)
+    monkeypatch.setattr(WearService, "begin", observed_begin)
     monkeypatch.setattr(RecommendationService, "generate_recommendations", held_generate)
 
     async def wait_until_blocked(name):
@@ -610,6 +613,11 @@ async def test_day_lock_survives_savepoint_until_commit(
     async with asyncio.timeout(TEST_HANG_CEILING_SECONDS), asyncio.TaskGroup() as tasks:
         first = tasks.create_task(top_up(), name="first-topup")
         await generating.wait()
+        async with session_maker() as observer:
+            assert not await observer.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"{user_id}:{day.isoformat()}"},
+            )
         second = tasks.create_task(top_up(), name="second-topup")
         await wait_until_blocked("second-topup")
         wear = tasks.create_task(
@@ -661,11 +669,11 @@ async def test_options_per_day_topup_target(
     forecast(service, day)
     await seed_day_option(db_session, test_user, day)
     await db_session.commit()
-    first = await service.top_up_day(test_user, day, "casual")
+    first = await service.day_options(test_user, day, "casual")
     assert len(first) == target
     assert first[0].source == OutfitSource.scheduled
     assert all(outfit.scheduled_for == day for outfit in first)
-    assert len(await service.top_up_day(test_user, day, "casual")) == target
+    assert len(await service.day_options(test_user, day, "casual")) == target
     assert len(day_generation) == (0 if target == 1 else 1)
     if target > 1:
         assert day_generation[0]["count"] == target - 1
@@ -902,10 +910,10 @@ async def test_chosen_weather_does_not_add_to_a_full_day(
     day = get_user_today(test_user) + timedelta(days=1)
     service = RecommendationService(db_session)
     forecast(service, day)
-    first = await service.top_up_day(test_user, day, "casual")
+    first = await service.day_options(test_user, day, "casual")
     chosen = WeatherData(4, 4, 50, 80, 0, 0, "rainy", 0, True, 0, datetime.now(UTC))
 
-    again = await service.top_up_day(test_user, day, "casual", weather_override=chosen)
+    again = await service.day_options(test_user, day, "casual", weather_override=chosen)
 
     assert [option.suggestion_id for option in again] == [option.suggestion_id for option in first]
     assert len(day_generation) == 1

@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -366,7 +366,14 @@ class SuggestionService:
         updated = await self.db.execute(
             update(OutfitSuggestion)
             .where(OutfitSuggestion.id.in_(free))
-            .values(status="viewed", viewed_at=now, updated_at=now)
+            .values(
+                status="viewed",
+                viewed_at=now,
+                updated_at=case(
+                    (OutfitSuggestion.updated_at == OutfitSuggestion.created_at, now),
+                    else_=OutfitSuggestion.updated_at,
+                ),
+            )
             .returning(
                 OutfitSuggestion.id,
                 OutfitSuggestion.status,

@@ -31,6 +31,7 @@ from app.services.chat_clear_out import (
     clear_out_result,
     undo_clear_out_card,
 )
+from app.services.chat_day_suggestions import DaySuggestionsCard, start_day_suggestions_card
 from app.services.chat_inspiration import (
     InspirationAddOffer,
     InspirationDeleteOffer,
@@ -163,6 +164,8 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
             card = event.payload["card"]
             if card.get("kind") == "picture":
                 card = {key: value for key, value in card.items() if key != "cached_image_path"}
+            elif card.get("kind") == "day_suggestions":
+                card = {key: value for key, value in card.items() if key != "revision"}
             payload = {"card": card}
         case EventKind.TURN_DONE:
             payload = {"status": event.payload["status"]}
@@ -600,6 +603,7 @@ CARD_HANDLERS = {
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
     "picture": (PictureCard, start_picture_card),
+    "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
 }
 
 
@@ -618,6 +622,10 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
     if isinstance(offer, PictureCard):
         return await start_picture_card(
             db, user, event, offer, getattr(request.app.state, "picture_runner", None)
+        )
+    if isinstance(offer, DaySuggestionsCard):
+        return await start_day_suggestions_card(
+            db, user, event, offer, getattr(request.app.state, "day_suggestions_runner", None)
         )
     if result := event.payload.get("result"):
         if isinstance(offer, ClearOutOffer):

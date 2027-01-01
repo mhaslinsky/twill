@@ -294,7 +294,12 @@ class AIHandler(BaseHTTPRequestHandler):
                 offered = next(
                     (
                         name
-                        for name in ("offer_outfit", "offer_wear", "offer_picture")
+                        for name in (
+                            "offer_outfit",
+                            "offer_wear",
+                            "offer_picture",
+                            "offer_day_suggestions",
+                        )
                         if name in results
                     ),
                     None,
@@ -321,6 +326,9 @@ class AIHandler(BaseHTTPRequestHandler):
                     arguments = {"piece_ids": [piece["id"] for piece in pieces]}
                     if request == "Show me in these pieces":
                         offer = "offer_picture"
+                    elif request.startswith("New options for "):
+                        offer = "offer_day_suggestions"
+                        arguments = {"day": request.removeprefix("New options for "), "mode": "new"}
                     else:
                         offer = "offer_wear" if request.startswith("I wore") else "offer_outfit"
                         arguments["day"] = re.search(r"\d{4}-\d{2}-\d{2}", request).group()

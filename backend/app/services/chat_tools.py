@@ -26,6 +26,7 @@ from app.schemas.color import AvoidScope
 from app.schemas.item import ItemFilter
 from app.services.chat_clear_out import ClearOutOffer, offer_snapshot
 from app.services.chat_connection import BoundTool, Tools
+from app.services.chat_day_suggestions import bind_day_suggestions_tool
 from app.services.chat_inspiration import bind_inspiration_tools
 from app.services.chat_picture import bind_picture_tool
 from app.services.chat_piece_actions import (
@@ -138,6 +139,10 @@ OfferReason = Literal[
     "archive_only_rated",
     "delete_limit",
     "trip_unavailable",
+    "full",
+    "logged",
+    "no_location",
+    "ai_off",
 ]
 
 
@@ -2154,5 +2159,8 @@ def bind_tools(
     )
     tools["offer_picture"] = bind_picture_tool(
         lookups, user_id, emit, seen_outfits, card_limit, card_added
+    )
+    tools["offer_day_suggestions"] = bind_day_suggestions_tool(
+        lookups, user_id, emit, card_limit, card_added
     )
     return tools

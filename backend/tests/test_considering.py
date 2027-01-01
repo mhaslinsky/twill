@@ -371,7 +371,7 @@ async def test_shelf_options_do_not_fill_daily_quota(db_session, test_user):
         return_value=[DailyForecast(day.isoformat(), 10, 22, 20, "sunny", 0)]
     )
     with patch.object(service, "generate_recommendations", AsyncMock(return_value=[])) as generate:
-        assert await service.top_up_day(test_user, day, "casual") == []
+        assert await service.day_options(test_user, day, "casual") == []
     assert generate.await_count == 1
     assert generate.await_args.kwargs["count"] == 3
 

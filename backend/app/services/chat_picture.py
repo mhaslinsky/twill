@@ -15,15 +15,21 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from sqlalchemy import cast, select, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import select
 
-from app.models.chat import ChatEvent, EventKind
+from app.models.chat import EventKind
 from app.models.considering import owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemStatus
 from app.models.outfit import Outfit
 from app.models.preview import OutfitPreview, PreviewRequest
 from app.services.chat_connection import BoundTool
+from app.services.chat_paid_card import (
+    MAX_RUNNING_CARDS,
+    PaidCardRunner,
+    end_paid_card,
+    interrupt_paid_cards,
+    paid_failure,
+)
 from app.services.image_service import ImageService
 from app.services.outfit_repoint import redirected_outfit_id
 from app.services.outfit_tries import lock_user_and_outfit, only_try
@@ -43,7 +49,6 @@ from app.services.wear_service import WearService
 
 logger = logging.getLogger(__name__)
 KIND = "picture"
-MAX_DRAWINGS = 4
 DRAWING_SECONDS = 10 * 60
 MAX_PICTURE_PIECES = 20
 PictureReason = Literal[
@@ -94,12 +99,7 @@ class PictureDeclined(Exception):
 
 
 def picture_failure(reason: PictureReason, may_have_paid: bool) -> dict:
-    return {
-        "kind": KIND,
-        "status": "failed",
-        "reason": reason,
-        "may_have_paid": may_have_paid,
-    }
+    return paid_failure(KIND, reason, may_have_paid)
 
 
 def picture_revision(preview: OutfitPreview) -> str:
@@ -339,28 +339,8 @@ async def picture_result(db, user_id, card: PictureCard, result) -> dict:
     }
 
 
-async def end_picture(db, event_id, result):
-    await db.execute(
-        update(ChatEvent)
-        .where(ChatEvent.id == event_id, ChatEvent.payload["result"]["status"].astext == "running")
-        .values(payload=ChatEvent.payload.op("||")(cast({"result": result}, JSONB)))
-    )
-
-
 async def interrupt_pictures(db):
-    await db.execute(
-        update(ChatEvent)
-        .where(
-            ChatEvent.kind == EventKind.CARD,
-            ChatEvent.payload["card"]["kind"].astext == KIND,
-            ChatEvent.payload["result"]["status"].astext == "running",
-        )
-        .values(
-            payload=ChatEvent.payload.op("||")(
-                cast({"result": picture_failure("interrupted", True)}, JSONB)
-            )
-        )
-    )
+    await interrupt_paid_cards(db, KIND)
 
 
 def failure_reason(error) -> PictureReason:
@@ -387,28 +367,10 @@ def failure_reason(error) -> PictureReason:
     return "failed"
 
 
-class PictureRunner:
+class PictureRunner(PaidCardRunner):
     def __init__(self, sessions):
-        self.sessions = sessions
-        self.accepting = True
-        self.admission = asyncio.Lock()
-        self.tasks: dict[int, asyncio.Task] = {}
+        super().__init__(sessions)
         self.preparing: set[int] = set()
-
-    async def close(self):
-        from app.services.chat_runner import SHUTDOWN_TIMEOUT
-
-        self.accepting = False
-        try:
-            async with asyncio.timeout(SHUTDOWN_TIMEOUT):
-                async with self.admission:
-                    tasks = tuple(self.tasks.values())
-                    for task in tasks:
-                        task.cancel()
-                if tasks:
-                    await asyncio.wait(tasks)
-        except TimeoutError:
-            logger.error("Chat picture shutdown timed out")
 
     async def launch(self, db, savepoint, event_id, request_id, plan):
         async with self.admission:
@@ -416,11 +378,7 @@ class PictureRunner:
                 raise PictureDeclined("interrupted")
             await savepoint.commit()
             await db.commit()
-            started = asyncio.Event()
-            task = asyncio.create_task(self.draw(event_id, request_id, plan, started))
-            self.tasks[event_id] = task
-            task.add_done_callback(lambda _task: self.tasks.pop(event_id))
-            await started.wait()
+            await self.start_task(event_id, self.draw, request_id, plan)
 
     async def draw(self, event_id, request_id, plan, started):
         started.set()
@@ -428,7 +386,7 @@ class PictureRunner:
             service = PreviewService(db)
 
             async def ready(preview):
-                await end_picture(
+                await end_paid_card(
                     db, event_id, ready_picture(preview, paid=True, request_id=request_id)
                 )
 
@@ -454,7 +412,7 @@ class PictureRunner:
                     if check_outfit:
                         present = await current_outfit(db, plan.user_id, plan.outfit_id)
                         reason = "failed" if present else "outfit_deleted"
-                    await end_picture(db, event_id, picture_failure(reason, True))
+                    await end_paid_card(db, event_id, picture_failure(reason, True))
 
                 try:
                     await finish_before_cancel(
@@ -517,7 +475,7 @@ async def start_picture_card(db, user, event, card, runner):
         return await picture_result(db, user_id, card, result)
     if runner is None or not runner.accepting:
         result = picture_failure("interrupted", False)
-    elif len(runner.preparing.union(runner.tasks)) >= MAX_DRAWINGS:
+    elif len(runner.preparing.union(runner.tasks)) >= MAX_RUNNING_CARDS:
         result = picture_failure("too_many", False)
     else:
         runner.preparing.add(event_id)
