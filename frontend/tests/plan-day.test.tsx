@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlanPage from '@/app/dashboard/plan/page'
 import { ChatOutfitCard } from '@/components/chat-outfit-card'
 import { ChatLogCard } from '@/components/chat-log-card'
+import { ChatOutfitActionCard } from '@/components/chat-outfit-action-card'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/hooks/query-keys'
 import { useBulkDeleteItems, useDeleteItem } from '@/lib/hooks/use-items'
@@ -235,6 +236,36 @@ it('does not offer to log a card with a deleted piece', async () => {
   await waitFor(() => expect(client.isFetching()).toBe(0))
   expect(screen.getByText('pieceGone')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'logWash' })).toBeDisabled()
+})
+
+it.each(['log', 'undo'] as const)('reads the card result again after %s returns 409', async (action) => {
+  state.cardResult = action === 'log'
+    ? { result: null }
+    : { kind: 'outfit_action', action: 'not_today', undone: false }
+  state.post.mockImplementationOnce(async () => {
+    state.cardResult = { kind: 'outfit_action', action: 'not_today', undone: action === 'undo' }
+    throw refused(409)
+  })
+  const card = {
+    version: 1 as const,
+    kind: 'outfit_action' as const,
+    outfit_id: 'outfit',
+    piece_ids: ['card-shirt'],
+    action: { kind: 'not_today' as const, suggestion_id: 'suggestion', day: TOMORROW },
+  }
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <ChatOutfitActionCard id={42} card={card} onClose={() => {}} />
+    </QueryClientProvider>,
+  )
+  const button = await screen.findByRole('button', { name: action === 'log' ? 'confirm' : 'undo' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  if (action === 'log') {
+    expect(await screen.findByRole('button', { name: 'undo' })).toBeInTheDocument()
+  } else {
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'undo' })).not.toBeInTheDocument())
+  }
 })
 
 it('keeps a chat card planned after reopening and enables it when the plan changes', async () => {
