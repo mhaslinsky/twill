@@ -27,6 +27,7 @@ from app.services.preview_service import CLAIM_LIFETIME, PreviewService
 from app.utils.preview_poses import POSES
 from app.utils.prompts import load_prompt
 from tests.photo_helpers import backend_url
+from tests.test_day_options import TEST_HANG_CEILING_SECONDS
 from tests.test_image_undo_replace import _jpeg_bytes, _make_item
 
 PHOTO = "/api/v1/users/me/preview-photo"
@@ -745,12 +746,25 @@ async def test_an_expired_running_picture_is_reported_as_failed(
     assert duplicate.status_code == 409
 
 
+@pytest.mark.parametrize("request_status", ["running", "expired", "removed"])
+@pytest.mark.parametrize("already_drawn", [False, True])
 async def test_picture_request_is_recorded_before_slow_preparation(
-    client, auth_headers, preview_setup, provider, session_maker, monkeypatch, test_user
+    request_status,
+    already_drawn,
+    client,
+    auth_headers,
+    preview_setup,
+    provider,
+    session_maker,
+    monkeypatch,
+    test_user,
 ):
     from app.api.outfits import PreviewDrawRequest, create_outfit_preview
 
     await upload(client, auth_headers)
+    if already_drawn:
+        assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
+    initial_calls = provider.await_count
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def wait_for_preparation(_service, _user_id):
@@ -782,7 +796,13 @@ async def test_picture_request_is_recorded_before_slow_preparation(
                     PreviewDrawRequest(request_id=request_id),
                 )
             assert duplicate.value.status_code == 409
-            assert provider.await_count == 0
+            assert provider.await_count == initial_calls
+            if request_status == "expired":
+                saved_request.status = "failed"
+                saved_request.finished_at = datetime.now(UTC)
+            elif request_status == "removed":
+                await separate.delete(saved_request)
+            await separate.commit()
     finally:
         release.set()
         if not waiting.done():
@@ -790,6 +810,14 @@ async def test_picture_request_is_recorded_before_slow_preparation(
             await asyncio.gather(waiting, return_exceptions=True)
         result = await drawing
     assert result.status_code == 200
+    poll = await client.get(preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers)
+    if request_status == "removed":
+        assert poll.status_code == 404
+    else:
+        assert poll.json()["status"] == ("failed" if request_status == "expired" else "ready")
+    assert (await client.get(preview_setup["url"], headers=auth_headers)).json()[
+        "image_url"
+    ] == result.json()["image_url"]
     assert provider.await_count == 1
 
 
@@ -1010,6 +1038,83 @@ async def test_picture_request_follows_a_combined_outfit(
     )
     assert result.status_code == 200
     assert result.json() == {"status": "ready", "outfit_id": str(preview_setup["outfit"])}
+
+
+@pytest.mark.parametrize("interrupt", ["cancel", "lost_claim"])
+async def test_interrupted_request_settles_without_another_paid_step(
+    interrupt, client, auth_headers, preview_setup, provider, db_session, session_maker
+):
+    from app.api.outfits import PreviewDrawRequest, create_outfit_preview
+
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
+    await upload(client, auth_headers)
+    entered, release = asyncio.Event(), asyncio.Event()
+    picture = provider.return_value
+
+    async def draw(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return picture
+
+    provider.side_effect = draw
+    request_id = uuid4()
+    async with session_maker() as session:
+        user = await session.get(User, preview_setup["user"])
+        task = asyncio.create_task(
+            create_outfit_preview(
+                preview_setup["outfit"],
+                session,
+                user,
+                body=PreviewDrawRequest(request_id=request_id),
+            )
+        )
+        try:
+            await entered.wait()
+            if interrupt == "cancel":
+                task.cancel()
+            else:
+                record = await db_session.get(OutfitPreview, preview_setup["outfit"])
+                record.claim_id = None
+                record.started_at = None
+                await db_session.commit()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+    response = await client.get(
+        preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+    )
+    assert response.json()["status"] == "failed"
+    assert provider.await_count == 1
+
+
+async def test_restart_fails_the_request_and_releases_its_claim(
+    client, auth_headers, preview_setup, provider, db_session, session_maker, monkeypatch
+):
+    from app import main
+
+    user_id, outfit_id = preview_setup["user"], preview_setup["outfit"]
+    request_id = uuid4()
+    db_session.add_all(
+        [
+            PreviewRequest(id=request_id, user_id=user_id, outfit_id=outfit_id, status="running"),
+            OutfitPreview(
+                outfit_id=outfit_id,
+                user_id=user_id,
+                claim_id="interrupted",
+                started_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await db_session.commit()
+    monkeypatch.setattr(main.database, "async_session_maker", session_maker)
+    async with main.lifespan(main.app):
+        result = await client.get(
+            preview_setup["url"] + f"/requests/{request_id}", headers=auth_headers
+        )
+        assert result.json()["status"] == "failed"
+        await upload(client, auth_headers)
+        assert (await client.post(preview_setup["url"], headers=auth_headers)).status_code == 200
+    assert provider.await_count == 1
 
 
 async def test_jpeg_threads_and_prompt_fence(
@@ -1764,8 +1869,9 @@ async def test_stale_reasons_legacy(
 
 @pytest.mark.parametrize("changes", [("clothes",), ("person",), ("clothes", "person")])
 async def test_stale_reasons_during_draw(
-    changes, client, auth_headers, preview_setup, provider_gate, session_maker, db_session
+    changes, client, auth_headers, preview_setup, provider_gate, provider, session_maker, db_session
 ):
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
     await upload(client, auth_headers)
     entered, release = provider_gate
     async with session_maker() as session:
@@ -1785,8 +1891,37 @@ async def test_stale_reasons_during_draw(
             release.set()
             result = await task
     assert result["stale_reasons"] == list(changes) and result["stale"] is True
+    assert provider.await_count == 2
     saved = (await client.get(preview_setup["url"], headers=auth_headers)).json()
     assert saved["stale_reasons"] == result["stale_reasons"]
+
+
+async def test_final_save_error_after_timeout_keeps_the_timeout():
+    from app.services.preview_service import finish_before_cancel
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def save():
+        entered.set()
+        await release.wait()
+        raise RuntimeError("Could not commit")
+
+    async def draw():
+        async with asyncio.timeout(None) as deadline:
+            alarm.set_result(deadline)
+            return await finish_before_cancel(save())
+
+    loop = asyncio.get_running_loop()
+    alarm = loop.create_future()
+    task = asyncio.create_task(draw())
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        await entered.wait()
+        (await alarm).reschedule(loop.time())
+        loop.call_soon(release.set)
+        with pytest.raises(TimeoutError) as timeout:
+            await task
+    assert isinstance(timeout.value.__cause__, asyncio.CancelledError)
+    assert isinstance(timeout.value.__cause__.__cause__, RuntimeError)
 
 
 @pytest.mark.parametrize(
@@ -1925,8 +2060,9 @@ async def test_preview_preferences_noop_and_legacy(
 
 @pytest.mark.parametrize("reset", [False, True])
 async def test_preview_preferences_change_during_draw(
-    reset, client, auth_headers, preview_setup, provider_gate, session_maker
+    reset, client, auth_headers, preview_setup, provider_gate, provider, session_maker, db_session
 ):
+    await configure_layers(db_session, preview_setup, [("t-shirt", "base"), ("jacket", "outer")])
     url = "/api/v1/users/me/preferences"
     original = (await client.get(url, headers=auth_headers)).json()["preview_preferences"]
     saved = await client.patch(
@@ -1959,6 +2095,7 @@ async def test_preview_preferences_change_during_draw(
             release.set()
             result = await task
     assert result["stale_reasons"] == ["preferences"]
+    assert provider.await_count == 2
     assert (await client.get(preview_setup["url"], headers=auth_headers)).json()[
         "stale_reasons"
     ] == result["stale_reasons"]

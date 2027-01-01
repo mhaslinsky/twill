@@ -545,11 +545,22 @@ async def test_internal_ai_off_learns_nothing(
     assert (await closet.read())["lines"] == []
 
 
-@pytest.mark.parametrize("change", ["edit", "reset"])
+@pytest.mark.parametrize("change", ["edit", "reset", "reset_before_crop"])
 async def test_a_change_made_while_drawing_is_newer_than_the_note(
-    change, client, auth_headers, preview_setup, provider_gate, model, closet
+    change, client, auth_headers, preview_setup, provider_gate, model, closet, monkeypatch
 ):
     entered, release = provider_gate
+    if change == "reset_before_crop":
+        release.set()
+        entered, release = asyncio.Event(), asyncio.Event()
+        warm_face = shared.PreviewService.warm_face
+
+        async def wait_for_reset(service, user_id):
+            entered.set()
+            await release.wait()
+            await warm_face(service, user_id)
+
+        monkeypatch.setattr(shared.PreviewService, "warm_face", wait_for_reset)
     await shared.upload(client, auth_headers)
     await closet.save("Eyes relaxed")
     drawing = asyncio.create_task(redraw(client, auth_headers, preview_setup["url"], "Look away"))

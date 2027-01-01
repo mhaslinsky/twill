@@ -13,7 +13,7 @@ from app.models.item import ClothingItem
 from app.models.outfit import Outfit, OutfitItem
 from app.models.outfit_record import OutfitIdMap, OutfitSuggestion, OutfitWear
 from app.models.preference import UserPreference
-from app.models.preview import OutfitPreview, PreviewFeedback
+from app.models.preview import OutfitPreview, PreviewFeedback, PreviewRequest
 from app.models.user import User
 from app.services import item_delete_service
 from app.services.image_service import ImageService
@@ -799,11 +799,18 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
     test_user,
     pieces,
     provider,  # noqa: F811
+    session_maker,
+    monkeypatch,
 ):
+    from app.database import get_db
+    from app.main import app
+
     await upload(client, auth_headers)
+    pieces = await add_jacket(db_session, test_user, pieces)
     original = (await save(client, auth_headers, look(pieces)))["id"]
     await draw(client, auth_headers, original, look(pieces))
-    target = look(pieces, shoes="boots")
+    initial_calls = provider.await_count
+    target = look(pieces, "jacket", shoes="boots")
     tried = (await try_on(client, auth_headers, target))["outfit"]["id"]
     entered, release = asyncio.Event(), asyncio.Event()
     drawn = provider.return_value
@@ -815,20 +822,30 @@ async def test_an_edit_keeps_a_first_drawing_still_in_progress(
 
     provider.side_effect = blocked
     request_id = uuid4()
-    task = asyncio.create_task(
-        client.post(
-            f"/api/v1/outfits/{tried}/preview",
-            headers=auth_headers,
-            json={"request_id": str(request_id)},
+
+    async def own_session():
+        async with session_maker() as session:
+            yield session
+
+    with monkeypatch.context() as isolated:
+        isolated.setitem(app.dependency_overrides, get_db, own_session)
+        task = asyncio.create_task(
+            client.post(
+                f"/api/v1/outfits/{tried}/preview",
+                headers=auth_headers,
+                json={"request_id": str(request_id)},
+            )
         )
-    )
-    await entered.wait()
-    response = await client.patch(
-        f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
-    )
-    release.set()
-    drawn = await task
+        try:
+            await entered.wait()
+            response = await client.patch(
+                f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
+            )
+        finally:
+            release.set()
+            drawn = await task
     assert drawn.status_code == 200, drawn.text
+    assert provider.await_count - initial_calls == 2
     picture = drawn.json()
 
     assert response.status_code == 200, response.text
@@ -1323,9 +1340,16 @@ async def test_an_edit_onto_a_try_with_other_socks_takes_its_picture(
     assert await row(db_session, tried["id"], Outfit.id) is None
 
 
-@pytest.mark.parametrize("claimed_minutes_ago", [1, 20])
+@pytest.mark.parametrize("claimed_minutes_ago", [1, 20, 0])
 async def test_an_unfinished_drawing_of_a_try_leaves_the_real_picture(
-    client, auth_headers, db_session, test_user, pieces, claimed_minutes_ago
+    client,
+    auth_headers,
+    db_session,
+    test_user,
+    pieces,
+    claimed_minutes_ago,
+    monkeypatch,
+    session_maker,
 ):
     original = (await save(client, auth_headers, look(pieces)))["id"]
     stored = await give_picture(db_session, test_user.id, original, LONG_AGO)
@@ -1337,11 +1361,48 @@ async def test_an_unfinished_drawing_of_a_try_leaves_the_real_picture(
             outfit_id=UUID(tried), user_id=test_user.id, claim_id="drawing", started_at=started
         )
     )
+    fail_while_editing = claimed_minutes_ago == 0
+    request_id, user_id, try_id = uuid4(), test_user.id, UUID(tried)
+    if fail_while_editing:
+        db_session.add(
+            PreviewRequest(id=request_id, user_id=user_id, outfit_id=try_id, status="running")
+        )
     await db_session.commit()
 
-    response = await client.patch(
-        f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
-    )
+    cleanup = None
+    if fail_while_editing:
+        from app.services import outfit_try_service
+
+        reached_request = asyncio.Event()
+        finish = PreviewService.finish_request
+
+        async def finish_failed(service, *args):
+            reached_request.set()
+            return await finish(service, *args)
+
+        async def fail_drawing():
+            async with session_maker() as session:
+                await PreviewService(session).fail(
+                    user_id, request_id, "drawing", RuntimeError("Drawing failed")
+                )
+
+        async def delete_after_failure(session, outfit_id):
+            nonlocal cleanup
+            cleanup = asyncio.create_task(fail_drawing())
+            await reached_request.wait()
+            await delete_try(session, outfit_id)
+
+        monkeypatch.setattr(PreviewService, "finish_request", finish_failed)
+        monkeypatch.setattr(outfit_try_service, "delete_try", delete_after_failure)
+
+    async with asyncio.timeout(TEST_HANG_CEILING_SECONDS):
+        try:
+            response = await client.patch(
+                f"/api/v1/outfits/{original}", json={"items": target}, headers=auth_headers
+            )
+        finally:
+            if cleanup is not None:
+                await cleanup
 
     assert response.status_code == 200, response.text
     assert await picture_of(db_session, original) == stored
@@ -1349,6 +1410,9 @@ async def test_an_unfinished_drawing_of_a_try_leaves_the_real_picture(
         select(OutfitPreview.claim_id).where(OutfitPreview.outfit_id == UUID(original))
     )
     assert claim == "drawing"
+    if fail_while_editing:
+        request = await db_session.get(PreviewRequest, (request_id, user_id))
+        assert request.status == "failed" and request.outfit_id == UUID(original)
 
 
 async def test_a_suggestion_takes_no_try_before_the_user_lock(
