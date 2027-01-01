@@ -687,7 +687,7 @@ The owner can create a chat with `"connection_kind": "harborwall"` when the
 server has a Harborwall connection and key for that account. To save it through
 the API, send only `key` with `PUT /harborwall` under the chat-connections path.
 `POST /harborwall/test` checks the key and setup without starting a chat.
-Deleting the chat in Twill also requests deletion of its Harborwall conversation.
+Deleting the chat in Twill also deletes its Harborwall conversation, retrying if Harborwall is unavailable.
 If Harborwall has lost a conversation, Twill creates a replacement when you send
 your next message. The replacement includes recent exchanges within the service's limits.
 
