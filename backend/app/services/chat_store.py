@@ -39,6 +39,7 @@ from app.services.chat_inspiration import inspiration_result
 from app.services.chat_photos import MAX_PHOTOS
 from app.services.chat_tools import OutfitOffer, action_was_undone, untrusted
 from app.services.chat_trip_plan import trip_plan_result
+from app.services.chat_wishlist_photo import KIND as WISHLIST_PHOTO_KIND
 from app.services.trip_service import TripRequest
 from app.services.wear_service import wear_was_undone
 from app.utils.rate_limit import RATE_LIMIT_UNAVAILABLE, rate_limit_by_user
@@ -538,6 +539,7 @@ class ChatStore:
                             "inspiration_add",
                             "inspiration_delete",
                             "piece_photo_create",
+                            WISHLIST_PHOTO_KIND,
                             "piece_photo_attach",
                             "wishlist_action",
                             "trip_delete",
@@ -550,7 +552,17 @@ class ChatStore:
                                 result = await clear_out_result(db, chat.user_id, result)
                             elif card["kind"] == "inspiration_add":
                                 result = inspiration_result(result)
-                            if result.get("undone"):
+                            if (
+                                card["kind"] in ("piece_photo_create", WISHLIST_PHOTO_KIND)
+                                and result.get("status") == "wishlist_duplicate"
+                            ):
+                                text += " The photo is already on the wishlist."
+                            elif (
+                                card["kind"] in ("piece_photo_create", WISHLIST_PHOTO_KIND)
+                                and result.get("status") == "duplicate"
+                            ):
+                                text += " The photo is already in the closet."
+                            elif result.get("undone"):
                                 text += " The person undid it."
                             elif result.get("changed"):
                                 text += " The answer changed."

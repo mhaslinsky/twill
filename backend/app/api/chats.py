@@ -48,7 +48,7 @@ from app.services.chat_inspiration import (
 )
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
-from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH, PieceActionOffer, apply_piece_card
+from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_piece_photo import (
     ExistingPiecePhotoOffer,
     PiecePhotoOffer,
@@ -79,6 +79,8 @@ from app.services.chat_tools import (
 from app.services.chat_trip_delete import TripDeleteOffer, apply_trip_delete_card
 from app.services.chat_trip_plan import start_trip_plan_card, trip_plan_result
 from app.services.chat_wishlist import WishlistOffer, apply_wishlist_card
+from app.services.chat_wishlist_photo import KIND as WISHLIST_PHOTO_KIND
+from app.services.chat_wishlist_photo import WishlistPhotoOffer
 from app.services.harborwall_connection import HarborwallConnection, harborwall_owner
 from app.services.item_service import ItemService
 from app.services.outfit_rating_service import OutfitRatingService
@@ -182,11 +184,6 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
                 card = {key: value for key, value in card.items() if key != "cached_image_path"}
             elif card.get("kind") == "day_suggestions":
                 card = {key: value for key, value in card.items() if key != "revision"}
-            elif (
-                card.get("kind") == "piece_photo_create"
-                and len(card.get("notes", "")) > CARD_PREVIEW_LENGTH
-            ):
-                card = {**card, "notes": card["notes"][: CARD_PREVIEW_LENGTH - 1] + "…"}
             payload = {"card": card}
         case EventKind.TURN_DONE:
             payload = {"status": event.payload["status"]}
@@ -671,6 +668,7 @@ CARD_HANDLERS = {
     "inspiration_add": (InspirationAddOffer, None),
     "inspiration_delete": (InspirationDeleteOffer, delete_inspiration_card),
     "piece_photo_create": (PiecePhotoOffer, None),
+    WISHLIST_PHOTO_KIND: (WishlistPhotoOffer, None),
     "piece_photo_attach": (ExistingPiecePhotoOffer, None),
     "picture": (PictureCard, start_picture_card),
     "day_suggestions": (DaySuggestionsCard, start_day_suggestions_card),
@@ -719,8 +717,9 @@ async def log_card(event_id: int, db: DbSession, user: SessionUser, request: Req
     if isinstance(offer, InspirationAddOffer):
         return await add_inspiration_card(db, user, event, offer)
     if isinstance(offer, PiecePhotoOffer):
+        purchase = offer.purchase() if isinstance(offer, WishlistPhotoOffer) else None
         return await finish_before_cancel(
-            create_piece_photo_card(db, user, event, offer, prepared_photo)
+            create_piece_photo_card(db, user, event, offer, prepared_photo, purchase=purchase)
         )
     if isinstance(offer, ExistingPiecePhotoOffer):
         return await finish_before_cancel(
