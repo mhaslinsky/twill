@@ -158,6 +158,12 @@
     "thinking": "正在思考",
     "errors": {
       "photos_unsupported": "此模型無法讀取照片。請在設定中選擇其他模型。",
+      "harborwall_photos_disabled": "Harborwall 目前無法傳送照片。",
+      "harborwall_photo_chat_old": "請開啟新聊天以傳送照片。",
+      "harborwall_photo_chat_full": "此聊天的照片已達上限。請開啟新聊天。",
+      "harborwall_photo_size": "照片或訊息太大。",
+      "harborwall_photo_rejected": "Harborwall 拒絕了這些照片。選擇「編輯」可移除一張。",
+      "harborwall_photo_busy": "請稍後重試傳送照片。",
       "harborwall_unreachable": "無法連線至 Harborwall。",
       "setup_missing": "請在 Harborwall 中匯入設定檔。",
       "not_configured": "連線不存在或已變更。",

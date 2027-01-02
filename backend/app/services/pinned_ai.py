@@ -1,6 +1,6 @@
 import asyncio
 import ssl
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
@@ -159,15 +159,25 @@ class PinnedClient:
         content: str | bytes | None = None,
         read_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
+        request_timeout: float | None = None,
+        body_written: asyncio.Event | None = None,
     ) -> httpx.Response:
+        outgoing: str | bytes | AsyncIterator[bytes] | None = content
+        if body_written is not None:
+            if not isinstance(content, bytes) or json is not None:
+                raise ValueError("Tracking the upload requires a byte body")
+            headers = httpx.Headers(headers)
+            headers["Content-Length"] = str(len(content))
+            outgoing = _tracked_body(content, body_written)
         response, _ = await self._request(
             "POST",
             url,
             headers=headers,
             json=json,
-            content=content,
+            content=outgoing,
             read_body=read_body,
             max_reply_bytes=max_reply_bytes,
+            request_timeout=request_timeout,
         )
         return response
 
@@ -182,11 +192,12 @@ class PinnedClient:
         *,
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
-        content: str | bytes | None = None,
+        content: str | bytes | AsyncIterator[bytes] | None = None,
         address_ip: str | None = None,
         read_body: bool = True,
         read_error_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
+        request_timeout: float | None = None,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
@@ -200,8 +211,18 @@ class PinnedClient:
         request_headers["Host"] = self._origin.netloc.decode("ascii")
         request_headers["Accept-Encoding"] = "identity"
         extensions = {"sni_hostname": self._origin.raw_host.decode("ascii")}
+        timeout = self._deadline if request_timeout is None else request_timeout
+        timeouts = (
+            {}
+            if request_timeout is None
+            else {
+                "timeout": httpx.Timeout(
+                    timeout, connect=min(CONNECT_TIMEOUT, self._deadline, timeout)
+                )
+            }
+        )
         try:
-            async with asyncio.timeout(self._deadline):
+            async with asyncio.timeout(timeout):
                 for ip in addresses:
                     async with AsyncExitStack() as stack:
                         try:
@@ -213,6 +234,7 @@ class PinnedClient:
                                     extensions=extensions,
                                     json=json,
                                     content=content,
+                                    **timeouts,
                                 )
                             )
                         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
@@ -246,6 +268,12 @@ class PinnedClient:
         except TimeoutError as error:
             raise httpx.ReadTimeout("Request timed out") from error
         raise last_error
+
+
+async def _tracked_body(body: bytes, written: asyncio.Event) -> AsyncIterator[bytes]:
+    yield body
+    # The transport requests the next chunk after writing the previous one.
+    written.set()
 
 
 async def resolve_checked_addresses(url: httpx.URL, *, private: bool, timeout: float) -> list[str]:
