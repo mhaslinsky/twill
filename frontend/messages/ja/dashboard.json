@@ -27,6 +27,8 @@
       "open": "コーディネートを開く"
     },
     "buyCheckCost": "このチェックには料金がかかる場合があります。",
+    "wishlistPhotoTitle": "ウィッシュリストに追加しますか？",
+    "wishlistPhotoAdded": "ウィッシュリストに追加しました。",
     "paid": {
       "maybePaid": "料金が発生した可能性があります。",
       "free": "料金は発生していません。"

@@ -1027,11 +1027,18 @@ async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
         "commit_ambiguous",
         "queue",
         "queue_down",
+        "wishlist:two_taps",
+        "wishlist:commit_ambiguous",
+        "wishlist:duplicate",
+        "wishlist:wishlist_duplicate",
+        "wishlist:long_notes",
     ],
 )
 async def test_chat_photo_creates_piece_once(
     api, db_session, session_maker, test_user, monkeypatch, scenario
 ):
+    wishlist = scenario.startswith("wishlist:")
+    scenario = scenario.removeprefix("wishlist:")
     monkeypatch.setattr(get_settings(), "chat_enabled", True)
     monkeypatch.setattr(get_settings(), "ai_vision_enabled", False)
     event_id = await log_card(db_session, test_user, "wear", [])
@@ -1055,18 +1062,24 @@ async def test_chat_photo_creates_piece_once(
         connection_kind=ConnectionKind.OWN_KEY,
     )
     details = {"photo_id": str(photo.id), "name": "Blue shirt"}
+    if wishlist:
+        details.update(
+            price="89.00",
+            currency="CAD",
+            planned_size="M",
+            source_url="https://shop.example/jacket",
+        )
     if scenario == "long_notes":
-        details["notes"] = "Remember this detail. " * 40
-    assert (await tools["offer_piece_from_photo"].run(details))["data"]["shown"]
+        details["notes"] = "Remember this detail. " * 40 + "Check the cuffs."
+    offer = tools["offer_wishlist_from_photo" if wishlist else "offer_piece_from_photo"]
+    assert (await offer.run(details))["data"]["shown"]
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
     if scenario == "long_notes":
         from app.api.chats import browser_event
-        from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
 
         visible_notes = browser_event(event).payload["card"]["notes"]
-        assert len(visible_notes) <= CARD_PREVIEW_LENGTH
-        assert details["notes"].startswith(visible_notes[:-1])
+        assert visible_notes == details["notes"]
     if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
         response = await api.post(
             "/api/v1/items",
@@ -1130,7 +1143,9 @@ async def test_chat_photo_creates_piece_once(
                 raise RuntimeError("commit reply lost")
 
         monkeypatch.setattr(AsyncSession, "commit", commit_then_fail)
-    if scenario in ("queue", "queue_down"):
+    wishlist_created = wishlist and scenario in ("two_taps", "commit_ambiguous")
+    checks_enqueue = scenario in ("queue", "queue_down") or wishlist_created
+    if checks_enqueue:
         monkeypatch.setattr(get_settings(), "ai_vision_enabled", True)
         redis = AsyncMock()
         redis.enqueue_job.return_value.job_id = "chat-photo-job"
@@ -1160,15 +1175,41 @@ async def test_chat_photo_creates_piece_once(
         if scenario != "multiple_duplicates":
             assert result["item_id"] == existing_id
         duplicate_pool.assert_not_awaited()
+        store = ChatStore(session_maker)
+        ref, _created = await store.accept(user_id, chat_id, uuid4(), "Continue")
+        _kind, _saved, history = await store.claim(ref, uuid4())
+        destination = "on the wishlist" if scenario == "wishlist_duplicate" else "in the closet"
+        assert any(
+            role == "assistant" and f"already {destination}" in content for role, content in history
+        )
     assert (await api.post(path)).json() == result
     assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == result
     db_session.expire_all()
     piece = await db_session.get(ClothingItem, UUID(result["item_id"]))
     if scenario == "long_notes":
-        assert piece.notes == details["notes"]
-    if scenario in ("queue", "queue_down"):
-        assert piece.ai_job_id == ("chat-photo-job" if scenario == "queue" else None)
+        assert piece.notes == visible_notes
+    if checks_enqueue:
+        assert piece.ai_job_id == (None if scenario == "queue_down" else "chat-photo-job")
         assert pool.await_count == 1
+    if wishlist:
+        purchases = (await api.get("/api/v1/considering")).json()
+        assert len(purchases) == int(scenario != "duplicate")
+        if wishlist_created:
+            (purchase,) = purchases
+            assert purchase["item"]["id"] == result["item_id"]
+            assert {
+                field: purchase[field]
+                for field in ("price", "currency", "planned_size", "source_url")
+            } == {
+                field: details[field]
+                for field in ("price", "currency", "planned_size", "source_url")
+            }
+        if scenario == "two_taps":
+            store = ChatStore(session_maker)
+            ref, _created = await store.accept(user_id, chat_id, uuid4(), "Continue")
+            _kind, _saved, history = await store.claim(ref, uuid4())
+            assert details["source_url"] not in str(history)
+            assert details["price"] not in str(history)
     stored_photo = Path(get_settings().storage_path) / piece.image_path
     assert stored_photo.is_file()
     if scenario == "chat_deleted_after":
