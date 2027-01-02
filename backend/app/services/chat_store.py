@@ -36,6 +36,7 @@ from app.services.chat_connection import (
 )
 from app.services.chat_day_suggestions import day_suggestions_result
 from app.services.chat_inspiration import inspiration_result
+from app.services.chat_photo_access import previous_photo_fingerprints
 from app.services.chat_photos import MAX_PHOTOS, PHOTO_FINGERPRINTS, PreparedChatPhoto
 from app.services.chat_tools import OutfitOffer, action_was_undone, untrusted
 from app.services.chat_trip_plan import trip_plan_result
@@ -327,6 +328,11 @@ class ChatStore:
             for position, photo in enumerate(photos)
             if isinstance(photo, PreparedChatPhoto)
         }
+        uploads = [
+            (position, photo.uploaded_data)
+            for position, photo in enumerate(photos)
+            if isinstance(photo, PreparedChatPhoto)
+        ]
         photos = tuple(
             photo.data if isinstance(photo, PreparedChatPhoto) else photo for photo in photos
         )
@@ -369,6 +375,10 @@ class ChatStore:
                     )
             except TimeoutError:
                 raise HTTPException(503, RATE_LIMIT_UNAVAILABLE) from None
+            if uploads:
+                fingerprints_by_position.update(
+                    await previous_photo_fingerprints(db, user_id, uploads)
+                )
             turn = ChatTurn(
                 id=uuid4(),
                 chat_id=chat_id,

@@ -1018,7 +1018,15 @@ def transparent_jacket_photo(*, pocket=False):
 
 @pytest.mark.parametrize(
     "order",
-    ["page_then_closet", "page_then_wishlist", "closet_then_page", "wishlist_then_page", "similar"],
+    [
+        "page_then_closet",
+        "page_then_wishlist",
+        "closet_then_page",
+        "wishlist_then_page",
+        "similar",
+        "legacy_chat_piece",
+        "retry_in_another_chat",
+    ],
 )
 async def test_chat_photo_duplicate_matches_the_page_upload(
     api, db_session, session_maker, test_user, monkeypatch, order
@@ -1041,10 +1049,17 @@ async def test_chat_photo_duplicate_matches_the_page_upload(
     original = transparent_jacket_photo()
     upload = ("jacket.png", original, "image/png")
 
-    async def page_upload():
-        return await api.post("/api/v1/items", files={"image": upload}, data={"skip_ai": "true"})
+    async def page_upload(photo=upload):
+        return await api.post("/api/v1/items", files={"image": photo}, data={"skip_ai": "true"})
 
-    existing = await page_upload() if order.startswith("page_then") or order == "similar" else None
+    existing = None
+    if order == "legacy_chat_piece":
+        from app.services.chat_photos import prepare_chat_photo
+
+        prepared = prepare_chat_photo(original, "jacket.png")
+        existing = await page_upload(("chat.jpg", prepared.data, "image/jpeg"))
+    elif order.startswith("page_then") or order in ("similar", "retry_in_another_chat"):
+        existing = await page_upload()
     if existing is not None:
         assert existing.status_code == 201, existing.text
     photo = (
@@ -1056,6 +1071,24 @@ async def test_chat_photo_duplicate_matches_the_page_upload(
     message = {"client_message_id": str(uuid4()), "message": "Save this photo"}
     response = await api.post(f"{chat_path}/messages", data=message, files={"photos": photo})
     assert response.status_code == 202, response.text
+    if order == "retry_in_another_chat":
+        for _retry in range(2):
+            events = (await api.get(f"{chat_path}/events")).json()["events"]
+            photo_id = events[0]["payload"]["photo_ids"][0]
+            stored = await api.get(f"{chat_path}/photos/{photo_id}")
+            assert stored.status_code == 200
+            chat = Chat(
+                user_id=test_user.id, client_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY
+            )
+            db_session.add(chat)
+            await db_session.commit()
+            chat_path = f"/api/v1/chats/{chat.client_id}"
+            response = await api.post(
+                f"{chat_path}/messages",
+                data={**message, "client_message_id": str(uuid4())},
+                files={"photos": ("chat.jpg", stored.content, "image/jpeg")},
+            )
+            assert response.status_code == 202, response.text
     if order == "page_then_wishlist":
         retry = await api.post(
             f"{chat_path}/messages",
@@ -1082,7 +1115,7 @@ async def test_chat_photo_duplicate_matches_the_page_upload(
     tapped = await api.post(f"/api/v1/chats/cards/{event.id}/log")
     assert tapped.status_code == 200, tapped.text
     saved = tapped.json()
-    if order.startswith("page_then"):
+    if existing is not None and order != "similar":
         assert saved["status"] == "duplicate"
         assert saved["item_id"] == existing.json()["id"]
     else:
@@ -1099,8 +1132,7 @@ async def test_chat_photo_duplicate_matches_the_page_upload(
 
 
 async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
-    from app.services.chat_photos import prepare_photo
-    from app.services.image_service import ImageService
+    from app.services.chat_photos import prepare_chat_photo
 
     generator = np.random.default_rng(417)
     image = Image.fromarray(generator.integers(0, 256, (1800, 2200, 3), dtype=np.uint8), "RGB")
@@ -1117,9 +1149,7 @@ async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
     )
     assert response.status_code == 201, response.text
     item = await db_session.get(ClothingItem, UUID(response.json()["id"]))
-    assert item.image_hash == ImageService().compute_phash(
-        prepare_photo(content, "photo.jpg"), "chat.jpg"
-    )
+    assert item.image_hash == prepare_chat_photo(content, "photo.jpg").fingerprint
 
 
 @pytest.mark.parametrize(
