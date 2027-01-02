@@ -151,6 +151,24 @@ it('shows both stored versions after a custom primary photo', async () => {
   expect(document.querySelector('.yarl__slide_current img')).toHaveAttribute('src', '/redrawn.jpg');
 });
 
+it('shows a saved comparison only once when it is already in the gallery', async () => {
+  const promotedDrawing = {
+    ...customItem,
+    image_url: '/redrawn.jpg',
+    photo_redraw: { selected: 'redrawn' },
+    additional_images: [{ id: 'extra', image_url: '/original.jpg' }],
+  } as Item;
+  render(<QueryClientProvider client={new QueryClient()}>
+    <ItemDetailDialog item={promotedDrawing} open onOpenChange={vi.fn()} />
+  </QueryClientProvider>);
+  await interact(() => { fireEvent.click(screen.getByLabelText('open', { exact: true })); });
+  const current = () => document.querySelector('.yarl__slide_current img');
+  await interact(() => { fireEvent.click(screen.getByLabelText('next', { exact: true })); });
+  expect(current()).toHaveAttribute('src', '/original.jpg');
+  await interact(() => { fireEvent.click(screen.getByLabelText('next', { exact: true })); });
+  expect(current()).toHaveAttribute('src', '/redrawn.jpg');
+});
+
 it.each(['titles.deleteImage', 'titles.setAsPrimary'])('keeps extra-photo actions correct with comparison slides: %s', async (action) => {
   const client = new QueryClient();
   const view = (value: Item) => <QueryClientProvider client={client}>

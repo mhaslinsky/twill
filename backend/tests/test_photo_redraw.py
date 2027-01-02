@@ -975,6 +975,7 @@ async def test_retry_generates_from_saved_original(photo_item, db_session):
         ("replace", "skipped", "original", False),
         ("replace", "failed", "redrawn", True),
         ("primary", "generated", "redrawn", False),
+        ("primary", "source_changed", "redrawn", False),
         ("primary", "color_drift", "original", False),
         ("rotate", "generated", "original", False),
         ("rotate", "source_changed", "redrawn", False),
@@ -983,7 +984,7 @@ async def test_retry_generates_from_saved_original(photo_item, db_session):
     ],
 )
 async def test_redraw_uses_chosen_photo_after_edits(
-    action, status, selected, bulk, client, auth_headers, photo_item, db_session
+    action, status, selected, bulk, client, auth_headers, photo_item, db_session, monkeypatch
 ):
     from app.services.photo_redraw_service import PhotoRedrawService
 
@@ -995,7 +996,7 @@ async def test_redraw_uses_chosen_photo_after_edits(
         headers=auth_headers,
     )
     assert original_upload.status_code == 200
-    await completed_redraw(photo_item, db_session, status=status, selected=selected)
+    before = await completed_redraw(photo_item, db_session, status=status, selected=selected)
     if action == "replace":
         edited = await client.put(
             prefix + "/image",
@@ -1003,15 +1004,45 @@ async def test_redraw_uses_chosen_photo_after_edits(
             headers=auth_headers,
         )
     elif action == "primary":
+        extra_ids = []
+        for _index in range(3 if status == "source_changed" else 0):
+            extra = await client.post(
+                prefix + "/images",
+                files={"image": ("side.jpg", _jpeg_bytes(GREEN), "image/jpeg")},
+                headers=auth_headers,
+            )
+            assert extra.status_code == 201, extra.text
+            extra_ids.append(extra.json()["id"])
+        old = (await client.get(prefix, headers=auth_headers)).json()
         added = await client.post(
             prefix + "/images",
             files={"image": ("new.jpg", _jpeg_bytes(RED, (180, 300)), "image/jpeg")},
             headers=auth_headers,
         )
         assert added.status_code == 201, added.text
-        edited = await client.post(
-            prefix + f"/images/{added.json()['id']}/set-primary", headers=auth_headers
-        )
+        promotion = prefix + f"/images/{added.json()['id']}/set-primary"
+        if status == "source_changed":
+            from sqlalchemy.ext.asyncio import AsyncSession
+
+            from app.database import get_db
+            from app.main import app
+
+            await db_session.commit()
+            await db_session.refresh(photo_item, ["additional_images"])
+            snapshot = (await client.get(prefix, headers=auth_headers)).json()
+            directory = ImageService().get_image_path(snapshot["image_path"]).parent
+            files = {path.name: path.read_bytes() for path in directory.iterdir()}
+            with monkeypatch.context() as failing:
+                failing.delitem(app.dependency_overrides, get_db)
+                failing.setattr(
+                    AsyncSession, "commit", AsyncMock(side_effect=RuntimeError("commit failed"))
+                )
+                with pytest.raises(RuntimeError, match="commit failed"):
+                    await client.post(promotion, headers=auth_headers)
+            db_session.expire_all()
+            assert (await client.get(prefix, headers=auth_headers)).json() == snapshot
+            assert {path.name: path.read_bytes() for path in directory.iterdir()} == files
+        edited = await client.post(promotion, headers=auth_headers)
     elif action == "bulk_rotate":
         from app.workers.rotation import rotate_item_image_job
 
@@ -1040,18 +1071,35 @@ async def test_redraw_uses_chosen_photo_after_edits(
         edited = await client.post(prefix + "/rotate", headers=auth_headers)
     assert edited.status_code == 200, edited.text
     chosen_path = edited.json()["image_path"]
-    if action == "primary" and selected == "redrawn":
-        swapped = await client.post(
-            prefix + f"/images/{added.json()['id']}/set-primary", headers=auth_headers
-        )
-        assert swapped.status_code == 200, swapped.text
-        deleted = await client.delete(
-            prefix + f"/images/{added.json()['id']}",
-            params={"shown": chosen_path.rsplit("/", 1)[-1]},
-            headers=auth_headers,
-        )
-        assert deleted.status_code == 204, deleted.text
-        assert ImageService().get_image_path(chosen_path).exists()
+    if action == "primary":
+        from app.services.photo_redraw_service import PHOTO_FIELDS
+
+        expected = before["original"] if selected == "redrawn" else old
+        gallery = edited.json()["additional_images"]
+        assert chosen_path == added.json()["image_path"]
+        assert [image["id"] for image in gallery] == [*extra_ids, added.json()["id"]]
+        assert {field: gallery[-1][field] for field in PHOTO_FIELDS} == {
+            field: expected[field] for field in PHOTO_FIELDS
+        }
+        assert edited.json()["photo_redraw"]["redrawn"] == before["redrawn"]
+        assert all(ImageService().get_image_path(path).is_file() for path in before["files"])
+        if status == "generated":
+            from app.models.item import ItemImage
+
+            legacy_drawing = ItemImage(item_id=item_id, position=1, **before["live"])
+            db_session.add(legacy_drawing)
+            await db_session.flush()
+            swapped = await client.post(
+                prefix + f"/images/{legacy_drawing.id}/set-primary", headers=auth_headers
+            )
+            assert swapped.status_code == 200, swapped.text
+            current = swapped.json()
+            assert current["image_path"] == before["live"]["image_path"]
+            assert current["photo_redraw"]["original"]["image_path"] == chosen_path
+            assert [image["image_path"] for image in current["additional_images"]] == [
+                before["original"]["image_path"],
+                chosen_path,
+            ]
     if action == "rotate" and selected == "original":
         switched = await client.post(prefix + "/photo/redrawn", headers=auth_headers)
         assert switched.status_code == 200, switched.text

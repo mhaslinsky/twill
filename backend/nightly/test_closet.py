@@ -539,6 +539,48 @@ def test_add_and_rotate_photo(account, local_ai, server):
     assert request(account, "GET", f"/items/{crop['id']}")["is_archived"] is False
     assert request(account, "GET", "/items")["total"] == 1
 
+    photographed = add_piece(account, "shirt", label="alternate main photo")
+    piece = f"/items/{photographed['id']}"
+    drawing = Image.new("RGBA", (80, 120))
+    ImageDraw.Draw(drawing).rectangle((12, 12, 67, 107), fill="blue")
+    encoded = BytesIO()
+    drawing.save(encoded, format="PNG")
+    reply = {"inlineData": {"data": base64.b64encode(encoded.getvalue()).decode()}}
+    httpx.post(
+        f"{local_ai}/picture", json={"reply": {"candidates": [{"content": {"parts": [reply]}}]}}
+    ).raise_for_status()
+    redrawn = request(account, "POST", piece + "/redraw-photo", json={})
+    assert redrawn["photo_redraw"]["selected"] == "redrawn", redrawn["photo_redraw"]
+    extra = request(
+        account,
+        "POST",
+        piece + "/images",
+        expected=201,
+        files={"image": ("back.jpg", photo("green"), "image/jpeg")},
+    )
+    before = request(account, "GET", piece)
+    request(account, "POST", piece + f"/images/{extra['id']}/set-primary")
+    after = request(account, "GET", piece)
+    pictures = {
+        "earlier real": before["photo_choices"]["original"],
+        "saved AI": before["photo_choices"]["redrawn"],
+        "displayed AI": before["image_url"],
+        "new real": extra["image_url"],
+    }
+    labels = {url: label for label, url in pictures.items()}
+    for stage, detail in (("Before", before), ("After", after)):
+        main = labels[detail["image_url"]]
+        gallery = [labels[image["image_url"]] for image in detail["additional_images"]]
+        choices = {kind: labels[url] for kind, url in detail["photo_choices"].items()}
+        print(f"{stage}: main={main}, extras={gallery}, choices={choices}")
+    assert after["image_url"] == pictures["new real"]
+    assert [image["image_url"] for image in after["additional_images"]] == [
+        pictures["earlier real"]
+    ]
+    assert after["photo_choices"]["redrawn"] == pictures["saved AI"]
+    shown = request(account, "POST", piece + "/photo/redrawn")
+    assert displayed_photo(account, shown).tobytes() == displayed_photo(account, before).tobytes()
+
 
 @pytest.mark.requires_ai
 @pytest.mark.local_only

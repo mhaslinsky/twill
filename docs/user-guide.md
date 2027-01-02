@@ -98,6 +98,8 @@ Beside the item's name are **Toggle favorite**, **Edit item** and **More actions
 
 Use **Rotate left** or **Rotate right** under **More actions** to turn a photo 90 degrees. The photo updates without a page refresh in the item and outfit dialogs.
 
+If an AI picture is showing when you make another photo the main photo, the earlier real photo moves to the other photos. Select **Show AI picture** to see the saved drawing again.
+
 ### Clean up a clothing photo
 
 **Remove background** cuts out the garment. The cutout is see-through, so the piece stands on the page without a white box, in dark mode too. It runs in the background: the photo shows **Removing background...** and updates when the cutout is ready, and you cannot start it again while the item is processing. **Undo background removal** restores the original. It applies to the main photo: after you make another photo primary, it is no longer offered for the one you replaced. While a background removal or bulk rotate is running on an item, rotating it, replacing its photo, and **Undo background removal** fail until the job finishes. Background removal needs the server's local image model or a configured HTTP provider.
@@ -677,7 +679,7 @@ Ask chat to save a photo sent in the conversation as inspiration. Check the phot
 
 Ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
 
-You can also ask chat to add a photo to an existing piece or make it the main photo. Check the piece and photo, then select **Confirm**. When a new main photo is saved, the previous main photo moves to the other photos, and any AI picture stays. If the main photo or photo/AI selection differs when you confirm, ask again for a new card.
+You can also ask chat to add a photo to an existing piece or make it the main photo. Check the piece and photo, then select **Confirm**. When a new main photo is saved, the earlier real photo moves to the other photos, even if an AI picture was showing. The saved AI picture is still available. If the main photo or photo/AI selection differs when you confirm, ask again for a new card.
 
 Wait for rotation or background removal to finish before setting a main photo.
 

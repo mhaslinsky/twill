@@ -353,6 +353,8 @@ async def test_inactive_live_copy_missing_after_gallery_delete_is_history(
     ):
         response = await client.post(prefix + "/redraw-photo", headers=auth_headers)
     assert response.status_code == 200, response.text
+    response = await client.post(prefix + "/photo/original", headers=auth_headers)
+    assert response.status_code == 200, response.text
     inactive = response.json()["photo_redraw"]["live"]
     payload = BytesIO()
     Image.new("RGB", (600, 400), "white").save(payload, "JPEG")
