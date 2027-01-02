@@ -621,6 +621,10 @@ async def api(session_maker, auth_headers):
         ("too_large", "harborwall_photo_size"),
         ("busy", "harborwall_photo_busy"),
         ("full_chat", "harborwall_photo_chat_full"),
+        ("expired_full_chat", None),
+        ("revoked", "key_refused"),
+        ("setup_missing", "setup_missing"),
+        ("quota", "quota_reached"),
         ("text_body_limit", "harborwall_photo_size"),
         ("turn_body_limit", "harborwall_photo_size"),
         ("convert_photo", None),
@@ -665,14 +669,22 @@ async def test_harborwall_chat_attachments(
                 await runner.wait_idle()
                 peer.photos, peer.version = True, first_photo_version
 
+            request = {
+                "data": {"client_message_id": str(uuid4()), "message": MESSAGE},
+                "files": {"photos": ("attachment.png", photos[0], "image/png")},
+            }
+            if scenario in {"revoked", "setup_missing", "quota"}:
+                peer.scenario = scenario
+                response = await api.post(f"{path}/messages", **request)
+                assert response.status_code == (429 if scenario == "quota" else 422)
+                assert response.json() == {"detail": refusal}
+                assert (await api.get(f"{path}/events")).json()["events"] == []
+                return
+
             capabilities = await api.get("/api/v1/chats/harborwall-capabilities")
             assert capabilities.json() == {"images": scenario != "disabled"}
             if scenario in {"disabled", "old_chat"}:
-                response = await api.post(
-                    f"{path}/messages",
-                    data={"client_message_id": str(uuid4()), "message": MESSAGE},
-                    files={"photos": ("attachment.png", photos[0], "image/png")},
-                )
+                response = await api.post(f"{path}/messages", **request)
                 assert (response.status_code, response.json()) == (422, {"detail": refusal})
                 await runner.send(test_user.id, chat_id, uuid4(), MESSAGE)
                 await runner.wait_idle()
@@ -682,11 +694,6 @@ async def test_harborwall_chat_attachments(
                 return
 
             if scenario == "upload":
-                message_id = uuid4()
-                request = {
-                    "data": {"client_message_id": str(message_id), "message": MESSAGE},
-                    "files": {"photos": ("attachment.png", photos[0], "image/png")},
-                }
                 accepted = await api.post(f"{path}/messages", **request)
                 assert accepted.status_code == 202
                 await runner.wait_idle()
@@ -719,19 +726,33 @@ async def test_harborwall_chat_attachments(
                 "busy": (429, "rate_limited"),
             }
             peer.photo_error = errors.get(scenario)
-            if scenario == "full_chat":
+            if scenario in {"full_chat", "expired_full_chat"}:
                 for _batch in range(5):
                     await runner.send(test_user.id, chat_id, uuid4(), MESSAGE, photos * 2)
                     await runner.wait_idle()
+                before = (await api.get(f"{path}/events")).json()
+                if scenario == "expired_full_chat":
+                    peer.conversation, peer.conversation_id = False, "replacement"
+                response = await api.post(f"{path}/messages", **request)
+                if scenario == "full_chat":
+                    assert (response.status_code, response.json()) == (422, {"detail": refusal})
+                    assert (await api.get(f"{path}/events")).json() == before
+                    assert len(peer.turns) == 5
+                else:
+                    assert response.status_code == 202
+                    await runner.wait_idle()
+                    latest, _events = await runner.store.poll(test_user.id, chat_id)
+                    assert latest.status == TurnStatus.FINISHED
+                    assert latest.connection_state["conversation_id"] == "replacement"
+                    assert latest.connection_state["photos_sent"] == 1
+                return
             first = await runner.send(test_user.id, chat_id, uuid4(), MESSAGE, photos)
             await runner.wait_idle()
             page = (await api.get(f"{path}/events")).json()
             if refusal:
                 assert page["latest_turn"]["status"] == "failed"
                 assert page["events"][-1]["payload"] == {"code": refusal}
-                if scenario == "full_chat":
-                    assert len(peer.turns) == 5
-                elif scenario in errors:
+                if scenario in errors:
                     assert peer.records[-1]["http_status"] == errors[scenario][0]
                 else:
                     assert not peer.turns

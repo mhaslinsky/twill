@@ -332,6 +332,8 @@ class ChatStore:
         client_message_id: UUID,
         message: str,
         photos: tuple[bytes, ...] = (),
+        *,
+        photo_state: dict | None = None,
     ) -> tuple[TurnRef, bool]:
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
@@ -359,6 +361,14 @@ class ChatStore:
                     if photos != tuple(stored):
                         raise HTTPException(409, "Message ID already used with different photos")
                 return TurnRef(chat_id, turn_id), False
+            if photo_state is not None and (
+                chat.connection_kind != ConnectionKind.HARBORWALL
+                or any(
+                    photo_state.get(key) != chat.connection_state.get(key)
+                    for key in ("conversation_id", "photos_sent", "photo_limits")
+                )
+            ):
+                raise HTTPException(409, "Chat changed before sending photos")
             if len(photos) > MAX_PHOTOS or (
                 photos
                 and chat.connection_kind not in (ConnectionKind.OWN_KEY, ConnectionKind.HARBORWALL)

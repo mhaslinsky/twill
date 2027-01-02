@@ -35,8 +35,9 @@ const ERROR_CODES = [
   'harborwall_photo_size', 'harborwall_photo_rejected', 'harborwall_photo_busy',
 ] as const;
 type ErrorCode = typeof ERROR_CODES[number] | 'unknown';
-type SendError = 'dailyLimit' | 'sendLater' | 'tooLong' | 'invalidPhoto'
-  | 'harborwall_photos_disabled' | 'harborwall_photo_chat_old' | 'harborwall_unreachable';
+type SendError =
+  | { kind: 'request'; key: 'dailyLimit' | 'sendLater' | 'tooLong' | 'invalidPhoto' }
+  | { kind: 'connection'; code: ErrorCode };
 type Event = { id: number; turn_id: string } & (
   | { kind: 'user_message' | 'text' | 'question' | 'status'; payload: { text: string; photo_ids?: string[] } }
   | { kind: 'tool_call'; payload: { name: string; call_id: string } }
@@ -67,6 +68,9 @@ const PHONE_WIDTH_PX = 640;
 const MAX_MESSAGE_BYTES = 16_384;
 // The server owns MAX_PHOTOS in app/services/chat_photos.py.
 const MAX_PHOTOS = 4;
+const PHOTO_NEEDS_NEW_CHAT: readonly ErrorCode[] = ['harborwall_photo_chat_old', 'harborwall_photo_chat_full'];
+const PHOTO_NEEDS_EDIT: readonly ErrorCode[] = ['harborwall_photo_size', 'harborwall_photo_rejected', 'harborwall_photos_disabled'];
+const CHECK_SETTINGS: readonly ErrorCode[] = ['not_configured', 'key_refused', 'model_unavailable', 'setup_missing'];
 
 type PhotoProps =
   | { kind: 'draft'; file: File; remove?: () => void }
@@ -147,12 +151,22 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     setDrafts((previous) => new Map(previous).set(id, text));
   }
 
-  function restore(send: ChatSend) {
+  function restore(send: Pick<ChatSend, 'text' | 'photos'> & { chatId: string | null }) {
     setPhotoDrafts((previous) => new Map(previous).set(send.chatId, [...send.photos, ...(previous.get(send.chatId) ?? [])]));
     setDrafts((previous) => {
       const existing = previous.get(send.chatId) ?? '';
       return new Map(previous).set(send.chatId, existing ? `${send.text}\n${existing}` : send.text);
     });
+  }
+
+  function startWithDraft() {
+    if (chatId) {
+      restore({ chatId: null, text: draft, photos: draftPhotos });
+      setDraftFor(chatId, '');
+      setPhotoDrafts((previous) => new Map(previous).set(chatId, []));
+      setSendErrors((previous) => { const next = new Map(previous); next.delete(chatId); return next; });
+    }
+    selectChat(null);
   }
 
   const { sends, send: queueSend, cancel: cancelSend, received } = useChatSends({
@@ -167,10 +181,13 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
         queryClient.setQueryData(chatConnectionsQuery.queryKey, (previous) => previous?.filter((connection) => connection.kind !== connectionKind));
       } else {
         const detail = failure instanceof ApiError ? failure.message : undefined;
-        const reason = detail === 'harborwall_photos_disabled' || detail === 'harborwall_photo_chat_old' || detail === 'harborwall_unreachable' ? detail
-          : !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
-          : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong'
-          : failure instanceof ApiError && [413, 422].includes(failure.status) && send.photos.length ? 'invalidPhoto' : 'sendLater';
+        const code = connectionKind === 'harborwall' && send.photos.length
+          ? ERROR_CODES.find((candidate) => candidate === detail) ?? (detail === 'harborwall_unreachable' ? 'service_down' : undefined)
+          : undefined;
+        const reason: SendError = code ? { kind: 'connection', code } : { kind: 'request', key:
+          !creating && failure instanceof ApiError && failure.status === 429 ? 'dailyLimit'
+            : failure instanceof ApiError && failure.status === 422 && new TextEncoder().encode(send.text).length > MAX_MESSAGE_BYTES ? 'tooLong'
+            : failure instanceof ApiError && [413, 422].includes(failure.status) && send.photos.length ? 'invalidPhoto' : 'sendLater' };
         setSendErrors((previous) => new Map(previous).set(send.chatId, reason));
       }
     },
@@ -329,7 +346,7 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     queueSend(id, text, photos, createdChats.current.has(id), connectionKind);
   }
 
-  async function retry(turn: Turn) {
+  async function retry(turn: Turn, action: 'send' | 'edit' | 'new' = 'send') {
     if (retryDownload.current?.chatId === chatId) return;
     if (!turn.photos.length) {
       send(turn.user);
@@ -347,7 +364,13 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       if (retryDownload.current === attempt && currentChat.current === chatId) {
         retryDownload.current = null;
         setPreparingChat(null);
-        send(turn.user, false, photos);
+        if (action === 'send') {
+          send(turn.user, false, photos);
+        } else {
+          restore({ chatId: action === 'new' ? null : chatId, text: turn.user, photos });
+          if (action === 'new') selectChat(null);
+          inputRef.current?.focus();
+        }
       }
     } catch {
       attempt.controller.abort();
@@ -390,11 +413,15 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
     queryFn: ({ signal }) => api.get<{ images: boolean }>('/chats/harborwall-capabilities', { signal, cache: 'no-store' }),
     enabled: open && configured && connectionKind === 'harborwall',
     retry: false,
+    meta: { toastsOwnErrors: true },
   });
   const canAddPhoto = connectionKind === 'own_key' || (
     connectionKind === 'harborwall' && harborwallCapabilities?.images === true
   );
-  const errorCode = (code: ErrorCode) => translate(`errors.${pinnedConnection === 'harborwall' && code === 'service_down' ? 'harborwall_unreachable' : code}`);
+  const errorCode = (code: ErrorCode) => translate(`errors.${connectionKind === 'harborwall' && code === 'service_down' ? 'harborwall_unreachable' : code}`);
+  const configureLink = () => translate.rich('configure', {
+    settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
+  });
   const toolStatus = (name: string) => {
     switch (name) {
       case 'search_closet': return translate('closet');
@@ -458,11 +485,13 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>}
           {turn.error && <div>
             <p role="alert">{errorCode(turn.error)}</p>
-            {(turn.error === 'not_configured' || turn.error === 'key_refused' || turn.error === 'model_unavailable' || turn.error === 'setup_missing') && <p>{translate.rich('configure', {
-              settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
-            })}</p>}
-            {['not_configured', 'harborwall_photo_chat_old', 'harborwall_photo_chat_full'].includes(turn.error) ? (
+            {CHECK_SETTINGS.includes(turn.error) && <p>{configureLink()}</p>}
+            {turn.error === 'not_configured' ? (
               <Button variant="link" onClick={() => selectChat(null)}>{translate('new')}</Button>
+            ) : PHOTO_NEEDS_NEW_CHAT.includes(turn.error) && turn.photos.length > 0 ? (
+              <Button variant="link" disabled={preparingRetry} onClick={() => { void retry(turn, 'new'); }}>{translate('new')}</Button>
+            ) : turn.photos.length > 0 && PHOTO_NEEDS_EDIT.includes(turn.error) ? (
+              <Button variant="link" disabled={!!active || !!pending || preparingRetry} onClick={() => { void retry(turn, 'edit'); }}>{common('edit')}</Button>
             ) : (
               <Button variant="link" disabled={!configured || !!active || !!pending || preparingRetry} onClick={() => { void retry(turn); }}>{common('tryAgain')}</Button>
             )}
@@ -499,14 +528,18 @@ export function ChatScreen({ open, onOpenChange }: { open: boolean; onOpenChange
       </div>}
       {(error || connectionsFailed) && <p role="alert" className="px-4 text-sm text-danger">{translate('networkError')}</p>}
       {sendError && <p role="alert" className="px-4 text-sm text-danger">
-        {translate(sendError.startsWith('harborwall_') ? `errors.${sendError}` : sendError)}
+        {sendError.kind === 'connection' ? errorCode(sendError.code) : translate(sendError.key)}
       </p>}
+      {sendError?.kind === 'connection' && PHOTO_NEEDS_NEW_CHAT.includes(sendError.code) && (
+        <Button variant="link" onClick={startWithDraft}>{translate('new')}</Button>
+      )}
+      {sendError?.kind === 'connection' && CHECK_SETTINGS.includes(sendError.code) && (
+        <p className="px-4">{configureLink()}</p>
+      )}
       {(error || connectionsFailed) && !connections && <Button variant="link" onClick={() => { void reloadConnections(); void loadLists(); }}>{common('tryAgain')}</Button>}
       {connections && !configured && (
         <p className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {translate.rich('configure', {
-            settings: (label) => <Link className="underline" href="/dashboard/settings/account" onClick={() => onOpenChange(false)}>{label}</Link>,
-          })}
+          {configureLink()}
         </p>
       )}
       {connectionKind === 'harborwall' && harborwallCapabilities?.images === false && <p className="px-4 text-sm text-muted-foreground">{translate('photosOwnKey')}</p>}

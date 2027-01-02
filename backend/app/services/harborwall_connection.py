@@ -44,6 +44,7 @@ APP_ID = "twill"
 KEY_PREFIX = "hwapp_v1_"
 POLL_INTERVAL = 0.25
 REQUEST_TIMEOUT = 4.0
+PHOTO_TURN_REQUEST_TIMEOUT = 60.0
 RETRIES = 3
 MAX_CONTEXT_NOTE_BYTES = 32_768
 HTTP_ERROR_CODES = frozenset(
@@ -198,6 +199,7 @@ class HarborwallAPI:
         *,
         missing_ok: bool = False,
         reply: bool = True,
+        photo_turn: bool = False,
     ) -> dict | None:
         url = self.base.copy_with(raw_path=(API + path).encode("ascii"))
         try:
@@ -205,7 +207,12 @@ class HarborwallAPI:
                 case "GET":
                     response = await self.client.get(url, headers=self.headers)
                 case "POST":
-                    response = await self.client.post(url, headers=self.headers, content=body)
+                    response = await self.client.post(
+                        url,
+                        headers=self.headers,
+                        content=body,
+                        request_timeout=PHOTO_TURN_REQUEST_TIMEOUT if photo_turn else None,
+                    )
                 case "DELETE":
                     response = await self.client.delete(url, headers=self.headers)
         except InvalidPinnedReply:
@@ -251,10 +258,11 @@ class HarborwallAPI:
         body: bytes | None = None,
         *,
         stop: asyncio.Event | None = None,
+        photo_turn: bool = False,
     ) -> dict:
         for attempt in range(RETRIES + 1):
             try:
-                return object_reply(await self.request(method, path, body))
+                return object_reply(await self.request(method, path, body, photo_turn=photo_turn))
             except ProviderError as error:
                 if error.code != "service_down" or attempt == RETRIES:
                     raise
@@ -474,8 +482,9 @@ class HarborwallConnection:
                 raise
             if context.stop.is_set():
                 return
-            # Keep the start reply available to stop a turn accepted after Stop.
-            context.starting.set()
+            if not photos:
+                # Let a short start return its turn ID so Stop can reach Harborwall.
+                context.starting.set()
             try:
                 turn_id = await self._send(api, path, context, body, has_photos=bool(photos))
                 if photos:
@@ -488,15 +497,25 @@ class HarborwallConnection:
                 context.starting.clear()
             await self._read_events(api, path, turn_id, cursor, context, tools)
 
-    async def allows_photos(self, saved: SavedConversation, *, check_pin: bool = False) -> bool:
+    async def allows_photos(self, saved: SavedConversation, *, count: int = 0) -> bool:
         async with asyncio.timeout(REQUEST_TIMEOUT), self._connect(saved) as api:
-            if not photos_enabled(await api.capabilities()):
+            capabilities = await api.capabilities()
+            if not photos_enabled(capabilities):
                 return False
-            if check_pin and (conversation_id := saved.state.get("conversation_id")) is not None:
+            if not count:
+                return True
+            limits = object_reply(capabilities.get("limits")).get("images")
+            photos_sent = 0
+            if (conversation_id := saved.state.get("conversation_id")) is not None:
                 path = conversation_path(remote_id(conversation_id))
                 conversation = await api.request("GET", path, missing_ok=True)
                 if conversation is not None:
-                    require_photo_version(definition_version(conversation))
+                    version = definition_version(conversation)
+                    require_photo_version(version)
+                    if version != definition_version(capabilities):
+                        limits = saved.state.get("photo_limits", limits)
+                    photos_sent = saved.state.get("photos_sent", 0)
+            PhotoLimits.from_reply(limits).check_count(count, photos_sent)
             return True
 
     async def _send(
@@ -506,7 +525,9 @@ class HarborwallConnection:
         code: ProviderErrorCode | Literal["cancelled"] | None = None
         http_status = None
         try:
-            response = await api.retry("POST", f"{path}/turns", body, stop=context.stop)
+            response = await api.retry(
+                "POST", f"{path}/turns", body, stop=context.stop, photo_turn=has_photos
+            )
             return remote_id(response.get("turnId"))
         except ProviderError as error:
             code = error.code

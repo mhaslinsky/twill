@@ -1,5 +1,6 @@
 import asyncio
 import json
+from base64 import b64decode
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
@@ -402,6 +404,7 @@ class StandIn:
     photo_error: tuple[int, str] | None = None
     limit_overrides: dict = field(default_factory=dict)
     started: asyncio.Event = field(default_factory=asyncio.Event)
+    release_photo_reply: asyncio.Event = field(default_factory=asyncio.Event)
     tool_name: str = "search_closet"
     tool_args: dict = field(default_factory=dict)
     tool_count: int = 1
@@ -427,6 +430,8 @@ class StandIn:
                 reply = await self.route(method, target.removeprefix("/api/app/v1"), body)
                 if reply is None:
                     return
+                if self.scenario == "stop_photo_upload" and target.endswith("/turns"):
+                    await self.release_photo_reply.wait()
                 status, payload = reply
                 content_type, encoded = "application/json", json.dumps(payload).encode()
             writer.write(
@@ -460,6 +465,8 @@ class StandIn:
         if path == "/capabilities":
             if self.scenario == "setup_missing":
                 return 404, {"error": {"code": "not_found", "message": "Not found"}}
+            if self.scenario == "quota":
+                return 429, {"error": {"code": "rate_limited", "message": "Quota"}}
             example = (PHOTO_EXAMPLES if self.photos else EXAMPLES)["capabilities"][0]
             return 200, {
                 **example,
@@ -799,7 +806,9 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
         await runner.close()
 
 
-@pytest.mark.parametrize("operation", ["stop", "stop_during_start", "restart", "delete", "change"])
+@pytest.mark.parametrize(
+    "operation", ["stop", "stop_during_start", "stop_photo_upload", "restart", "delete", "change"]
+)
 async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypatch, operation):
     peer, make_runner, chat, settings = harborwall
     settings.chat_harborwall_access_id = "test-id"
@@ -808,6 +817,24 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
     entered = asyncio.Event()
     release = asyncio.Event()
     original = chat_tools.Lookups.search_closet
+    photos = ()
+    timeouts = []
+    if operation == "stop_photo_upload":
+        peer.photos, peer.version = True, 24
+        peer.scenario = operation
+        photos = (b64decode(PHOTO_EXAMPLES["createTurnRequest"][0]["images"][1]["data"]),)
+
+        async def check_photo(message):
+            assert message["images"]
+
+        peer.before_start = check_photo
+        send_request = httpx.AsyncClient.send
+
+        async def capture_timeouts(client, request, **kwargs):
+            timeouts.append((request.url.path, request.extensions["timeout"]))
+            return await send_request(client, request, **kwargs)
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", capture_timeouts)
     if operation == "stop_during_start":
         checkpoint = peer.before_start
 
@@ -832,9 +859,19 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
     monkeypatch.setattr(chat_tools, "REGISTRY", registry)
     await runner.start()
     try:
-        turn = await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        turn = await runner.send(test_user.id, chat, uuid4(), MESSAGE, photos)
         async with asyncio.timeout(HANG_TIMEOUT):
-            await entered.wait()
+            if operation == "stop_photo_upload":
+                await peer.started.wait()
+                assert {
+                    timeout["read"] for path, timeout in timeouts if path.endswith("/turns")
+                } == {60.0}
+                assert {
+                    timeout["read"] for path, timeout in timeouts if not path.endswith("/turns")
+                } == {4.0}
+                assert {timeout["connect"] for _path, timeout in timeouts} == {3.0}
+            else:
+                await entered.wait()
             if operation == "restart":
                 active_tasks = [runner.monitor, runner.deletion_monitor, *runner.running]
                 for task in active_tasks:
@@ -880,4 +917,5 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 assert len(peer.turns) == 2 and len(peer.results) == 1
     finally:
         release.set()
+        peer.release_photo_reply.set()
         await runner.close()

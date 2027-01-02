@@ -12,6 +12,8 @@ import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-
 import { ChatTripDeleteCard, type TripDeleteCard } from '@/components/chat-trip-delete-card';
 import { api, ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/hooks/query-keys';
+import { createQueryClient } from '@/lib/query-client';
+import { toast } from 'sonner';
 
 vi.mock('next-intl', () => ({
   useLocale: () => 'en',
@@ -25,8 +27,7 @@ vi.mock('next-intl', () => ({
 
 const saved = [{ kind: 'own_key', key_status: 'saved' }];
 
-function render(element: React.ReactElement) {
-  const client = new QueryClient();
+function render(element: React.ReactElement, client = new QueryClient()) {
   return renderComponent(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
 
@@ -391,7 +392,14 @@ it.each([
   }
 });
 
-it('keeps the draft when a pinned Harborwall chat refuses photos', async () => {
+it.each([
+  ['harborwall_photo_chat_old', 422, true],
+  ['harborwall_photo_chat_full', 422, true],
+  ['key_refused', 422, false],
+  ['setup_missing', 422, false],
+  ['quota_reached', 429, false],
+  ['harborwall_unreachable', 503, false],
+] as const)('keeps the draft when Harborwall refuses photos (%s)', async (code, status, needsNewChat) => {
   const get = vi.mocked(api.get);
   const read = get.getMockImplementation()!;
   let showPhotos: (value: { images: boolean }) => void = () => {};
@@ -402,7 +410,7 @@ it('keeps the draft when a pinned Harborwall chat refuses photos', async () => {
     return read(path, options);
   });
   vi.spyOn(api, 'post').mockImplementation(async (path) => {
-    if (path.endsWith('/messages')) throw new ApiError('harborwall_photo_chat_old', 422, {});
+    if (path.endsWith('/messages')) throw new ApiError(code, status, { detail: code });
     return {} as never;
   });
   render(<ChatScreen open onOpenChange={vi.fn()} />);
@@ -418,6 +426,60 @@ it('keeps the draft when a pinned Harborwall chat refuses photos', async () => {
   await screen.findByRole('button', { name: 'removePhoto' });
   expect(message).toHaveValue('What color is this?');
   expect(screen.getByRole('alert')).toBeInTheDocument();
+  if (code === 'key_refused' || code === 'setup_missing') {
+    expect(screen.getByRole('link', { name: 'settings' })).toHaveAttribute('href', '/dashboard/settings/account');
+  }
+  if (needsNewChat) {
+    fireEvent.click(screen.getAllByRole('button', { name: 'new' }).at(-1)!);
+    expect(message).toHaveValue('What color is this?');
+    expect(screen.getByRole('button', { name: 'removePhoto' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+});
+
+it('keeps text chat usable when the photo capability cannot be checked', async () => {
+  const get = vi.mocked(api.get);
+  const read = get.getMockImplementation()!;
+  get.mockImplementation(async (path, options) => {
+    if (path === '/users/me/chat-connections') return [{ kind: 'harborwall', key_status: 'saved' }] as never;
+    if (path === '/chats/harborwall-capabilities') throw new ApiError('harborwall_unreachable', 503, {});
+    return read(path, options);
+  });
+  const showError = vi.spyOn(toast, 'error');
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ turn_id: 'turn-1' } as never);
+  const client = createQueryClient();
+  render(<ChatScreen open onOpenChange={vi.fn()} />, client);
+  await waitFor(() => expect(client.getQueryState(['chat-harborwall-capabilities'])?.status).toBe('error'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'message' }), { target: { value: 'Hello' } });
+  fireEvent.click(screen.getByRole('button', { name: 'send' }));
+  await waitFor(() => expect(post.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(true));
+  expect(showError).not.toHaveBeenCalled();
+});
+
+it.each(['harborwall_photo_size', 'harborwall_photo_rejected'])('edits a saved photo message after %s', async (code) => {
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/users/me/chat-connections') return [{ kind: 'harborwall', key_status: 'saved' }] as never;
+    if (path === '/chats/harborwall-capabilities') return { images: true } as never;
+    if (path === '/chats') return [{ ...earlier[0], connection_kind: 'harborwall' }] as never;
+    return {
+      latest_turn: { id: 'failed', status: 'failed' },
+      events: [
+        { id: 1, turn_id: 'failed', kind: 'user_message', payload: { text: 'Photo question', photo_ids: ['photo-1'] } },
+        { id: 2, turn_id: 'failed', kind: 'error', payload: { code } },
+      ],
+      next_after: 2,
+      has_more: false,
+    } as never;
+  });
+  vi.spyOn(api, 'blob').mockResolvedValue(new Blob(['test photo']));
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ turn_id: 'turn-1' } as never);
+  render(<ChatScreen open onOpenChange={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'history' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Hello/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'edit' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'removePhoto' }));
+  expect(screen.getByRole('textbox', { name: 'message' })).toHaveValue('Photo question');
+  expect(post).not.toHaveBeenCalled();
 });
 
 it('closes the delete question on navigation and keeps the newly opened chat after deletion', async () => {

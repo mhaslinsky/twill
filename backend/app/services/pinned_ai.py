@@ -159,6 +159,7 @@ class PinnedClient:
         content: str | bytes | None = None,
         read_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
+        request_timeout: float | None = None,
     ) -> httpx.Response:
         response, _ = await self._request(
             "POST",
@@ -168,6 +169,7 @@ class PinnedClient:
             content=content,
             read_body=read_body,
             max_reply_bytes=max_reply_bytes,
+            request_timeout=request_timeout,
         )
         return response
 
@@ -187,6 +189,7 @@ class PinnedClient:
         read_body: bool = True,
         read_error_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
+        request_timeout: float | None = None,
     ) -> tuple[httpx.Response, str]:
         url = httpx.URL(url)
         if origin(url) != origin(self._origin):
@@ -200,8 +203,18 @@ class PinnedClient:
         request_headers["Host"] = self._origin.netloc.decode("ascii")
         request_headers["Accept-Encoding"] = "identity"
         extensions = {"sni_hostname": self._origin.raw_host.decode("ascii")}
+        timeout = self._deadline if request_timeout is None else request_timeout
+        timeouts = (
+            {}
+            if request_timeout is None
+            else {
+                "timeout": httpx.Timeout(
+                    timeout, connect=min(CONNECT_TIMEOUT, self._deadline, timeout)
+                )
+            }
+        )
         try:
-            async with asyncio.timeout(self._deadline):
+            async with asyncio.timeout(timeout):
                 for ip in addresses:
                     async with AsyncExitStack() as stack:
                         try:
@@ -213,6 +226,7 @@ class PinnedClient:
                                     extensions=extensions,
                                     json=json,
                                     content=content,
+                                    **timeouts,
                                 )
                             )
                         except (httpx.ConnectError, httpx.ConnectTimeout) as error:

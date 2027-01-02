@@ -55,13 +55,16 @@ class PhotoLimits:
             raise ProviderError("bad_reply")
         return cls(count, size, tuple(types), body, total)
 
+    def check_count(self, count: int, photos_sent: int) -> None:
+        if count > self.max_count:
+            raise ProviderError("harborwall_photo_rejected")
+        if photos_sent + count > self.max_conversation_count:
+            raise ProviderError("harborwall_photo_chat_full")
+
     async def turn_body(
         self, fields: dict, photos: list[bytes], body_limit: int, photos_sent: int
     ) -> bytes:
-        if len(photos) > self.max_count:
-            raise ProviderError("harborwall_photo_rejected")
-        if photos_sent + len(photos) > self.max_conversation_count:
-            raise ProviderError("harborwall_photo_chat_full")
+        self.check_count(len(photos), photos_sent)
         if sum(
             len(fields.get(name, "").encode())
             for name in ("text", "contextNote", "clientMessageId")

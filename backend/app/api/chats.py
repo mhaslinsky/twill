@@ -300,6 +300,7 @@ async def send_message(
         raise HTTPException(422, "Invalid message or photo") from None
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
+    photo_state = None
     if photos:
         chat, exists = await runner.store.photo_admission(user_id, chat_id, body.client_message_id)
         internal_id = chat.id
@@ -307,20 +308,29 @@ async def send_message(
             connection = runner.connections.get(ConnectionKind.HARBORWALL)
             saved = SavedConversation(user_id, chat.connection_address, chat.connection_state)
             try:
-                if not isinstance(
-                    connection, HarborwallConnection
-                ) or not await connection.allows_photos(saved, check_pin=True):
+                if not isinstance(connection, HarborwallConnection):
+                    raise ConnectionNotConfigured
+                if not await connection.allows_photos(saved, count=len(photos)):
                     raise HTTPException(422, "harborwall_photos_disabled")
+                photo_state = chat.connection_state
             except ConnectionNotConfigured:
-                raise HTTPException(422, "harborwall_photos_disabled") from None
-            except (ProviderError, TimeoutError) as error:
-                if isinstance(error, ProviderError) and error.code == "harborwall_photo_chat_old":
-                    raise HTTPException(422, error.code) from None
+                raise HTTPException(422, "not_configured") from None
+            except ProviderError as error:
+                status = 429 if error.code == "quota_reached" else 422
+                if error.code == "service_down":
+                    raise HTTPException(503, "harborwall_unreachable") from None
+                raise HTTPException(status, error.code) from None
+            except TimeoutError:
                 raise HTTPException(503, "harborwall_unreachable") from None
     else:
         internal_id = await runner.store.resolve(user_id, chat_id)
     ref = await runner.send(
-        user_id, internal_id, body.client_message_id, body.message, tuple(photos)
+        user_id,
+        internal_id,
+        body.client_message_id,
+        body.message,
+        tuple(photos),
+        photo_state=photo_state,
     )
     return MessageAccepted(turn_id=ref.turn_id)
 
