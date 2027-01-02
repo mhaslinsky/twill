@@ -23,7 +23,7 @@ PHOTO_FINGERPRINTS = "photo_fingerprints"
 class PreparedChatPhoto:
     data: bytes
     fingerprint: str
-    uploaded_data: bytes
+    uploaded_data: bytes | None
 
 
 async def prepare_photo_limited(data: bytes, filename: str) -> PreparedChatPhoto:
@@ -58,7 +58,11 @@ def prepare_chat_photo(data: bytes, filename: str) -> PreparedChatPhoto:
                 output = BytesIO()
                 image.save(output, format="JPEG", quality=quality, optimize=True)
                 if output.tell() <= MAX_PHOTO_BYTES:
-                    return PreparedChatPhoto(output.getvalue(), fingerprint, data)
+                    return PreparedChatPhoto(
+                        output.getvalue(),
+                        fingerprint,
+                        data if len(data) <= MAX_PHOTO_BYTES else None,
+                    )
     except ImageTooLargeError as error:
         raise ValueError(str(error)) from None
     except Exception:

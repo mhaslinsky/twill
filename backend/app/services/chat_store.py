@@ -331,7 +331,7 @@ class ChatStore:
         uploads = [
             (position, photo.uploaded_data)
             for position, photo in enumerate(photos)
-            if isinstance(photo, PreparedChatPhoto)
+            if isinstance(photo, PreparedChatPhoto) and photo.uploaded_data is not None
         ]
         photos = tuple(
             photo.data if isinstance(photo, PreparedChatPhoto) else photo for photo in photos
