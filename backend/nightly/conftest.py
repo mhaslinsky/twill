@@ -286,7 +286,7 @@ class AIHandler(BaseHTTPRequestHandler):
                         piece = next(
                             piece
                             for piece in results["search_closet"]["data"]["pieces"]
-                            if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                            if (piece.get("untrusted_text") or {}).get("name") == "Nightly t-shirt"
                         )
                         reply = {
                             "tool_calls": [
