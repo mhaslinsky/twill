@@ -155,6 +155,12 @@
     "thinking": "생각 중",
     "errors": {
       "photos_unsupported": "이 모델은 사진을 읽을 수 없습니다. 설정에서 다른 모델을 선택하세요.",
+      "harborwall_photos_disabled": "Harborwall에서 사진을 보낼 수 없습니다.",
+      "harborwall_photo_chat_old": "사진을 보내려면 새 채팅을 시작하세요.",
+      "harborwall_photo_chat_full": "사진 한도에 도달했습니다. 새 채팅을 시작하세요.",
+      "harborwall_photo_size": "사진이나 메시지가 너무 큽니다.",
+      "harborwall_photo_rejected": "Harborwall에서 사진을 거부했습니다. 편집에서 한 장을 제거하세요.",
+      "harborwall_photo_busy": "잠시 후 사진을 다시 보내세요.",
       "harborwall_unreachable": "Harborwall에 연결할 수 없습니다.",
       "setup_missing": "Harborwall에서 설정 파일을 가져오세요.",
       "not_configured": "연결이 없거나 변경되었습니다.",

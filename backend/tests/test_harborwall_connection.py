@@ -1,5 +1,6 @@
 import asyncio
 import json
+from base64 import b64decode
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
@@ -43,6 +45,9 @@ from tests.test_chat_runner import HANG_TIMEOUT, another_user
 from tests.test_outfit_read_api import wardrobe
 
 EXAMPLES = json.loads((Path(__file__).parent / "fixtures/harborwall/examples.json").read_text())
+PHOTO_EXAMPLES = json.loads(
+    (Path(__file__).parent / "fixtures/harborwall/photo-fixtures.json").read_text()
+)["valid"]
 KEY = "hwapp_v1_local_test"
 CONVERSATION = EXAMPLES["conversation"][0]["conversationId"]
 MESSAGE = EXAMPLES["createTurnRequest"][0]["text"]
@@ -394,6 +399,10 @@ class StandIn:
     records: list = field(default_factory=list)
     conversation_id: str = CONVERSATION
     version: int = EXAMPLES["capabilities"][0]["definitionVersion"]
+    pinned_version: int = EXAMPLES["conversation"][0]["definitionVersion"]
+    photos: bool = False
+    photo_error: tuple[int, str | None] | None = None
+    limit_overrides: dict = field(default_factory=dict)
     started: asyncio.Event = field(default_factory=asyncio.Event)
     tool_name: str = "search_closet"
     tool_args: dict = field(default_factory=dict)
@@ -453,15 +462,25 @@ class StandIn:
         if path == "/capabilities":
             if self.scenario == "setup_missing":
                 return 404, {"error": {"code": "not_found", "message": "Not found"}}
+            if self.scenario == "quota":
+                return 429, {"error": {"code": "rate_limited", "message": "Quota"}}
+            example = (PHOTO_EXAMPLES if self.photos else EXAMPLES)["capabilities"][0]
             return 200, {
-                **EXAMPLES["capabilities"][0],
+                **example,
                 "appId": "other" if self.scenario == "wrong_app" else "twill",
                 "definitionVersion": self.version,
+                "limits": {**example["limits"], **self.limit_overrides},
             }
         if (method, path) == ("POST", "/conversations"):
             assert not self.conversation
             self.conversation = True
-            return 201, {**EXAMPLES["conversation"][0], "conversationId": self.conversation_id}
+            if self.photos:
+                self.pinned_version = self.version
+            return 201, {
+                **EXAMPLES["conversation"][0],
+                "conversationId": self.conversation_id,
+                "definitionVersion": self.pinned_version,
+            }
         current = f"/conversations/{self.conversation_id}"
         if not self.conversation:
             return 404, {}
@@ -470,13 +489,17 @@ class StandIn:
                 **EXAMPLES["conversation"][int(bool(self.active))],
                 "activeTurnId": self.active,
                 "conversationId": self.conversation_id,
+                "definitionVersion": self.pinned_version,
             }
         if (method, path) == ("DELETE", current):
             self.conversation, self.active = False, None
             return 200, EXAMPLES["deleteConversationResponse"][0]
         if path == f"{current}/turns":
             message = json.loads(body)
-            if message.get("expectedDefinitionVersion", 1) != 1:
+            if self.photos and "images" in message and self.photo_error:
+                status, code = self.photo_error
+                return status, {"error": {"code": code, "message": "Refused"}} if code else {}
+            if message.get("expectedDefinitionVersion", self.pinned_version) != self.pinned_version:
                 return 409, {"error": {"code": "definition_mismatch", "message": "Failed"}}
             message_id = message["clientMessageId"]
             if message_id in self.turns:
@@ -780,7 +803,9 @@ async def test_harborwall_turn(harborwall, test_user, db_session, scenario):
         await runner.close()
 
 
-@pytest.mark.parametrize("operation", ["stop", "stop_during_start", "restart", "delete", "change"])
+@pytest.mark.parametrize(
+    "operation", ["stop", "stop_during_start", "stop_photo_upload", "restart", "delete", "change"]
+)
 async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypatch, operation):
     peer, make_runner, chat, settings = harborwall
     settings.chat_harborwall_access_id = "test-id"
@@ -789,6 +814,26 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
     entered = asyncio.Event()
     release = asyncio.Event()
     original = chat_tools.Lookups.search_closet
+    photos = ()
+    timeouts = []
+    if operation == "stop_photo_upload":
+        peer.photos, peer.version = True, 24
+        peer.scenario = operation
+        photos = (b64decode(PHOTO_EXAMPLES["createTurnRequest"][0]["images"][1]["data"]),)
+
+        async def check_photo(message):
+            assert message["images"]
+            entered.set()
+            await release.wait()
+
+        peer.before_start = check_photo
+        send_request = httpx.AsyncClient.send
+
+        async def capture_timeouts(client, request, **kwargs):
+            timeouts.append((request.url.path, request.extensions["timeout"]))
+            return await send_request(client, request, **kwargs)
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", capture_timeouts)
     if operation == "stop_during_start":
         checkpoint = peer.before_start
 
@@ -813,9 +858,22 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
     monkeypatch.setattr(chat_tools, "REGISTRY", registry)
     await runner.start()
     try:
-        turn = await runner.send(test_user.id, chat, uuid4(), MESSAGE)
+        turn = await runner.send(test_user.id, chat, uuid4(), MESSAGE, photos)
         async with asyncio.timeout(HANG_TIMEOUT):
-            await entered.wait()
+            if operation == "stop_photo_upload":
+                await entered.wait()
+                assert peer.active is None
+                assert int(peer.request_headers[-1]["content-length"]) == len(peer.requests[-1][2])
+                assert "transfer-encoding" not in peer.request_headers[-1]
+                assert {
+                    timeout["read"] for path, timeout in timeouts if path.endswith("/turns")
+                } == {60.0}
+                assert {
+                    timeout["read"] for path, timeout in timeouts if not path.endswith("/turns")
+                } == {4.0}
+                assert {timeout["connect"] for _path, timeout in timeouts} == {3.0}
+            else:
+                await entered.wait()
             if operation == "restart":
                 active_tasks = [runner.monitor, runner.deletion_monitor, *runner.running]
                 for task in active_tasks:
@@ -837,9 +895,11 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 return
             else:
                 await runner.store.request_stop(test_user.id, turn)
-                if operation == "stop_during_start":
+                if operation in {"stop_during_start", "stop_photo_upload"}:
                     job = next(iter(runner.running.values()))
                     await job.stop.wait()
+                    if operation == "stop_photo_upload":
+                        assert not job.model.cancelling()
                     if job.model.cancelling():
                         await runner.wait_idle()
                     release.set()
@@ -850,6 +910,8 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 saved = await db.get(ChatTurn, turn.turn_id)
                 expected = TurnStatus.INTERRUPTED if operation == "restart" else TurnStatus.STOPPED
                 assert saved.status == expected
+                if operation == "stop_photo_upload":
+                    assert saved.connection_state["photos_sent"] == 1
             if operation == "change":
                 await runner.store.set_connection(test_user.id, chat, ConnectionKind.OWN_KEY, None)
                 await runner.store.drain_stops()
