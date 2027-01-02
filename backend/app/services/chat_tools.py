@@ -15,7 +15,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.users import UserProfileUpdate
-from app.models.chat import EventKind
+from app.models.chat import ConnectionKind, EventKind
 from app.models.considering import ItemPurchase, owned_item, owned_outfit
 from app.models.item import ClothingItem, ItemHistory, ItemStatus
 from app.models.outfit import Outfit, OutfitItem, UserFeedback
@@ -2173,15 +2173,16 @@ def bind_tools(
     tools["wishlist"] = BoundTool(
         wishlist.description, wishlist.arguments, remember_wishlist_photos
     )
-    tools["offer_photo_edit"] = bind_photo_edit_tool(
-        lookups,
-        user_id,
-        emit,
-        lambda item_id: item_id in seen_pieces or item_id in seen_wishlist_photos,
-        offered_main_photos,
-        card_limit,
-        card_added,
-    )
+    if connection_kind == ConnectionKind.OWN_KEY:
+        tools["offer_photo_edit"] = bind_photo_edit_tool(
+            lookups,
+            user_id,
+            emit,
+            lambda item_id: item_id in seen_pieces or item_id in seen_wishlist_photos,
+            offered_main_photos,
+            card_limit,
+            card_added,
+        )
     tools["offer_buy_check"] = bind_buy_check_tool(lookups, user_id, emit, card_limit, card_added)
     tools.update(
         bind_trip_delete_tools(tools, lookups, sessions, user_id, emit, card_limit, card_added)

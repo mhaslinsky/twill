@@ -1756,7 +1756,7 @@ async def test_chat_photo_edits_are_saved_once(
     async def emit(payload, _state):
         cards.append(payload["card"])
 
-    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.HARBORWALL)
+    tools = bind_tools(session_maker, test_user.id, emit, connection_kind=ConnectionKind.OWN_KEY)
     assert item_id in [
         piece["id"] for piece in (await tools["search_closet"].run({}))["data"]["pieces"]
     ]
