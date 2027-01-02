@@ -322,6 +322,14 @@ class ChatStore:
         message: str,
         photos: tuple[bytes | PreparedChatPhoto, ...] = (),
     ) -> tuple[TurnRef, bool]:
+        fingerprints_by_position = {
+            position: photo.fingerprint
+            for position, photo in enumerate(photos)
+            if isinstance(photo, PreparedChatPhoto)
+        }
+        photos = tuple(
+            photo.data if isinstance(photo, PreparedChatPhoto) else photo for photo in photos
+        )
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
             existing = (
@@ -372,14 +380,11 @@ class ChatStore:
             await db.flush()
             photo_ids = []
             fingerprints = {}
-            for position, photo in enumerate(photos):
+            for position, data in enumerate(photos):
                 photo_id = uuid4()
                 photo_ids.append(str(photo_id))
-                if isinstance(photo, PreparedChatPhoto):
-                    fingerprints[str(photo_id)] = photo.fingerprint
-                    data = photo.data
-                else:
-                    data = photo
+                if position in fingerprints_by_position:
+                    fingerprints[str(photo_id)] = fingerprints_by_position[position]
                 db.add(ChatPhoto(id=photo_id, turn_id=turn.id, position=position, data=data))
             metadata = {PHOTO_FINGERPRINTS: fingerprints} if fingerprints else {}
             record(db, turn, EventKind.USER_MESSAGE, text=message, photo_ids=photo_ids, **metadata)
