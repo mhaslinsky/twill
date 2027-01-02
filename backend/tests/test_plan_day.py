@@ -49,7 +49,7 @@ from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.fit_profile import FitProfile
 from app.services.ai_service import AIService
-from app.services.chat_store import ChatStore
+from app.services.chat_store import ChatStore, TurnRef
 from app.services.chat_tools import bind_tools
 from app.services.chat_wishlist import wishlist_snapshot
 from app.services.fit_profile_service import FitProfileService
@@ -986,6 +986,116 @@ async def test_chat_photo_recovery_waits_for_the_card_commit(db_session, session
     assert blocked
     assert recovered == result
     assert image_file.is_file()
+
+
+def transparent_jacket_photo(*, pocket=False):
+    image = Image.new("RGBA", (320, 420), (21, 28, 35, 0))
+    draw = ImageDraw.Draw(image)
+    draw.polygon(
+        [
+            (90, 68),
+            (25, 112),
+            (12, 309),
+            (72, 320),
+            (93, 210),
+            (88, 366),
+            (230, 366),
+            (225, 210),
+            (251, 320),
+            (307, 309),
+            (285, 112),
+            (225, 68),
+        ],
+        fill=(30, 83, 55, 255),
+    )
+    draw.line((159, 81, 159, 366), fill=(210, 170, 100, 255), width=5)
+    if pocket:
+        draw.rectangle((170, 229, 221, 289), fill=(178, 179, 148, 255))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["page_then_closet", "page_then_wishlist", "closet_then_page", "wishlist_then_page", "similar"],
+)
+async def test_chat_photo_duplicate_matches_the_page_upload(
+    api, db_session, session_maker, test_user, monkeypatch, order
+):
+    monkeypatch.setattr(get_settings(), "chat_enabled", True)
+    monkeypatch.setattr(get_settings(), "ai_vision_enabled", False)
+    store = ChatStore(session_maker)
+
+    async def send(*args):
+        ref, _created = await store.accept(*args)
+        return ref
+
+    monkeypatch.setattr(
+        app.state, "chat_runner", SimpleNamespace(store=store, send=send), raising=False
+    )
+    chat = Chat(user_id=test_user.id, client_id=uuid4(), connection_kind=ConnectionKind.OWN_KEY)
+    db_session.add(chat)
+    await db_session.commit()
+
+    original = transparent_jacket_photo()
+    upload = ("jacket.png", original, "image/png")
+
+    async def page_upload():
+        return await api.post("/api/v1/items", files={"image": upload}, data={"skip_ai": "true"})
+
+    existing = await page_upload() if order.startswith("page_then") or order == "similar" else None
+    if existing is not None:
+        assert existing.status_code == 201, existing.text
+    photo = (
+        ("jacket.png", transparent_jacket_photo(pocket=True), "image/png")
+        if order == "similar"
+        else upload
+    )
+    chat_path = f"/api/v1/chats/{chat.client_id}"
+    message = {"client_message_id": str(uuid4()), "message": "Save this photo"}
+    response = await api.post(f"{chat_path}/messages", data=message, files={"photos": photo})
+    assert response.status_code == 202, response.text
+    if order == "page_then_wishlist":
+        retry = await api.post(
+            f"{chat_path}/messages",
+            data=message,
+            files={"photos": ("different.png", transparent_jacket_photo(pocket=True), "image/png")},
+        )
+        assert retry.json() == response.json()
+        events = (await api.get(f"{chat_path}/events")).json()["events"]
+        assert len(events) == 1
+        assert set(events[0]["payload"]) == {"text", "photo_ids"}
+    turn_id = UUID(response.json()["turn_id"])
+    if order == "page_then_wishlist":
+        _, _, history = await store.claim(TurnRef(chat.id, turn_id), uuid4())
+        assert history == [("user", message["message"])]
+    photo_id = await db_session.scalar(select(ChatPhoto.id).where(ChatPhoto.turn_id == turn_id))
+    kind = "wishlist_photo_create" if "wishlist" in order else "piece_photo_create"
+    event = ChatEvent(
+        turn_id=turn_id,
+        kind=EventKind.CARD,
+        payload={"card": {"version": 1, "kind": kind, "photo_id": str(photo_id)}},
+    )
+    db_session.add(event)
+    await db_session.commit()
+    tapped = await api.post(f"/api/v1/chats/cards/{event.id}/log")
+    assert tapped.status_code == 200, tapped.text
+    saved = tapped.json()
+    if order.startswith("page_then"):
+        assert saved["status"] == "duplicate"
+        assert saved["item_id"] == existing.json()["id"]
+    else:
+        assert saved["status"] == "created"
+        if order == "similar":
+            assert saved["item_id"] != existing.json()["id"]
+        else:
+            repeated = await page_upload()
+            assert repeated.status_code == 409, repeated.text
+    count = await db_session.scalar(
+        select(func.count()).select_from(ClothingItem).where(ClothingItem.user_id == test_user.id)
+    )
+    assert count == (2 if order == "similar" else 1)
 
 
 async def test_large_jpeg_matches_after_chat_preparation(api, db_session):

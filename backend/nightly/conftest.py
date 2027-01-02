@@ -244,6 +244,11 @@ class AIHandler(BaseHTTPRequestHandler):
             wishlist_photo = isinstance(latest_request, list) and any(
                 part.get("text") == WISHLIST_PHOTO_MESSAGE for part in latest_request
             )
+            closet_photo_request = "Add this photo to my closet"
+            closet_photo = latest_request == closet_photo_request or (
+                isinstance(latest_request, list)
+                and any(part.get("text") == closet_photo_request for part in latest_request)
+            )
             if messages[-1]["role"] == "user":
                 request = messages[-1]["content"]
                 tools = (
@@ -255,7 +260,7 @@ class AIHandler(BaseHTTPRequestHandler):
                     else ("wishlist",)
                     if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
-                    if wishlist_photo or request == "Add this photo to my closet"
+                    if wishlist_photo or closet_photo
                     else ("search_closet", "my_rules")
                 )
                 reply = {

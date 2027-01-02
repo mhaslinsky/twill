@@ -36,7 +36,7 @@ from app.services.chat_connection import (
 )
 from app.services.chat_day_suggestions import day_suggestions_result
 from app.services.chat_inspiration import inspiration_result
-from app.services.chat_photos import MAX_PHOTOS
+from app.services.chat_photos import MAX_PHOTOS, PHOTO_FINGERPRINTS, PreparedChatPhoto
 from app.services.chat_tools import OutfitOffer, action_was_undone, untrusted
 from app.services.chat_trip_plan import trip_plan_result
 from app.services.chat_wishlist_photo import KIND as WISHLIST_PHOTO_KIND
@@ -320,7 +320,7 @@ class ChatStore:
         chat_id: UUID,
         client_message_id: UUID,
         message: str,
-        photos: tuple[bytes, ...] = (),
+        photos: tuple[bytes | PreparedChatPhoto, ...] = (),
     ) -> tuple[TurnRef, bool]:
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
@@ -371,11 +371,18 @@ class ChatStore:
             db.add(turn)
             await db.flush()
             photo_ids = []
-            for position, data in enumerate(photos):
+            fingerprints = {}
+            for position, photo in enumerate(photos):
                 photo_id = uuid4()
                 photo_ids.append(str(photo_id))
+                if isinstance(photo, PreparedChatPhoto):
+                    fingerprints[str(photo_id)] = photo.fingerprint
+                    data = photo.data
+                else:
+                    data = photo
                 db.add(ChatPhoto(id=photo_id, turn_id=turn.id, position=position, data=data))
-            record(db, turn, EventKind.USER_MESSAGE, text=message, photo_ids=photo_ids)
+            metadata = {PHOTO_FINGERPRINTS: fingerprints} if fingerprints else {}
+            record(db, turn, EventKind.USER_MESSAGE, text=message, photo_ids=photo_ids, **metadata)
         return TurnRef(chat_id, turn.id), True
 
     async def photo(self, user_id: UUID, chat_id: UUID, photo_id: UUID) -> bytes:

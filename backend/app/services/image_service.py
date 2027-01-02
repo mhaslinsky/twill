@@ -154,12 +154,15 @@ class ImageService:
         image.save(output, format="JPEG", quality=variant.quality, optimize=True)
         return output.getvalue()
 
-    def prepare_variants(self, image_data: bytes, filename: str) -> tuple[str, dict[str, bytes]]:
+    def prepare_variants(
+        self, image_data: bytes, filename: str, *, image_hash: str | None = None
+    ) -> tuple[str, dict[str, bytes]]:
         ext = Path(filename).suffix.lower()
         if ext not in ALLOWED_EXTENSIONS:
             raise ValueError(f"Unsupported file type: {ext}")
         image = ImageOps.exif_transpose(self._open_bounded(image_data, ext))
-        return self._phash_of(image), {
+        fingerprint = self._phash_of(image) if image_hash is None else image_hash
+        return fingerprint, {
             variant.path_field: self.encode_variant(image, variant) for variant in VARIANTS
         }
 
@@ -270,7 +273,8 @@ class ImageService:
         image = self._open_bounded(image_data, Path(original_filename).suffix.lower())
         return self._phash_of(ImageOps.exif_transpose(image))
 
-    def _phash_of(self, image: Image.Image) -> str:
+    @staticmethod
+    def _phash_of(image: Image.Image) -> str:
         if image.mode != "RGB":
             image = image.convert("RGB")
         return str(imagehash.phash(image))

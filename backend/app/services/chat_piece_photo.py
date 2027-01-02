@@ -26,7 +26,7 @@ from app.models.item import ClothingItem, ItemImage
 from app.models.user import User
 from app.schemas.item import ItemCreate
 from app.services.chat_connection import BoundTool
-from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
+from app.services.chat_photo_access import chat_photo_data, chat_photo_fingerprint, owned_chat_photo
 from app.services.image_service import ImageService
 from app.services.item_delete_service import LOCK_TIMEOUT
 from app.services.item_service import ItemService
@@ -266,12 +266,17 @@ async def recover_photo_commit(db, user_id, event_id, paths, result=None):
 
 async def prepare_piece_photo_card(db, user_id, event, offer):
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
+    fingerprint = (
+        await chat_photo_fingerprint(db, user_id, event, offer.photo_id)
+        if isinstance(offer, PiecePhotoOffer)
+        else None
+    )
 
     def prepare():
         images = ImageService()
         if not images.validate_image(data, "image/jpeg"):
             raise HTTPException(400, "Invalid image file")
-        return images.prepare_variants(data, "chat.jpg")
+        return images.prepare_variants(data, "chat.jpg", image_hash=fingerprint)
 
     prepared = await asyncio.to_thread(prepare)
     return data, prepared

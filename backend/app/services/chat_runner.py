@@ -24,6 +24,7 @@ from app.services.chat_connection import (
     TurnLimitExceeded,
     connection_event,
 )
+from app.services.chat_photos import PreparedChatPhoto
 from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteAction, TurnRef
 from app.services.chat_tools import bind_tools
 
@@ -170,7 +171,7 @@ class ChatRunner:
         chat_id: UUID,
         message_id: UUID,
         message: str,
-        photos: tuple[bytes, ...] = (),
+        photos: tuple[bytes | PreparedChatPhoto, ...] = (),
     ) -> TurnRef:
         task = asyncio.create_task(self._send(user_id, chat_id, message_id, message, photos))
         self.accepting.add(task)
@@ -188,7 +189,7 @@ class ChatRunner:
         chat_id: UUID,
         message_id: UUID,
         message: str,
-        photos: tuple[bytes, ...],
+        photos: tuple[bytes | PreparedChatPhoto, ...],
     ) -> TurnRef:
         async with self.admission:
             if self.monitor is None:

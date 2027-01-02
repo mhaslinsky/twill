@@ -285,6 +285,60 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         assert saved_photo["item_id"] == pieces[0]["id"]
         assert chat_request(owner, "POST", f"{CHATS}/cards/{photo_card['id']}/log") == saved_photo
         assert len(request(owner, "GET", f"/items/{pieces[0]['id']}")["additional_images"]) == 1
+
+        transparent = Image.new("RGBA", (240, 310), (19, 22, 28, 0))
+        draw = ImageDraw.Draw(transparent)
+        draw.polygon(
+            [
+                (83, 30),
+                (25, 75),
+                (12, 230),
+                (60, 242),
+                (74, 144),
+                (72, 278),
+                (162, 278),
+                (161, 144),
+                (180, 242),
+                (228, 230),
+                (215, 75),
+                (151, 30),
+            ],
+            fill=(30, 83, 55, 255),
+        )
+        draw.line((118, 42, 118, 278), fill=(210, 170, 100, 255), width=4)
+        original = BytesIO()
+        transparent.save(original, "PNG")
+        upload = ("green-jacket.png", original.getvalue(), "image/png")
+        before = request(owner, "GET", "/items")["total"]
+        page_piece = request(
+            owner,
+            "POST",
+            "/items",
+            expected=201,
+            files={"image": upload},
+            data={"skip_ai": "true"},
+        )
+        known = chat_request(
+            owner,
+            "POST",
+            own_path,
+            202,
+            files={"photos": upload},
+            data={"client_message_id": str(uuid4()), "message": "Add this photo to my closet"},
+        )
+        page = wait_for_page(owner, own_events_path, lambda page: finished(page, known["turn_id"]))
+        duplicate_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == known["turn_id"] and event["kind"] == "card"
+        )
+        duplicate = chat_request(owner, "POST", f"{CHATS}/cards/{duplicate_card['id']}/log")
+        assert duplicate["status"] == "duplicate" and duplicate["item_id"] == page_piece["id"]
+        assert request(owner, "GET", "/items")["total"] == before + 1
+        print(
+            "Known photo: page upload 201, chat duplicate matched the page item, one added piece."
+        )
+
         worn_day = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
         _, _, wear_turn = send(f"I wore these on {worn_day}", f"{CHATS}/{own_id}")
         page = wait_for_page(
@@ -462,7 +516,7 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         _, _, changed_turn = send("Hello again", f"{CHATS}/{own_id}")
         failed = wait_for_page(
             owner,
-            own_events_path,
+            f"{own_events_path}?after={page['next_after']}",
             lambda page: page["latest_turn"] == {"id": changed_turn["turn_id"], "status": "failed"},
         )
         assert failed["events"][-1]["payload"] == {"code": "not_configured"}
