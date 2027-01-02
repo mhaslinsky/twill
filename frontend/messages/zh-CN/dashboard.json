@@ -30,6 +30,8 @@
       "open": "打开穿搭"
     },
     "buyCheckCost": "此检查可能收费。",
+    "wishlistPhotoTitle": "添加到心愿单？",
+    "wishlistPhotoAdded": "已添加到心愿单。",
     "paid": {
       "maybePaid": "可能已产生费用。",
       "free": "未产生费用。"

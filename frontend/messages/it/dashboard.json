@@ -30,6 +30,8 @@
       "open": "Apri l’abbinamento"
     },
     "buyCheckCost": "Questa verifica potrebbe avere un costo.",
+    "wishlistPhotoTitle": "Aggiungere alla lista desideri?",
+    "wishlistPhotoAdded": "Aggiunto alla lista desideri.",
     "paid": {
       "maybePaid": "Potrebbero esserci stati addebiti.",
       "free": "Nessun addebito."

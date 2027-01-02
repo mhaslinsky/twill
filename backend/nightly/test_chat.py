@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from chat_app import SILENT_MESSAGE
+from chat_app import SILENT_MESSAGE, WISHLIST_PHOTO_MESSAGE
 from conftest import HANG_CEILING
 from PIL import Image, ImageDraw
 from test_journeys import add_piece, new_account, request
@@ -394,20 +394,34 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         jacket = Image.new("RGB", (64, 64), "orange")
         ImageDraw.Draw(jacket).polygon([(4, 18), (28, 2), (49, 24), (62, 63)], fill="black")
         jacket.save(wishlist_image, "JPEG")
-        wanted = request(
+        wishlist_turn = chat_request(
             owner,
             "POST",
-            "/considering/upload",
-            expected=201,
-            files={"image": ("wishlist.jpg", wishlist_image.getvalue(), "image/jpeg")},
-            data={"metadata": '{"name":"Orange jacket","planned_size":"M"}'},
+            own_path,
+            202,
+            files={"photos": ("wishlist.jpg", wishlist_image.getvalue(), "image/jpeg")},
+            data={"client_message_id": str(uuid4()), "message": WISHLIST_PHOTO_MESSAGE},
         )
-        wait_for_page(
+        page = wait_for_page(
+            owner, own_events_path, lambda page: finished(page, wishlist_turn["turn_id"])
+        )
+        wishlist_card = next(
+            event
+            for event in page["events"]
+            if event["turn_id"] == wishlist_turn["turn_id"] and event["kind"] == "card"
+        )
+        assert wishlist_card["payload"]["card"]["kind"] == "wishlist_photo_create"
+        photo_log = f"{CHATS}/cards/{wishlist_card['id']}/log"
+        wanted = chat_request(owner, "POST", photo_log)
+        assert wanted["status"] == "created"
+        assert chat_request(owner, "POST", photo_log) == wanted
+        purchase = wait_for_page(
             owner,
-            f"/considering/{wanted['item']['id']}",
+            f"/considering/{wanted['item_id']}",
             lambda piece: piece["item"]["status"] == "ready",
             read=request,
         )
+        assert purchase["price"] == "89.00" and purchase["planned_size"] == "M"
         _, _, check_turn = send("Should I buy the orange jacket?", f"{CHATS}/{own_id}")
         page = wait_for_page(
             owner, own_events_path, lambda page: finished(page, check_turn["turn_id"])
@@ -462,8 +476,11 @@ def test_chat_retry_resume_stop_and_restart(server, restart_server, local_ai):
         _, _, changed_turn = send("Hello again", f"{CHATS}/{own_id}")
         failed = wait_for_page(
             owner,
-            own_events_path,
-            lambda page: page["latest_turn"] == {"id": changed_turn["turn_id"], "status": "failed"},
+            f"{own_events_path}?after={trip_card['id']}",
+            lambda page: (
+                page["latest_turn"] == {"id": changed_turn["turn_id"], "status": "failed"}
+                and any(event["turn_id"] == changed_turn["turn_id"] for event in page["events"])
+            ),
         )
         assert failed["events"][-1]["payload"] == {"code": "not_configured"}
         assert [row["id"] for row in chat_request(owner, "GET", CHATS)] == [own_id, chat_id]

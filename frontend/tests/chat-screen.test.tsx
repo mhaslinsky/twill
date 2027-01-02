@@ -6,7 +6,7 @@ import { ChatPreferenceCard, type PreferenceCard } from '@/components/chat-prefe
 import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-piece-action-card';
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
-import { ChatPiecePhotoCard } from '@/components/chat-piece-photo-card';
+import { ChatPiecePhotoCard, type PiecePhotoCard } from '@/components/chat-piece-photo-card';
 import { ChatPhotoEditCard } from '@/components/chat-photo-edit-card';
 import { ChatPictureCard } from '@/components/chat-picture-card';
 import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
@@ -50,6 +50,21 @@ it.each([
   fireEvent.click(link);
   expect(close).toHaveBeenCalledOnce();
 });
+
+it.each(['piece_photo_create', 'wishlist_photo_create'] as const)(
+  'lets you read all the notes before confirming %s', async (kind) => {
+    const lastLine = 'Check the stitching near the left cuff.';
+    const notes = `Check the measurements. ${'Compare with the blue shirt. '.repeat(20)}${lastLine}`;
+    const card: PiecePhotoCard = { version: 1, kind, photo_id: 'photo', notes, currency: 'USD' };
+    render(<ChatPiecePhotoCard id={7} card={card} photo={null} onClose={vi.fn()} />);
+    const open = screen.getByRole('button', { expanded: false });
+    expect(screen.queryByText(lastLine, { exact: false })).toBeNull();
+    fireEvent.click(open);
+    expect(screen.getByText(notes, { exact: false })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { expanded: true }));
+    expect(screen.queryByText(lastLine, { exact: false })).toBeNull();
+  },
+);
 
 it.each(['extra', 'changed', 'job'] as const)('handles an existing piece photo card: %s', async (scenario) => {
   let saved = false;

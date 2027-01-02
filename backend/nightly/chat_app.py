@@ -2,6 +2,7 @@ from asyncio import Event
 from os import environ
 
 SILENT_MESSAGE = "Wait silently"
+WISHLIST_PHOTO_MESSAGE = "Add this to my wishlist for 89 dollars in size M"
 
 
 def create_app():
