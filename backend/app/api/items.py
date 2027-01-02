@@ -2526,12 +2526,8 @@ async def set_primary_image(
 
     item = await photos.lock_photo(db, item)
     _refuse_during_image_job(item)
-    result = await db.execute(
-        select(ItemImage)
-        .where(ItemImage.id == image_id, ItemImage.item_id == item_id)
-        .execution_options(populate_existing=True)
-    )
-    item_image = result.scalar_one_or_none()
+    await db.refresh(item, attribute_names=["additional_images"])
+    item_image = next((image for image in item.additional_images if image.id == image_id), None)
 
     if not item_image:
         raise HTTPException(
@@ -2539,39 +2535,57 @@ async def set_primary_image(
             detail="Image not found",
         )
 
-    # Swap paths: current primary -> additional, additional -> primary
-    old_primary = {
-        "image_path": item.image_path,
-        "thumbnail_path": item.thumbnail_path,
-        "medium_path": item.medium_path,
-    }
-
     photo = item.photo_redraw or {}
+    original = photo.get("original", {})
+    redrawn = photo.get("redrawn", {})
     primary_path = item_image.image_path
-    known_photos = {*photo.get("photo_files", []), *photo.get("original", {}).values()}
-    known_drawings = {*photo.get("drawing_files", []), *photo.get("redrawn", {}).values()}
+    known_photos = {*photo.get("photo_files", []), *original.values()}
+    known_drawings = {*photo.get("drawing_files", []), *redrawn.values()}
     if primary_path in photo.get("files", []) and primary_path not in known_photos:
         known_drawings.add(primary_path)
     source = "drawing" if primary_path in known_drawings else "photo"
-    new_primary = {
-        "image_path": item_image.image_path,
-        "thumbnail_path": item_image.thumbnail_path,
-        "medium_path": item_image.medium_path,
-    }
-    photos.set_active_photo(
-        item,
-        new_primary,
-        "custom",
-        source=source,
-    )
+    old_primary = {field: getattr(item, field) for field in photos.PHOTO_FIELDS}
+    gallery_paths = {image.image_path for image in item.additional_images if image.id != image_id}
+    original_path = original.get("image_path")
+    saved_drawing_path = redrawn.get("image_path")
+    if (
+        source == "photo"
+        and photos.active_photo_source(photo) == "drawing"
+        and original_path
+        and saved_drawing_path
+    ):
+        if photo.get("selected") == "redrawn" or item.image_path == saved_drawing_path:
+            old_primary = original
+        elif original_path != primary_path and original_path not in gallery_paths:
+            # The edited drawing and its real photo both need a gallery slot.
+            item.additional_images.append(
+                ItemImage(
+                    item_id=item_id,
+                    position=max(image.position for image in item.additional_images) + 1,
+                    **{path_field: original.get(path_field) for path_field in photos.PHOTO_FIELDS},
+                )
+            )
+
+    selected = "custom"
     if source == "photo":
-        photos.set_redraw_source(item, {field: path for field, path in new_primary.items() if path})
+        selected = "original"
+    elif saved_drawing_path and await asyncio.to_thread(
+        photos.matches_saved_drawing, primary_path, saved_drawing_path
+    ):
+        selected = "redrawn"
+    new_primary = {field: getattr(item_image, field) for field in photos.PHOTO_FIELDS}
+    photos.set_active_photo(item, new_primary, selected, source=source)
+    if source == "photo":
+        photos.set_redraw_source(item, new_primary)
     # The backup is of the photo that just left, so undo must not put it over this one.
     item.original_image_path = None
 
-    item_image.image_path = old_primary["image_path"]
-    item_image.thumbnail_path = old_primary["thumbnail_path"]
-    item_image.medium_path = old_primary["medium_path"]
+    outgoing_path = old_primary["image_path"]
+    if outgoing_path == primary_path or outgoing_path in gallery_paths:
+        item.additional_images.remove(item_image)
+    else:
+        for path_field in photos.PHOTO_FIELDS:
+            setattr(item_image, path_field, old_primary.get(path_field))
 
     await db.flush()
     item = await item_service.get_by_id(item_id, current_user.id)

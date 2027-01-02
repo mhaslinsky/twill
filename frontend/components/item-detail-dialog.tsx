@@ -316,8 +316,13 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
     }
   }, [item?.id]);
 
-  const comparisonCount = item?.photo_choices?.original && item?.photo_choices?.redrawn
-    ? (item.photo_redraw?.selected === 'original' || item.photo_redraw?.selected === 'redrawn' ? 1 : 2) : 0;
+  const choices = item?.photo_choices;
+  const comparisonChoices = item && choices?.original && choices?.redrawn
+    ? (['original', 'redrawn'] as const).filter((choice) =>
+        choice !== item.photo_redraw?.selected && choices[choice] !== item.image_url &&
+        !item.additional_images?.some((image) => image.image_url === choices[choice]))
+    : [];
+  const comparisonCount = comparisonChoices.length;
   useEffect(() => { setActiveImageIndex(0); }, [comparisonCount]);
 
   useEffect(() => {
@@ -551,9 +556,6 @@ export function ItemDetailDialog({ item, open, onOpenChange, onItemLeft }: ItemD
 
   // The image key reloads edited photos without changing their authenticated URL.
   const imageUrl = garmentImageUrl(item, 'detail') || item.image_path;
-  const comparisonChoices = item.photo_choices?.original && item.photo_choices?.redrawn
-    ? (['original', 'redrawn'] as const).filter((choice) => choice !== item.photo_redraw?.selected)
-    : [];
   const comparisonImages = comparisonChoices.map((choice) => ({
     url: item.photo_choices![choice]!, id: choice, label: tw(`photoViewer.${choice}`),
   }));
