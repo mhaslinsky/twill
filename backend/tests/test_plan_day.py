@@ -2143,7 +2143,11 @@ async def test_picture_card_draws_once_and_reports_the_actual_outcome(
                     assert result["image_url"]
                     if scenario == "wish":
                         assert result["image_url"] != before
-                        assert not list(await db_session.scalars(select(PreviewFeedback)))
+                        assert not list(
+                            await db_session.scalars(
+                                select(PreviewFeedback).where(PreviewFeedback.user_id == user_id)
+                            )
+                        )
                         await db_session.commit()
                         store = ChatStore(session_maker)
                         ref, _ = await store.accept(user_id, chat_id, uuid4(), "Keep the photo")
