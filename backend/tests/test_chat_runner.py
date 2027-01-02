@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from io import BytesIO
 from itertools import count
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from PIL import Image
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 
@@ -33,6 +35,7 @@ from app.services.chat_connection import ScriptedConnection
 from app.services.chat_runner import ChatRunner
 from app.services.chat_store import ChatStore
 from app.services.clear_out_service import ClearOutService
+from app.services.image_service import ImageService
 from app.services.item_service import ItemService
 from app.services.own_key_connection import HISTORY_BYTES, history_messages, wire
 from app.services.weather_service import WeatherService
@@ -389,11 +392,16 @@ async def test_piece_photo_offers_share_the_card_limit(session_maker, test_user)
     assert len(cards) == 4
 
 
-async def test_piece_photo_cannot_be_added_to_another_persons_piece(
-    db_session, session_maker, test_user
+@pytest.mark.parametrize("offer", ["offer_photo_for_piece", "offer_photo_edit"])
+async def test_piece_photo_cannot_be_changed_on_another_persons_piece(
+    db_session, session_maker, test_user, offer
 ):
     other = await another_user(db_session)
     piece = (await wardrobe(db_session, other.id, "t-shirt"))["t-shirt"]
+    image = BytesIO()
+    Image.new("RGB", (30, 40), "blue").save(image, format="JPEG")
+    paths = await ImageService().process_and_store(other.id, image.getvalue(), "shirt.jpg")
+    piece.image_path = paths["image_path"]
     await db_session.commit()
     store = ChatStore(session_maker)
     chat_id = await store.create(test_user.id, ConnectionKind.OWN_KEY, "https://example.com")
@@ -407,13 +415,16 @@ async def test_piece_photo_cannot_be_added_to_another_persons_piece(
     tools = chat_tools.bind_tools(
         session_maker, test_user.id, emit, chat_id=chat_id, connection_kind=ConnectionKind.OWN_KEY
     )
-    result = await tools["offer_photo_for_piece"].run(
-        {
+    if offer == "offer_photo_edit":
+        await tools["search_closet"].run({})
+        arguments = {"item_id": str(piece.id), "action": "rotate_left"}
+    else:
+        arguments = {
             "photo_id": events[0].payload["photo_ids"][0],
             "item_id": str(piece.id),
             "purpose": "extra",
         }
-    )
+    result = await tools[offer].run(arguments)
     assert result["reason"] == "piece_unavailable"
     assert not cards
 

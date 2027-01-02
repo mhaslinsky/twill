@@ -88,6 +88,16 @@ from app.services.export_service import ExportService, ExportTooLargeError
 from app.services.image_service import ImageService, owned_backup
 from app.services.item_delete_service import ItemArchiveOnly, ItemDeletionChanged
 from app.services.item_delete_service import delete_item as delete_item_and_settle
+from app.services.item_photo_edit import (
+    choose_photo,
+    claim_background_removal,
+    enqueue_background_removal,
+    require_image,
+    restore_photo,
+    rotate_photo,
+)
+from app.services.item_photo_edit import refuse_archived as _refuse_archived
+from app.services.item_photo_edit import refuse_during_image_job as _refuse_during_image_job
 from app.services.item_service import ImageJobClaim, ItemService, TagVocabularyError
 from app.services.item_type_regroup import combined_and_split, regroup_after_type_change
 from app.services.learning_service import LearningService
@@ -98,7 +108,7 @@ from app.utils.photo_urls import optional_image_url, require_shown_photo
 from app.utils.rate_limit import rate_limit_by_user
 from app.utils.timezone import get_user_today
 from app.utils.uploads import UploadTooLargeError, read_upload_within_limit
-from app.workers.queues import IMAGE_PROCESSING_KINDS, IMAGE_QUEUE, TAGGING_QUEUE, queue_for_kind
+from app.workers.queues import IMAGE_QUEUE, TAGGING_QUEUE, queue_for_kind
 from app.workers.settings import get_redis_settings
 
 logger = logging.getLogger(__name__)
@@ -198,11 +208,6 @@ def _bulk_filter(filters: BulkFilters | None) -> ItemFilter:
     return ItemFilter.model_validate(
         {**filters.model_dump(), "is_archived": filters.is_archived or False} if filters else {}
     )
-
-
-def _refuse_archived(item: ClothingItem) -> None:
-    if item.is_archived:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Item is archived")
 
 
 async def _read_image_or_413(image: UploadFile) -> bytes:
@@ -2099,15 +2104,6 @@ async def cancel_item_analysis(
     return ItemResponse.model_validate(item)
 
 
-def _refuse_during_image_job(item: ClothingItem) -> None:
-    """The caller holds the row lock, so a job cannot start between this check and the edit."""
-    if item.status == ItemStatus.processing and item.processing_kind in IMAGE_PROCESSING_KINDS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Item has a background job in progress",
-        )
-
-
 @router.post("/{item_id}/rotate", response_model=ItemResponse)
 async def rotate_item_image(
     item_id: UUID,
@@ -2128,42 +2124,12 @@ async def rotate_item_image(
             detail="Item not found",
         )
     _refuse_archived(item)
-
-    if not item.image_path:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Item has no image",
-        )
-
+    require_image(item)
     item = await photos.lock_photo(db, item)
     _refuse_during_image_job(item)
-    try:
-        image_service = ImageService()
-        async with photos.edit_photo(db, item, fresh_copy=True) as created:
-            # to_thread because rotate_image is a blocking decode/resize/encode
-            # cycle; calling it directly stalls the whole event loop for its
-            # duration, which on a large image is seconds of dead API.
-            await asyncio.to_thread(
-                image_service.rotate_image,
-                item.image_path,
-                direction,
-                {field: getattr(item, field) for field in photos.PHOTO_FIELDS},
-            )
-            photos.retain_backup(item)
-            await photos.rotate_redraw_source(item, direction, created)
-        await db.refresh(item, attribute_names=["updated_at"])
-        return ItemResponse.model_validate(item)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        ) from None
-    except Exception as e:
-        logger.error(f"Failed to rotate image: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to rotate image",
-        ) from None
+    await rotate_photo(db, item, direction)
+    await db.refresh(item, attribute_names=["updated_at"])
+    return ItemResponse.model_validate(item)
 
 
 @router.post("/{item_id}/remove-background", response_model=RemoveBackgroundQueuedResponse)
@@ -2190,41 +2156,14 @@ async def remove_item_background(
 
     _refuse_archived(item)
 
-    claim = await item_service.claim_for_image_job(
-        item.id, current_user.id, ProcessingKind.background_removal
-    )
-    if claim is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Item has a background job in progress",
-        )
+    claim = await claim_background_removal(db, item, current_user.id)
     await db.commit()
-
-    redis = None
     try:
-        redis = await create_pool(get_redis_settings())
-        job = await redis.enqueue_job(
-            "remove_item_background_job",
-            str(item.id),
-            request.bg_color,
-            _job_id=claim.job_id,
-            _queue_name=IMAGE_QUEUE,
-            final_status=claim.final_status.value,
-        )
-        if job is None:
-            raise RuntimeError("enqueue_job returned None")
-    except Exception as error:
-        logger.error(f"Failed to queue background removal for {item.id}: {error}")
+        await enqueue_background_removal(create_pool, item.id, request.bg_color, claim)
+    except HTTPException:
         await item_service.release_image_job_claim(item.id, claim)
         await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to queue background removal",
-        ) from None
-    finally:
-        if redis:
-            await redis.aclose()
-
+        raise
     return RemoveBackgroundQueuedResponse(job_id=claim.job_id)
 
 
@@ -2243,46 +2182,9 @@ async def restore_item_original(
             detail="Item not found",
         )
     _refuse_archived(item)
-
     item = await photos.lock_photo(db, item)
     _refuse_during_image_job(item)
-    if not owned_backup(item):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No original image to restore",
-        )
-    try:
-        image_service = ImageService()
-        async with photos.edit_photo(db, item) as created:
-            backup_path = item.original_image_path
-            photos.retain_backup(item)
-            restored = await asyncio.to_thread(
-                image_service.restore_original,
-                item.image_path,
-                item.original_image_path,
-                {field: getattr(item, field) for field in photos.PHOTO_FIELDS},
-            )
-            photos.swap_photo(item, restored, created)
-            item.original_image_path = None
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        ) from None
-    except Exception as e:
-        logger.error(f"Failed to restore original image: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to restore original image",
-        ) from None
-
-    item = await photos.lock_photo(db, item)
-    if backup_path not in photos.retained_paths(item).values():
-        try:
-            image_service.delete_images({"backup": backup_path})
-        except OSError:
-            logger.exception("Could not remove restored backup for item %s", item_id)
-
+    await restore_photo(db, item)
     await db.refresh(item, attribute_names=["original_image_path", "updated_at"])
     return ItemResponse.model_validate(item)
 
@@ -2627,34 +2529,6 @@ async def choose_item_photo(
     if item is None:
         raise HTTPException(404, "Item not found")
     item = await photos.lock_photo(db, item)
-    if (item.photo_redraw or {}).get("status") == "generating":
-        if not photos.stale_claim(item.photo_redraw):
-            raise HTTPException(409, "Photo redraw in progress")
-        item.photo_redraw = {**item.photo_redraw, "status": "failed"}
-    old_live = photos.live_paths(item)
-    paths = photos.select_photo(item, choice)
-    try:
-        await db.commit()
-    except BaseException:
-        await db.rollback()
-        current = await photos.lock_photo(db, item_id, missing_ok=True)
-        owned = set(photos.retained_paths(current).values()) if current is not None else set()
-        ImageService().delete_images(
-            {field: path for field, path in paths.items() if path not in owned}
-        )
-        raise
-    if paths:
-        protected = {
-            *(item.photo_redraw or {}).get("original", {}).values(),
-            *(item.photo_redraw or {}).get("redrawn", {}).values(),
-            *(
-                getattr(image, field)
-                for image in item.additional_images
-                for field in photos.PHOTO_FIELDS
-            ),
-        }
-        ImageService().delete_images(
-            {field: path for field, path in old_live.items() if path not in protected}
-        )
+    await choose_photo(db, item, choice)
     await db.refresh(item, attribute_names=["updated_at"])
     return ItemResponse.model_validate(item)

@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "撤销照片编辑",
+    "photoEditSelected": "主图已更新。",
+    "photoEditBusy": "图片正在处理。",
     "piecePhotoTitle": "添加这件衣物？",
     "piecePhotoDuplicate": "衣橱中已有这件衣物。",
     "piecePhotoWishlistDuplicate": "愿望清单中已有这件衣物。",

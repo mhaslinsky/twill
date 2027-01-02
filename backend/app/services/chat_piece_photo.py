@@ -62,7 +62,7 @@ class ExistingPiecePhotoOffer(BaseModel):
 
 
 def bind_piece_photo_tools(
-    lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added
+    lookups, user_id, emit, chat_id, connection_kind, card_limit, card_added, offered_primary
 ):
     from app.services.chat_tools import TOOL_TIMEOUT, OfferRefused, failure, offer_refusal
     from app.services.chat_wishlist_photo import KIND as WISHLIST_KIND
@@ -73,7 +73,6 @@ def bind_piece_photo_tools(
         return {}
     offered = set()
     offered_existing = set()
-    offered_primary = set()
 
     async def offer_new_piece(arguments, model, kind):
         if card_limit():

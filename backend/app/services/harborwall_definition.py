@@ -43,7 +43,12 @@ def build_definition() -> dict:
         for line in load_prompt("chat").splitlines()
         if not any(
             name in line
-            for name in ("offer_piece_from_photo", "offer_photo_for_piece", WISHLIST_PHOTO_TOOL)
+            for name in (
+                "offer_piece_from_photo",
+                "offer_photo_for_piece",
+                WISHLIST_PHOTO_TOOL,
+                "offer_photo_edit",
+            )
         )
     )
     content = {

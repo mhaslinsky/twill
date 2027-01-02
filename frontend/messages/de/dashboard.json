@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "Fotobearbeitung rückgängig machen",
+    "photoEditSelected": "Hauptbild geändert.",
+    "photoEditBusy": "Das Bild wird bearbeitet.",
     "piecePhotoTitle": "Dieses Kleidungsstück hinzufügen?",
     "piecePhotoDuplicate": "Bereits in deinem Kleiderschrank.",
     "piecePhotoWishlistDuplicate": "Bereits auf deiner Wunschliste.",

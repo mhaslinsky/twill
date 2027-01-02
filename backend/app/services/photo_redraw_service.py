@@ -280,11 +280,14 @@ async def delete_redrawn_photo(db, item):
     return item
 
 
+PHOTO_UNAVAILABLE = "Photo unavailable"
+
+
 def select_photo(item, choice: str) -> dict[str, str]:
     """Select saved photo copies; selecting the active choice does nothing."""
     photo = item.photo_redraw or {}
     if not photo.get(choice):
-        raise HTTPException(400, "Photo unavailable")
+        raise HTTPException(400, PHOTO_UNAVAILABLE)
     if photo.get("selected") == choice:
         return {}
     paths = ImageService().copy_photo(photo[choice])

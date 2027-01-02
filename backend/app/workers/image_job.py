@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import ClothingItem, ItemStatus
+from app.services.chat_photo_edit import finish_job_card, lock_job_card
 from app.services.photo_redraw_service import edit_photo, lock_photo, retain_backup
 
 logger = logging.getLogger(__name__)
@@ -38,11 +39,12 @@ async def _start(db: AsyncSession, item_id: UUID, job_id: str) -> bool:
     return True
 
 
-async def _fail(db: AsyncSession, item_id: UUID, job_id: str) -> None:
+async def _fail(db: AsyncSession, item_id: UUID, job_id: str, card_event_id: int | None) -> None:
     # The kind stays on a failure so the grid labels and retries it as this image
     # job, and ai_raw_response/ai_failed_at stay untouched: writing ai_failed_at
     # would start a bogus AI retry cooldown.
     await db.rollback()
+    event = await lock_job_card(db, card_event_id, job_id) if card_event_id is not None else None
     item = await lock_photo(db, item_id, missing_ok=True)
     if item is not None and item.ai_job_id == job_id:
         item.status = ItemStatus.archived if item.is_archived else ItemStatus.error
@@ -50,6 +52,7 @@ async def _fail(db: AsyncSession, item_id: UUID, job_id: str) -> None:
             item.processing_kind = None
         item.ai_started_at = None
         item.ai_job_id = None
+    finish_job_card(event, "failed")
     await db.commit()
 
 
@@ -62,6 +65,7 @@ async def run_image_job(
     work: ImageWork,
     *,
     fresh_copy: bool = False,
+    card_event_id: int | None = None,
 ) -> dict:
     """Run one image job against the item its job id still owns.
 
@@ -82,6 +86,11 @@ async def run_image_job(
             return {"status": "cancelled", "item_id": item_id}
 
         try:
+            event = (
+                await lock_job_card(db, card_event_id, job_id)
+                if card_event_id is not None
+                else None
+            )
             item = await lock_photo(db, item_uuid, missing_ok=True)
             if item is None or item.ai_job_id != job_id:
                 await db.rollback()
@@ -99,9 +108,10 @@ async def run_image_job(
                     item.processing_kind = None
                     item.ai_started_at = None
                     item.ai_job_id = None
+                    finish_job_card(event, "done")
         except Exception as error:
             logger.error(f"{label} failed for item {item_id}: {error}")
-            await _fail(db, item_uuid, job_id)
+            await _fail(db, item_uuid, job_id, card_event_id)
             return {"status": "error", "error": str(error)}
         return {"status": "success", "item_id": item_id}
     finally:

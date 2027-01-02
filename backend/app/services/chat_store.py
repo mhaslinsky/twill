@@ -541,6 +541,7 @@ class ChatStore:
                             "piece_photo_create",
                             WISHLIST_PHOTO_KIND,
                             "piece_photo_attach",
+                            "photo_edit",
                             "wishlist_action",
                             "trip_delete",
                         )
@@ -566,7 +567,7 @@ class ChatStore:
                                 text += " The person undid it."
                             elif result.get("changed"):
                                 text += " The answer changed."
-                            elif result.get("status") == "failed":
+                            elif result.get("status") in ("failed", "not_started"):
                                 text += " The action failed."
                             elif result.get("status") != "running":
                                 text += " The person confirmed it."

@@ -1,5 +1,8 @@
 {
   "chat": {
+    "photoEditUndo": "Annuler les retouches",
+    "photoEditSelected": "Image principale mise à jour.",
+    "photoEditBusy": "Une retouche est en cours.",
     "piecePhotoTitle": "Ajouter cette pièce ?",
     "piecePhotoDuplicate": "Déjà dans votre dressing.",
     "piecePhotoWishlistDuplicate": "Déjà dans votre liste de souhaits.",
