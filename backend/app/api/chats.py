@@ -47,7 +47,7 @@ from app.services.chat_inspiration import (
 )
 from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
-from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH, PieceActionOffer, apply_piece_card
+from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_piece_photo import (
     ExistingPiecePhotoOffer,
     PiecePhotoOffer,
@@ -183,11 +183,6 @@ def browser_event(event: ChatEvent) -> BrowserEvent | None:
                 card = {key: value for key, value in card.items() if key != "cached_image_path"}
             elif card.get("kind") == "day_suggestions":
                 card = {key: value for key, value in card.items() if key != "revision"}
-            elif (
-                card.get("kind") in ("piece_photo_create", WISHLIST_PHOTO_KIND)
-                and len(card.get("notes", "")) > CARD_PREVIEW_LENGTH
-            ):
-                card = {**card, "notes": card["notes"][: CARD_PREVIEW_LENGTH - 1] + "…"}
             payload = {"card": card}
         case EventKind.TURN_DONE:
             payload = {"status": event.payload["status"]}

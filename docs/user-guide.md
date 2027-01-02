@@ -675,13 +675,13 @@ Ask chat to answer a clear-out question, such as keeping a piece or wearing it m
 
 Ask chat to save a photo sent in the conversation as inspiration. Check the photo and cost warning, then select **Confirm**. Analysis may incur a charge. If it fails, ask again for a new card. You can also ask chat to delete an inspiration look. Check the photo and pieces before confirming. The card says if the outfit will stay. Deletion cannot be undone. On Harborwall, chat cannot use photos, but it can delete a saved inspiration look.
 
-Ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
+Ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
 
 You can also ask chat to add a photo to an existing piece or make it the main photo. Check the piece and photo, then select **Confirm**. When a new main photo is saved, the previous main photo moves to the other photos, and any AI picture stays. If the main photo or photo/AI selection differs when you confirm, ask again for a new card.
 
 Wait for rotation or background removal to finish before setting a main photo.
 
-Send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size, or shop link you want to save. On the **Add to your wishlist?** card, check the details and the cost warning, then select **Confirm**. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
+Send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size, or shop link you want to save. On the **Add to your wishlist?** card, check the details and the cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
 
 Ask chat to show you wearing an outfit. You need a front photo of yourself and a photo of each piece. The card shows a current picture for free when you give no wish. Otherwise check the pieces and cost warning, then select **Draw picture** once. If a saved outfit has different small pieces, the card says **Shown with other small pieces**. The picture appears on the card when it is ready, even if you leave and return. A wish on the card applies to this picture only. If the drawing fails, ask for a new card. Select **Open outfit** to save a try-on within seven days if you want to keep its picture.
 

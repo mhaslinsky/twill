@@ -520,12 +520,12 @@ class ChatStore:
                             elif card["kind"] == "inspiration_add":
                                 result = inspiration_result(result)
                             if (
-                                card["kind"] == WISHLIST_PHOTO_KIND
+                                card["kind"] in ("piece_photo_create", WISHLIST_PHOTO_KIND)
                                 and result.get("status") == "wishlist_duplicate"
                             ):
                                 text += " The photo is already on the wishlist."
                             elif (
-                                card["kind"] == WISHLIST_PHOTO_KIND
+                                card["kind"] in ("piece_photo_create", WISHLIST_PHOTO_KIND)
                                 and result.get("status") == "duplicate"
                             ):
                                 text += " The photo is already in the closet."

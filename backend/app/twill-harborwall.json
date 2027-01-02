@@ -2593,6 +2593,6 @@
     "maxBodyBytes": 262144,
     "maxContextNoteBytes": 32768
   },
-  "definitionVersion": 22,
+  "definitionVersion": 21,
   "sourceHash": "07d195259b8bd2ce920768cc2d90f5ae55b385dbed989a7f578b9cbd2df8928f"
 }

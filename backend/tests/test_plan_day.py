@@ -1031,6 +1031,7 @@ async def test_large_jpeg_matches_after_chat_preparation(api, db_session):
         "wishlist:commit_ambiguous",
         "wishlist:duplicate",
         "wishlist:wishlist_duplicate",
+        "wishlist:long_notes",
     ],
 )
 async def test_chat_photo_creates_piece_once(
@@ -1069,18 +1070,16 @@ async def test_chat_photo_creates_piece_once(
             source_url="https://shop.example/jacket",
         )
     if scenario == "long_notes":
-        details["notes"] = "Remember this detail. " * 40
+        details["notes"] = "Remember this detail. " * 40 + "Check the cuffs."
     offer = tools["offer_wishlist_from_photo" if wishlist else "offer_piece_from_photo"]
     assert (await offer.run(details))["data"]["shown"]
     event.payload = {"card": offered[0]["card"]}
     await db_session.commit()
     if scenario == "long_notes":
         from app.api.chats import browser_event
-        from app.services.chat_piece_actions import CARD_PREVIEW_LENGTH
 
         visible_notes = browser_event(event).payload["card"]["notes"]
-        assert len(visible_notes) <= CARD_PREVIEW_LENGTH
-        assert details["notes"].startswith(visible_notes[:-1])
+        assert visible_notes == details["notes"]
     if scenario in ("duplicate", "wishlist_duplicate", "multiple_duplicates"):
         response = await api.post(
             "/api/v1/items",
@@ -1176,12 +1175,19 @@ async def test_chat_photo_creates_piece_once(
         if scenario != "multiple_duplicates":
             assert result["item_id"] == existing_id
         duplicate_pool.assert_not_awaited()
+        store = ChatStore(session_maker)
+        ref, _created = await store.accept(user_id, chat_id, uuid4(), "Continue")
+        _kind, _saved, history = await store.claim(ref, uuid4())
+        destination = "on the wishlist" if scenario == "wishlist_duplicate" else "in the closet"
+        assert any(
+            role == "assistant" and f"already {destination}" in content for role, content in history
+        )
     assert (await api.post(path)).json() == result
     assert (await api.get(f"/api/v1/chats/cards/{event_id}/result")).json() == result
     db_session.expire_all()
     piece = await db_session.get(ClothingItem, UUID(result["item_id"]))
     if scenario == "long_notes":
-        assert piece.notes == details["notes"]
+        assert piece.notes == visible_notes
     if checks_enqueue:
         assert piece.ai_job_id == (None if scenario == "queue_down" else "chat-photo-job")
         assert pool.await_count == 1

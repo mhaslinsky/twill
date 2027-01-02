@@ -29,6 +29,7 @@ export type PiecePhotoCard = CreateCard | AttachCard;
 type Result = { result: null } | { kind: CreateCard['kind']; status: 'created' | 'duplicate' | 'wishlist_duplicate'; item_id: string }
   | { kind: 'piece_photo_attach'; purpose: 'extra' | 'primary'; item_id: string };
 type CardError = 'changed' | 'action' | 'job' | 'limit' | 'network' | null;
+const NOTE_PREVIEW_LENGTH = 300;
 
 export function isPiecePhotoCard(value: unknown): value is PiecePhotoCard {
   if (!value || typeof value !== 'object') return false;
@@ -54,15 +55,20 @@ export function ChatPiecePhotoCard({ id, card, photo, onClose }: { id: number; c
   const photoWords = useTranslations('wardrobe.photoViewer');
   const common = useTranslations('common');
   const wishlist = useTranslations('wardrobe.considering');
+  const noteWords = useTranslations('wardrobe.considering.page');
   const locale = useLocale();
   const typeLabel = useTypeLabel();
   const pieces = useEachById<Item>(card.kind === 'piece_photo_attach' ? [card.item_id] : [], queryKeys.item, '/items', true);
   const { result, pending, send } = useChatCardResult<Result>(id);
   const [error, setError] = useState<CardError>(null);
+  const [fullNote, setFullNote] = useState(false);
   const done = result.data && 'kind' in result.data ? result.data : null;
+  const notes = card.kind !== 'piece_photo_attach' ? card.notes : undefined;
+  const noteCharacters = Array.from(notes ?? '');
+  const longNote = noteCharacters.length > NOTE_PREVIEW_LENGTH;
   const fields = card.kind !== 'piece_photo_attach' ? [
     [detail('name'), card.name], [detail('type'), card.type], [detail('colors'), card.color],
-    [detail('brand'), card.brand], [detail('notes'), card.notes],
+    [detail('brand'), card.brand],
   ] : [];
   if (card.kind === 'wishlist_photo_create') {
     fields.push(
@@ -94,6 +100,13 @@ export function ChatPiecePhotoCard({ id, card, photo, onClose }: { id: number; c
     </div>
       {missing && <p>{chat('pieceGone')}</p>}</>}
     {fields.filter(([, value]) => value).map(([label, value]) => <p key={label}>{label}: {value}</p>)}
+    {notes && <>
+      <p className="whitespace-pre-wrap break-words">{detail('notes')}: {longNote && !fullNote
+        ? `${noteCharacters.slice(0, NOTE_PREVIEW_LENGTH - 1).join('')}…`
+        : notes}</p>
+      {longNote && <button type="button" className="min-h-11 underline" aria-expanded={fullNote}
+        onClick={() => setFullNote(!fullNote)}>{noteWords(fullNote ? 'shortNote' : 'fullNote')}</button>}
+    </>}
     {card.kind === 'wishlist_photo_create' && card.source_url && <p className="break-all">{card.source_url}</p>}
     {!done && !(error === 'changed' && card.kind === 'piece_photo_attach' && card.purpose === 'primary') && <>{card.kind !== 'piece_photo_attach' ? <p>{chat('inspirationCost')}</p> : card.purpose === 'primary' && <p>{detail('titles.primaryPhotoEffect')}</p>}
       <Button className="min-h-11 w-full" disabled={!result.data || pending || (card.kind === 'piece_photo_attach' && (!pieces.settled || !!pieces.failed || missing))} onClick={() => void run()}>{common('confirm')}</Button></>}
