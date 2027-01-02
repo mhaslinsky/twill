@@ -100,6 +100,8 @@ Use **Rotate left** or **Rotate right** under **More actions** to turn a photo 9
 
 If an AI picture is showing when you make another photo the main photo, the earlier real photo moves to the other photos. Select **Show AI picture** to see the saved drawing again.
 
+If you rotated the AI picture or removed its background, that edited version also moves to the other photos, even when four are already there.
+
 ### Clean up a clothing photo
 
 **Remove background** cuts out the garment. The cutout is see-through, so the piece stands on the page without a white box, in dark mode too. It runs in the background: the photo shows **Removing background...** and updates when the cutout is ready, and you cannot start it again while the item is processing. **Undo background removal** restores the original. It applies to the main photo: after you make another photo primary, it is no longer offered for the one you replaced. While a background removal or bulk rotate is running on an item, rotating it, replacing its photo, and **Undo background removal** fail until the job finishes. Background removal needs the server's local image model or a configured HTTP provider.

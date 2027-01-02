@@ -5,8 +5,9 @@ import json
 import logging
 import shutil
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from filecmp import cmp
 from io import BytesIO
 from typing import Literal
 from uuid import uuid4
@@ -115,6 +116,17 @@ def active_photo_source(photo: dict) -> Literal["photo", "drawing"]:
     return "photo" if photo.get("selected") in (None, "original") else "drawing"
 
 
+def matches_saved_drawing(image_path: str, saved_path: str) -> bool:
+    if image_path == saved_path:
+        return True
+    service = ImageService()
+    with suppress(OSError):
+        return cmp(
+            service.get_image_path(image_path), service.get_image_path(saved_path), shallow=False
+        )
+    return False
+
+
 def set_active_photo(
     item, new_paths, selected, *, source: Literal["photo", "drawing"] | None = None
 ) -> None:
@@ -132,6 +144,8 @@ def set_active_photo(
         for origin in ("photo", "drawing"):
             field = f"{origin}_files"
             paths = list(photo.get(field, []))
+            if origin == "photo":
+                paths.extend(photo.get("original", {}).values())
             if previous_source == origin:
                 paths.extend(getattr(item, field_name) for field_name in PHOTO_FIELDS)
             if next_source == origin:
@@ -158,7 +172,17 @@ def set_redraw_source(item, paths) -> None:
         paths = {field: path for field, path in paths.items() if path}
         photo = dict(item.photo_redraw)
         photo["files"] = list(dict.fromkeys([*retained_paths(item).values(), *paths.values()]))
-        photo["photo_files"] = list(dict.fromkeys([*photo.get("photo_files", []), *paths.values()]))
+        photo["photo_files"] = list(
+            dict.fromkeys(
+                path
+                for path in (
+                    *photo.get("photo_files", []),
+                    *photo.get("original", {}).values(),
+                    *paths.values(),
+                )
+                if path
+            )
+        )
         photo["original"] = dict(paths)
         item.photo_redraw = photo
 

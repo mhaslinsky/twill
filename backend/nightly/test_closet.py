@@ -559,8 +559,7 @@ def test_add_and_rotate_photo(account, local_ai, server):
         files={"image": ("back.jpg", photo("green"), "image/jpeg")},
     )
     before = request(account, "GET", piece)
-    request(account, "POST", piece + f"/images/{extra['id']}/set-primary")
-    after = request(account, "GET", piece)
+    promote = piece + f"/images/{extra['id']}/set-primary"
     pictures = {
         "earlier real": before["photo_choices"]["original"],
         "saved AI": before["photo_choices"]["redrawn"],
@@ -568,18 +567,36 @@ def test_add_and_rotate_photo(account, local_ai, server):
         "new real": extra["image_url"],
     }
     labels = {url: label for label, url in pictures.items()}
-    for stage, detail in (("Before", before), ("After", after)):
+
+    def list_pictures(stage, detail):
         main = labels[detail["image_url"]]
         gallery = [labels[image["image_url"]] for image in detail["additional_images"]]
         choices = {kind: labels[url] for kind, url in detail["photo_choices"].items()}
         print(f"{stage}: main={main}, extras={gallery}, choices={choices}")
+
+    list_pictures("Before", before)
+    after = request(account, "POST", promote)
+    list_pictures("Promote new real", after)
     assert after["image_url"] == pictures["new real"]
     assert [image["image_url"] for image in after["additional_images"]] == [
         pictures["earlier real"]
     ]
     assert after["photo_choices"]["redrawn"] == pictures["saved AI"]
+    back = request(account, "POST", promote)
+    list_pictures("Promote earlier real", back)
+    assert back["photo_choices"]["original"] == pictures["earlier real"]
+    again = request(account, "POST", promote)
+    list_pictures("Promote new real again", again)
+    assert again["image_url"] == pictures["new real"]
     shown = request(account, "POST", piece + "/photo/redrawn")
     assert displayed_photo(account, shown).tobytes() == displayed_photo(account, before).tobytes()
+    restored = request(account, "POST", piece + "/photo/original")
+    assert displayed_photo(account, restored).tobytes() == displayed_photo(account, extra).tobytes()
+    labels[restored["image_url"]] = "new real"
+    list_pictures("Show my photo", restored)
+    assert [image["image_url"] for image in restored["additional_images"]] == [
+        pictures["earlier real"]
+    ]
 
 
 @pytest.mark.requires_ai

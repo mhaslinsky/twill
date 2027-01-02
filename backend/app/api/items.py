@@ -2545,19 +2545,33 @@ async def set_primary_image(
         known_drawings.add(primary_path)
     source = "drawing" if primary_path in known_drawings else "photo"
     old_primary = {field: getattr(item, field) for field in photos.PHOTO_FIELDS}
+    gallery_paths = {image.image_path for image in item.additional_images if image.id != image_id}
+    original_path = original.get("image_path")
+    saved_drawing_path = redrawn.get("image_path")
     if (
         source == "photo"
         and photos.active_photo_source(photo) == "drawing"
-        and original.get("image_path")
-        and redrawn.get("image_path")
+        and original_path
+        and saved_drawing_path
     ):
-        # The drawing already has a saved choice. Reuse the slot for its real photo.
-        old_primary = original
+        if photo.get("selected") == "redrawn" or item.image_path == saved_drawing_path:
+            old_primary = original
+        elif original_path != primary_path and original_path not in gallery_paths:
+            # The edited drawing and its real photo both need a gallery slot.
+            item.additional_images.append(
+                ItemImage(
+                    item_id=item_id,
+                    position=max(image.position for image in item.additional_images) + 1,
+                    **{path_field: original.get(path_field) for path_field in photos.PHOTO_FIELDS},
+                )
+            )
 
     selected = "custom"
     if source == "photo":
         selected = "original"
-    elif primary_path in (redrawn.get("image_path"), photo.get("live", {}).get("image_path")):
+    elif saved_drawing_path and await asyncio.to_thread(
+        photos.matches_saved_drawing, primary_path, saved_drawing_path
+    ):
         selected = "redrawn"
     new_primary = {field: getattr(item_image, field) for field in photos.PHOTO_FIELDS}
     photos.set_active_photo(item, new_primary, selected, source=source)
@@ -2567,10 +2581,7 @@ async def set_primary_image(
     item.original_image_path = None
 
     outgoing_path = old_primary["image_path"]
-    if outgoing_path == primary_path or any(
-        image.id != image_id and image.image_path == outgoing_path
-        for image in item.additional_images
-    ):
+    if outgoing_path == primary_path or outgoing_path in gallery_paths:
         item.additional_images.remove(item_image)
     else:
         for path_field in photos.PHOTO_FIELDS:
