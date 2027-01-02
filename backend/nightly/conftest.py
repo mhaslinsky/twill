@@ -23,6 +23,7 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from chat_app import WISHLIST_PHOTO_MESSAGE
 from cryptography.fernet import Fernet
 from PIL import Image, ImageDraw
 from redis import Redis
@@ -237,6 +238,12 @@ class AIHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path == "/own-key/chat/completions":
             messages = json.loads(body)["messages"]
+            latest_request = next(
+                message["content"] for message in reversed(messages) if message["role"] == "user"
+            )
+            wishlist_photo = isinstance(latest_request, list) and any(
+                part.get("text") == WISHLIST_PHOTO_MESSAGE for part in latest_request
+            )
             if messages[-1]["role"] == "user":
                 request = messages[-1]["content"]
                 tools = (
@@ -248,7 +255,7 @@ class AIHandler(BaseHTTPRequestHandler):
                     else ("wishlist",)
                     if isinstance(request, str) and request.startswith("Should I buy")
                     else ("chat_photos",)
-                    if isinstance(request, str) and request == "Add this photo to my closet"
+                    if wishlist_photo or request == "Add this photo to my closet"
                     else ("search_closet", "my_rules")
                 )
                 reply = {
@@ -291,6 +298,8 @@ class AIHandler(BaseHTTPRequestHandler):
                     offer = (
                         "offer_photo_for_piece"
                         if "search_closet" in results
+                        else "offer_wishlist_from_photo"
+                        if wishlist_photo
                         else "offer_piece_from_photo"
                     )
                     if offer in results:
@@ -303,9 +312,12 @@ class AIHandler(BaseHTTPRequestHandler):
                             piece = next(
                                 piece
                                 for piece in results["search_closet"]["data"]["pieces"]
-                                if piece["untrusted_text"]["name"] == "Nightly t-shirt"
+                                if (piece.get("untrusted_text") or {}).get("name")
+                                == "Nightly t-shirt"
                             )
                             arguments.update(item_id=piece["id"], purpose="extra")
+                        elif wishlist_photo:
+                            arguments.update(name="Orange jacket", price="89.00", planned_size="M")
                         reply = {
                             "tool_calls": [
                                 {
