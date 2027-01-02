@@ -172,8 +172,12 @@ class ChatRunner:
         message_id: UUID,
         message: str,
         photos: tuple[bytes | PreparedChatPhoto, ...] = (),
+        *,
+        photo_state: dict | None = None,
     ) -> TurnRef:
-        task = asyncio.create_task(self._send(user_id, chat_id, message_id, message, photos))
+        task = asyncio.create_task(
+            self._send(user_id, chat_id, message_id, message, photos, photo_state)
+        )
         self.accepting.add(task)
         task.add_done_callback(self._accepted)
         return await asyncio.shield(task)
@@ -190,11 +194,14 @@ class ChatRunner:
         message_id: UUID,
         message: str,
         photos: tuple[bytes | PreparedChatPhoto, ...],
+        photo_state: dict | None,
     ) -> TurnRef:
         async with self.admission:
             if self.monitor is None:
                 raise RuntimeError("Chat runner is closed")
-            ref, created = await self.store.accept(user_id, chat_id, message_id, message, photos)
+            ref, created = await self.store.accept(
+                user_id, chat_id, message_id, message, photos, photo_state=photo_state
+            )
             if created:
                 self.idle.clear()
                 self.pending[ref] = None

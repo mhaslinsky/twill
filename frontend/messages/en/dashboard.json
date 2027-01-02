@@ -155,6 +155,12 @@
     "thinking": "Thinking",
     "errors": {
       "photos_unsupported": "This model can't read photos. Choose another in Settings.",
+      "harborwall_photos_disabled": "Harborwall photos are unavailable.",
+      "harborwall_photo_chat_old": "Start a new chat to send photos.",
+      "harborwall_photo_chat_full": "This chat is full. Start a new chat for photos.",
+      "harborwall_photo_size": "These photos or the message are too large.",
+      "harborwall_photo_rejected": "Harborwall refused the photos. Use Edit to remove one.",
+      "harborwall_photo_busy": "Try sending the photos again shortly.",
       "harborwall_unreachable": "Could not reach Harborwall.",
       "setup_missing": "No setup imported. Import the setup file in Harborwall.",
       "not_configured": "The connection is missing or has changed.",

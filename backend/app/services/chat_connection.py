@@ -18,6 +18,12 @@ ProviderErrorCode = Literal[
     "bad_reply",
     "setup_missing",
     "photos_unsupported",
+    "harborwall_photos_disabled",
+    "harborwall_photo_chat_old",
+    "harborwall_photo_chat_full",
+    "harborwall_photo_size",
+    "harborwall_photo_rejected",
+    "harborwall_photo_busy",
 ]
 ErrorCode = (
     ProviderErrorCode
@@ -166,9 +172,10 @@ class TurnLimitExceeded(Exception):
 
 
 class ProviderError(Exception):
-    def __init__(self, code: ProviderErrorCode) -> None:
+    def __init__(self, code: ProviderErrorCode, *, http_status: int | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.http_status = http_status
 
 
 @dataclass

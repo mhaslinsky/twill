@@ -62,7 +62,7 @@ export function useChatSends(callbacks: Callbacks) {
         callbacksRef.current.changed(job.chatId);
         const detail = error instanceof ApiError && error.data && typeof error.data === 'object' && 'detail' in error.data
           ? error.data.detail : undefined;
-        const refused = wasRefused(error) || (error instanceof ApiError && error.status === 503 && typeof detail === 'string' && ['rate_limit_unavailable', 'chat_unavailable'].includes(detail));
+        const refused = wasRefused(error) || (error instanceof ApiError && error.status === 503 && typeof detail === 'string' && ['rate_limit_unavailable', 'chat_unavailable', 'harborwall_unreachable'].includes(detail));
         if (refused) {
           jobs.current.delete(job.chatId);
           publish();
