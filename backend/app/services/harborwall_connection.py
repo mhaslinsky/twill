@@ -199,7 +199,7 @@ class HarborwallAPI:
         *,
         missing_ok: bool = False,
         reply: bool = True,
-        photo_turn: bool = False,
+        photo_written: asyncio.Event | None = None,
     ) -> dict | None:
         url = self.base.copy_with(raw_path=(API + path).encode("ascii"))
         try:
@@ -211,7 +211,10 @@ class HarborwallAPI:
                         url,
                         headers=self.headers,
                         content=body,
-                        request_timeout=PHOTO_TURN_REQUEST_TIMEOUT if photo_turn else None,
+                        request_timeout=PHOTO_TURN_REQUEST_TIMEOUT
+                        if photo_written is not None
+                        else None,
+                        body_written=photo_written,
                     )
                 case "DELETE":
                     response = await self.client.delete(url, headers=self.headers)
@@ -226,7 +229,7 @@ class HarborwallAPI:
             if missing_ok:
                 return None
             raise ConversationMissing
-        if status == 429:
+        if status == 429 and photo_written is None:
             raise ProviderError("quota_reached", http_status=status)
         if response.is_success and not reply:
             return None
@@ -238,6 +241,11 @@ class HarborwallAPI:
             return object_reply(payload)
         error = payload.get("error") if isinstance(payload, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
+        if status == 429:
+            raise ProviderError(
+                "quota_reached" if code == "rate_limited" else "harborwall_photo_busy",
+                http_status=status,
+            )
         if status in {401, 403}:
             if (
                 not isinstance(code, str)
@@ -258,11 +266,13 @@ class HarborwallAPI:
         body: bytes | None = None,
         *,
         stop: asyncio.Event | None = None,
-        photo_turn: bool = False,
+        photo_written: asyncio.Event | None = None,
     ) -> dict:
         for attempt in range(RETRIES + 1):
             try:
-                return object_reply(await self.request(method, path, body, photo_turn=photo_turn))
+                return object_reply(
+                    await self.request(method, path, body, photo_written=photo_written)
+                )
             except ProviderError as error:
                 if error.code != "service_down" or attempt == RETRIES:
                     raise
@@ -498,7 +508,7 @@ class HarborwallConnection:
             await self._read_events(api, path, turn_id, cursor, context, tools)
 
     async def allows_photos(self, saved: SavedConversation, *, count: int = 0) -> bool:
-        async with asyncio.timeout(REQUEST_TIMEOUT), self._connect(saved) as api:
+        async with self._connect(saved) as api:
             capabilities = await api.capabilities()
             if not photos_enabled(capabilities):
                 return False
@@ -526,7 +536,11 @@ class HarborwallConnection:
         http_status = None
         try:
             response = await api.retry(
-                "POST", f"{path}/turns", body, stop=context.stop, photo_turn=has_photos
+                "POST",
+                f"{path}/turns",
+                body,
+                stop=context.stop,
+                photo_written=context.starting if has_photos else None,
             )
             return remote_id(response.get("turnId"))
         except ProviderError as error:
@@ -538,8 +552,6 @@ class HarborwallConnection:
                         code = "harborwall_photo_rejected"
                     case 413:
                         code = "harborwall_photo_size"
-                    case 429:
-                        code = "harborwall_photo_busy"
                 logger.warning("Harborwall photo turn failed (%s, HTTP %s)", code, http_status)
                 if code != error.code:
                     raise ProviderError(code, http_status=http_status) from None

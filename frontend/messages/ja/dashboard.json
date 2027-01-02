@@ -159,7 +159,7 @@
       "harborwall_photo_chat_old": "写真を送るには新しいチャットを開いてください。",
       "harborwall_photo_chat_full": "写真の上限に達しました。新しいチャットを開いてください。",
       "harborwall_photo_size": "写真またはメッセージのサイズが大きすぎます。",
-      "harborwall_photo_rejected": "Harborwallが写真を受け付けませんでした。新しいチャットでお試しください。",
+      "harborwall_photo_rejected": "Harborwallが写真を拒否しました。「編集」で1枚削除できます。",
       "harborwall_photo_busy": "少し待ってから写真を送り直してください。",
       "harborwall_unreachable": "Harborwall に接続できませんでした。",
       "setup_missing": "Harborwall に設定ファイルをインポートしてください。",

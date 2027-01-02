@@ -620,6 +620,7 @@ async def api(session_maker, auth_headers):
         ("invalid", "harborwall_photo_rejected"),
         ("too_large", "harborwall_photo_size"),
         ("busy", "harborwall_photo_busy"),
+        ("photo_quota", "quota_reached"),
         ("full_chat", "harborwall_photo_chat_full"),
         ("expired_full_chat", None),
         ("revoked", "key_refused"),
@@ -723,7 +724,8 @@ async def test_harborwall_chat_attachments(
             errors = {
                 "invalid": (400, "validation_failed"),
                 "too_large": (413, "payload_too_large"),
-                "busy": (429, "rate_limited"),
+                "busy": (429, None),
+                "photo_quota": (429, "rate_limited"),
             }
             peer.photo_error = errors.get(scenario)
             if scenario in {"full_chat", "expired_full_chat"}:

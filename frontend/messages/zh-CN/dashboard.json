@@ -159,7 +159,7 @@
       "harborwall_photo_chat_old": "请开始新聊天以发送照片。",
       "harborwall_photo_chat_full": "此聊天的照片已达上限。请开始新聊天。",
       "harborwall_photo_size": "照片或消息太大。",
-      "harborwall_photo_rejected": "Harborwall 拒绝了这些照片。请在新聊天中重试。",
+      "harborwall_photo_rejected": "Harborwall 拒绝了这些照片。选择“编辑”可移除一张。",
       "harborwall_photo_busy": "请稍后重试发送照片。",
       "harborwall_unreachable": "无法连接到 Harborwall。",
       "setup_missing": "请在 Harborwall 中导入设置文件。",

@@ -1,6 +1,6 @@
 import asyncio
 import ssl
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
@@ -160,13 +160,21 @@ class PinnedClient:
         read_body: bool = True,
         max_reply_bytes: int = MAX_REPLY_BYTES,
         request_timeout: float | None = None,
+        body_written: asyncio.Event | None = None,
     ) -> httpx.Response:
+        outgoing: str | bytes | AsyncIterator[bytes] | None = content
+        if body_written is not None:
+            if not isinstance(content, bytes) or json is not None:
+                raise ValueError("Tracking the upload requires a byte body")
+            headers = httpx.Headers(headers)
+            headers["Content-Length"] = str(len(content))
+            outgoing = _tracked_body(content, body_written)
         response, _ = await self._request(
             "POST",
             url,
             headers=headers,
             json=json,
-            content=content,
+            content=outgoing,
             read_body=read_body,
             max_reply_bytes=max_reply_bytes,
             request_timeout=request_timeout,
@@ -184,7 +192,7 @@ class PinnedClient:
         *,
         headers: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
-        content: str | bytes | None = None,
+        content: str | bytes | AsyncIterator[bytes] | None = None,
         address_ip: str | None = None,
         read_body: bool = True,
         read_error_body: bool = True,
@@ -260,6 +268,12 @@ class PinnedClient:
         except TimeoutError as error:
             raise httpx.ReadTimeout("Request timed out") from error
         raise last_error
+
+
+async def _tracked_body(body: bytes, written: asyncio.Event) -> AsyncIterator[bytes]:
+    yield body
+    # The transport requests the next chunk after writing the previous one.
+    written.set()
 
 
 async def resolve_checked_addresses(url: httpx.URL, *, private: bool, timeout: float) -> list[str]:

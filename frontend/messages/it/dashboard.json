@@ -159,7 +159,7 @@
       "harborwall_photo_chat_old": "Apri una nuova chat per inviare foto.",
       "harborwall_photo_chat_full": "Questa chat è piena. Aprine una nuova per le foto.",
       "harborwall_photo_size": "Le foto o il messaggio sono troppo grandi.",
-      "harborwall_photo_rejected": "Harborwall ha rifiutato le foto. Prova in una nuova chat.",
+      "harborwall_photo_rejected": "Harborwall ha rifiutato le foto. Usa Modifica per rimuoverne una.",
       "harborwall_photo_busy": "Riprova a inviare le foto tra poco.",
       "harborwall_unreachable": "Impossibile raggiungere Harborwall.",
       "setup_missing": "Importa il file di configurazione in Harborwall.",

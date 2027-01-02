@@ -401,10 +401,9 @@ class StandIn:
     version: int = EXAMPLES["capabilities"][0]["definitionVersion"]
     pinned_version: int = EXAMPLES["conversation"][0]["definitionVersion"]
     photos: bool = False
-    photo_error: tuple[int, str] | None = None
+    photo_error: tuple[int, str | None] | None = None
     limit_overrides: dict = field(default_factory=dict)
     started: asyncio.Event = field(default_factory=asyncio.Event)
-    release_photo_reply: asyncio.Event = field(default_factory=asyncio.Event)
     tool_name: str = "search_closet"
     tool_args: dict = field(default_factory=dict)
     tool_count: int = 1
@@ -430,8 +429,6 @@ class StandIn:
                 reply = await self.route(method, target.removeprefix("/api/app/v1"), body)
                 if reply is None:
                     return
-                if self.scenario == "stop_photo_upload" and target.endswith("/turns"):
-                    await self.release_photo_reply.wait()
                 status, payload = reply
                 content_type, encoded = "application/json", json.dumps(payload).encode()
             writer.write(
@@ -501,7 +498,7 @@ class StandIn:
             message = json.loads(body)
             if self.photos and "images" in message and self.photo_error:
                 status, code = self.photo_error
-                return status, {"error": {"code": code, "message": "Refused"}}
+                return status, {"error": {"code": code, "message": "Refused"}} if code else {}
             if message.get("expectedDefinitionVersion", self.pinned_version) != self.pinned_version:
                 return 409, {"error": {"code": "definition_mismatch", "message": "Failed"}}
             message_id = message["clientMessageId"]
@@ -826,6 +823,8 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
 
         async def check_photo(message):
             assert message["images"]
+            entered.set()
+            await release.wait()
 
         peer.before_start = check_photo
         send_request = httpx.AsyncClient.send
@@ -862,7 +861,10 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
         turn = await runner.send(test_user.id, chat, uuid4(), MESSAGE, photos)
         async with asyncio.timeout(HANG_TIMEOUT):
             if operation == "stop_photo_upload":
-                await peer.started.wait()
+                await entered.wait()
+                assert peer.active is None
+                assert int(peer.request_headers[-1]["content-length"]) == len(peer.requests[-1][2])
+                assert "transfer-encoding" not in peer.request_headers[-1]
                 assert {
                     timeout["read"] for path, timeout in timeouts if path.endswith("/turns")
                 } == {60.0}
@@ -893,9 +895,11 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 return
             else:
                 await runner.store.request_stop(test_user.id, turn)
-                if operation == "stop_during_start":
+                if operation in {"stop_during_start", "stop_photo_upload"}:
                     job = next(iter(runner.running.values()))
                     await job.stop.wait()
+                    if operation == "stop_photo_upload":
+                        assert not job.model.cancelling()
                     if job.model.cancelling():
                         await runner.wait_idle()
                     release.set()
@@ -906,6 +910,8 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 saved = await db.get(ChatTurn, turn.turn_id)
                 expected = TurnStatus.INTERRUPTED if operation == "restart" else TurnStatus.STOPPED
                 assert saved.status == expected
+                if operation == "stop_photo_upload":
+                    assert saved.connection_state["photos_sent"] == 1
             if operation == "change":
                 await runner.store.set_connection(test_user.id, chat, ConnectionKind.OWN_KEY, None)
                 await runner.store.drain_stops()
@@ -917,5 +923,4 @@ async def test_harborwall_cleanup(harborwall, test_user, session_maker, monkeypa
                 assert len(peer.turns) == 2 and len(peer.results) == 1
     finally:
         release.set()
-        peer.release_photo_reply.set()
         await runner.close()
