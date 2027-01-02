@@ -24,6 +24,7 @@ from app.services.chat_connection import (
     TurnLimitExceeded,
     connection_event,
 )
+from app.services.chat_photos import PreparedChatPhoto
 from app.services.chat_store import MAX_EVENT_BYTES, ChatStore, RemoteAction, TurnRef
 from app.services.chat_tools import bind_tools
 
@@ -170,7 +171,7 @@ class ChatRunner:
         chat_id: UUID,
         message_id: UUID,
         message: str,
-        photos: tuple[bytes, ...] = (),
+        photos: tuple[bytes | PreparedChatPhoto, ...] = (),
         *,
         photo_state: dict | None = None,
     ) -> TurnRef:
@@ -192,7 +193,7 @@ class ChatRunner:
         chat_id: UUID,
         message_id: UUID,
         message: str,
-        photos: tuple[bytes, ...],
+        photos: tuple[bytes | PreparedChatPhoto, ...],
         photo_state: dict | None,
     ) -> TurnRef:
         async with self.admission:

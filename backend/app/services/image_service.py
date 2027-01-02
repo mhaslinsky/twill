@@ -270,7 +270,8 @@ class ImageService:
         image = self._open_bounded(image_data, Path(original_filename).suffix.lower())
         return self._phash_of(ImageOps.exif_transpose(image))
 
-    def _phash_of(self, image: Image.Image) -> str:
+    @staticmethod
+    def _phash_of(image: Image.Image) -> str:
         if image.mode != "RGB":
             image = image.convert("RGB")
         return str(imagehash.phash(image))

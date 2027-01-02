@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
 from typing import Literal
@@ -26,7 +27,7 @@ from app.models.item import ClothingItem, ItemImage
 from app.models.user import User
 from app.schemas.item import ItemCreate
 from app.services.chat_connection import BoundTool
-from app.services.chat_photo_access import chat_photo_data, owned_chat_photo
+from app.services.chat_photo_access import chat_photo_data, chat_photo_fingerprint, owned_chat_photo
 from app.services.image_service import ImageService
 from app.services.item_delete_service import LOCK_TIMEOUT
 from app.services.item_service import ItemService
@@ -264,24 +265,38 @@ async def recover_photo_commit(db, user_id, event_id, paths, result=None):
     return None
 
 
+@dataclass(frozen=True)
+class PreparedPiecePhoto:
+    data: bytes
+    variants: tuple[str, dict[str, bytes]]
+    prepared_fingerprint: str
+
+
 async def prepare_piece_photo_card(db, user_id, event, offer):
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
+    fingerprint = (
+        await chat_photo_fingerprint(db, user_id, event, offer.photo_id)
+        if isinstance(offer, PiecePhotoOffer)
+        else None
+    )
 
     def prepare():
         images = ImageService()
         if not images.validate_image(data, "image/jpeg"):
             raise HTTPException(400, "Invalid image file")
-        return images.prepare_variants(data, "chat.jpg")
+        prepared_fingerprint, variants = images.prepare_variants(data, "chat.jpg")
+        return PreparedPiecePhoto(
+            data, (fingerprint or prepared_fingerprint, variants), prepared_fingerprint
+        )
 
-    prepared = await asyncio.to_thread(prepare)
-    return data, prepared
+    return await asyncio.to_thread(prepare)
 
 
 async def create_piece_photo_card(db, user, event, offer, prepared, *, purchase=None):
     user_id, event_id = user.id, event.id
     kind = event.payload["card"]["kind"]
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
-    if data != prepared[0]:
+    if data != prepared.data:
         raise HTTPException(409, "Photo changed")
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
@@ -289,10 +304,18 @@ async def create_piece_photo_card(db, user, event, offer, prepared, *, purchase=
     result = None
     try:
         try:
-            existing = await ItemService(db).find_duplicate_by_hash(user_id, prepared[1][0])
+            items = ItemService(db)
+            original_fingerprint, _variants = prepared.variants
+            existing = await items.find_duplicate_by_hash(user_id, original_fingerprint)
+            if existing is None and prepared.prepared_fingerprint != original_fingerprint:
+                existing = await items.find_duplicate_by_hash(
+                    user_id, prepared.prepared_fingerprint
+                )
             if existing:
                 raise DuplicateUpload(existing.id)
-            paths = await asyncio.to_thread(ImageService().store_variants, user_id, prepared[1])
+            paths = await asyncio.to_thread(
+                ImageService().store_variants, user_id, prepared.variants
+            )
         except DuplicateUpload as duplicate:
             existing_purchase = await db.get(ItemPurchase, duplicate.item_id)
             result = {
@@ -339,7 +362,7 @@ async def create_piece_photo_card(db, user, event, offer, prepared, *, purchase=
 async def attach_piece_photo_card(db, user, event, offer, prepared):
     user_id, event_id = user.id, event.id
     data = await chat_photo_data(db, user_id, event, offer.photo_id)
-    if data != prepared[0]:
+    if data != prepared.data:
         raise HTTPException(409, "Photo changed")
     await WearService(db).begin(user)
     await db.scalar(select(User).where(User.id == user_id).with_for_update(key_share=True))
@@ -367,7 +390,7 @@ async def attach_piece_photo_card(db, user, event, offer, prepared):
     paths = {}
     result = {"kind": "piece_photo_attach", "purpose": offer.purpose, "item_id": str(item.id)}
     try:
-        paths = await asyncio.to_thread(ImageService().store_variants, user_id, prepared[1])
+        paths = await asyncio.to_thread(ImageService().store_variants, user_id, prepared.variants)
         added = await create_additional_image(db, item.id, paths, position)
         if offer.purpose == "primary":
             await set_primary_image(item.id, added.id, db, user)

@@ -46,7 +46,7 @@ from app.services.chat_inspiration import (
     delete_inspiration_card,
     inspiration_result,
 )
-from app.services.chat_photos import MAX_PHOTOS, prepare_photo_limited
+from app.services.chat_photos import MAX_PHOTOS, prepare_chat_photo_limited
 from app.services.chat_picture import PictureCard, picture_result, start_picture_card
 from app.services.chat_piece_actions import PieceActionOffer, apply_piece_card
 from app.services.chat_piece_photo import (
@@ -288,7 +288,7 @@ async def send_message(
                     raise HTTPException(422, "Invalid photos")
                 for upload in uploads:
                     data = await read_upload_within_limit(upload, get_settings().max_upload_size_mb)
-                    photos.append(await prepare_photo_limited(data, upload.filename or ""))
+                    photos.append(await prepare_chat_photo_limited(data, upload.filename or ""))
         else:
             body = MessageInput.model_validate(await request.json())
     except UploadTooLargeError as error:
