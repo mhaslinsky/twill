@@ -7,6 +7,7 @@ import { ChatPieceActionCard, type PieceActionCard } from '@/components/chat-pie
 import { ChatClearOutCard } from '@/components/chat-clear-out-card';
 import { ChatInspirationCard, type InspirationCard } from '@/components/chat-inspiration-card';
 import { ChatPiecePhotoCard } from '@/components/chat-piece-photo-card';
+import { ChatPhotoEditCard } from '@/components/chat-photo-edit-card';
 import { ChatPictureCard } from '@/components/chat-picture-card';
 import { ChatWishlistCard, type WishlistCard } from '@/components/chat-wishlist-card';
 import { ChatTripDeleteCard, type TripDeleteCard } from '@/components/chat-trip-delete-card';
@@ -91,6 +92,34 @@ it('closes chat when opening the outfit from an inspiration card', async () => {
   link.addEventListener('click', (event) => event.preventDefault());
   fireEvent.click(link);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('loads the current piece photo after confirming an edit and after reopening the card', async () => {
+  let confirmed = false;
+  let imageUrl = '/photos/images/offered.jpg';
+  const savedResult = { kind: 'photo_edit', status: 'done', item_id: 'piece', wishlist: false };
+  vi.mocked(api.get).mockImplementation(async path => (path === '/items/piece'
+    ? { image_url: imageUrl } : confirmed ? savedResult : { result: null }) as never);
+  vi.spyOn(api, 'post').mockImplementation(async () => {
+    confirmed = true;
+    imageUrl = '/photos/images/rotated.jpg';
+    return savedResult as never;
+  });
+  const card = <ChatPhotoEditCard id={7} card={{
+    kind: 'photo_edit', version: 1, item_id: 'piece', action: 'rotate_right',
+    piece_name: 'Shirt', piece_type: 't-shirt', piece_image_url: imageUrl,
+  }} onClose={vi.fn()} />;
+  const first = render(card);
+  const confirm = await screen.findByRole('button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(first.container.querySelector('img')?.src).toContain(encodeURIComponent(imageUrl));
+  fireEvent.click(confirm);
+  await screen.findByRole('link');
+  await waitFor(() => expect(first.container.querySelector('img')?.src).toContain(encodeURIComponent(imageUrl)));
+  first.unmount();
+  imageUrl = '/photos/images/current.jpg';
+  const reopened = render(card);
+  await waitFor(() => expect(reopened.container.querySelector('img')?.src).toContain(encodeURIComponent(imageUrl)));
 });
 
 it('clears an error once the inspiration card has a result', async () => {

@@ -12,6 +12,8 @@ import { ApiError } from '@/lib/api';
 import { invalidatePrimaryImageQueries } from '@/lib/hooks/cache-invalidation';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { useTypeLabel } from '@/lib/hooks/use-translated-constants';
+import { useEachById } from '@/lib/hooks/use-trips';
+import type { Item } from '@/lib/types';
 
 const actions = ['rotate_left', 'rotate_right', 'remove_background', 'restore_original', 'show_photo', 'show_ai_picture'] as const;
 type Action = typeof actions[number];
@@ -45,6 +47,10 @@ export function ChatPhotoEditCard({ id, card, onClose }: { id: number; card: Pho
   const saved = result.data && 'status' in result.data ? result.data : null;
   const stage = saved?.status;
   const retry = !stage || stage === 'not_started';
+  const pieces = useEachById<Item>(retry ? [] : [card.item_id], queryKeys.item, '/items', true);
+  const imageUrl = retry || !pieces.settled
+    ? card.piece_image_url
+    : pieces.found.get(card.item_id)?.image_url;
 
   useEffect(() => {
     if (stage === 'done' || stage === 'failed') {
@@ -82,9 +88,9 @@ export function ChatPhotoEditCard({ id, card, onClose }: { id: number; card: Pho
   };
   return <ChatCardFrame>
     <p>{labels[card.action]}{card.bg_color && <> ({card.bg_color})</>}</p>
-    <div className="relative h-28 w-36">
-      <Image src={card.piece_image_url} alt="" fill className="object-contain" sizes="144px" />
-    </div>
+    {imageUrl && <div className="relative h-28 w-36">
+      <Image src={imageUrl} alt="" fill className="object-contain" sizes="144px" />
+    </div>}
     <p>{card.piece_name || typeLabel(card.piece_type)}</p>
     {retry && error !== 'changed' && <Button className="min-h-11 w-full" disabled={!result.data || pending} onClick={() => void run()}>{common('confirm')}</Button>}
     {stage === 'started' && <p role="status">{wardrobe('ai.removingBackground')}</p>}
