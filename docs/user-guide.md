@@ -644,7 +644,11 @@ When chat is enabled, select the round chat button on any dashboard screen. Drag
 
 On a phone, chat fills the screen, including when held sideways. On a computer, it opens beside the page. Write a message and select **Send**. On a computer, press Enter to send or Shift+Enter for a new line. On a phone, Enter adds a new line. Each chat keeps its draft while the app is open. The message field keeps its text if the server refuses a send. If the daily message limit is reached, try again later.
 
-With your own AI key, select **Add photo** to attach up to four photos. You can remove a photo before sending, tap a sent photo to enlarge it, or send photos without text. If a restored draft has more than four photos, remove the extras before sending. Tap an empty photo to load it again. Twill sends photos to your AI service and deletes them with the chat.
+Select **Add photo** to attach up to four photos with your own AI key or when your Harborwall setup supports photos. You can remove a photo before sending, tap a sent photo to enlarge it, or send photos without text. If a restored draft has more than four photos, remove the extras before sending. Tap an empty photo to load it again. Twill sends photos to your AI service and deletes them with the chat.
+
+Both connections can answer questions about attached photos. With your own AI key, you can also ask chat to save a photo as inspiration, add a closet or wishlist piece, or attach a photo to an existing piece.
+
+If an older or full Harborwall chat refuses photos, your draft keeps its text and photos. Start a new chat to send photos. Harborwall accepts up to 20 photos per conversation. If a photo message fails because of its size or attachments, select **Edit** to bring it back to the message field and remove a photo. After about 24 hours without a message, Harborwall can remove the conversation and its photos. You can still open the chat in Twill. The next message starts a replacement conversation with recent exchanges and a note where a photo was attached.
 
 While an answer is in progress, chat shows what it is checking. Select **Stop** to cancel. If a send cannot be confirmed, chat retries it. Select **Cancel** to return the text to the field, or use another chat while it retries. If an answer fails or is interrupted, select **Try again** to send the same message in a new turn. Scroll up to read earlier messages without being moved to the latest answer. Select **New chat** to start over, or **Earlier chats** to reopen or delete a chat. Confirm before deleting it.
 
@@ -673,15 +677,15 @@ Include a unit when changing a measurement or temperature threshold. A location 
 
 Ask chat to answer a clear-out question, such as keeping a piece or wearing it more. Check the answer and any previous one, then select **Confirm**. A wear-more answer links to outfit suggestions for that piece. Select **Undo** to remove the answer. If the answer changed elsewhere, ask for a new card.
 
-Ask chat to save a photo sent in the conversation as inspiration. Check the photo and cost warning, then select **Confirm**. Analysis may incur a charge. If it fails, ask again for a new card. You can also ask chat to delete an inspiration look. Check the photo and pieces before confirming. The card says if the outfit will stay. Deletion cannot be undone. On Harborwall, chat cannot use photos, but it can delete a saved inspiration look.
+With your own AI key, ask chat to save a photo sent in the conversation as inspiration. Check the photo and cost warning, then select **Confirm**. Analysis may incur a charge. If it fails, ask again for a new card. Either connection can delete an inspiration look. Check the photo and pieces before confirming. The card says if the outfit will stay. Deletion cannot be undone.
 
-Ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
+With your own AI key, ask chat to add a photo to your closet as a new piece. Check the photo, details, and cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. The card links to the new piece, or to the existing piece if the photo is already in your closet or wishlist. Deleting the chat leaves the piece and its photo in your closet.
 
 You can also ask chat to add a photo to an existing piece or make it the main photo. Check the piece and photo, then select **Confirm**. When a new main photo is saved, the previous main photo moves to the other photos, and any AI picture stays. If the main photo or photo/AI selection differs when you confirm, ask again for a new card.
 
 Wait for rotation or background removal to finish before setting a main photo.
 
-Send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size, or shop link you want to save. On the **Add to your wishlist?** card, check the details and the cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
+With your own AI key, send a photo or screenshot and ask chat to add it to your wishlist. Include any price, currency, planned size, or shop link you want to save. On the **Add to your wishlist?** card, check the details and the cost warning, then select **Confirm**. Select **Full note** to read a long note before saving. **Open piece** takes you to the saved piece or to the matching piece already in your closet or wishlist.
 
 Ask chat to show you wearing an outfit. You need a front photo of yourself and a photo of each piece. The card shows a current picture for free when you give no wish. Otherwise check the pieces and cost warning, then select **Draw picture** once. If a saved outfit has different small pieces, the card says **Shown with other small pieces**. The picture appears on the card when it is ready, even if you leave and return. A wish on the card applies to this picture only. If the drawing fails, ask for a new card. Select **Open outfit** to save a try-on within seven days if you want to keep its picture.
 
@@ -705,7 +709,7 @@ using the chat API. Sign in with a Twill session to access your chats.
    `GET /api/v1/chats/{id}` to open a chat and see its turns.
 2. Send `POST /api/v1/chats/{id}/messages` with `client_message_id` (a UUID)
    and `message` (up to 16,384 UTF-8 bytes). Retry with the same message ID
-   and text to get the same turn. Wait for an active turn to finish before
+   and payload to get the same turn. Wait for an active turn to finish before
    sending a new message. Each account can send 100 messages per 24-hour window.
    For photos, send multipart form data with the same fields and up to four `photos` files. A message with photos can have empty text. Read photo IDs from message events and fetch each at `GET /api/v1/chats/{id}/photos/{photo_id}`.
 3. Read `GET /api/v1/chats/{id}/events` starting at `after=0`. The feed covers
@@ -720,6 +724,7 @@ The owner can create a chat with `"connection_kind": "harborwall"` when the
 server has a Harborwall connection and key for that account. To save it through
 the API, send only `key` with `PUT /harborwall` under the chat-connections path.
 `POST /harborwall/test` checks the key and setup without starting a chat.
+Use `GET /api/v1/chats/harborwall-capabilities` to check for photo support.
 Deleting the chat in Twill also deletes its Harborwall conversation, retrying if Harborwall is unavailable.
 If Harborwall has lost a conversation, Twill creates a replacement when you send
 your next message. The replacement includes recent exchanges within the service's limits.

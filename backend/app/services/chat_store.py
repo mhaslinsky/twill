@@ -215,6 +215,18 @@ class ChatStore:
         async with self.sessions() as db:
             return (await self._find(db, user_id, client_id)).id
 
+    async def photo_admission(
+        self, user_id: UUID, client_id: UUID, message_id: UUID
+    ) -> tuple[Chat, bool]:
+        async with self.sessions() as db:
+            chat = await self._find(db, user_id, client_id)
+            existing = await db.scalar(
+                select(ChatTurn.id).where(
+                    ChatTurn.chat_id == chat.id, ChatTurn.client_message_id == message_id
+                )
+            )
+            return chat, existing is not None
+
     async def list_chats(self, user_id: UUID) -> list[ChatSummary]:
         first_message = (
             select(func.left(ChatEvent.payload["text"].as_string(), CHAT_PREVIEW_LENGTH))
@@ -321,6 +333,8 @@ class ChatStore:
         client_message_id: UUID,
         message: str,
         photos: tuple[bytes, ...] = (),
+        *,
+        photo_state: dict | None = None,
     ) -> tuple[TurnRef, bool]:
         async with self._change(chat_id) as (db, stops):
             chat = await self._chat(db, chat_id, user_id)
@@ -339,9 +353,28 @@ class ChatStore:
                 turn_id, previous = existing
                 if message != previous:
                     raise HTTPException(409, "Message ID already used with different text")
+                if chat.connection_kind == ConnectionKind.HARBORWALL:
+                    stored = await db.scalars(
+                        select(ChatPhoto.data)
+                        .where(ChatPhoto.turn_id == turn_id)
+                        .order_by(ChatPhoto.position)
+                    )
+                    if photos != tuple(stored):
+                        raise HTTPException(409, "Message ID already used with different photos")
                 return TurnRef(chat_id, turn_id), False
-            if photos and chat.connection_kind != ConnectionKind.OWN_KEY:
-                raise HTTPException(422, "Photos need your own key")
+            if photo_state is not None and (
+                chat.connection_kind != ConnectionKind.HARBORWALL
+                or any(
+                    photo_state.get(key) != chat.connection_state.get(key)
+                    for key in ("conversation_id", "photos_sent", "photo_limits")
+                )
+            ):
+                raise HTTPException(409, "Chat changed before sending photos")
+            if len(photos) > MAX_PHOTOS or (
+                photos
+                and chat.connection_kind not in (ConnectionKind.OWN_KEY, ConnectionKind.HARBORWALL)
+            ):
+                raise HTTPException(422, "Invalid photos")
             try:
                 message_bytes = len(message.encode("utf-8"))
             except UnicodeEncodeError:
@@ -617,7 +650,13 @@ class ChatStore:
                     text = payload["text"]
                 if kind == EventKind.USER_MESSAGE:
                     if payload.get("photo_ids"):
-                        photo_messages.append((event_id, turn_id, len(history)))
+                        if (
+                            chat.connection_kind == ConnectionKind.HARBORWALL
+                            and turn_id != ref.turn_id
+                        ):
+                            text = f"{text}\n[Photo attached in the original conversation]"
+                        else:
+                            photo_messages.append((event_id, turn_id, len(history)))
                     history.append(("user", text))
                 elif history[-1][0] == "assistant":
                     history[-1] = ("assistant", history[-1][1] + text)
